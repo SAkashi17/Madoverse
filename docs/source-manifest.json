@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "generated": "2026-10-15",
+  "files": [
+    {
+      "path": ".github/workflows/environment-checks.yml",
+      "sha256": "8fcb7a5f138828ba60119c21d8423f03ef624acb9093e0a11180287f9bccbf09"
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "af2b034a5a90000488977dbe99ecdf57fbaf476f4a7b7558867c3c8b0643da33"
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "ae4e1fc5e4f841acc3abefe83ff2e1ead0020bf3a53dc7f7241d968c7330133a"
+    },
+    {
+      "path": "Makefile",
+      "sha256": "8c864398bb5e9d7e27805a11779d856f325e7cb5c2bfe1453f7cf10dcf280898"
+    },
+    {
+      "path": "README.md",
+      "sha256": "c103a47dd817348dfb98fe09c7d1cc2b8191c3275fa6787a8589adbbd56acb2c"
+    },
+    {
+      "path": "SPEC.md",
+      "sha256": "6115a5dcb9a805910756dd6ae1b1a91c17d363d0fde28defdd0b48712497b3d4"
+    },
+    {
+      "path": "config/sample/front_left_right.json",
+      "sha256": "4bc6fac195744e1fe8ff8dad1534c400e981b09e602a8b01158fe8937bea154d"
+    },
+    {
+      "path": "config/sample/front_left_right_floor.json",
+      "sha256": "58aa09a37c5cbb4436a030f0f67b0de94825b2722bb454e239a83d2cc15fcf16"
+    },
+    {
+      "path": "config/sample/l_two.json",
+      "sha256": "34cdd2d99b1b23b7b5fdae09e31040a715a17f40354c063a958398c161b4183c"
+    },
+    {
+      "path": "config/sample/one_screen.json",
+      "sha256": "20211b04551852bef1508bda46829d7abdc943fb5bee0136f5c5397d0f4449fa"
+    },
+    {
+      "path": "docs/CLOUD_SETUP_PROMPT.md",
+      "sha256": "9bf3cf0fedea334bf3b719788f63e022f4ca332d35f42d0c4a080888828708de"
+    },
+    {
+      "path": "docs/CODEX_START.md",
+      "sha256": "47433ec7f7391b306ac4ed9c757a8afddab961b4bf50f27d572ed87688c03e2e"
+    },
+    {
+      "path": "docs/SETUP_CHECKLIST.md",
+      "sha256": "71791eda89dc242de160a7454a249a26ba62d2c61e47d625875c58ff19330d70"
+    },
+    {
+      "path": "docs/implementation-audit.md",
+      "sha256": "e10791f50c6432affa9df62a3e83e648de0418d25795a4d20fc7022b9e61b81c"
+    },
+    {
+      "path": "docs/preflight-results.md",
+      "sha256": "602a0a988d2ac8850e3d1a85c6d0a21a23902b8dc4af74485480c45345edd1ef"
+    },
+    {
+      "path": "docs/previous-spec-v0.5.md",
+      "sha256": "cffe95856b8b304f084e5fb0ffcae3049f6c62cee5a3c9fd380efe07f236c6db"
+    },
+    {
+      "path": "docs/research-solutions.md",
+      "sha256": "37d4996cc2698389ac14c7da57cff216c5aa1d1f5da3a75f2268e2987c8f76ad"
+    },
+    {
+      "path": "reference/README.md",
+      "sha256": "f6bfbfe0bba8e5f65dfed5a86628cd1169e73164bb4f2affe62f81bf0a9b0373"
+    },
+    {
+      "path": "reference/path_tracing_demo/Makefile",
+      "sha256": "84afce507bfbb492d6aba14aca494a37a9d8bbe9806f235504e2f9b39cbe0f24"
+    },
+    {
+      "path": "reference/path_tracing_demo/README_ja.md",
+      "sha256": "44a76a19a792aa03344adac7a6b9b1984ef8fe7025836f4f8be921fbd6d12aa7"
+    },
+    {
+      "path": "reference/path_tracing_demo/path_tracing.cpp",
+      "sha256": "a11464597e599407ccb20b08b833775dafac2d8e9d898daeaa69ec1dd8546c51"
+    },
+    {
+      "path": "reference/portal_path_tracing/Makefile",
+      "sha256": "336352ef38cfc1a2630dd223d866845a1ab074cffd1059a4789c849fcb7a4549"
+    },
+    {
+      "path": "reference/portal_path_tracing/README_ja.md",
+      "sha256": "1e64452d73945e184a8f60a8240d74870a4cbc9562317f158672b085407b293d"
+    },
+    {
+      "path": "reference/portal_path_tracing/portal_path_tracing.cpp",
+      "sha256": "b3ff0cae8a81bbd1dd7a45c6ad30cb439b022e045982ab6e87589abd2acf34c2"
+    },
+    {
+      "path": "scripts/check_environment.py",
+      "sha256": "8bd02975062cc234cc8bae6096a0f8e197474365c8b46d35fd40693af026d1c2"
+    },
+    {
+      "path": "scripts/gl_smoke.py",
+      "sha256": "a497b09cc51a0ed75ae7ab0ebc7771b39c62cebf41af800baf56e3be1adf8352"
+    },
+    {
+      "path": "scripts/setup-cloud.sh",
+      "sha256": "b615659ce15378021a05cb342a4e34dcc3601ff9396f05ec5833dfe848519d3a"
+    },
+    {
+      "path": "tests/test_sample_layouts.py",
+      "sha256": "823f6901973e1d4c25b33258563f378249c460943c8d6aca2d8d45436b20d0c8"
+    }
+  ]
+}

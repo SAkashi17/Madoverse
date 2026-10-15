@@ -1,0 +1,26 @@
+name: Environment checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu-24:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies and verify environment
+        run: bash scripts/setup-cloud.sh
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: environment-diagnostics
+          path: artifacts/*.json
+          if-no-files-found: warn
+

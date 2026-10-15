@@ -1,0 +1,15 @@
+/artifacts/*
+!/artifacts/.gitkeep
+/build/
+/local/
+/models/*.onnx
+/reference/path_tracing_demo/path_tracing
+/reference/portal_path_tracing/portal_path_tracing
+__pycache__/
+*.pyc
+.DS_Store
+.env
+.env.*
+*.pem
+*.key
+

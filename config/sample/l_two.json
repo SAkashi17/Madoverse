@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "calibration_status": "sample",
+  "world_anchor": "initial_A_center_fixed",
+  "reference_eye_world_m": [
+    0.0,
+    0.0,
+    0.8
+  ],
+  "min_eye_distance_m": 0.05,
+  "max_surface_count": 8,
+  "quality": {
+    "policy": "fixed_per_surface",
+    "internal_scale": 0.5,
+    "total_internal_pixel_budget": 307200
+  },
+  "surfaces": [
+    {
+      "id": "A",
+      "bottom_left_m": [
+        -0.15,
+        -0.1,
+        0.0
+      ],
+      "bottom_right_m": [
+        0.15,
+        -0.1,
+        0.0
+      ],
+      "top_left_m": [
+        -0.15,
+        0.1,
+        0.0
+      ],
+      "output_width_px": 960,
+      "output_height_px": 640,
+      "enabled": true
+    },
+    {
+      "id": "B",
+      "bottom_left_m": [
+        0.16,
+        -0.1,
+        0.0
+      ],
+      "bottom_right_m": [
+        0.16,
+        -0.1,
+        0.3
+      ],
+      "top_left_m": [
+        0.16,
+        0.1,
+        0.0
+      ],
+      "output_width_px": 960,
+      "output_height_px": 640,
+      "enabled": true
+    }
+  ],
+  "adjacency": [
+    {
+      "surface_a": "A",
+      "edge_a": "right",
+      "surface_b": "B",
+      "edge_b": "left",
+      "reverse": false,
+      "sample_gap_m": 0.01
+    }
+  ]
+}
