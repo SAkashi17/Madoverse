@@ -7,6 +7,11 @@ Ubuntuで共通の眼位置・シーンからN面を描画し、各面をブラ�
 今回の試験結果と未達項目は [validation-report.md](docs/validation-report.md) を参照。
 クラウドの合成入力・llvmpipe・loopback HTTPの結果を、Ubuntu実機の校正・顔追跡精度・性能と区別している。
 
+**Ubuntu初回検証は [UBUNTU_HANDOFF.md](docs/UBUNTU_HANDOFF.md) から開始する。**
+実装ブランチは `work`、実装コミットは `b7505836fff70f01dcc4852e5f24e3670818237a`。
+依存導入、1面→2面、MacのURL/SSH転送、実寸入力、YuNet、採取ログ・合否をまとめている。
+Ubuntu/Mac実機での手順は未検証。リモートへのpushはこの作業では行わない。
+
 ## ビルドと検証
 
 基準はMake / pkg-config / OpenCV **4.6.0** / EGL / OpenGL **3.3 Core**。

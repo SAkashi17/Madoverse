@@ -7,6 +7,11 @@
 Ubuntu実機には接続しておらず、`installation_validated` でもない。
 未提供の旧2面水槽は `blocked_missing_source` で、代替シーンの作成を旧表示の保存と扱わない。
 
+引き継ぎ対象の実装はブランチ `work`、コミット
+`b7505836fff70f01dcc4852e5f24e3670818237a`（`Implement N-surface portal renderer and software validation`）。
+Ubuntu実機の初回手順、対応CLI、採取ログと合否は [UBUNTU_HANDOFF.md](UBUNTU_HANDOFF.md) を参照。
+実装のコミットと現場検証の完了は別であり、実機項目は引き続き未実施。
+
 ## 提供物と今回の環境
 
 開始時のGitは `93f3e1f`、作業ツリーはクリーン。過去の配置先
