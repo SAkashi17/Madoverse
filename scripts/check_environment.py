@@ -40,7 +40,7 @@ def diagnose():
         if compiler and pkg and all(checks[p]["ok"] for p in ["opencv4", "egl", "gl"]):
             flags = subprocess.run([pkg, "--cflags", "--libs", "opencv4", "egl", "gl"], capture_output=True, text=True, check=True).stdout.split()
             native = Path(directory) / "native.cpp"
-            native.write_text('#include <opencv2/core.hpp>\n#include <opencv2/objdetect/face.hpp>\n#include <EGL/egl.h>\n#include <GL/gl.h>\n#include <iostream>\nint main(){cv::Ptr<cv::FaceDetectorYN> face;std::cout<<CV_VERSION<<" EGL="<<eglQueryAPI()<<"\\n";return 0;}\n')
+            native.write_text('#include <opencv2/core.hpp>\n#include <opencv2/imgcodecs.hpp>\n#include <opencv2/objdetect/face.hpp>\n#include <EGL/egl.h>\n#include <GL/gl.h>\n#include <iostream>\n#include <string>\nint main(){cv::Ptr<cv::FaceDetectorYN> face;cv::Mat image(2,2,CV_8UC3,cv::Scalar(10,20,30));std::vector<unsigned char> jpeg;bool encoded=cv::imencode(".jpg",image,jpeg);std::cout<<"headers="<<CV_VERSION<<" runtime="<<cv::getVersionString()<<" JPEG="<<jpeg.size()<<" EGL="<<eglQueryAPI()<<"\\n";return std::string(CV_VERSION)=="4.6.0" && cv::getVersionString()=="4.6.0" && encoded && !jpeg.empty() ? 0 : 1;}\n')
             checks["native_build"] = run([compiler, "-std=c++17", str(native), "-o", str(binary), *flags])
             if checks["native_build"]["ok"]:
                 checks["native_build"]["run"] = run([str(binary)])

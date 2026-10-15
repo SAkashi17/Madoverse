@@ -1,0 +1,5 @@
+html,body{width:100%;height:100%;margin:0;background:#000;color:#eee;font:14px system-ui,sans-serif;overflow:hidden}
+canvas{position:absolute;display:block;background:#000}
+#controls{position:fixed;left:12px;top:12px;max-width:calc(100% - 48px);padding:12px;background:rgba(10,15,22,.82);border-radius:8px}
+button{padding:8px 12px;margin:4px;cursor:pointer}p{margin:6px 0;font-size:12px}pre{white-space:pre-wrap;font-size:11px}label{font-size:12px}
+#state.timing{font-size:28px;font-variant-numeric:tabular-nums;white-space:pre-wrap;overflow-wrap:anywhere}

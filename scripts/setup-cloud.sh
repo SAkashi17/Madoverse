@@ -2,17 +2,35 @@
 set -euo pipefail
 
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+local_dependency_setup() {
+  echo 'Using the pinned OpenCV 4.6.0 local dependency overlay; /usr is unchanged.'
+  "$project_root/scripts/bootstrap-local.sh"
+  # shellcheck disable=SC1091
+  source "$project_root/local/env.sh"
+  cd -- "$project_root"
+  make verify
+  exit 0
+}
+
+# Newer distribution packages can provide OpenCV 4.10 rather than the required
+# 4.6.0. Use the explicit lock instead of installing an incompatible system set.
+if [ -r /etc/os-release ]; then
+  # shellcheck disable=SC1091
+  source /etc/os-release
+  case "${ID:-}:${VERSION_ID:-}" in
+    ubuntu:24.04|debian:12) ;;
+    *) local_dependency_setup ;;
+  esac
+fi
 if ! command -v apt-get >/dev/null 2>&1; then
-  echo 'This setup requires Ubuntu/Debian apt packages; Ubuntu 24.04 is recommended.' >&2
-  exit 1
+  local_dependency_setup
 fi
 if [ "$(id -u)" -eq 0 ]; then
   task_sudo=()
 elif command -v sudo >/dev/null 2>&1 && sudo -n true; then
   task_sudo=(sudo -n)
 else
-  echo 'Package installation requires root or passwordless sudo in this development environment.' >&2
-  exit 1
+  local_dependency_setup
 fi
 
 "${task_sudo[@]}" apt-get update

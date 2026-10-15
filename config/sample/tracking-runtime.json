@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "hold_seconds": 0.20,
+  "recover_seconds": 0.25,
+  "long_loss_seconds": 0.75,
+  "recovery_observations": 3,
+  "min_confidence": 0.85,
+  "max_reprojection_rms_px": 5.0,
+  "max_speed_mps": 3.0,
+  "max_abs_yaw_degrees": 75.0,
+  "max_association_distance_m": 0.30,
+  "ambiguity_distance_m": 0.03,
+  "filter": {
+    "min_cutoff_hz": 1.0,
+    "beta": 4.0,
+    "derivative_cutoff_hz": 1.0
+  }
+}

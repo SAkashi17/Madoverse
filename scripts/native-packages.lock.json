@@ -1,0 +1,607 @@
+{
+  "architecture": "amd64",
+  "distribution": "Debian bookworm",
+  "opencv": "4.6.0",
+  "packages": [
+    {
+      "package": "libarmadillo11",
+      "version": "1:11.4.2+dfsg-1",
+      "url": "https://deb.debian.org/debian/pool/main/a/armadillo/libarmadillo11_11.4.2+dfsg-1_amd64.deb",
+      "sha256": "41c40f8f59a90812bf4a3d62cb75b725f50f1950761e24cd5cd1ce2e8cad2748"
+    },
+    {
+      "package": "libavcodec-dev",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libavcodec-dev_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "ee5926a8ef6da734191d65cc1cdb2aefbf26635e8e935721e0082c2ee3d24678"
+    },
+    {
+      "package": "libavcodec59",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libavcodec59_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "a1c6cfeefe7437ad3ff999d3dad39edb9cfd4d2068a944243fa4f313470b59b1"
+    },
+    {
+      "package": "libavformat-dev",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libavformat-dev_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "3845b42e49116c826f6d3a90324935cd0f2a4e3bdf7ca32f636971f3c285d084"
+    },
+    {
+      "package": "libavformat59",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libavformat59_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "35216a7786f2bde3c9c00ffa0574ed27c63cb231726aa03ae3664a36946ef01c"
+    },
+    {
+      "package": "libavutil-dev",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libavutil-dev_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "e308a11ba63e7b6a3daf730acd894f05140822f381d6d072dec63ff923cdd6c6"
+    },
+    {
+      "package": "libavutil57",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libavutil57_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "3e2c42d9e7235c96cb0329dbe3c13377faaa5aba81ac2d6f3cf54fcd978c9a5f"
+    },
+    {
+      "package": "libcodec2-1.0",
+      "version": "1.0.5-1",
+      "url": "https://deb.debian.org/debian/pool/main/c/codec2/libcodec2-1.0_1.0.5-1_amd64.deb",
+      "sha256": "5f91673bc70e10496389d061a7f01f27f7f0d9090de56cce7ba21b9c461163d9"
+    },
+    {
+      "package": "libdav1d6",
+      "version": "1.0.0-2+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/d/dav1d/libdav1d6_1.0.0-2+deb12u1_amd64.deb",
+      "sha256": "197f08108242177aeae4c04aac11825c39b7d18598191ab769f910687ccb387f"
+    },
+    {
+      "package": "libdc1394-dev",
+      "version": "2.2.6-4",
+      "url": "https://deb.debian.org/debian/pool/main/libd/libdc1394/libdc1394-dev_2.2.6-4_amd64.deb",
+      "sha256": "61e2367cd8ce28bc115cace022e18a0f45e0c6765aa0e8b9b929740e95209877"
+    },
+    {
+      "package": "libdeflate-dev",
+      "version": "1.14-1",
+      "url": "https://deb.debian.org/debian/pool/main/libd/libdeflate/libdeflate-dev_1.14-1_amd64.deb",
+      "sha256": "8b3fd9dc5a942a8b4bf4f91e618575842a4e9112970eebfed3c4d8bfb40b1ef5"
+    },
+    {
+      "package": "libegl-dev",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libegl-dev_1.6.0-1_amd64.deb",
+      "sha256": "0ec9bffb024527dfb61eaeae44966e2b5b3114b3dc315b4117b0df95b1c96ef8"
+    },
+    {
+      "package": "libexif-dev",
+      "version": "0.6.24-1+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/libe/libexif/libexif-dev_0.6.24-1+deb12u1_amd64.deb",
+      "sha256": "180aff025c6a2fc9a5e80c79565f97d473280f5dbb28be6db0947c748aaa2e35"
+    },
+    {
+      "package": "libgdal32",
+      "version": "3.6.2+dfsg-1+b2",
+      "url": "https://deb.debian.org/debian/pool/main/g/gdal/libgdal32_3.6.2+dfsg-1+b2_amd64.deb",
+      "sha256": "8f0598b0c16834a37dff627d6bd3d21de64c5e50e61638e3cd59ee29c2b1b30d"
+    },
+    {
+      "package": "libgdcm-dev",
+      "version": "3.0.21-1",
+      "url": "https://deb.debian.org/debian/pool/main/g/gdcm/libgdcm-dev_3.0.21-1_amd64.deb",
+      "sha256": "f79dd7a715544b9d1b3236c470af904fad8d170cf0a0440563ab908709043c1a"
+    },
+    {
+      "package": "libgl-dev",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libgl-dev_1.6.0-1_amd64.deb",
+      "sha256": "ebc12df48ae53924e114d9358ef3da4306d7ef8f7179300af52f1faef8b5db3e"
+    },
+    {
+      "package": "libgl1-mesa-dev",
+      "version": "22.3.6-1+deb12u2",
+      "url": "https://deb.debian.org/debian/pool/main/m/mesa/libgl1-mesa-dev_22.3.6-1+deb12u2_amd64.deb",
+      "sha256": "f79f9ff38c9de3c77a6e33998264f937feb0adc61dacbc32bf8898f208e47822"
+    },
+    {
+      "package": "libgles-dev",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libgles-dev_1.6.0-1_amd64.deb",
+      "sha256": "901b06c4a5223560617e9362d26ab349f9d9dd3d79e7d87d6ce0b06a7c7128f4"
+    },
+    {
+      "package": "libgles1",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libgles1_1.6.0-1_amd64.deb",
+      "sha256": "aa9a2ef3b275d01a95d7ed56d99a752a0e5d1c1dc828cdfd088ffa15a09750fc"
+    },
+    {
+      "package": "libgles2",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libgles2_1.6.0-1_amd64.deb",
+      "sha256": "07b2f51b8aa3c8d6d928133cd46087bd8793d0d67c203f09fc289d45a2cf5f47"
+    },
+    {
+      "package": "libglew-dev",
+      "version": "2.2.0-4+b1",
+      "url": "https://deb.debian.org/debian/pool/main/g/glew/libglew-dev_2.2.0-4+b1_amd64.deb",
+      "sha256": "447ea2d01c1f98af5ec5f5dc47c0df03ec4888c246f79a6f55856c602788a131"
+    },
+    {
+      "package": "libglu1-mesa-dev",
+      "version": "9.0.2-1.1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglu/libglu1-mesa-dev_9.0.2-1.1_amd64.deb",
+      "sha256": "c58945175e46cf0465e8fd72e573f5728e2f42ca1ab5a275b34718c9c6ebf65e"
+    },
+    {
+      "package": "libglut-dev",
+      "version": "3.4.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/f/freeglut/libglut-dev_3.4.0-1_amd64.deb",
+      "sha256": "c656d7bd193b5ea138806295fc171cc43f2dff7bb970284370e280b72217c7b5"
+    },
+    {
+      "package": "libglut3.12",
+      "version": "3.4.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/f/freeglut/libglut3.12_3.4.0-1_amd64.deb",
+      "sha256": "3fece06e9c34c026b43a6bf21b8183db4b90dea494254ba249d197879ac7fe53"
+    },
+    {
+      "package": "libglvnd-core-dev",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libglvnd-core-dev_1.6.0-1_amd64.deb",
+      "sha256": "57f3e4f1d92c270ba9b8ab13ef82689a6b080d135b1deec546d6fa9095cc43f7"
+    },
+    {
+      "package": "libglvnd-dev",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libglvnd-dev_1.6.0-1_amd64.deb",
+      "sha256": "198f1ab72ead7ff4963875ebc239183f33f0e8171074204a59a6c493f208bfec"
+    },
+    {
+      "package": "libglx-dev",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libglx-dev_1.6.0-1_amd64.deb",
+      "sha256": "be1aa9b3a316aff17b912d473a8b2cba62620c9fcaa0102945f641981c3e2d5e"
+    },
+    {
+      "package": "libgphoto2-dev",
+      "version": "2.5.30-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libgphoto2/libgphoto2-dev_2.5.30-1_amd64.deb",
+      "sha256": "e972225e73016f7a702c25f85a184325e7897a3be5916983a46d945a1d1d4e6d"
+    },
+    {
+      "package": "libhdf5-103-1",
+      "version": "1.10.8+repack1-1",
+      "url": "https://deb.debian.org/debian/pool/main/h/hdf5/libhdf5-103-1_1.10.8+repack1-1_amd64.deb",
+      "sha256": "25d7c1c734f054b8f3f94f2d4e12484462b058ebc81ced239d2abe97a301ab23"
+    },
+    {
+      "package": "libhdf5-hl-100",
+      "version": "1.10.8+repack1-1",
+      "url": "https://deb.debian.org/debian/pool/main/h/hdf5/libhdf5-hl-100_1.10.8+repack1-1_amd64.deb",
+      "sha256": "537517ed259bb6178454530f9c54ea06279acc9d80c1760572dfb9603d6e747d"
+    },
+    {
+      "package": "libice-dev",
+      "version": "2:1.0.10-1",
+      "url": "https://deb.debian.org/debian/pool/main/libi/libice/libice-dev_1.0.10-1_amd64.deb",
+      "sha256": "9d111d7e07104f7b9cc284d32e811ab01f376613f163b0580fbd7b61440ff669"
+    },
+    {
+      "package": "libimath-dev",
+      "version": "3.1.6-1",
+      "url": "https://deb.debian.org/debian/pool/main/i/imath/libimath-dev_3.1.6-1_amd64.deb",
+      "sha256": "7c0f08269f397f2ff23b8a1046bc4470902bcd1277dfe4effde25db1ef43e533"
+    },
+    {
+      "package": "libjbig-dev",
+      "version": "2.1-6.1",
+      "url": "https://deb.debian.org/debian/pool/main/j/jbigkit/libjbig-dev_2.1-6.1_amd64.deb",
+      "sha256": "63e010c2f90fffe55eb813dba8c3f5dc6b7294667aa26e7058deaf978bb030e9"
+    },
+    {
+      "package": "libjpeg-dev",
+      "version": "1:2.1.5-2",
+      "url": "https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libjpeg-dev_2.1.5-2_amd64.deb",
+      "sha256": "cadbddf4dfda48a7198a0ee7f5d0e95283b4bf3cd41c2b1edf6375cc86e46ffe"
+    },
+    {
+      "package": "libjpeg62-turbo-dev",
+      "version": "1:2.1.5-2",
+      "url": "https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/libjpeg62-turbo-dev_2.1.5-2_amd64.deb",
+      "sha256": "10485411f751c24472c43b28fe24ab6389fedb027d496bbc2c831496f750ab01"
+    },
+    {
+      "package": "libjxl0.7",
+      "version": "0.7.0-10+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/j/jpeg-xl/libjxl0.7_0.7.0-10+deb12u1_amd64.deb",
+      "sha256": "19e747c8b509af924d5d2b1602e9eb68ff60a93576e07e0dfd55ca1f857fdf65"
+    },
+    {
+      "package": "liblerc-dev",
+      "version": "4.0.0+ds-2",
+      "url": "https://deb.debian.org/debian/pool/main/l/lerc/liblerc-dev_4.0.0+ds-2_amd64.deb",
+      "sha256": "4071e713e4d856bcaceb9cb8a8a00de65edcad1153470bd012ab9f3ce0df1140"
+    },
+    {
+      "package": "liblzma-dev",
+      "version": "5.4.1-1+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/x/xz-utils/liblzma-dev_5.4.1-1+deb12u1_amd64.deb",
+      "sha256": "0f30921b4b7ce6baa8565f2b83145158267fb77c654aa431a6fea1e239019e1f"
+    },
+    {
+      "package": "libmfx1",
+      "version": "22.5.4-1",
+      "url": "https://deb.debian.org/debian/pool/main/i/intel-mediasdk/libmfx1_22.5.4-1_amd64.deb",
+      "sha256": "19754c2ad5cf13015ebe8e1bd7fbc412ca410d810c036b167ba2b0d9bee36926"
+    },
+    {
+      "package": "libnetcdf19",
+      "version": "1:4.9.0-3+b1",
+      "url": "https://deb.debian.org/debian/pool/main/n/netcdf/libnetcdf19_4.9.0-3+b1_amd64.deb",
+      "sha256": "2c56049b6b3f643cba49cee7a3d96643a7f30c710db1b284039e34972ef55d4b"
+    },
+    {
+      "package": "libopencv-calib3d-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-calib3d-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "c12d630430da947b985e70f989572cc5aec37aa1daef80a899fadd7099baac38"
+    },
+    {
+      "package": "libopencv-calib3d406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-calib3d406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "4221dba6b60bc29de96b5fdc2242e35cf8f26ea901ae121ce6e66a075d65b82d"
+    },
+    {
+      "package": "libopencv-core-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-core-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "34df79c399236d1a2e48fe0d2194aaa496f380bfa21bf15a2dc506acb823fd4b"
+    },
+    {
+      "package": "libopencv-core406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-core406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "69b3db57a5e9aa422808534a70016eda3a37b2b6a7c21630b7a013c67e9ff49f"
+    },
+    {
+      "package": "libopencv-dnn-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-dnn-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "7f7aa8cfe44cfc3fba2c4148a8421ddb31e0d4f0c9548cc59735a2025b547673"
+    },
+    {
+      "package": "libopencv-dnn406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-dnn406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "914bdad9fbe2684b0566cb211906d2ab95fbbd323294396de407db63bffccec1"
+    },
+    {
+      "package": "libopencv-features2d-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-features2d-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "4f74b5b4ba7b01a9dc7818f681879af801943bf67175d17ff6bc38adfff765fe"
+    },
+    {
+      "package": "libopencv-features2d406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-features2d406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "0b2a7b6cc5c18e03009ab99a730ed2f18bad9889490dbe3a407a6a1ae8a152e9"
+    },
+    {
+      "package": "libopencv-flann-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-flann-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "cc8634d74e4abdc04ba1a424c1e0450c31228a9012de4cf02cff165f5c835af8"
+    },
+    {
+      "package": "libopencv-flann406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-flann406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "3e76427223f66bf898d449f0ef5865b8f4c6d9558c436ba5e19ec58d60454ac1"
+    },
+    {
+      "package": "libopencv-highgui-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-highgui-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "6f6b198cd085124cbf4b5ba2ee1f03c47fdeca5fb21060e2e9a880aac15afdd9"
+    },
+    {
+      "package": "libopencv-highgui406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-highgui406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "37e7bc9f6250802e3a72711378344e90d3454e6557ed767e7e368e81eb71d205"
+    },
+    {
+      "package": "libopencv-imgcodecs-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-imgcodecs-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "c9f424214d0193be02316e7c6b7eb62bb246f642b51c95455bf838be2ddefb0d"
+    },
+    {
+      "package": "libopencv-imgcodecs406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-imgcodecs406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "8936d7cc31510d25fe3b10dcde5ff923cd324d532706452b711c66859c2da39d"
+    },
+    {
+      "package": "libopencv-imgproc-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-imgproc-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "62c2658f488826e89d7fbde8d151299771eaf0ac59859ba409c00a49d62a8205"
+    },
+    {
+      "package": "libopencv-imgproc406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-imgproc406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "3f18632b0dbd87cdee6e6c1be555b1505c41c689832636bad9e7ee9d9c7d54a9"
+    },
+    {
+      "package": "libopencv-ml-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-ml-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "4613b4c5a1ca82f92b0f14f8c8fd7670a258e973a59dbd87c78d2df670f00f89"
+    },
+    {
+      "package": "libopencv-ml406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-ml406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "1a2b04478643196cf9307149535aad5aeaccdb33ce54f2eab3bba15f5c3c11ce"
+    },
+    {
+      "package": "libopencv-objdetect-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-objdetect-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "7b478cc674ff56088eb4f8c92fe06863be638f10138c127d3a730cb326545631"
+    },
+    {
+      "package": "libopencv-objdetect406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-objdetect406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "e10798e43c84ee62d8c6f93f657fab928b5f7ea726e5e24762c80612f292850e"
+    },
+    {
+      "package": "libopencv-photo-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-photo-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "df87b91a1df962a60803742d43cb0692b8a1e366a2f50dc920fc53f6286afcfb"
+    },
+    {
+      "package": "libopencv-photo406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-photo406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "7a926e4091b4295dff09089b08bd3d119fc59ec227a6507ffbd25a3646969132"
+    },
+    {
+      "package": "libopencv-stitching-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-stitching-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "5762b270399a2e21b5486c089b75e4827034d6ee708a9db3a16c72365175026d"
+    },
+    {
+      "package": "libopencv-stitching406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-stitching406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "db7ed3785519f9aa0747b0afb4f03362b010d0b260397cb353f839fcf747f195"
+    },
+    {
+      "package": "libopencv-video-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-video-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "572fe0712312a3afce5b6752b6032ed0bc46987e381c5e15141e51278310a047"
+    },
+    {
+      "package": "libopencv-video406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-video406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "4031a675c6807b726cf60a066a99b4b394118f76346565aabcd2539fe25581c5"
+    },
+    {
+      "package": "libopencv-videoio-dev",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-videoio-dev_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "90a58c66c03a3a5982914e2dad2600a3f66be9ad19d10adbb6e3d9abb73bc011"
+    },
+    {
+      "package": "libopencv-videoio406",
+      "version": "4.6.0+dfsg-12",
+      "url": "https://deb.debian.org/debian/pool/main/o/opencv/libopencv-videoio406_4.6.0+dfsg-12_amd64.deb",
+      "sha256": "b6c04b55c36aba94d8dbb76ac827c0fc7c7738b81565d64451fab35a3a042ae8"
+    },
+    {
+      "package": "libopenexr-dev",
+      "version": "3.1.5-5",
+      "url": "https://deb.debian.org/debian/pool/main/o/openexr/libopenexr-dev_3.1.5-5_amd64.deb",
+      "sha256": "a0730fcd857a024869c87da246f35e3ba8b3a6b212be5fb138fc5636870a6ff8"
+    },
+    {
+      "package": "libopengl-dev",
+      "version": "1.6.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/libg/libglvnd/libopengl-dev_1.6.0-1_amd64.deb",
+      "sha256": "43d5cd7de2f591e27f95996f8484767f46b0bbc1b8a0ac58cc64987b99fb9369"
+    },
+    {
+      "package": "libpng-dev",
+      "version": "1.6.39-2+deb12u5",
+      "url": "https://deb.debian.org/debian/pool/main/libp/libpng1.6/libpng-dev_1.6.39-2+deb12u5_amd64.deb",
+      "sha256": "25649c413d02092ae7b1093a3c3ee54cbd2d4fdb0a0494787e434ccf0905903f"
+    },
+    {
+      "package": "libpoppler126",
+      "version": "22.12.0-2+deb12u2",
+      "url": "https://deb.debian.org/debian/pool/main/p/poppler/libpoppler126_22.12.0-2+deb12u2_amd64.deb",
+      "sha256": "2d0b5fab03d5e074c3c6e4aeede1235652ddc3a093f51575f319c0ccf693d117"
+    },
+    {
+      "package": "libpthread-stubs0-dev",
+      "version": "0.4-1",
+      "url": "https://deb.debian.org/debian/pool/main/libp/libpthread-stubs/libpthread-stubs0-dev_0.4-1_amd64.deb",
+      "sha256": "54632f160e1e8a43656a87195a547391038c4ca0f53291b849cd4457ba5dfde9"
+    },
+    {
+      "package": "librav1e0",
+      "version": "0.5.1-6",
+      "url": "https://deb.debian.org/debian/pool/main/r/rust-rav1e/librav1e0_0.5.1-6_amd64.deb",
+      "sha256": "c266adb3545b0b8ff6450dbd09f85f19361bf5bc9290ddf2e869f040cb9725b7"
+    },
+    {
+      "package": "libraw1394-dev",
+      "version": "2.1.2-2",
+      "url": "https://deb.debian.org/debian/pool/main/libr/libraw1394/libraw1394-dev_2.1.2-2_amd64.deb",
+      "sha256": "6cbcde30fa362e8a9e98749e8231c60d3ec561f21e7670d13989073e2e628c98"
+    },
+    {
+      "package": "libsm-dev",
+      "version": "2:1.2.3-1",
+      "url": "https://deb.debian.org/debian/pool/main/libs/libsm/libsm-dev_1.2.3-1_amd64.deb",
+      "sha256": "2ff8641d3217dc1a0f26514f5d8de2009669423a4aa0db46b3df564a8b367026"
+    },
+    {
+      "package": "libspatialite7",
+      "version": "5.0.1-3",
+      "url": "https://deb.debian.org/debian/pool/main/s/spatialite/libspatialite7_5.0.1-3_amd64.deb",
+      "sha256": "f308c15464687df780afbc12e4ed29c276c213676451b810e590870f99829429"
+    },
+    {
+      "package": "libssh-gcrypt-4",
+      "version": "0.10.6-0+deb12u2",
+      "url": "https://deb.debian.org/debian/pool/main/libs/libssh/libssh-gcrypt-4_0.10.6-0+deb12u2_amd64.deb",
+      "sha256": "f2af148e039fed6620c8ba24328a434f9ecb1adb5b735c04d2d41a432ca3553d"
+    },
+    {
+      "package": "libsuperlu5",
+      "version": "5.3.0+dfsg1-2+b1",
+      "url": "https://deb.debian.org/debian/pool/main/s/superlu/libsuperlu5_5.3.0+dfsg1-2+b1_amd64.deb",
+      "sha256": "01d98cfa0cee738b4d0fd36d3c2af08005b14a2768db56f3b007aca2e2657b13"
+    },
+    {
+      "package": "libsvtav1enc1",
+      "version": "1.4.1+dfsg-1",
+      "url": "https://deb.debian.org/debian/pool/main/s/svt-av1/libsvtav1enc1_1.4.1+dfsg-1_amd64.deb",
+      "sha256": "e0f6e357f327e80f26438dcda9c9304c43e2f3343359c6a5075d0b10ddfdb05d"
+    },
+    {
+      "package": "libswresample-dev",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libswresample-dev_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "e35349fc9cf8e6143537ff05adc186dca783e945667e83d0437286701a2ea92a"
+    },
+    {
+      "package": "libswresample4",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libswresample4_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "255406cbb7589751bc5b67efdbc21be01130b9551f5eff2dfe6db2f3e4888a6d"
+    },
+    {
+      "package": "libswscale-dev",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libswscale-dev_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "89dc6ddbc70f96a399dd1df06ceda59117d8fe57542e4ff49d60ddd5ea5630b5"
+    },
+    {
+      "package": "libswscale6",
+      "version": "7:5.1.9-0+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/f/ffmpeg/libswscale6_5.1.9-0+deb12u1_amd64.deb",
+      "sha256": "9ed5ebab74fc46bfb72f1e4d4cd7769cc98ac67a3320551958f8a507747df450"
+    },
+    {
+      "package": "libtbb-dev",
+      "version": "2021.8.0-2+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/o/onetbb/libtbb-dev_2021.8.0-2+deb12u1_amd64.deb",
+      "sha256": "408eb673066e38583eacfd2ae99e3cbec5dce2d9e13a23cea229c9baaef5427f"
+    },
+    {
+      "package": "libtiff-dev",
+      "version": "4.5.0-6+deb12u4",
+      "url": "https://deb.debian.org/debian/pool/main/t/tiff/libtiff-dev_4.5.0-6+deb12u4_amd64.deb",
+      "sha256": "3872494f724cfd3cef0f99377629ca4057c59b15e5699f1612ad78591aa6a6a2"
+    },
+    {
+      "package": "libtiffxx6",
+      "version": "4.5.0-6+deb12u4",
+      "url": "https://deb.debian.org/debian/pool/main/t/tiff/libtiffxx6_4.5.0-6+deb12u4_amd64.deb",
+      "sha256": "ecd8e86d689b21c6e9ab435fd81962a1cebb02161f3d37066aea57b33846205d"
+    },
+    {
+      "package": "libvpx7",
+      "version": "1.12.0-1+deb12u5",
+      "url": "https://deb.debian.org/debian/pool/main/libv/libvpx/libvpx7_1.12.0-1+deb12u5_amd64.deb",
+      "sha256": "7d8fada67fc9e11a08304499fe5beb7f809194d284202b9c9f1a0b8e54b90db4"
+    },
+    {
+      "package": "libwebp-dev",
+      "version": "1.2.4-0.2+deb12u1",
+      "url": "https://deb.debian.org/debian/pool/main/libw/libwebp/libwebp-dev_1.2.4-0.2+deb12u1_amd64.deb",
+      "sha256": "a9d07a8423e462babc947dd5745875a58c450fd5ca5c4493dbabe17387f97d89"
+    },
+    {
+      "package": "libx11-dev",
+      "version": "2:1.8.4-2+deb12u2",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libx11/libx11-dev_1.8.4-2+deb12u2_amd64.deb",
+      "sha256": "8493220d4309af1907a1f2f6eeb204c8103dafcc368394fbc4a0858c28612ff9"
+    },
+    {
+      "package": "libx265-199",
+      "version": "3.5-2+b1",
+      "url": "https://deb.debian.org/debian/pool/main/x/x265/libx265-199_3.5-2+b1_amd64.deb",
+      "sha256": "9cd87d1b0c56f34f51bcbe8bdb55ebb45dd08ce6c0c6ff2dc77378bac3f64cc0"
+    },
+    {
+      "package": "libxau-dev",
+      "version": "1:1.0.9-1",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxau/libxau-dev_1.0.9-1_amd64.deb",
+      "sha256": "d1a7f5d484e0879b3b2e8d512894744505e53d078712ce65903fef2ecfd824bb"
+    },
+    {
+      "package": "libxcb1-dev",
+      "version": "1.15-1",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxcb/libxcb1-dev_1.15-1_amd64.deb",
+      "sha256": "c078c024114fdada06d3158af1771d7ed8763ab434cfbcbe6a334aa8a9cae358"
+    },
+    {
+      "package": "libxdmcp-dev",
+      "version": "1:1.1.2-3",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxdmcp/libxdmcp-dev_1.1.2-3_amd64.deb",
+      "sha256": "c6733e5f6463afd261998e408be6eb37f24ce0a64b63bed50a87ddb18ebc1699"
+    },
+    {
+      "package": "libxext-dev",
+      "version": "2:1.3.4-1+b1",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxext/libxext-dev_1.3.4-1+b1_amd64.deb",
+      "sha256": "591456aba90eeed7a1c1b044d469fd7704bf7d83af9dc574bbe2efc4a2fd1dba"
+    },
+    {
+      "package": "libxt-dev",
+      "version": "1:1.2.1-1.1",
+      "url": "https://deb.debian.org/debian/pool/main/libx/libxt/libxt-dev_1.2.1-1.1_amd64.deb",
+      "sha256": "4d1ccc5406d14b47a5bf3a40504d84d731a8efaf7fd971c792283b2279dcbb70"
+    },
+    {
+      "package": "x11proto-core-dev",
+      "version": "2022.1-1",
+      "url": "https://deb.debian.org/debian/pool/main/x/xorgproto/x11proto-core-dev_2022.1-1_all.deb",
+      "sha256": "5fb73f674e174e766f489039f4e321bd6062986a8306643d71a07e4cc2e4edf7"
+    },
+    {
+      "package": "x11proto-dev",
+      "version": "2022.1-1",
+      "url": "https://deb.debian.org/debian/pool/main/x/xorgproto/x11proto-dev_2022.1-1_all.deb",
+      "sha256": "3cab66a6591774188a568f9b54c4e7956f18da76e0e0fc4a779db5f6bcc3f148"
+    },
+    {
+      "package": "xorg-sgml-doctools",
+      "version": "1:1.11-1.1",
+      "url": "https://deb.debian.org/debian/pool/main/x/xorg-sgml-doctools/xorg-sgml-doctools_1.11-1.1_all.deb",
+      "sha256": "168345058319094e475a87ace66f5fb6ae802109650ea8434d672117982b5d0a"
+    },
+    {
+      "package": "xtrans-dev",
+      "version": "1.4.0-1",
+      "url": "https://deb.debian.org/debian/pool/main/x/xtrans/xtrans-dev_1.4.0-1_all.deb",
+      "sha256": "9ce1af9464faee0c679348dd11cdf63934c12e734a64e0903692b0cb5af38e06"
+    }
+  ]
+}
