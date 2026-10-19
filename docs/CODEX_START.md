@@ -1,5 +1,7 @@
 # 環境作成後に送る実装指示
 
+> 旧仕様v1.2（パストレーシング作品）用の記録。現行の仕様はリポジトリ直下の `SPEC.md`（Madoverse v2.2）で、v1.2は [previous-spec-v1.2.md](previous-spec-v1.2.md) に保存している。
+
 ```text
 SPEC.md v1.2に従って、複数画面・視点追従パストレーシング作品を実装してください。
 AGENTS.md、README.md、docs/implementation-audit.mdを読んでM0から順に進めてください。

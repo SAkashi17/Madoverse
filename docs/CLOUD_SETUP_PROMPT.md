@@ -1,5 +1,7 @@
 # Codex Cloudの環境準備へ送る指示
 
+> 旧仕様v1.2（パストレーシング作品）用の記録。現行の仕様はリポジトリ直下の `SPEC.md`（Madoverse v2.2）で、v1.2は [previous-spec-v1.2.md](previous-spec-v1.2.md) に保存している。
+
 ```text
 このリポジトリを、SPEC.mdの作品を実装するためのCodex Cloud環境として準備してください。
 今回は環境の準備と検証を完了し、作品本体の実装は環境作成後の別タスクで進めます。

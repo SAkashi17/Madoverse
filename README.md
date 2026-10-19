@@ -1,9 +1,32 @@
-# Portal Path Tracing
+# Madoverse
+
+頭の位置に合わせて、複数の物理画面の向こうに同じ3D空間として風景を映す1人用の窓アプリ。
+仕様は [SPEC.md](SPEC.md)（Madoverse v2.2）。現在は**フェーズ1**（手持ちの風景動画を取り込んで、
+奥行き付きの窓として実機受入まで仕上げる、M0〜M8）を `madoverse-phase1` ブランチで進めている。
+声での依頼とAI生成はフェーズ2で、まだ実装しない。
+
+- M0の監査・再利用表・再測定：[docs/madoverse/M0-audit.md](docs/madoverse/M0-audit.md)
+- 依存の一覧：[docs/dependencies.md](docs/dependencies.md)
+- 仕様v2.0からの修正理由：[docs/spec-review-v2.md](docs/spec-review-v2.md)
+
+`build/madoverse-window` はMadoverseの表示コアの入口（M0時点では環境診断と設定検査のみ）。
+
+```bash
+make build/madoverse-window
+./build/madoverse-window --doctor
+./build/madoverse-window --check-config config/sample/l_two.json
+make madoverse-test
+```
+
+以下は、このリポジトリの前身「Portal Path Tracing」（仕様v1.2、[docs/previous-spec-v1.2.md](docs/previous-spec-v1.2.md)）の説明である。
+パストレーサーは凍結し（削除・拡張しない）、幾何・校正・追跡・配信のコードをMadoverseで再利用する。
+
+## 前身：Portal Path Tracing（凍結）
 
 Ubuntuで共通の眼位置・シーンからN面を描画し、各面をブラウザへ配信するC++17の実装。
 最初の実機構成はUbuntu＋MacのL字2面。1・2・3・4面を同じ実装でソフトウェア検証する。
 
-仕様は [SPEC.md](SPEC.md) v1.2、提供物の監査は [implementation-audit.md](docs/implementation-audit.md)、
+仕様は [previous-spec-v1.2.md](docs/previous-spec-v1.2.md)、提供物の監査は [implementation-audit.md](docs/implementation-audit.md)、
 今回の試験結果と未達項目は [validation-report.md](docs/validation-report.md) を参照。
 クラウドの合成入力・llvmpipe・loopback HTTPの結果を、Ubuntu実機の校正・顔追跡精度・性能と区別している。
 

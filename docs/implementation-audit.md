@@ -1,5 +1,7 @@
 # M0 実装監査
 
+> 旧仕様v1.2時点（2026-10-15）のM0監査。MadoverseのM0監査は [madoverse/M0-audit.md](madoverse/M0-audit.md)。
+
 監査日：2026年10月15日。対象：このリポジトリのクラウド作業環境。
 コマンドと試験の実行結果の正本は [validation-report.md](validation-report.md) に残す。
 [preflight-results.md](preflight-results.md) はリポジトリ準備時の過去の記録であり、今回の実行結果ではない。

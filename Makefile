@@ -21,12 +21,13 @@ TRACKING_HEADERS = include/portal/tracking.hpp src/tracking/latest_slot.hpp src/
 STREAM_SRC = src/stream/publisher.cpp src/stream/http.cpp
 APP_SRC = src/main.cpp src/geometry/geometry.cpp src/geometry/config.cpp $(TRACKING_SRC) src/render/renderer.cpp $(STREAM_SRC)
 
-.PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native
+.PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native madoverse-test
 
-all: build/portal build/portal-calibrate build/portal-capture
+all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window
 
 help:
-	@echo 'all              Build the new C++17 EGL application'
+	@echo 'all              Build the C++17 EGL applications'
+	@echo 'madoverse-test   Check the madoverse-window entry point (software EGL, no camera)'
 	@echo 'test             Run camera/GPU-independent configuration and geometry checks'
 	@echo 'native-test      Run configuration, synthetic tracking and HTTP tests'
 	@echo 'integration      Render and deliver 1/2/3/4 surfaces with software EGL'
@@ -46,6 +47,13 @@ check-native:
 
 build/portal: $(APP_SRC) $(wildcard include/portal/*.hpp) src/stream/timing.hpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(APP_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp src/geometry/geometry.cpp src/geometry/config.cpp
+build/madoverse-window: $(MADOVERSE_WINDOW_SRC) include/madoverse/gl_probe.hpp include/portal/geometry.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+madoverse-test: build/madoverse-window
+	$(PYTHON) tests/madoverse_window_check.py
 
 CALIBRATION_SRC = src/calibration.cpp src/geometry/geometry.cpp src/tracking/pose.cpp src/tracking/tracking.cpp
 build/portal-calibrate: $(CALIBRATION_SRC) $(wildcard include/portal/*.hpp) src/tracking/latest_slot.hpp | build check-native
@@ -125,7 +133,7 @@ reference-build:
 	$(MAKE) -C reference/path_tracing_demo
 	$(MAKE) -C reference/portal_path_tracing
 
-verify: test doctor smoke-gl reference-build native-test render-test stream-test integration capture-test camera-prepare-test
+verify: test doctor smoke-gl reference-build native-test render-test stream-test integration capture-test camera-prepare-test madoverse-test
 
 clean:
 	rm -rf build

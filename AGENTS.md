@@ -1,21 +1,18 @@
-# Project instructions
+# Project instructions (Madoverse)
 
-- Read `SPEC.md`, `README.md`, and `docs/implementation-audit.md` first.
-- This is a C++17 / Make / OpenCV 4.6.0 / EGL / OpenGL 3.3 Core project for Ubuntu.
-- Preserve user changes. The code under `reference/` is an archived prototype; record any intentional changes there.
-- Begin the new implementation under `src/`, `include/`, `shaders/`, and `web/` as needed. Do not claim that the archived single-screen prototype already meets the new specification.
-- Support stable surface IDs and N surfaces. Software validation for 1, 2, 3, and 4 surfaces is required. Do not hardcode A/B or two-element arrays.
-- Keep all surfaces in one render cycle on the same immutable eye/scene snapshot. Maintain separate histories and previous matrices per surface.
-- Do not reset the whole temporal history for ordinary camera motion. Reject invalid history per pixel. Keep curved mirror history separate from diffuse history.
-- No mandatory head-mounted markers, stereo glasses, Unity, Vulkan, WebGPU, GLEW, or GLUT in the new core renderer. Legacy reference build dependencies are separate.
-- Do not open `/dev/video0`, a display window, SSH, or a browser during cloud environment setup.
-- Do not download a new face model on every startup. Use the pinned YuNet model described in SPEC once its actual file and hash have been verified.
-- Never log credentials or include local calibration data in commits. No OpenAI API key is required for this project.
-- Use `make test` for camera/GPU-independent configuration checks.
-- Use `make doctor` to verify C++ and native dependencies.
-- Use `make smoke-gl` for software EGL / GLSL / floating-point FBO validation. Its FPS is not a hardware benchmark.
-- Use `make reference-build` to compile legacy prototypes.
-- Run `make verify` after environment changes. Add meaningful checks as the implementation grows.
-- Document unsupported or skipped tests explicitly. Real camera tracking, actual display geometry, network display skew, motion-to-photon latency, and Intel GPU performance require the user's Ubuntu/display setup.
-- Follow milestones M0 through M7 in SPEC. Report exact commands, results, and remaining limitations. Do not stop after writing a plan when implementation is requested.
-
+- Read `SPEC.md` (Madoverse v2.2), `README.md`, and `docs/madoverse/M0-audit.md` first. `docs/previous-spec-v1.2.md` is the superseded path-tracing specification; `docs/spec-review-v2.md` records why v2.0 was revised.
+- Current scope is phase 1 (SPEC 0.6): finish the window with imported landscape videos, milestones M0–M8 in SPEC 19, in order. Judge each gate before moving on.
+- Do not implement phase 2 (voice input, intent parsing, AI generation, external provider calls, API keys, billing) until it is requested. Keep the phase 2 names in schemas and job states reserved (SPEC 0.6, 2.3).
+- Window: C++17 / Make / pkg-config / OpenCV 4.6.0 / EGL / OpenGL 3.3 Core on Ubuntu 24.04. Do not add Python or machine-learning dependencies to the Window. Studio is a separate Python 3.12 virtual environment.
+- Preserve user changes. `reference/` is an archived prototype; record any intentional change there.
+- The path tracer (`src/render/`, `shaders/pathtrace.frag`, `temporal.frag`, `filter.frag`, `compose.frag`, `scene.glsl`) is frozen: do not extend or delete it. Madoverse uses a new raster renderer.
+- Reuse and extend the geometry, calibration, tracking and streaming code (SPEC 3.4). Settings stay JSON.
+- Support stable surface IDs and N surfaces; software validation for 1, 2, 3 and 4 surfaces is required. Do not hardcode A/B or two-element arrays.
+- All surfaces in one render cycle use the same immutable eye, SceneMediaSample and generations. Publish only complete FrameSets.
+- Listeners bind loopback only. State-changing requests must pass the Host, Origin and session-token checks in SPEC 7.2.
+- Do not download models or assets on normal startup. Use the pinned YuNet 2022mar model for OpenCV 4.6 (`docs/model-manifest.md`).
+- Never log or commit credentials, personal calibration data, face images or recordings. Private data lives in the git-ignored `local/`.
+- Automated tests must not open `/dev/video0`, display windows, SSH or browsers. Open the camera only for an explicit hardware measurement on this Ubuntu host, and save no images unless the procedure requires it.
+- Disk space is tight (about 12 GB free on 2026-10-19). Check free space before large builds, model downloads or video imports.
+- Main commands: `make`, `make test`, `make native-test`, `make madoverse-test`, `make verify` (everything), `make model-test`. Record exact commands and results.
+- Report results as pass / fail / not_run / blocked. Never count unmeasured, synthetic, software-rendered or mock results as hardware or real-provider passes (SPEC 0.5).
