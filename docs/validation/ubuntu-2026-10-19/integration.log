@@ -1,0 +1,17 @@
+LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true python3 scripts/validate_app.py
+Traceback (most recent call last):
+  File "<repo>/scripts/validate_app.py", line 239, in <module>
+    main()
+  File "<repo>/scripts/validate_app.py", line 230, in main
+    report["layouts"].append(run_layout(name))
+                             ^^^^^^^^^^^^^^^^
+  File "<repo>/scripts/validate_app.py", line 82, in run_layout
+    port = port_number()
+           ^^^^^^^^^^^^^
+  File "<repo>/scripts/validate_app.py", line 31, in port_number
+    with socket.socket() as sock:
+         ^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.12/socket.py", line 233, in __init__
+    _socket.socket.__init__(self, family, type, proto, fileno)
+PermissionError: [Errno 1] Operation not permitted
+make: *** [Makefile:92: integration] Error 1

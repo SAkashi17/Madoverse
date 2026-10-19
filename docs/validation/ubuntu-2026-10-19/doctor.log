@@ -1,0 +1,57 @@
+python3 scripts/check_environment.py --require-dev --output artifacts/environment.json
+{
+  "system": "Linux",
+  "machine": "x86_64",
+  "python": "3.12.3",
+  "checks": {
+    "compiler": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    },
+    "cxx17": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "",
+      "run": {
+        "ok": true,
+        "exit_code": 0,
+        "output": ""
+      }
+    },
+    "opencv4": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "4.6.0"
+    },
+    "egl": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "1.5"
+    },
+    "gl": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "1.2"
+    },
+    "opencv_4_6": {
+      "ok": true,
+      "actual": "4.6.0"
+    },
+    "native_build": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "",
+      "run": {
+        "ok": true,
+        "exit_code": 0,
+        "output": "headers=4.6.0 runtime=4.6.0 JPEG=633 EGL=12448"
+      }
+    }
+  },
+  "runtime_libraries": {
+    "EGL": "libEGL.so.1",
+    "GL": "libGL.so.1"
+  },
+  "dev_ready": true
+}

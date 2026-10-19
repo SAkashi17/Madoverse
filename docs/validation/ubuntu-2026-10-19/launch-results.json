@@ -1,0 +1,118 @@
+{
+  "socket": {
+    "errno": 1,
+    "error": "[Errno 1] Operation not permitted"
+  },
+  "one-check-config": {
+    "command": [
+      "./scripts/run.sh",
+      "--config",
+      "config/sample/one_screen.json",
+      "--check-config"
+    ],
+    "exit_code": 0
+  },
+  "one-serve": {
+    "command": [
+      "./scripts/run.sh",
+      "--config",
+      "config/sample/one_screen.json",
+      "--mode",
+      "mouse",
+      "--scene",
+      "calibration_grid",
+      "--render-mode",
+      "preview",
+      "--output-width",
+      "320",
+      "--internal-scale",
+      ".5",
+      "--frames",
+      "0",
+      "--serve",
+      "--port",
+      "8080",
+      "--output",
+      "local/ubuntu-first/one/serve"
+    ],
+    "exit_code": 1
+  },
+  "one-offline": {
+    "command": [
+      "./scripts/run.sh",
+      "--config",
+      "config/sample/one_screen.json",
+      "--mode",
+      "mouse",
+      "--scene",
+      "calibration_grid",
+      "--render-mode",
+      "preview",
+      "--output-width",
+      "320",
+      "--internal-scale",
+      ".5",
+      "--frames",
+      "30",
+      "--output",
+      "local/ubuntu-first/one/offline"
+    ],
+    "exit_code": 0
+  },
+  "two-check-config": {
+    "command": [
+      "./scripts/run.sh",
+      "--config",
+      "config/sample/l_two.json",
+      "--check-config"
+    ],
+    "exit_code": 0
+  },
+  "two-serve": {
+    "command": [
+      "./scripts/run.sh",
+      "--config",
+      "config/sample/l_two.json",
+      "--mode",
+      "mouse",
+      "--scene",
+      "calibration_grid",
+      "--render-mode",
+      "preview",
+      "--output-width",
+      "320",
+      "--internal-scale",
+      ".5",
+      "--frames",
+      "0",
+      "--serve",
+      "--port",
+      "8080",
+      "--output",
+      "local/ubuntu-first/two/serve"
+    ],
+    "exit_code": 1
+  },
+  "two-offline": {
+    "command": [
+      "./scripts/run.sh",
+      "--config",
+      "config/sample/l_two.json",
+      "--mode",
+      "mouse",
+      "--scene",
+      "calibration_grid",
+      "--render-mode",
+      "preview",
+      "--output-width",
+      "320",
+      "--internal-scale",
+      ".5",
+      "--frames",
+      "30",
+      "--output",
+      "local/ubuntu-first/two/offline"
+    ],
+    "exit_code": 0
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "cycles": 30,
+  "surface_ids": [
+    "A",
+    "B"
+  ],
+  "all_renderable": true,
+  "shared_snapshot_match": true,
+  "nonfinite_diagnostic_values": 0,
+  "scope": "Ubuntu restricted session; sample geometry, fixed mouse eye; offline software rendering only"
+}

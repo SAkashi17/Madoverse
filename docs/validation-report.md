@@ -1,5 +1,10 @@
 # 実装・検証結果
 
+2026年10月19日のUbuntu制限付きセッションでの追加検証は
+[ubuntu-validation-report.md](ubuntu-validation-report.md) に分離して記録した。
+ビルド・診断・配信なし1面/2面描画は成功、HTTPはセッションのsocket制限で失敗、GPUはllvmpipe。
+以下は2026年10月15日のクラウド結果を保持した記録であり、Ubuntu実機の受入結果ではない。
+
 実行日：2026年10月15日。対象：今回のDebianクラウド作業環境。
 
 **状態は `in_progress`。** M0〜M5の新本体と下記ソフトウェア試験を実装・実行した。

@@ -1,0 +1,12 @@
+$ dpkg-query -W build-essential make pkg-config python3 libopencv-dev libegl-dev libgl-dev freeglut3-dev libglew-dev
+build-essential	12.10ubuntu1
+freeglut3-dev:amd64	3.4.0-1build1
+libegl-dev:amd64	1.7.0-1build1
+libgl-dev:amd64	1.7.0-1build1
+libglew-dev:amd64	2.2.0-4build1
+libopencv-dev	4.6.0+dfsg-13.1ubuntu1
+make	4.3-4.1build2
+pkg-config:amd64	1.8.1-2build1
+python3	3.12.3-0ubuntu2.1
+
+exit=0
