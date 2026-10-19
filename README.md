@@ -9,20 +9,26 @@
 - M1（座標とN面投影）の記録：[docs/madoverse/M1-report.md](docs/madoverse/M1-report.md)
 - 画面の実寸の入れ方：[docs/madoverse/screen-measurement.md](docs/madoverse/screen-measurement.md)
 - M2（追跡と記録再生）の記録：[docs/madoverse/M2-report.md](docs/madoverse/M2-report.md)
+- M3（FrameSetと基盤ゲート）の記録：[docs/madoverse/M3-report.md](docs/madoverse/M3-report.md)
+- 実機での基盤の確認手順：[docs/madoverse/foundation-installation.md](docs/madoverse/foundation-installation.md)
 - カメラの校正と cameras.json（1台・2台）：[docs/madoverse/camera-calibration.md](docs/madoverse/camera-calibration.md)
 - 依存の一覧：[docs/dependencies.md](docs/dependencies.md)
 - 仕様v2.0からの修正理由：[docs/spec-review-v2.md](docs/spec-review-v2.md)
 
-`build/madoverse-window` はMadoverseの表示コアの入口。M1時点では環境診断、画面設定の検査、
-幾何の診断画像（5cm目盛り・格子の部屋・継ぎ目の棒・近い柱と遠い柱）の書き出しまで。カメラ・ウィンドウ・ソケットは開かない。
+`build/madoverse-window` はMadoverseの表示コア。M3時点では、静止の基準シーン foundation_lab を全面に描き、
+全面の画像がそろった組（FrameSet）だけを公開し、面別の表示ページへ配信する（待受は127.0.0.1のみ）。
 
 ```bash
 make build/madoverse-window
 ./build/madoverse-window --doctor
 ./build/madoverse-window --check-config config/sample/madoverse/screens-l2.json
-./build/madoverse-window --diagnose-geometry config/sample/madoverse/screens-l2.json --output /tmp/madoverse-check
+./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve   # 自動軌跡の眼
 make madoverse-test
 ```
+
+起動したら、各画面のブラウザで `http://127.0.0.1:8765/view/A`、`/view/B` を開いて「全画面で開始」を押す。
+`--mode mouse` ならページ上の「マウスで視点を動かす」で眼位置を動かせる。カメラでの追跡は
+[foundation-installation.md](docs/madoverse/foundation-installation.md) を参照する。
 
 以下は、このリポジトリの前身「Portal Path Tracing」（仕様v1.2、[docs/previous-spec-v1.2.md](docs/previous-spec-v1.2.md)）の説明である。
 パストレーサーは凍結し（削除・拡張しない）、幾何・校正・追跡・配信のコードをMadoverseで再利用する。

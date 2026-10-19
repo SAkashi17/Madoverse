@@ -2,6 +2,7 @@
 
 #include "portal/geometry.hpp"
 #include <array>
+#include <functional>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -142,6 +143,9 @@ private:
 };
 
 struct CameraTrackerOptions {
+    // Optional: every inference result (all face candidates of one frame, after PnP) before the
+    // internal engine. Madoverse feeds these to its own eye provider; called on the inference thread.
+    std::function<void(uint64_t sequence,int64_t receivedNs,int64_t completedNs,const std::vector<EyeCandidate>&)> onObservation;
     std::string device="/dev/video0",modelPath,modelManifestPath,calibrationPath,observationLogPath;
     int width=1280,height=720;
     int detectorWidth=640; // 0: full capture; resizing does not alter calibration K

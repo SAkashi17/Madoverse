@@ -1,0 +1,42 @@
+#pragma once
+
+// runtime.json (SPEC 9.1, 16.2): the Window's rendering, streaming and logging limits.
+// Only the keys implemented so far are accepted; unknown keys are rejected rather than ignored.
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace madoverse {
+
+struct RuntimeConfig {
+    std::string listenHost = "127.0.0.1";
+    int port = 8765;
+    double renderTargetHz = 30;
+    int jpegQuality = 80;
+    int maxInflightRenderCycles = 1;
+    int pboSlotsPerSurface = 3;
+    int maxBuildingFrameSets = 2;
+    double frameSetDeadlineRenderPeriods = 2;
+    int maxRetainedFrameSets = 4;
+    int encoderWorkers = 4;
+    // CPUs for the JPEG encoders: "auto" (on a hybrid CPU, the efficiency cores with the highest
+    // maximum frequency, so every image takes a similar time), "all", or a list such as "4-11".
+    std::string encoderCpus = "auto";
+    uint64_t maxOwnedGpuBytes = 512ull << 20;
+    uint64_t maxRetainedJpegBytes = 64ull << 20;
+    int maxHttpConnections = 16;
+    int httpSendTimeoutMs = 500;
+    int64_t renderPeriodNs() const;
+    int64_t frameSetDeadlineNs() const;
+};
+
+// Defaults when path is empty. Relative paths in the file (none yet) resolve against it.
+RuntimeConfig loadRuntimeConfig(const std::string& path);
+void validateRuntimeConfig(const RuntimeConfig&);
+// Parses "0-3,6" style lists; throws on malformed input.
+std::vector<int> parseCpuList(const std::string& text);
+// The CPUs chosen for the encoders and a short reason; empty means no affinity is set.
+std::pair<std::vector<int>, std::string> resolveEncoderCpus(const std::string& setting);
+
+} // namespace madoverse

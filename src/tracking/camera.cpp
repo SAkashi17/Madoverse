@@ -235,6 +235,7 @@ struct CameraTracker::Impl {
                     candidates.push_back(candidate);
                 }
                 const int64_t completed=monotonicNowNs();
+                if(options.onObservation)options.onObservation(frame.sequence,frame.receivedNs,completed,candidates);
                 EyeSample sample;
                 {
                     std::lock_guard<std::mutex> lock(resultMutex);

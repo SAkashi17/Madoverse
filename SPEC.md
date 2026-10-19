@@ -987,11 +987,11 @@ D2の中景・近景は、静止プレートの上に動的領域だけ動画テ
 | Media decode | アセットごとのデコーダと有界の候補。フレーム寿命を参照管理 |
 | Audio | 専用スレッド。小さなリングバッファ。描画を待たない |
 | FrameCoordinator／Render | 共通スナップショットと全OpenGL資源。GL操作はこの所有スレッドへ集約 |
-| Readback／Encode | 完了済みPBOを所有CPU画像へ移し、面別JPEGを上限付きworkerで作る |
+| Readback／Encode | 完了済みPBOを所有CPU画像へ移し、面別JPEGを上限付きworkerで作る。読み戻しと符号化の作業領域は使い回す（毎巡の新規確保はページ割当てとゼロ埋めで1面約2msかかり、公開のばらつきになった） |
 | FrameSet publish | 完了通知を受け、組を公開・期限切れ破棄。描画を待たせない |
 | HTTP／Browser／中継 | 有界の要求・送信。低速クライアントやStudioの応答待ちが生成を待たせない |
 
-PBOとfenceを使い、直後のmapや毎フレームの `glFinish` で同期しない。[R07] 先行投入するGPU巡回数にも上限を設ける。ハードウェアデコードは、CPU経路の成立後に機能照会・色・転送・実測を比較してから追加する。Studioの深度推定等は表示ホストのGPUを使う場合も低優先度にし、描画の性能目標を割ったら自動で一時停止する（ジョブは `suspended`）。
+PBOとfenceを使い、直後のmapや毎フレームの `glFinish` で同期しない。[R07] JPEGの符号化スレッドは同じ種類のコアにまとめる（`encoder_cpus`）。高性能コアと省電力コアが混在するCPUでは、符号化がどちらで走るかで1枚の時間が倍近く変わり、公開間隔がばらつく（M3で表示ホストの実測。既定は最大周波数が同じ省電力コア）。先行投入するGPU巡回数にも上限を設ける。ハードウェアデコードは、CPU経路の成立後に機能照会・色・転送・実測を比較してから追加する。Studioの深度推定等は表示ホストのGPUを使う場合も低優先度にし、描画の性能目標を割ったら自動で一時停止する（ジョブは `suspended`）。
 
 ---
 
@@ -1027,7 +1027,9 @@ Window（待受は1ポート）：
 | `GET /api/v1/metrics` | 取得・推論・再生・描画・公開・ドロップ・表示年齢の集計 |
 | `POST /api/v1/playback` | 再生・停止・シーク・音量・消音・ループ |
 | `POST /api/v1/audio/duck` | 録音中の減衰の開始・解除（30秒で自動解除）。フェーズ2 |
-| `POST /api/v1/tracking` | 追跡のOn／Off、追跡やり直し |
+| `POST /api/v1/tracking` | 追跡のOn／Off、追跡やり直し（M3では `POST /api/v1/tracking/reset` の追跡やり直しのみ） |
+| `POST /api/v1/eye?u=&v=` | マウスモードの視点（観察範囲内の正規化座標）。他のモードでは409 |
+| `POST /api/v1/viewport/{surfaceId}?width=&height=&dpr=` | 表示ページの画像の大きさの報告。変わると表示世代が進み、実寸の再確認が必要と状態に出す（8.5節） |
 | `GET /api/v1/scenes` | 登録済みパックの一覧（読み取り専用、ゴミ箱の印を除外） |
 | `POST /api/v1/scenes/activate` | 登録済みパックへの切替（コントロールページ・Studioから） |
 | `/studio/api/v1/*` | Studio APIの中継（7.2節） |
@@ -1230,6 +1232,8 @@ studio_upstream: {host: 127.0.0.1, port: 8766, connect_timeout_ms: 2000}
 render_target_hz: 30
 default_output_size_px: [960, 640]
 jpeg_quality: 80
+encoder_workers: 4
+encoder_cpus: auto                # auto | all | "4-11"（12.6節）
 max_inflight_render_cycles: 1
 pbo_slots_per_surface: 3
 max_building_frame_sets: 2

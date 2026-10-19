@@ -1,0 +1,68 @@
+#pragma once
+
+// RasterSceneRenderer (SPEC 7.1, 12.1, 12.6, F12): draws the same W-fixed scene through every
+// target surface with its own window projection, into per-surface FBOs, and reads the images back
+// asynchronously through PBOs and fences. All GL calls happen on the thread that created it.
+#include "madoverse/frame.hpp"
+#include "madoverse/runtime.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace madoverse {
+
+struct RenderedSurface {
+    std::string id;
+    int width = 0, height = 0;
+    std::vector<uint8_t> rgba; // RGBA8, bottom row first (OpenGL order)
+};
+
+struct RenderedSet {
+    uint64_t frameSetNumber = 0;
+    uint64_t surfaceSetGeneration = 0;
+    int64_t submittedNs = 0, completedNs = 0;
+    std::vector<RenderedSurface> surfaces;
+};
+
+struct RendererCounters {
+    uint64_t submittedCycles = 0, completedCycles = 0, discardedCycles = 0;
+    size_t inflightCycles = 0, surfaces = 0, framebuffers = 0, pixelBuffers = 0;
+    uint64_t ownedGpuBytes = 0;
+    // Last completed cycle: submit to fence signalled (as observed by poll), and map + copy time.
+    double lastGpuMs = 0, lastReadbackMs = 0, maxReadbackMs = 0;
+};
+
+class RasterSceneRenderer {
+public:
+    // Creates an EGL surfaceless OpenGL 3.3 Core context on the calling thread.
+    explicit RasterSceneRenderer(const RuntimeConfig& runtime);
+    ~RasterSceneRenderer();
+    RasterSceneRenderer(const RasterSceneRenderer&) = delete;
+    RasterSceneRenderer& operator=(const RasterSceneRenderer&) = delete;
+
+    // Builds the scene and per-surface targets. Waits for in-flight cycles first (their results
+    // are discarded) so no GPU resource is freed before its fence completes. Throws when the
+    // estimated owned GPU memory exceeds the runtime budget; the previous configuration stays.
+    void configure(const Screens& screens, uint64_t surfaceSetGeneration);
+    bool canSubmit() const;
+    // Optional: readback buffers come from (and return to) this pool instead of fresh allocations.
+    void setBufferPool(std::shared_ptr<PixelBufferPool> pool);
+    // Draws every target of the family; the same snapshot for all surfaces.
+    void submit(const ViewFamily& family);
+    // Completed cycles in submission order. wait=true blocks up to one second per cycle (offline use).
+    std::vector<RenderedSet> poll(bool wait = false);
+
+    std::string glVendor() const;
+    std::string glRenderer() const;
+    std::string glVersion() const;
+    bool softwareRenderer() const;
+    RendererCounters counters() const;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace madoverse

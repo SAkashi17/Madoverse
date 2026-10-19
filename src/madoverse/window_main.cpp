@@ -4,12 +4,14 @@
 #include "madoverse/diagnostics.hpp"
 #include "madoverse/geometry.hpp"
 #include "madoverse/gl_probe.hpp"
+#include "madoverse/window_app.hpp"
 
 #include <opencv2/core/utility.hpp>
 #include <opencv2/core/version.hpp>
 #include <opencv2/imgcodecs.hpp>
 
 #include <cmath>
+#include <csignal>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -22,7 +24,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.2.0-m1";
+constexpr const char* kVersion = "0.3.0-m3";
 constexpr const char* kRequiredOpenCv = "4.6.0";
 
 enum Exit { kOk = 0, kUsage = 1, kInvalidConfig = 2, kEnvironment = 3, kOutput = 4 };
@@ -51,9 +53,15 @@ void usage(std::ostream& out) {
            "                       draw the geometry diagnostics (5 cm ruler, room grid, seam bars, near/far posts)\n"
            "                       through every renderable surface: DIR/<id>.png and DIR/diagnostics.json.\n"
            "                       The default eye is the reference eye.\n"
+           "  --run --screens PATH [--runtime PATH] [--mode fixed|mouse|trajectory|replay|camera]\n"
+           "        [--eye X,Y,Z] [--replay RENDER_EYE_LOG] [--cameras PATH --model PATH --model-manifest PATH]\n"
+           "        [--serve] [--port N] [--frames N] [--output DIR] [--record DIR] [--web-root DIR]\n"
+           "                       run the display core: render foundation_lab through every surface and publish\n"
+           "                       complete frame sets; --serve opens the loopback HTTP API and /view/<id> pages.\n"
+           "                       SIGHUP reloads the screens file at a cycle boundary; SIGINT/SIGTERM stop.\n"
            "  --help               show this help\n"
-           "Exit codes: 0 ok, 1 usage, 2 invalid screens, 3 environment check failed, 4 output failed.\n"
-           "Opens no camera, window, browser or network socket.\n";
+           "Exit codes: 0 ok, 1 usage, 2 invalid screens, 3 environment check failed, 4 output failed, 5 run failed.\n"
+           "Only --run --mode camera opens a camera; only --serve opens a (loopback) socket.\n";
 }
 
 int doctor() {
@@ -211,6 +219,57 @@ int main(int argc, char** argv) {
     }
     if (args.size() == 1 && args[0] == "--doctor") return doctor();
     if (args.size() == 2 && args[0] == "--check-config") return checkConfig(args[1]);
+    if (!args.empty() && args[0] == "--run") {
+        madoverse::WindowOptions o;
+        bool valid = true;
+        for (size_t i = 1; valid && i < args.size(); ++i) {
+            const std::string& key = args[i];
+            auto value = [&]() -> std::string {
+                if (i + 1 >= args.size()) {
+                    valid = false;
+                    return {};
+                }
+                return args[++i];
+            };
+            try {
+                if (key == "--screens") o.screensPath = value();
+                else if (key == "--runtime") o.runtimePath = value();
+                else if (key == "--mode") o.mode = value();
+                else if (key == "--eye") {
+                    madoverse::Vec3 eye;
+                    valid = parseEye(value(), eye);
+                    o.fixedEye = eye;
+                } else if (key == "--replay") o.replayPath = value();
+                else if (key == "--cameras") o.camerasPath = value();
+                else if (key == "--model") o.modelPath = value();
+                else if (key == "--model-manifest") o.modelManifestPath = value();
+                else if (key == "--serve") o.serve = true;
+                else if (key == "--port") o.port = std::stoi(value());
+                else if (key == "--frames") o.frames = std::stoi(value());
+                else if (key == "--output") o.outputDir = value();
+                else if (key == "--record") o.recordDir = value();
+                else if (key == "--web-root") o.webRoot = value();
+                else valid = false;
+            } catch (...) {
+                valid = false;
+            }
+        }
+        if (!valid || o.screensPath.empty() || o.frames < 0 || o.port < -1 || o.port > 65535 || (!o.serve && o.frames == 0)) {
+            usage(std::cerr);
+            return kUsage;
+        }
+        std::signal(SIGINT, [](int) { madoverse::requestWindowStop(); });
+        std::signal(SIGTERM, [](int) { madoverse::requestWindowStop(); });
+        std::signal(SIGHUP, [](int) { madoverse::requestWindowReload(); });
+        std::signal(SIGPIPE, SIG_IGN);
+        try {
+            madoverse::WindowApp app(o);
+            return app.run();
+        } catch (const std::exception& e) {
+            std::cerr << "madoverse-window: " << e.what() << "\n";
+            return 5;
+        }
+    }
     if (!args.empty() && args[0] == "--diagnose-geometry") {
         std::string path, output;
         madoverse::Vec3 eye;
