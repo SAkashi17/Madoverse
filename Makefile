@@ -23,7 +23,7 @@ APP_SRC = src/main.cpp src/geometry/geometry.cpp src/geometry/config.cpp $(TRACK
 
 .PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native madoverse-test
 
-all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window
+all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate
 
 help:
 	@echo 'all              Build the C++17 EGL applications'
@@ -57,8 +57,16 @@ build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) | build che
 build/madoverse-geometry-test: tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-madoverse-test: build/madoverse-window build/madoverse-geometry-test
+MADOVERSE_TRACKING_SRC = src/madoverse/tracking.cpp src/madoverse/stereo.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) src/calibration.cpp
+build/madoverse-calibrate: src/madoverse/calibrate_main.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN src/madoverse/calibrate_main.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+build/madoverse-tracking-test: tests/madoverse_tracking_test.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN tests/madoverse_tracking_test.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+madoverse-test: build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test
 	./build/madoverse-geometry-test
+	./build/madoverse-tracking-test
 	$(PYTHON) tests/madoverse_window_check.py
 
 CALIBRATION_SRC = src/calibration.cpp src/geometry/geometry.cpp src/tracking/pose.cpp src/tracking/tracking.cpp

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "mode": "mono_pnp",
+  "primary": "cam_primary",
+  "cameras": [
+    {
+      "id": "cam_primary",
+      "device": "/dev/video0",
+      "tracking_calibration": "../tracking-calibration.sample.json",
+      "width_px": 1280,
+      "height_px": 720,
+      "fps": 30,
+      "enabled": true
+    }
+  ]
+}

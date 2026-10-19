@@ -8,6 +8,8 @@
 - M0の監査・再利用表・再測定：[docs/madoverse/M0-audit.md](docs/madoverse/M0-audit.md)
 - M1（座標とN面投影）の記録：[docs/madoverse/M1-report.md](docs/madoverse/M1-report.md)
 - 画面の実寸の入れ方：[docs/madoverse/screen-measurement.md](docs/madoverse/screen-measurement.md)
+- M2（追跡と記録再生）の記録：[docs/madoverse/M2-report.md](docs/madoverse/M2-report.md)
+- カメラの校正と cameras.json（1台・2台）：[docs/madoverse/camera-calibration.md](docs/madoverse/camera-calibration.md)
 - 依存の一覧：[docs/dependencies.md](docs/dependencies.md)
 - 仕様v2.0からの修正理由：[docs/spec-review-v2.md](docs/spec-review-v2.md)
 
