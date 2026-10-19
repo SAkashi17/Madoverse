@@ -6,15 +6,19 @@
 声での依頼とAI生成はフェーズ2で、まだ実装しない。
 
 - M0の監査・再利用表・再測定：[docs/madoverse/M0-audit.md](docs/madoverse/M0-audit.md)
+- M1（座標とN面投影）の記録：[docs/madoverse/M1-report.md](docs/madoverse/M1-report.md)
+- 画面の実寸の入れ方：[docs/madoverse/screen-measurement.md](docs/madoverse/screen-measurement.md)
 - 依存の一覧：[docs/dependencies.md](docs/dependencies.md)
 - 仕様v2.0からの修正理由：[docs/spec-review-v2.md](docs/spec-review-v2.md)
 
-`build/madoverse-window` はMadoverseの表示コアの入口（M0時点では環境診断と設定検査のみ）。
+`build/madoverse-window` はMadoverseの表示コアの入口。M1時点では環境診断、画面設定の検査、
+幾何の診断画像（5cm目盛り・格子の部屋・継ぎ目の棒・近い柱と遠い柱）の書き出しまで。カメラ・ウィンドウ・ソケットは開かない。
 
 ```bash
 make build/madoverse-window
 ./build/madoverse-window --doctor
-./build/madoverse-window --check-config config/sample/l_two.json
+./build/madoverse-window --check-config config/sample/madoverse/screens-l2.json
+./build/madoverse-window --diagnose-geometry config/sample/madoverse/screens-l2.json --output /tmp/madoverse-check
 make madoverse-test
 ```
 

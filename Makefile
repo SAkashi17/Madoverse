@@ -27,7 +27,7 @@ all: build/portal build/portal-calibrate build/portal-capture build/madoverse-wi
 
 help:
 	@echo 'all              Build the C++17 EGL applications'
-	@echo 'madoverse-test   Check the madoverse-window entry point (software EGL, no camera)'
+	@echo 'madoverse-test   Madoverse geometry tests and the madoverse-window entry point (software EGL, no camera)'
 	@echo 'test             Run camera/GPU-independent configuration and geometry checks'
 	@echo 'native-test      Run configuration, synthetic tracking and HTTP tests'
 	@echo 'integration      Render and deliver 1/2/3/4 surfaces with software EGL'
@@ -48,11 +48,17 @@ check-native:
 build/portal: $(APP_SRC) $(wildcard include/portal/*.hpp) src/stream/timing.hpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(APP_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp src/geometry/geometry.cpp src/geometry/config.cpp
-build/madoverse-window: $(MADOVERSE_WINDOW_SRC) include/madoverse/gl_probe.hpp include/portal/geometry.hpp | build check-native
+MADOVERSE_GEOMETRY_SRC = src/madoverse/geometry.cpp src/madoverse/screens.cpp src/madoverse/diagnostics.cpp src/geometry/geometry.cpp src/geometry/config.cpp
+MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.hpp
+MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp $(MADOVERSE_GEOMETRY_SRC)
+build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-madoverse-test: build/madoverse-window
+build/madoverse-geometry-test: tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) $(MADOVERSE_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+madoverse-test: build/madoverse-window build/madoverse-geometry-test
+	./build/madoverse-geometry-test
 	$(PYTHON) tests/madoverse_window_check.py
 
 CALIBRATION_SRC = src/calibration.cpp src/geometry/geometry.cpp src/tracking/pose.cpp src/tracking/tracking.cpp

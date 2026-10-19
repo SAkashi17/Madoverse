@@ -1,0 +1,126 @@
+#pragma once
+
+// Madoverse window geometry (SPEC chapter 8, 9.1, 6.3). Builds on portal/geometry.hpp,
+// whose makeProjection stays unchanged for the frozen path tracer.
+#include "portal/geometry.hpp"
+
+#include <array>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace madoverse {
+
+using portal::Mat4;
+using portal::Projection;
+using portal::Surface;
+using portal::Vec3;
+
+// ---- Rigid transforms (T01). p' = R p + t, R row-major, proper rotation only.
+struct RigidTransform {
+    std::array<double, 9> r{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    Vec3 t{};
+    // Throws unless m is finite, its last row is [0 0 0 1] and its 3x3 block is a proper rotation
+    // (orthonormal within 1e-9, determinant +1). Scale, shear and reflection are rejected.
+    static RigidTransform fromMatrix(const Mat4& m);
+    Mat4 matrix() const;
+    RigidTransform inverse() const;
+    RigidTransform operator*(const RigidTransform& other) const; // (this * other)(p) = this(other(p))
+    Vec3 apply(const Vec3& p) const;
+};
+
+// ---- Surface frame: fixed axes taken from the three corners (SPEC 8.2), never from the eye.
+struct SurfaceFrame {
+    Vec3 origin, axisR, axisU, normal; // origin = bottom-left corner a
+    double widthM = 0, heightM = 0;
+};
+SurfaceFrame surfaceFrame(const Surface& s); // throws on an invalid surface
+Vec3 surfaceCorner(const Surface& s, double u, double v); // a + u (b - a) + v (c - a)
+
+// ---- Window projection (SPEC 8.3): near plane on the screen plane, so nothing in front of the
+// screen is drawn; far plane well beyond the scene. Head orientation never enters.
+constexpr double kNearFraction = 1.0 - 1e-4;
+constexpr double kDefaultFarM = 2000.0;
+Projection makeWindowProjection(const Surface& s, const Vec3& eye, double minEyeDistanceM,
+                                double farM = kDefaultFarM);
+
+// ---- Pixel conventions (SPEC 8.3). Continuous coordinates: x in [0, width] from the left edge,
+// y in [0, height] from the BOTTOM edge (OpenGL). Pixel (x, y) has its centre at (x + 0.5, y + 0.5).
+struct PixelPoint {
+    double x = 0, y = 0;   // continuous, y from the bottom
+    double ndcZ = 0;       // OpenGL NDC depth; outside [-1, 1] is clipped
+    bool inFront = false;  // clip-space w > 0
+};
+PixelPoint projectToPixel(const Projection& p, const Surface& s, const Vec3& world);
+int rowFromTop(int yFromBottom, int height); // height - 1 - y; throws when out of range
+Vec3 pixelCenterRay(const Surface& s, const Vec3& eye, int x, int yFromBottom); // unit direction
+
+// ---- Observation volume (SPEC 6.3, T13).
+struct EyeBox {
+    Vec3 min, max;
+};
+bool isEmpty(const EyeBox& box);
+EyeBox intersect(const EyeBox& a, const EyeBox& b); // may be empty
+bool contains(const EyeBox& box, const Vec3& p);
+Vec3 center(const EyeBox& box);
+
+// ---- Screens configuration (SPEC 9.1, 16.1).
+struct Screens {
+    portal::Layout layout;                  // surfaces, reference eye, minimum distance, adjacency
+    std::string anchorSurfaceId;            // W origin: centre of this surface, +X right, +Y up, +Z viewer
+    std::vector<std::string> requiredSurfaceIds;
+    bool hasObservationVolume = false;      // intended viewing range of the installation
+    EyeBox observationVolume{};
+    double adjacencyToleranceM = 0.005;     // allowed |edge distance - gap_m|
+    bool migratedFromLegacy = false;        // read from the pre-Madoverse layout format
+};
+// Reads the screens format, or the legacy portal layout (read-only migration: required = all
+// enabled surfaces). Validates before returning.
+Screens loadScreens(const std::string& path);
+void validateScreens(const Screens& screens);
+void saveScreens(const Screens& screens, const std::string& path); // always the screens format, atomic
+const Surface* findSurface(const Screens& screens, const std::string& id);
+
+// ---- Eye admission common to all surfaces (SPEC 6.3, 10.3).
+struct EyeCheck {
+    bool inside = false;
+    std::string reason; // empty when inside
+};
+// Inside every given volume and strictly in front (distance > min_eye_distance_m) of every required surface.
+EyeCheck checkObservation(const Screens& screens, const std::vector<EyeBox>& volumes, const Vec3& eye);
+
+// Holds one eye for all surfaces. Outside the observation range it keeps the last admitted eye
+// (the reference eye before the first admission); it never produces a per-surface eye.
+class EyeGate {
+public:
+    explicit EyeGate(Vec3 referenceEye);
+    struct Result {
+        Vec3 eye;
+        bool outsideEyebox = false;
+        std::string reason;
+    };
+    Result update(const Vec3& candidate, const EyeCheck& check);
+    const Vec3& current() const { return current_; }
+private:
+    Vec3 current_;
+};
+
+// ---- Per-cycle view plan (T08 geometry part): every enabled surface, keyed by its stable ID.
+struct SurfaceView {
+    std::string id;
+    Projection projection;
+    bool required = false;
+};
+struct ViewPlan {
+    Vec3 eye;
+    std::vector<SurfaceView> targets;                           // renderable, in configuration order
+    std::vector<std::pair<std::string, std::string>> excluded;  // (id, reason)
+    bool requiredMissing = false;                               // a required surface is not renderable
+};
+ViewPlan planViews(const Screens& screens, const Vec3& eye);
+
+// ---- Synthetic eyes (mouse and automatic trajectory, SPEC F05).
+Vec3 mouseEye(const EyeBox& box, double u, double v);   // u, v in [0, 1] (clamped), at the box's mid depth
+Vec3 trajectoryEye(const EyeBox& box, double seconds);  // deterministic, stays inside the box
+
+} // namespace madoverse

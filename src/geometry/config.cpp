@@ -146,23 +146,25 @@ void saveLayout(const Layout& input,const std::string& path) {
            <<", \"reverse\": "<<(a.reverse?"true":"false")<<", \"sample_gap_m\": "<<a.gapM<<'}';
     }
     out<<"\n  ]\n}\n";
-    const std::string data=out.str();
+    writeFileAtomically(path,out.str());
+}
+void writeFileAtomically(const std::string& path,const std::string& data) {
     std::string temp=path+".tmp.XXXXXX";
     std::vector<char> name(temp.begin(),temp.end()); name.push_back('\0');
     int fd=mkstemp(name.data());
-    check(fd>=0,"Cannot create temporary layout file: "+std::string(std::strerror(errno)));
+    check(fd>=0,"Cannot create temporary file for "+path+": "+std::string(std::strerror(errno)));
     try {
         size_t offset=0;
         while(offset<data.size()) {
             const ssize_t count=write(fd,data.data()+offset,data.size()-offset);
             if(count<0&&errno==EINTR) continue;
-            check(count>0,"Cannot write temporary layout");
+            check(count>0,"Cannot write temporary file for "+path);
             offset+=static_cast<size_t>(count);
         }
-        check(fsync(fd)==0,"Cannot fsync temporary layout");
+        check(fsync(fd)==0,"Cannot fsync temporary file for "+path);
         const int closeResult=close(fd); fd=-1;
-        check(closeResult==0,"Cannot close temporary layout");
-        check(rename(name.data(),path.c_str())==0,"Cannot atomically replace layout: "+std::string(std::strerror(errno)));
+        check(closeResult==0,"Cannot close temporary file for "+path);
+        check(rename(name.data(),path.c_str())==0,"Cannot atomically replace "+path+": "+std::string(std::strerror(errno)));
     } catch(...) {
         if(fd>=0) close(fd);
         unlink(name.data());

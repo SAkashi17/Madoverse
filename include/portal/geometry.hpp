@@ -68,6 +68,7 @@ ResourceEstimate resolveQuality(Layout&);
 ResourceEstimate estimateResources(const Layout&);
 Layout loadLayout(const std::string& path); // config.cpp; OpenCV JSON parser only.
 void saveLayout(const Layout&,const std::string& path); // atomic same-directory rename.
+void writeFileAtomically(const std::string& path,const std::string& data); // fsync + same-directory rename.
 
 struct Projection {
     Mat4 view,projection,vp;
