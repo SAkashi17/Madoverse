@@ -26,6 +26,7 @@ struct RendererOptions {
     std::string resourceRoot=".",scene="portal_showcase",mode="pt_realtime";
     uint32_t seed=1;
     double minEyeDistance=0.05;
+    double sceneDepthOffsetM=0; // Positive translates the entire scene along world -Z.
     int samplesPerFrame=1,maxInteractions=5,maxInflightCycles=2;
     bool temporal=true,spatial=true;
     bool forceFourMrt=false; // Exercise the OpenGL 3.3 minimum four-target fallback.

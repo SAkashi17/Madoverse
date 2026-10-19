@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-19",
+  "evidence_origin": "user_reported_exit_code_and_log_directory",
+  "scope": "reported_pinned_model_preparation_and_cpu_compatibility",
+  "reported_exit_code": 0,
+  "reported_log_directory": "local/ubuntu-model.ouA6AkPj",
+  "expected_log_files": ["model-test.log", "exit-code.txt"],
+  "instructed_commands": ["bash scripts/fetch-yunet.sh", "make model-test"],
+  "instructed_error_handling": "set -e subshell; capture PIPESTATUS[0] after tee",
+  "model_filename": "face_detection_yunet_2022mar.onnx",
+  "source_commit": "7e062e54cf5410c09b795ff71b4a255e58498c79",
+  "expected_model_size_bytes": 345478,
+  "expected_model_sha256": "50ef07f702a31741ca46a4c0d947773b64143b9362780237bf0d427d6c79bab7",
+  "check_implementation": {
+    "fetch": "fixed upstream pointer, license, actual size/hash before manifest",
+    "model_test": "SHA-256 check, OpenCV 4.6.0 load, black synthetic image faces=0"
+  },
+  "result": "reported_pass",
+  "full_log_received": false,
+  "model_artifact_received_by_cloud_agent": false,
+  "cloud_agent_executed_on_ubuntu": false,
+  "camera_opened_by_these_checks": false,
+  "real_face_detection_accuracy": "not_measured",
+  "physical_tracking_calibration": "user_reports_not_prepared",
+  "chessboard": "user_reports_not_prepared",
+  "installation_validated": false
+}

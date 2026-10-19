@@ -1,0 +1,51 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud camera-free acquisition diagnostic validation",
+  "source_base_commit": "7ad8f97",
+  "ubuntu_patch_baseline": "6b7378428607dca649256108002a673fc83d4c24",
+  "build": {
+    "command": "make -j2 all",
+    "exit_code": 0,
+    "log": "artifacts/capture-preview/build-final.log",
+    "log_sha256": "c5eadb4f3241ea8a120a1f1466e953186ff4d7e032f809189d164d9aa7deb7fa"
+  },
+  "capture_test": {
+    "command": "make capture-test",
+    "exit_code": 0,
+    "log": "docs/validation/capture-preview-2026-10-19/capture-test.log",
+    "log_sha256": "627d9a564c351540dd53d58455c0c56192b34a306338208bab526b14d4643ded",
+    "synthetic_board_and_blank": "pass",
+    "mode_conflicts_before_camera_output_access": "pass",
+    "preview_without_display_before_camera_output_access": "pass",
+    "snapshot_nonexistent_device_failure_metadata": "pass",
+    "existing_output_and_private_metadata": "pass",
+    "pdf_rasterization_and_detection": "pass"
+  },
+  "source_sha256": {
+    "src/capture.cpp": "ae35a6d465a51829391c6659d9cddf41c8a8b2fda50e31056619682e979456ea",
+    "scripts/test_capture.py": "7aa748b27b7b7c7f6d23c75908a351f666cc4b5e1847188bc7ade085b69e9fb6"
+  },
+  "binary_sha256": {
+    "build/portal-capture": "e0152726d3e0fedd04cb3c65a4aec78febd5a269708415182572321b06475329"
+  },
+  "unchanged": [
+    "shared V4L2 capture",
+    "face tracking",
+    "renderer",
+    "HTTP streaming",
+    "checkerboard detection flags",
+    "intrinsic calibration acceptance thresholds"
+  ],
+  "full_verify_this_change": "not_run; isolated acquisition CLI, no environment or shared core changes",
+  "real_camera_opened_in_cloud": false,
+  "gui_window_opened_in_cloud": false,
+  "not_validated": [
+    "Ubuntu GUI backend and preview",
+    "ESC/Q and window-close behavior",
+    "snapshot from a real camera",
+    "raw calibration PNG versus GUI overlay with a real camera",
+    "improved real checkerboard detection",
+    "intrinsic and extrinsic camera calibration"
+  ],
+  "installation_validated": false
+}

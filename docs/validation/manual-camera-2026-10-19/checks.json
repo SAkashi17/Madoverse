@@ -1,0 +1,57 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud synthetic manual-extrinsics and private one-screen preparation",
+  "build": {
+    "command": "make -j2 all build/calibration-test",
+    "exit_code": 0,
+    "log": "artifacts/manual-camera/build.log",
+    "sha256": "9e084d6b748fd18a8147469a099d1b3414631339228b85c354b84b10fae91238"
+  },
+  "calibration_test": {
+    "command": "build/calibration-test (local/env.sh sourced when present)",
+    "exit_code": 0,
+    "synthetic_check_count": 80,
+    "log": "docs/validation/manual-camera-2026-10-19/calibration-test.log"
+  },
+  "verify": {
+    "command": "MESA_SHADER_CACHE_DISABLE=true make verify",
+    "exit_code": 0,
+    "log": "artifacts/manual-camera/verify.log",
+    "sha256": "088818b7a77894b97e2b2d283ef58a07e109511860503ead223e16d0b8d680ba",
+    "includes_1_through_4_render_http_and_reconfiguration": true,
+    "includes_camera_prepare_test": true
+  },
+  "supplemental_prepare_test": {
+    "command": "make camera-prepare-test",
+    "exit_code": 0,
+    "note": "invalid-intrinsics failure-propagation case added after full verify and target rerun",
+    "log": "docs/validation/manual-camera-2026-10-19/camera-prepare-test.log"
+  },
+  "checks": {
+    "outward_camera_right_down_forward_basis": "pass",
+    "manual_pose_stays_approximate_with_measured_viewer": "pass",
+    "no_invented_image_residual": "pass",
+    "missing_assumption_position_and_nonfinite_rejected": "pass",
+    "invalid_update_preserves_previous_pose": "pass",
+    "measured_screen_aspect_and_internal_budget_rounding": "pass",
+    "source_intrinsics_hash_unchanged": "pass",
+    "output_0700_files_0600": "pass",
+    "existing_output_preserved": "pass",
+    "invalid_intrinsics_no_launch_script": "pass"
+  },
+  "source_sha256": {
+    "src/calibration.cpp": "d056094bc3a949df768485bcdac22c0556bd6b706600cb784b3892611c7a8452",
+    "tests/calibration_test.cpp": "15ad35ac9cb23ca5a1bb1fe732407576f4a8ad067e1ae33e0ef7b4d30f34efa5",
+    "scripts/prepare-camera-check.py": "b0485648eefd456447b1695353d446e35d2baf15143f6b2dd6d4a997b66656d7",
+    "scripts/prepare-camera-check.sh": "d48c4c959c11dc74f23a159543040fdad0a529a5166ccc2c75ee2e2d67263391",
+    "scripts/test_camera_prepare.py": "7a6d73b7980041304615a90f97b1de30a555376f6f90a67c9dbc20bec2d52acc",
+    "Makefile": "e84c201c47a9312ca3df247f53280c0eca4f250045b4714137ca7c9aa9861103"
+  },
+  "real_camera_opened": false,
+  "face_model_opened": false,
+  "gui_opened": false,
+  "actual_local_screen_calibration_committed": false,
+  "actual_ubuntu_manual_camera_setup": "not_run",
+  "personal_scale": "unmeasured_generic_template",
+  "installation_validated": false
+}

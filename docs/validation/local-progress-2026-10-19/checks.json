@@ -1,0 +1,222 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud software validation of tooling; not Ubuntu hardware acceptance",
+  "base_commit": "04185b3452836f0e60897d3882d61729b9f55f48",
+  "host": {
+    "system": "Linux",
+    "kernel": "6.18.55",
+    "os_release": {
+      "NAME": "Debian GNU/Linux",
+      "ID": "debian",
+      "PRETTY_NAME": "Debian GNU/Linux 13 (trixie)",
+      "VERSION_ID": "13",
+      "VERSION": "13 (trixie)",
+      "VERSION_CODENAME": "trixie",
+      "DEBIAN_VERSION_FULL": "13.6",
+      "HOME_URL": "https://www.debian.org/",
+      "SUPPORT_URL": "https://www.debian.org/support",
+      "BUG_REPORT_URL": "https://bugs.debian.org/"
+    }
+  },
+  "source_sha256": {
+    "scripts/benchmark-surfaces.py": "61b1575d096bc5e2d82100183cda57c54ee36e5c61363f22784dfc22982b2c8f",
+    "tests/test_benchmark_evidence.py": "7375307cbf88d0e9bc180038176cb788da628bd3579ad73f04aea1d05ec958df"
+  },
+  "make_test": {
+    "exit_code": 0,
+    "geometry_checks": 170,
+    "python_tests": 13,
+    "capture_latest_slot_published": 2000
+  },
+  "software_benchmark": {
+    "command": "python3 scripts/benchmark-surfaces.py --renderer software --surfaces 1 2 3 4 --width 48 --frames 8 --warmup 2 --output artifacts/local-progress-final/software.json",
+    "exit_code": 0,
+    "report_sha256": "9c997185da12b5951259e245323c7ccb3f8a8aefa25264d9fea19426f9f52885",
+    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "settings": {
+      "output_width": 48,
+      "output_height_policy": "preserve_each_source_aspect",
+      "internal_scale_per_surface": 0.5,
+      "fixed_total_internal_pixel_budget": 768,
+      "spp": 1,
+      "seed": 7,
+      "frames": 8,
+      "warmup_frames": 2,
+      "surface_counts": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "policies": [
+        "fixed_per_surface",
+        "fixed_total_pixels"
+      ]
+    },
+    "cases": [
+      {
+        "surfaces": 1,
+        "policy": "fixed_per_surface",
+        "total_internal_pixels": 384,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 0.9156538,
+          "median": 0.903389,
+          "p95_nearest_rank": 1.001147,
+          "min": 0.829548,
+          "max": 1.001147
+        }
+      },
+      {
+        "surfaces": 2,
+        "policy": "fixed_per_surface",
+        "total_internal_pixels": 768,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 2.068899,
+          "median": 1.876553,
+          "p95_nearest_rank": 2.93138,
+          "min": 1.664315,
+          "max": 2.93138
+        }
+      },
+      {
+        "surfaces": 3,
+        "policy": "fixed_per_surface",
+        "total_internal_pixels": 1152,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 2.5511146,
+          "median": 2.537668,
+          "p95_nearest_rank": 2.825932,
+          "min": 2.371579,
+          "max": 2.825932
+        }
+      },
+      {
+        "surfaces": 4,
+        "policy": "fixed_per_surface",
+        "total_internal_pixels": 1728,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 3.9439884,
+          "median": 3.892908,
+          "p95_nearest_rank": 4.432159,
+          "min": 3.498374,
+          "max": 4.432159
+        }
+      },
+      {
+        "surfaces": 1,
+        "policy": "fixed_total_pixels",
+        "total_internal_pixels": 748,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 1.4797666,
+          "median": 1.471074,
+          "p95_nearest_rank": 1.526853,
+          "min": 1.433662,
+          "max": 1.526853
+        }
+      },
+      {
+        "surfaces": 2,
+        "policy": "fixed_total_pixels",
+        "total_internal_pixels": 768,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 1.5715514,
+          "median": 1.573178,
+          "p95_nearest_rank": 1.647139,
+          "min": 1.517184,
+          "max": 1.647139
+        }
+      },
+      {
+        "surfaces": 3,
+        "policy": "fixed_total_pixels",
+        "total_internal_pixels": 741,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 2.4374209999999996,
+          "median": 2.327453,
+          "p95_nearest_rank": 2.778152,
+          "min": 2.249667,
+          "max": 2.778152
+        }
+      },
+      {
+        "surfaces": 4,
+        "policy": "fixed_total_pixels",
+        "total_internal_pixels": 736,
+        "snapshot_validation": "pass_all_frames_all_surfaces",
+        "cycle_interval_ms": {
+          "count": 5,
+          "mean": 3.012184,
+          "median": 2.995458,
+          "p95_nearest_rank": 3.104223,
+          "min": 2.907847,
+          "max": 3.104223
+        }
+      }
+    ]
+  },
+  "hardware_guard": {
+    "expected_exit_code": 1,
+    "actual_exit_code": 1,
+    "error": "Hardware renderer required, but got llvmpipe (LLVM 19.1.7, 256 bits); GPU performance was not measured",
+    "benchmark_cases_started": 0,
+    "report_sha256": "c39aa579188721804e3e5655f51204d37b5b2452de6f77f05c3ce6c3ecd763b9"
+  },
+  "output_and_timeout_guards": {
+    "existing_report_preserved": true,
+    "existing_case_directory_preserved": true,
+    "timeout_records_failure_and_retains_log_files": true,
+    "return_codes": [
+      2,
+      2,
+      1
+    ]
+  },
+  "automatic_unique_output": {
+    "command": [
+      "python3",
+      "scripts/benchmark-surfaces.py",
+      "--renderer",
+      "software",
+      "--surfaces",
+      "1",
+      "--policies",
+      "fixed_per_surface",
+      "--width",
+      "48",
+      "--frames",
+      "3",
+      "--warmup",
+      "1"
+    ],
+    "exit_code": 0,
+    "auto_created_new_directory": true,
+    "report_path": "/workspace/portal-path-tracing/local/surface-benchmark-iyxz8i29/report.json",
+    "report_sha256": "f76c2b7af4faa0047386ba967e8a36b6ccf9ce124c9a6db7a5b4085c42934029"
+  },
+  "showcase": {
+    "command": "LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true ./scripts/run.sh --config config/sample/one_screen.json --mode mouse --scene portal_showcase --render-mode pt_realtime --output-width 640 --internal-scale .5 --spp 1 --seed 7 --frames 30 --output artifacts/local-progress-final/showcase",
+    "exit_code": 0,
+    "cycles": 30,
+    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "nonfinite_diagnostic_values": 0,
+    "png_sha256": "368071d896c8d0739a3c6b460890e4f71919301559487efccf6ed5d0a0733e28",
+    "png_visually_inspected": true
+  },
+  "ubuntu_new_hardware_benchmark": "not_run",
+  "physical_display_acceptance": "not_run",
+  "project_status": "in_progress"
+}

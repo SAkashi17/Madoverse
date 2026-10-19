@@ -1,0 +1,20 @@
+{
+  "date": "2026-10-19",
+  "scope": "user-reported Ubuntu camera behavior before smooth-camera changes",
+  "source_revision_reference": "d5fff072d352c39f01063d749f86c59756e484c0",
+  "actual_ubuntu_git_head_received": false,
+  "tracking_reset_button_visible_reported": true,
+  "reported_behavior": "strong stutter; background appears to recede when approaching camera and approach when moving away",
+  "samples": [
+    {"frame_id": "17130", "state": "tracking", "captured": 17180, "inferred": 10020, "accepted": 6615, "pose_rms_within_5px": true},
+    {"frame_id": "17190", "state": "waiting", "captured": 17240, "inferred": 10052, "accepted": 6626, "pose_rms_within_5px": false, "reason": "reprojection_error"},
+    {"frame_id": "17250", "state": "recovering", "captured": 17300, "inferred": 10086, "accepted": 6642, "pose_rms_within_5px": true}
+  ],
+  "approximately_four_second_deltas": {"captured": 120, "inferred": 66, "accepted": 27},
+  "lifetime_average_not_recent_rate": true,
+  "personal_raw_pose_rms_and_timestamps": "retained privately in gitignored local/",
+  "current_run_gpu_not_received": true,
+  "raw_near_far_depth_not_received": true,
+  "after_smoothing_physical_performance": "not_run",
+  "installation_validated": false
+}

@@ -2,6 +2,10 @@
 
 `portal-calibrate` は保存済み画像を使うC++17 / OpenCV 4.6.0のツールです。カメラやウィンドウを開きません。クラウドで行う合成画像の試験は、この手順をUbuntu実機・実寸ボード・本人で実施した結果とは区別します。
 
+ボードも写真もない場合は [CALIBRATION_START.md](CALIBRATION_START.md) から開始する。
+印刷PDFを生成し、別の明示的な撮影入口 `bash scripts/capture-board.sh` で校正用画像を保存できる。
+撮影ツールはカメラを開くが、オフラインの `portal-calibrate` は引き続き保存画像だけを使う。
+
 校正ファイル、本人の画像、追跡ログはGit除外済みの `local/` 配下へ保存してください。ツールは校正YAMLを権限0600の一時ファイルに書き、検証後に置換します。入力・検出・残差の失敗では既存の校正出力を置換しません。
 
 ```bash
@@ -58,6 +62,11 @@ PnPの `T_C_B` から `T_W_C=T_W_B*inverse(T_C_B)` を計算し、`extrinsics.ym
 
 ## 3. 本人の顔スケール
 
+既知姿勢ボードを使う外部校正の代わりに、初回の近似動作確認だけを行う場合は
+[APPROXIMATE_CAMERA_CHECK.md](APPROXIMATE_CAMERA_CHECK.md)を参照する。
+実装済みの`manual-extrinsics`は位置3成分と`--assume-screen-normal`を必須とし、常に近似として保存する。
+一般顔モデルのまま結合する場合も近似状態を維持する。治具による外部校正と同じ精度として扱わない。
+
 ```bash
 build/portal-calibrate template --kind viewer --output local/viewer.yml
 ```
@@ -92,4 +101,6 @@ build/calibration-test
 
 合成既知Kの回復、非単位回転・並進のPnPと変換合成、合成チェッカーボード画像からの内部・外部校正、結合後の追跡設定読み込み、未測定テンプレートや不正入力の拒否を確認します。合成画像は一時ディレクトリだけに置き、試験後に削除します。
 
-Ubuntu実機でのボード撮影・寸法測定・カメラ姿勢・本人スケール・継ぎ目確認・頭部回転中の位置精度は未実施です。これらを終えるまで校正の実機受入を完了としません。
+Ubuntuからボード実寸・12枚保存・内部校正の12枚採用と既定RMS条件内、終了0が報告されています。
+画像と校正YAML自体はクラウドへ未転送です。詳細は[ubuntu-reported-results.md](ubuntu-reported-results.md)を参照。
+外部校正・本人スケール・継ぎ目・頭部回転中の実位置精度は未検証で、校正の実機受入はまだ完了していません。

@@ -1,0 +1,8 @@
+Expected/error diagnostic: Calibration failed: T_W_B is UNMEASURED: measure a fixed board pose before extrinsics
+Expected/error diagnostic: Calibration failed: No images match /tmp/portal-calibration-test-B2E8u5/missing*.png
+Expected/error diagnostic: Calibration failed: Argument --kind is not valid for intrinsics
+Expected/error diagnostic: Calibration failed: manual-extrinsics requires explicit --assume-screen-normal; no orientation is inferred
+Expected/error diagnostic: Calibration failed: Invalid number --position-y-m
+Expected/error diagnostic: Calibration failed: Missing --position-z-m
+Expected/error diagnostic: Calibration failed: --assume-screen-normal is only valid for manual-extrinsics
+calibration: 80 synthetic checks passed; no real calibration performed

@@ -5,8 +5,9 @@
 <canvas id="image" aria-label="視点追従の表示面"></canvas>
 <div id="controls"><strong id="surface"></strong> <button id="start">開始・全画面</button>
 <button id="stop">停止</button><label><input id="mouse" type="checkbox">マウス入力</label>
+<button id="tracking-reset" hidden>顔追跡をやり直す</button>
 <label><input id="timing" type="checkbox">計測表示</label>
-<p id="state">未接続</p><p id="calibration">サンプル配置／校正状態を確認してください</p>
+<p id="state">未接続</p><p id="tracking" role="status"></p><p id="calibration">サンプル配置／校正状態を確認してください</p>
 <details><summary>表示領域</summary><pre id="rectangle"></pre></details></div>
 <script src="/client.js" defer></script>
 </html>

@@ -1,0 +1,33 @@
+{
+  "reported_date": "2026-10-19",
+  "reported_timezone": "Asia/Tokyo",
+  "scope": "user-reported Ubuntu physical camera acquisition only",
+  "provenance": "JSON fragment and exit/path pasted by user; opening JSON brace restored for parsing",
+  "source_revision_reference": "6b7378428607dca649256108002a673fc83d4c24",
+  "ubuntu_git_head_received": false,
+  "reported_exit_code": 0,
+  "reported_directory": "<repo>/local/ubuntu-camera-probe.0rNQkSbH",
+  "session": "reported-session.json",
+  "acquisition_result": "reported_pass",
+  "counts_divided_by_elapsed_match_reported_hz": true,
+  "probe_log_received": false,
+  "saved_files_received": false,
+  "camera_operated_from_cloud": false,
+  "new_cloud_build_or_verify_run": false,
+  "not_validated": [
+    "sensor exposure rate or device-internal drops",
+    "image orientation and image quality",
+    "sustained >=30Hz",
+    "YuNet real face detection",
+    "PnP and accepted estimate rate",
+    "checkerboard capture",
+    "measured physical calibration",
+    "physical display seam",
+    "Mac network/browser display",
+    "motion-to-photon latency",
+    "10 minute tracking run"
+  ],
+  "installation_validated": false,
+  "user_reported_ruler_or_tape_available_now": false,
+  "next_step": "uncalibrated checkerboard detection and image acquisition; metric calibration held until measured"
+}

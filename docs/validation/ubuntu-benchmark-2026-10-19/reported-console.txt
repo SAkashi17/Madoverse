@@ -1,0 +1,13 @@
+Evidence origin: user-pasted Ubuntu terminal output, 2026-10-19.
+The cloud agent did not execute this command on Ubuntu or receive report.json.
+
+user@ubuntu:<repo>$ cd <repo>
+git apply ~/Downloads/ubuntu-local-progress.patch
+
+python3 scripts/benchmark-surfaces.py \
+  --renderer hardware --surfaces 1 2 --policies fixed_per_surface \
+  --width 960 --frames 300 --warmup 30 --timeout 600
+Starting hardware offscreen comparison; report: <repo>/local/surface-benchmark-shk9vzu4/report.json
+fixed_per_surface surfaces=1 pixels=153600 cycle-start mean=3.284ms p95=4.012ms generation=304.52Hz
+fixed_per_surface surfaces=2 pixels=307200 cycle-start mean=7.170ms p95=8.213ms generation=139.47Hz
+Hardware offscreen comparison saved to <repo>/local/surface-benchmark-shk9vzu4/report.json

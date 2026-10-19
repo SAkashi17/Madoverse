@@ -38,8 +38,8 @@ struct Options {
     std::string scene="portal_showcase",renderMode="pt_realtime",diagnostics="none";
     std::string model,manifest,calibration,device="/dev/video0",saveConfig;
     std::string trackingConfig;
-    int frames=120,port=8080,spp=1,outputWidth=0,inflight=2;
-    double scale=0,captureFps=30;
+    int frames=120,port=8080,spp=1,outputWidth=0,inflight=2,detectorWidth=640;
+    double scale=0,captureFps=30,eyeTransitionMs=50,sceneDepthOffsetM=0;
     uint32_t seed=1;
     bool serve=false,check=false,benchmark=false,temporal=true,spatial=true;
 };
@@ -47,12 +47,14 @@ void usage() {
     std::cout<<"Portal: C++17 / EGL / OpenGL 3.3 Core / OpenCV 4.6.0\n"
         "--config PATH --mode mouse|demo|replay|camera --replay CSV --record CSV\n"
         "--scene portal_showcase|mirror_test|disocclusion_test|calibration_grid\n"
+        "--scene-depth-offset-m M (0..10, positive: entire scene farther along world -Z)\n"
         "--render-mode preview|pt_reference|pt_realtime --seed N --spp N\n"
         "--frames N (0: continuous) --serve --port N --output DIR\n"
         "--internal-scale F --output-width N --max-inflight N --diagnostics NAME\n"
         "--no-temporal --no-spatial --benchmark --check-config --save-config PATH\n"
         "--model PATH --model-manifest PATH --camera-calibration PATH --device PATH\n"
-        "--tracking-config PATH --capture-fps HZ\n"
+        "--tracking-config PATH --capture-fps HZ --detector-width N (0: full capture, default: 640)\n"
+        "--eye-transition-ms MS (camera display only, 0..100, default: 50)\n"
         "SIGHUP: validate/reload configuration at a cycle boundary; SIGINT/TERM: stop.\n";
 }
 Options arguments(int argc,char** argv) {
@@ -64,6 +66,7 @@ Options arguments(int argc,char** argv) {
         else if(key=="--config") o.config=value();
         else if(key=="--mode") o.mode=value();
         else if(key=="--scene") o.scene=value();
+        else if(key=="--scene-depth-offset-m") o.sceneDepthOffsetM=std::stod(value());
         else if(key=="--render-mode") o.renderMode=value();
         else if(key=="--replay") o.replay=value();
         else if(key=="--record") o.record=value();
@@ -82,6 +85,8 @@ Options arguments(int argc,char** argv) {
         else if(key=="--output-width") o.outputWidth=std::stoi(value());
         else if(key=="--internal-scale") o.scale=std::stod(value());
         else if(key=="--capture-fps") o.captureFps=std::stod(value());
+        else if(key=="--detector-width") o.detectorWidth=std::stoi(value());
+        else if(key=="--eye-transition-ms") o.eyeTransitionMs=std::stod(value());
         else if(key=="--max-inflight") o.inflight=std::stoi(value());
         else if(key=="--serve") o.serve=true;
         else if(key=="--check-config") o.check=true;
@@ -92,7 +97,10 @@ Options arguments(int argc,char** argv) {
     }
     if(o.frames<0||o.port<0||o.port>65535||o.spp<1||o.spp>64||o.outputWidth<0||o.outputWidth>8192||
        !std::isfinite(o.scale)||o.scale<0||o.scale>1||o.inflight<1||o.inflight>2||
-       !std::isfinite(o.captureFps)||o.captureFps<=0||o.captureFps>1000)
+       !std::isfinite(o.captureFps)||o.captureFps<=0||o.captureFps>1000||
+       o.detectorWidth<0||o.detectorWidth>8192||(o.detectorWidth>0&&o.detectorWidth<64)||
+       !std::isfinite(o.eyeTransitionMs)||o.eyeTransitionMs<0||o.eyeTransitionMs>100||
+       !std::isfinite(o.sceneDepthOffsetM)||o.sceneDepthOffsetM<0||o.sceneDepthOffsetM>10)
         throw std::runtime_error("invalid frame/port/spp/size/scale/inflight limit");
     if(o.mode!="mouse"&&o.mode!="demo"&&o.mode!="replay"&&o.mode!="camera") throw std::runtime_error("unknown input mode");
     if(o.renderMode=="pt_reference"&&(o.mode=="demo"||o.mode=="replay"||o.mode=="camera"))
@@ -123,12 +131,23 @@ std::vector<StreamSurface> streamSurfaces(const Layout& l) {
     }
     return surfaces;
 }
+std::string trackingJson(const EyeSample& sample) {
+    std::ostringstream out;
+    out<<"{\"sequence\":\""<<sample.sequence<<"\",\"state\":"<<jsonQuote(toString(sample.state))
+       <<",\"accepted\":"<<(sample.accepted?"true":"false")<<",\"rejection_reason\":"<<jsonQuote(sample.rejectionReason)
+       <<",\"capture_received_ns\":\""<<sample.captureReceivedNs<<"\",\"estimate_completed_ns\":\""<<sample.estimateCompletedNs<<"\"}";
+    return out.str();
+}
 std::string cameraJson(const TrackingMetrics& m) {
     std::ostringstream out;
     out<<"{\"captured\":"<<m.captured<<",\"inferred\":"<<m.inferred<<",\"accepted\":"<<m.accepted
        <<",\"capture_hz\":"<<m.captureHz<<",\"inference_hz\":"<<m.inferenceHz<<",\"accepted_hz\":"<<m.acceptedHz
        <<",\"capture_overwrites\":"<<m.captureOverwrites<<",\"pixel_format\":"<<jsonQuote(m.pixelFormat)
-       <<",\"diagnostic\":"<<jsonQuote(m.diagnostic)<<'}'; return out.str();
+       <<",\"diagnostic\":"<<jsonQuote(m.diagnostic)<<",\"last_observation\":"<<trackingJson(m.lastObservation)
+       <<",\"face_candidates\":"<<m.faceCandidates<<",\"pose_candidates\":"<<m.poseCandidates<<",\"pose_reprojection_rms_px\":";
+    if(m.poseCandidates) out<<"{\"min\":"<<m.minPoseReprojectionRmsPx<<",\"max\":"<<m.maxPoseReprojectionRmsPx<<'}';
+    else out<<"null";
+    out<<",\"detector_width_px\":"<<m.detectorWidth<<",\"detector_height_px\":"<<m.detectorHeight<<'}';return out.str();
 }
 std::string visibilityJson(const Layout& layout,const Vec3& eye) {
     std::ostringstream out; out<<'['; bool comma=false;
@@ -165,6 +184,7 @@ int main(int argc,char** argv) try {
     bool trackingCalibrationApproximate=false;
     if(o.mode=="camera") {
         CameraTrackerOptions c; c.referenceEye=registry.current().referenceEye; c.device=o.device;
+        c.detectorWidth=o.detectorWidth;
         c.modelPath=o.model.empty()?"":resource(root,o.model).string();
         c.modelManifestPath=o.manifest.empty()?"":resource(root,o.manifest).string();
         c.calibrationPath=o.calibration.empty()?"":resource(root,o.calibration).string();
@@ -178,6 +198,7 @@ int main(int argc,char** argv) try {
         camera=std::make_unique<CameraTracker>(c); camera->start();
     }
     RendererOptions ro; ro.resourceRoot=root.string(); ro.scene=o.scene; ro.mode=o.renderMode;
+    ro.sceneDepthOffsetM=o.sceneDepthOffsetM;
     ro.seed=o.seed; ro.samplesPerFrame=o.spp; ro.maxInflightCycles=o.inflight;
     ro.temporal=o.temporal; ro.spatial=o.spatial; ro.diagnostics=o.diagnostics;
     ro.minEyeDistance=registry.current().minEyeDistance;
@@ -188,6 +209,7 @@ int main(int argc,char** argv) try {
     Vec3 mouseEye=registry.current().referenceEye;
     Vec3 mouseBase=mouseEye;
     std::set<std::string> pendingViewport,needsCalibration;
+    std::atomic<bool> pendingTargetReset{false};
     uint64_t mouseSequence=1,mouseReset=0;
     // The server is destroyed first on every exception path, before its callback state.
     HttpServer server(publisher,(root/"web").string());
@@ -201,6 +223,7 @@ int main(int argc,char** argv) try {
     server.setViewportHandler([&](const std::string& id,double,double,double) {
         std::lock_guard<std::mutex> lock(mouseMutex); pendingViewport.insert(id);
     });
+    if(camera) server.setTrackingResetHandler([&] { pendingTargetReset=true; });
     if(o.serve) { server.start(static_cast<uint16_t>(o.port)); std::cout<<"http://127.0.0.1:"<<server.port()<<"/view/"<<registry.current().surfaces.front().id<<'\n'; }
     std::unique_ptr<EyeLog> eyeLog;
     if(!o.record.empty()&&!camera) eyeLog=std::make_unique<EyeLog>(o.record);
@@ -209,7 +232,7 @@ int main(int argc,char** argv) try {
     environment<<"{\"schema_version\":1,\"scope\":\"software_run\",\"opencv_headers\":"<<jsonQuote(CV_VERSION)
                <<",\"opencv_runtime\":"<<jsonQuote(cv::getVersionString())<<",\"input_mode\":"<<jsonQuote(o.mode)
                <<",\"config\":"<<jsonQuote(configPath.string())<<",\"calibration_status\":"<<jsonQuote(registry.current().calibrationStatus)
-               <<",\"seed\":"<<o.seed<<",\"renderer\":"<<renderer.metrics();
+               <<",\"seed\":"<<o.seed<<",\"eye_transition_ms\":"<<(camera?o.eyeTransitionMs:0)<<",\"renderer\":"<<renderer.metrics();
     if(camera) environment<<",\"camera\":"<<cameraJson(camera->metrics());
     environment<<"}\n";
     std::signal(SIGINT,signalHandler); std::signal(SIGTERM,signalHandler); std::signal(SIGHUP,signalHandler);
@@ -226,6 +249,7 @@ int main(int argc,char** argv) try {
     const int64_t started=monotonicNowNs();
     uint64_t frame=0,lastReset=0,lastRecorded=~uint64_t(0),reloads=0,reloadFailures=0;
     EyeSample eye; eye.eyeRawWorldM=eye.eyeFilteredWorldM=registry.current().referenceEye;
+    EyePresentation presentation(o.eyeTransitionMs*.001);
     while(!stopping&&(o.frames==0||frame<static_cast<uint64_t>(o.frames))) {
         publish();
         if(reloading) {
@@ -250,7 +274,10 @@ int main(int argc,char** argv) try {
         }
         const int64_t now=monotonicNowNs();
         const double sceneTime=double(frame)/30.0;
-        if(camera) eye=camera->latest(now);
+        if(camera) {
+            if(pendingTargetReset.exchange(false)) camera->resetTarget();
+            eye=camera->latest(now);
+        }
         else if(replay) eye=replay->at(static_cast<int64_t>(sceneTime*1e9));
         else {
             eye.sequence=frame+1; eye.state=TrackingState::tracking; eye.accepted=true; eye.rejectionReason.clear();
@@ -260,7 +287,7 @@ int main(int argc,char** argv) try {
             else { std::lock_guard<std::mutex> lock(mouseMutex); eye.eyeRawWorldM=mouseEye; eye.sequence=mouseSequence; eye.resetGeneration=mouseReset; }
             eye.eyeFilteredWorldM=eye.eyeRawWorldM;
         }
-        RenderSnapshot snapshot; snapshot.eye=eye.eyeFilteredWorldM; snapshot.frameId=frame;
+        RenderSnapshot snapshot; snapshot.eye=camera?presentation.update(eye,now):eye.eyeFilteredWorldM; snapshot.frameId=frame;
         snapshot.sceneTime=sceneTime; snapshot.renderStartedNs=now; snapshot.eyeSequence=eye.sequence;
         snapshot.resetHistory=eye.resetGeneration!=lastReset;
         if(!renderer.render(snapshot)) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
@@ -272,13 +299,15 @@ int main(int argc,char** argv) try {
                   <<",\"eye_sequence\":\""<<eye.sequence<<"\",\"eye_world_m\":["<<snapshot.eye.x<<','<<snapshot.eye.y<<','<<snapshot.eye.z
                   <<"],\"scene_time_s\":"<<sceneTime<<",\"render_started_ns\":\""<<now<<"\",\"tracking_state\":"<<jsonQuote(toString(eye.state))
                   <<",\"renderable\":"<<(s.enabled&&projection.valid?"true":"false")<<",\"layout_revision\":"<<registry.current().revision
-                  <<",\"surface_revision\":"<<s.revision<<",\"internal_size\":["<<s.internalWidth<<','<<s.internalHeight<<"]}\n";
+                  <<",\"surface_revision\":"<<s.revision<<",\"internal_size\":["<<s.internalWidth<<','<<s.internalHeight<<"]"
+                  <<",\"eye_transition_ms\":"<<(camera?o.eyeTransitionMs:0)<<",\"scene_depth_offset_m\":"<<o.sceneDepthOffsetM<<"}\n";
         }
         ++frame;
         auto displayCalibration=registry.current().calibrationStatus;
         if(camera&&trackingCalibrationApproximate&&displayCalibration=="calibrated") displayCalibration="approximate";
         std::string status="{\"calibration_status\":"+jsonQuote(displayCalibration)+",\"screens_calibration_status\":"+jsonQuote(registry.current().calibrationStatus)+",\"tracking_calibration_approximate\":"+(trackingCalibrationApproximate?"true":"false")+",\"viewport_requires_calibration\":"+(needsCalibration.empty()?"false":"true")+",\"mode\":"+jsonQuote(o.mode)+",\"render_mode\":"+jsonQuote(o.renderMode)+",\"tracking_state\":"+jsonQuote(toString(eye.state))+",\"frame_id\":\""+std::to_string(frame-1)+"\",\"surface_visibility\":"+visibilityJson(registry.current(),snapshot.eye)+",\"renderer\":"+renderer.metrics();
         if(camera) status+=",\"camera\":"+cameraJson(camera->metrics())+",\"input_age_ns\":"+(eye.captureReceivedNs>0?jsonQuote(std::to_string(std::max<int64_t>(0,now-eye.captureReceivedNs))):"null");
+        status+=",\"status_updated_ns\":"+jsonQuote(std::to_string(monotonicNowNs()))+",\"tracking\":"+trackingJson(eye)+",\"eye_transition_ms\":"+std::to_string(camera?o.eyeTransitionMs:0);
         server.setStatusJson(status+"}");
         if(!o.benchmark&&o.renderMode!="pt_reference") {
             const int64_t due=started+static_cast<int64_t>(double(frame)/30*1e9);
@@ -300,7 +329,7 @@ int main(int argc,char** argv) try {
     std::ofstream metrics(fs::path(o.output)/"metrics.json");
     metrics<<"{\"schema_version\":1,\"scope\":\"cloud_or_local_software_only\",\"cycles\":"<<frame
            <<",\"elapsed_s\":"<<double(monotonicNowNs()-started)/1e9<<",\"reloads\":"<<reloads<<",\"reload_failures\":"<<reloadFailures
-           <<",\"renderer\":"<<renderer.metrics()<<",\"stream\":"<<publisher.metricsJson();
+           <<",\"eye_transition_ms\":"<<(camera?o.eyeTransitionMs:0)<<",\"renderer\":"<<renderer.metrics()<<",\"stream\":"<<publisher.metricsJson();
     if(camera) metrics<<",\"camera\":"<<cameraJson(camera->metrics());
     metrics<<"}\n";
     std::cout<<"completed cycles="<<frame<<" results="<<fs::absolute(o.output)<<'\n';

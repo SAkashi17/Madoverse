@@ -1,0 +1,7 @@
+python3 scripts/test_camera_prepare.py
+PASS synthetic screen geometry, coordinate units, private permissions, preserved intrinsics and approximate propagation
+PASS existing preparation preserved byte for byte
+PASS missing and invalid inputs refused without implicit position or orientation
+PASS rounded output dimensions and internal pixel budget match renderer configuration
+PASS invalid intrinsics produce failure metadata and no runnable setup
+No camera, model, GUI, GL rendering or HTTP server opened; no physical acceptance performed.

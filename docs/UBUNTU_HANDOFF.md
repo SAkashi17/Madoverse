@@ -1,8 +1,13 @@
 # Ubuntu実機・初回検証の引き継ぎ
 
 作成日：2026年10月15日。README、検証報告、Makefile、実際のCLI・HTTP・校正コードを照合した手順。
-**Ubuntu／Mac実機では未実施**。クラウドで確認した箇所を個別に記し、現場での成功へ読み替えない。
+**初版作成時点ではUbuntu／Mac実機で未実施**。クラウドで確認した箇所を個別に記し、現場での成功へ読み替えない。
 初回はモデル・カメラなしで1面、次に2面を表示する。旧2面水槽は未提供のため対象外。
+
+10月19日追記：初版作成後に共有されたUbuntu通常端末の結果は
+[ubuntu-reported-results.md](ubuntu-reported-results.md) に記録した。
+Mac通信が使えない間の作品表示・GPU生成性能測定は
+[UBUNTU_LOCAL_VALIDATION.md](UBUNTU_LOCAL_VALIDATION.md) を参照。
 
 ## 1. 引き継ぐブランチ・コミット
 

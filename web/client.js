@@ -7,6 +7,7 @@
   let generation = 0, running = false, controller = null, after = '0', epoch = '';
   let sourceWidth = 1, sourceHeight = 1, worker = null, mouseBusy = false;
   let reportController = null, reportTimer = null;
+  let statusWorker = null, statusController = null;
   // Keep frame IDs and nanosecond metadata as strings (never Number).
   function layout(report = true) {
     const scale = Math.min(innerWidth / sourceWidth, innerHeight / sourceHeight);
@@ -40,6 +41,59 @@
     epoch = ''; after = '0';
   }
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const tracking = document.querySelector('#tracking');
+  const trackingReset = document.querySelector('#tracking-reset');
+  let resettingTracking = false;
+  function showStatus(status) {
+    calibration.textContent = status.calibration_status === 'calibrated' && !status.viewport_requires_calibration
+      ? '校正済み（表示領域を変更した場合は再確認）' : 'サンプル配置／未校正・近似追跡';
+    tracking.textContent = '';
+    trackingReset.hidden = status.mode !== 'camera';
+    if (status.mode !== 'camera') return;
+    const messages = {
+      unacquired:'顔の追跡待ちです。顔全体をカメラに向けてください',
+      tracking:'顔に追従しています',
+      holding:'顔の推定が途切れたため、直前の視点を保持しています',
+      waiting:'顔の推定を待っています。直前の視点を保持しています',
+      recovering:'顔を再確認しています。視点の復帰を待ってください'
+    };
+    const observation = status.camera?.last_observation;
+    const reason = observation?.accepted === false ? observation.rejection_reason : '';
+    const advice = {
+      reprojection_error:'顔の点とモデルのずれが大きいため、顔全体を正面から向けてください',
+      no_face:'顔全体がカメラに入る位置へ戻ってください',
+      target_mismatch:'直前に追跡できた位置へ戻ってください',
+      head_orientation:'カメラへ顔を向けてください',
+      ambiguous_candidates:'複数の顔候補があります。カメラに映る人を1人にしてください'
+    };
+    tracking.textContent = messages[status.tracking_state] || '顔の追跡状態を確認しています';
+    if (status.tracking_state !== 'tracking' && advice[reason]) tracking.textContent += ` · ${advice[reason]}`;
+  }
+  trackingReset.addEventListener('click', async () => {
+    if (resettingTracking) return;
+    resettingTracking = true; trackingReset.disabled = true;
+    const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 2000);
+    try {
+      const response = await fetch('/api/v1/tracking/reset', {method:'POST', signal:abort.signal, cache:'no-store'});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      tracking.textContent = '追跡のやり直しを受け付けました。顔全体をカメラへ向けてください';
+    } catch (_) { tracking.textContent = '追跡をやり直せませんでした。接続を確認してもう一度押してください'; }
+    finally { clearTimeout(timer); resettingTracking = false; trackingReset.disabled = false; }
+  });
+  async function statusLoop() {
+    while (running) {
+      const abort = new AbortController(); statusController = abort;
+      const timer = setTimeout(() => abort.abort(), 2000);
+      try {
+        const response = await fetch('/api/v1/status', {cache:'no-store', signal:abort.signal});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const status = await response.json();
+        if (running && !abort.signal.aborted) showStatus(status);
+      } catch (_) { if (running) tracking.textContent = '追跡状態を取得できません。配信元との接続を確認してください'; }
+      finally { clearTimeout(timer); statusController = null; }
+      if (running) await pause(1000);
+    }
+  }
   async function loop() {
     while (running) {
       const ownGeneration = generation;
@@ -84,16 +138,13 @@
     // One loop owns request, receive, decode, and draw. A rapid restart waits for
     // an aborted old loop to exit before creating another loop.
     if (!worker) worker = loop().finally(() => { worker = null; });
+    if (!statusWorker) statusWorker = statusLoop().finally(() => { statusWorker = null; });
     layout();
-    try { const status = await (await fetch('/api/v1/status', {cache:'no-store'})).json();
-      calibration.textContent = status.calibration_status === 'calibrated' && !status.viewport_requires_calibration
-        ? '校正済み（表示領域を変更した場合は再確認）' : 'サンプル配置／未校正・近似追跡';
-    } catch (_) { calibration.textContent = '校正状態は未確認'; }
   });
-  document.querySelector('#stop').addEventListener('click', () => { running = false; invalidate(); state.textContent = '停止'; });
+  document.querySelector('#stop').addEventListener('click', () => { running = false; invalidate(); statusController?.abort(); state.textContent = '停止'; tracking.textContent = ''; });
   document.querySelector('#timing').addEventListener('change', event => { state.classList.toggle('timing', event.target.checked); });
   addEventListener('resize', () => { invalidate(); layout(); calibration.textContent = '表示領域が変更されました。実寸の再確認・再校正が必要です'; });
-  addEventListener('pagehide', () => { running = false; invalidate(); clearTimeout(reportTimer); reportController?.abort(); });
+  addEventListener('pagehide', () => { running = false; invalidate(); statusController?.abort(); clearTimeout(reportTimer); reportController?.abort(); });
   canvas.addEventListener('pointermove', async event => {
     if (!document.querySelector('#mouse').checked || mouseBusy) return;
     const rect = canvas.getBoundingClientRect();

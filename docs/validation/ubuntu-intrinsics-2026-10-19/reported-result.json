@@ -1,0 +1,27 @@
+{
+  "reported_date": "2026-10-19",
+  "reported_timezone": "Asia/Tokyo",
+  "scope": "user-reported Ubuntu offline camera intrinsic calibration",
+  "provenance": "intrinsics summary and exit/path pasted by user",
+  "source_revision_reference": "df78ef7dbbd2f78bdba030a2925e95466e0a2531",
+  "actual_ubuntu_git_head_received": false,
+  "reported_exit_code": 0,
+  "reported_accepted_views": 12,
+  "reported_image_size_px": [
+    1280,
+    720
+  ],
+  "minimum_accepted_views_requirement": 6,
+  "default_max_reprojection_rms_px": 1.5,
+  "reported_rms_within_default_threshold": true,
+  "intrinsics_result": "reported_pass",
+  "reported_camera_yaml": "<repo>/local/ubuntu-board-preview.d1RzkNj3/intrinsics.8M0eikcY/camera.yml",
+  "raw_residual_and_calibration_measurements_storage": "ignored local/ only",
+  "calibration_yaml_and_images_received": false,
+  "camera_matrix_and_distortion_received": false,
+  "user_confirmed_camera_type": "built-in camera above Ubuntu laptop display",
+  "extrinsics_and_personal_scale_validated": false,
+  "installation_validated": false,
+  "new_build_or_verify_run": false,
+  "next_step": "measure Ubuntu display area and camera placement, then prepare screen-referenced extrinsic calibration"
+}

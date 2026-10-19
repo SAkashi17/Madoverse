@@ -10,4 +10,15 @@ if [ ! -x "$project_root/build/portal" ]; then
   exit 1
 fi
 cd -- "$project_root"
+# Existing private launch scripts call this wrapper without forwarding extra
+# arguments. An explicit CLI value wins over this opt-in environment setting.
+if [ -n "${PORTAL_SCENE_DEPTH_OFFSET_M:-}" ]; then
+  portal_depth_argument_present=false
+  for portal_argument in "$@"; do
+    if [ "$portal_argument" = --scene-depth-offset-m ]; then portal_depth_argument_present=true; fi
+  done
+  if [ "$portal_depth_argument_present" = false ]; then
+    set -- "$@" --scene-depth-offset-m "$PORTAL_SCENE_DEPTH_OFFSET_M"
+  fi
+fi
 exec "$project_root/build/portal" "$@"

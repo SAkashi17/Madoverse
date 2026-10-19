@@ -1,0 +1,23 @@
+Opening /dev/video0 at requested 1280x720; hold the complete board in view and change its pose between saves.
+QSocketNotifier: Can only be used with threads started with QThread
+Complete board not detected; saved=0/12
+Saved board-001.png (1/12); change angle/distance/position
+Complete board not detected; saved=1/12
+Complete board not detected; saved=1/12
+Complete board not detected; saved=1/12
+Complete board not detected; saved=1/12
+Saved board-002.png (2/12); change angle/distance/position
+Complete board not detected; saved=2/12
+Saved board-003.png (3/12); change angle/distance/position
+Saved board-004.png (4/12); change angle/distance/position
+Saved board-005.png (5/12); change angle/distance/position
+Saved board-006.png (6/12); change angle/distance/position
+Saved board-007.png (7/12); change angle/distance/position
+Saved board-008.png (8/12); change angle/distance/position
+Saved board-009.png (9/12); change angle/distance/position
+Saved board-010.png (10/12); change angle/distance/position
+Saved board-011.png (11/12); change angle/distance/position
+Saved board-012.png (12/12); change angle/distance/position
+Saved 12/12 images; result="<repo>/local/ubuntu-board-preview.d1RzkNj3/images"; calibration has not been performed
+終了コード: 0
+保存先: <repo>/local/ubuntu-board-preview.d1RzkNj3

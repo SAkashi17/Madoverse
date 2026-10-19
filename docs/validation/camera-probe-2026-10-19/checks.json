@@ -1,0 +1,37 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud camera-free probe CLI validation",
+  "source_base_commit": "d94fb69019f1848f813a246691a26e4d36450b48",
+  "build": {
+    "command": "make -j2 all",
+    "exit_code": 0,
+    "log": "artifacts/camera-probe/build.log",
+    "log_sha256": "c5eadb4f3241ea8a120a1f1466e953186ff4d7e032f809189d164d9aa7deb7fa"
+  },
+  "capture_test": {
+    "command": "make capture-test",
+    "exit_code": 0,
+    "log": "docs/validation/camera-probe-2026-10-19/capture-test.log",
+    "log_sha256": "88c13dbc10a3c5af05ffee2fca0d72a0f86c1cbe6ab27878dcd95c34338f8aa6",
+    "mode_conflict_and_missing_output_rejected": "pass",
+    "existing_output_preserved_in_board_and_probe_modes": "pass",
+    "nonexistent_device_probe_failure_and_no_images": "pass",
+    "private_metadata_permissions": "pass",
+    "synthetic_board_blank_and_pdf_checks": "pass"
+  },
+  "full_verify_this_revision": "not_run; capture CLI and documentation only; no environment or shared V4L2/tracking/render/stream changes",
+  "previous_full_verify": "docs/validation/calibration-prep-2026-10-19/checks.json",
+  "source_sha256": {
+    "src/capture.cpp": "41580689404c1a89c8f7a2fcc693fa717ea7f5766310a58364ed930cddd3f91e",
+    "scripts/test_capture.py": "b8fc3b9c2c6df25f578090bdecab4a860214fbfff65ef19d3d915582ef3a3cca"
+  },
+  "binary_sha256": {
+    "build/portal-capture": "492ec432477162e88200a910e8532a0b3366805544baa72273304be2d89ac6ce"
+  },
+  "real_camera_opened_in_cloud": false,
+  "positive_probe_with_real_camera": "not_run",
+  "ubuntu_probe": "not_run",
+  "mac_screen_checkerboard_capture_and_accuracy": "not_run",
+  "measured_physical_square": "not_provided",
+  "installation_validated": false
+}

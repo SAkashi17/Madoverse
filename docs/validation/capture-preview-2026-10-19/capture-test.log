@@ -1,0 +1,12 @@
+python3 scripts/test_capture.py
+PASS known 9x6 board accepted; blank rejected without a camera
+PASS invalid acquisition arguments rejected before creating output or opening device
+PASS probe rejects offline-image mode and requires a new output directory
+PASS diagnostic mode conflicts and missing display rejected before camera/output access; no GUI opened
+PASS existing photo directory preserved in both board and probe modes
+PASS nonexistent-device failure retained as private uncalibrated metadata
+PASS board-free probe records a real device-open failure without photos or a calibration claim
+PASS snapshot device-open failure retained without an image or false board/calibration success
+PASS PDF generator refuses to overwrite the print target
+PASS independent PDF rasterizer -> OpenCV finds the printed 9x6 target
+No actual camera opened; Ubuntu acquisition and physical printed dimensions remain untested.

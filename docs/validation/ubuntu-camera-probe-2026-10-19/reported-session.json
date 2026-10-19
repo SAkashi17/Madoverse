@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "scope": "uncalibrated_camera_probe",
+  "calibrated": 0,
+  "probe_only": 1,
+  "result": "acquisition_ok",
+  "diagnostic": "",
+  "device": "/dev/video0",
+  "requested_width_px": 1280,
+  "requested_height_px": 720,
+  "requested_fps": 30.0,
+  "pixel_format": "MJPEG",
+  "inner_cols": 9,
+  "inner_rows": 6,
+  "requested_images": 0,
+  "saved_images": 0,
+  "decoded_frames": 297.0,
+  "dequeued_frames": 297.0,
+  "elapsed_s": 10.004306825,
+  "observed_decoded_hz": 29.68721423635465,
+  "observed_dequeued_hz": 29.68721423635465
+}

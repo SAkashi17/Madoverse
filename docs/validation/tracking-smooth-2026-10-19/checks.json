@@ -1,0 +1,68 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud synthetic tracking, software EGL, loopback HTTP; separate from Ubuntu feedback",
+  "patch_base": "d5fff072d352c39f01063d749f86c59756e484c0",
+  "verify": {
+    "command": "MESA_SHADER_CACHE_DISABLE=true make -j2 all verify",
+    "exit_code": 0,
+    "log": "docs/validation/tracking-smooth-2026-10-19/verify.log",
+    "sha256": "29ecdd91474e153e813608eb77a267796646f5faab160ba5f39fd447e10b4c49",
+    "raw_log_sha256": "2c1f6c42ac7f562edf6abf00052fadf487bf3dfdd4cb01c2bb6505a08a41435d",
+    "normalization": "Only trailing whitespace removed from the committed log; raw output retained in artifacts/tracking-smooth/verify-final.log"
+  },
+  "synthetic_presentation": {
+    "input_hz": 15,
+    "render_hz": 30,
+    "max_raw_step_m": 0.004,
+    "max_display_step_m": 0.00266667,
+    "transition_ms": 50,
+    "scope": "deterministic software timestamps; no camera or physical performance measurement"
+  },
+  "checks": {
+    "short_rejection_same_target_continuity_with_quality_gates": "pass",
+    "ambiguity_long_loss_and_recovery_gates_retained": "pass",
+    "no_prediction_overshoot_or_continued_motion_on_loss": "pass",
+    "new_target_and_reset_discontinuity": "pass",
+    "resized_even_and_odd_dimensions_restore_original_K_pose": "pass",
+    "synthetic_camera_depth_sign": "pass",
+    "CPU_fixed_window_projection_and_screen_anchor": "pass",
+    "GPU_back_wall_intersection_at_three_eye_depths": "pass",
+    "same_interpolated_eye_for_four_surface_render": "pass",
+    "one_through_four_HTTP_and_reconfiguration": "pass",
+    "finite_antialiased_grid_render": "pass"
+  },
+  "depth_helper": {
+    "summary_log": "docs/validation/tracking-smooth-2026-10-19/depth-helper-summary.log",
+    "syntax": "pass",
+    "static_synthetic_CSV_CLI_exit": 1,
+    "static_CSV_result": "inconclusive",
+    "note": "no new samples; exit 1 is expected and not a physical failure or acceptance"
+  },
+  "model_compatibility": {
+    "checker_build_command": "make build/model-check",
+    "build_exit": 0,
+    "actual_model_test": "not_run; actual model absent in cloud; Ubuntu must run make model-test for new sizes"
+  },
+  "source_sha256": {
+    "Makefile": "191913af28b17503d70d61926ed636695d909510d5700494da28434862b4b999",
+    "include/portal/tracking.hpp": "10b626ddb07ace419f6adc186a99c0d447c3a44cd6c2b38377ff3090d952d942",
+    "src/main.cpp": "a36acae6a93f9aea179f297e6f8b697af5127c479b36ff5cad4e81cb0701543d",
+    "src/tracking/tracking.cpp": "68b60bf7b0016f950946be5ebf0126e73f5c054ac5b54aafc98f108704d2d5b0",
+    "src/tracking/camera.cpp": "932c88bfcec37ed9bdc8d43d93f4841296bd63dda88d349b43859b78652f806a",
+    "src/tracking/detector_input.hpp": "63f1e68521477b7de8bd0afa1edab730732252afd5504af78d6c44d4aa61dc40",
+    "shaders/pathtrace.frag": "49478d53c95cb8bb0a3ec9736c96c3a5c6c09d778e49d2d4f0dfa12f7fe2ba81",
+    "tests/tracking_test.cpp": "91d5758d1441d74e8f5454b84d55c169d34d5fb12bd9178db5a83e3345fe1c10",
+    "tests/geometry_test.cpp": "e635f5294ff7a6a7997e9ffc6385cba8ca75d298dc754a7e71838477f57aad12",
+    "tests/render_checks.cpp": "5db201c3a3b13c60c3b0c62e3bcb6a41f1de507f073c3370174db049d8401eac",
+    "tests/model_check.cpp": "9d150d1817db0ca02fa81433b33de3116574da5cd1564b71a2e69a1714f0a5fe",
+    "scripts/validate_app.py": "5fa6834a3995ad590c4af8d229a994dd66945b6aeeb1c38dba71eae13dec3cc5",
+    "scripts/check-camera-depth.py": "98ee223cb6adb06f486e0ee6c89fa102579db07e9de987a06d35e0b0a47d1e7a"
+  },
+  "real_camera_opened": false,
+  "native_browser_opened": false,
+  "face_model_loaded": false,
+  "personal_calibration_committed": false,
+  "Ubuntu_post_change_smoothness_speed_direction_and_latency": "not_run",
+  "installation_validated": false,
+  "overall_status": "in_progress"
+}

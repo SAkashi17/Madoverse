@@ -60,6 +60,35 @@ TrackingState trackingStateFromString(const std::string& s) {
         if(s==toString(k)) return k;
     throw std::runtime_error("unknown tracking state: "+s);
 }
+EyePresentation::EyePresentation(double transitionSeconds) {
+    if(!std::isfinite(transitionSeconds)||transitionSeconds<0||transitionSeconds>.1)
+        throw std::invalid_argument("eye transition must be 0..0.1 seconds");
+    durationNs_=int64_t(std::llround(transitionSeconds*1e9));
+}
+Vec3 EyePresentation::update(const EyeSample& sample,int64_t nowNs) {
+    if(nowNs<0||!finite(sample.eyeFilteredWorldM)) throw std::invalid_argument("presentation requires finite eye and nonnegative clock");
+    const bool discontinuity=!initialized_||nowNs<lastNowNs_||sample.resetGeneration!=reset_||
+        sample.targetGeneration!=target_||sample.calibrationGeneration!=calibration_;
+    if(discontinuity||durationNs_==0) {
+        if(!initialized_||sample.accepted||sample.state==TrackingState::unacquired||durationNs_==0)
+            eye_=sample.eyeFilteredWorldM;
+        moving_=false;
+    } else if(!sample.accepted||(sample.state!=TrackingState::tracking&&sample.state!=TrackingState::recovering)) {
+        moving_=false; // Loss freezes the exact displayed position, including an unfinished transition.
+    } else {
+        if(moving_) {
+            const double t=std::clamp(double(nowNs-startedNs_)/durationNs_,0.0,1.0);
+            eye_=from_*(1-t)+to_*t;
+            if(t>=1) moving_=false;
+        }
+        if(sample.sequence!=sequence_) {
+            from_=eye_;to_=sample.eyeFilteredWorldM;startedNs_=nowNs;moving_=true;
+        }
+    }
+    initialized_=true;lastNowNs_=nowNs;sequence_=sample.sequence;reset_=sample.resetGeneration;
+    target_=sample.targetGeneration;calibration_=sample.calibrationGeneration;
+    return eye_;
+}
 OneEuroFilter::OneEuroFilter(OneEuroConfig config):config_(config) {
     if(!positive(config.minCutoffHz)||!positive(config.derivativeCutoffHz)||!std::isfinite(config.beta)||config.beta<0)
         throw std::invalid_argument("One Euro cutoffs must be positive Hz; beta must be finite and nonnegative");
@@ -90,11 +119,12 @@ TrackingEngine::TrackingEngine(Vec3 referenceEye,TrackingConfig config)
 void TrackingEngine::lose(int64_t now,const std::string& reason,bool ambiguous) {
     sample_.accepted=false; sample_.rejectionReason=reason;
     recoveryCount_=0; recoveryStartNs_=-1;
+    if(ambiguous||reason=="timestamp_regression") lastAcceptedWasTracking_=false;
     if(!targetSet_) { sample_.state=ambiguous?TrackingState::waiting:TrackingState::unacquired; return; }
     const double age=lastAcceptedNs_<0?config_.longLossSeconds:seconds(now,lastAcceptedNs_);
     sample_.state=(!ambiguous&&age<=config_.holdSeconds)?TrackingState::holding:TrackingState::waiting;
     if(age>=config_.longLossSeconds&&!longLossReset_) {
-        filter_.reset(); sample_.resetGeneration++; longLossReset_=true;
+        filter_.reset(); sample_.resetGeneration++; longLossReset_=true;lastAcceptedWasTracking_=false;
     }
 }
 EyeSample TrackingEngine::advance(int64_t nowNs) {
@@ -105,25 +135,34 @@ EyeSample TrackingEngine::advance(int64_t nowNs) {
     }
     return sample_;
 }
-void TrackingEngine::resetTarget() {
+void TrackingEngine::resetTarget(int64_t notBeforeCaptureNs) {
+    if(notBeforeCaptureNs<0) throw std::invalid_argument("target reset requires a nonnegative capture cutoff");
+    notBeforeCaptureNs_=notBeforeCaptureNs;
     targetSet_=false; lastInputNs_=lastAcceptedNs_=recoveryStartNs_=-1;
-    recoveryCount_=0; filter_.reset(); longLossReset_=false;
+    recoveryCount_=0; filter_.reset(); longLossReset_=false;lastAcceptedWasTracking_=false;
     sample_.resetGeneration++; sample_.state=TrackingState::unacquired;
     sample_.accepted=false; sample_.rejectionReason="target_reset";
     sample_.eyeRawWorldM=sample_.eyeFilteredWorldM=reference_;
 }
 EyeSample TrackingEngine::process(uint64_t sequence,int64_t captureNs,int64_t completedNs,
                                   const std::vector<EyeCandidate>& candidates,uint64_t calibrationGeneration) {
+    if(calibrationGeneration==0) throw std::invalid_argument("calibration generation must be positive");
+    if(captureNs>=0&&captureNs<notBeforeCaptureNs_) {
+        // A DNN result already in flight at reset must not acquire a target in the new session.
+        auto rejected=sample_;rejected.sequence=sequence;rejected.captureReceivedNs=captureNs;
+        rejected.estimateCompletedNs=completedNs;rejected.accepted=false;rejected.rejectionReason="before_target_reset";
+        return rejected;
+    }
     if(lastInputNs_>=0&&sequence==sample_.sequence) return sample_; // same sample never filtered twice
     const uint64_t previousSequence=sample_.sequence;
     sample_.sequence=sequence; sample_.captureReceivedNs=captureNs; sample_.estimateCompletedNs=completedNs;
     sample_.accepted=false;
-    if(calibrationGeneration==0) throw std::invalid_argument("calibration generation must be positive");
     if(sample_.calibrationGeneration!=0&&sample_.calibrationGeneration!=calibrationGeneration) {
         filter_.reset(); sample_.resetGeneration++; recoveryCount_=0; recoveryStartNs_=-1;
         // Old and new world coordinates cannot be compared for target association or speed.
         // Restart the association session; multiple candidates still require an unambiguous target.
         targetSet_=false; lastAcceptedNs_=-1;
+        lastAcceptedWasTracking_=false;
         sample_.state=TrackingState::waiting; longLossReset_=true;
     }
     sample_.calibrationGeneration=calibrationGeneration;
@@ -159,6 +198,10 @@ EyeSample TrackingEngine::process(uint64_t sequence,int64_t captureNs,int64_t co
     if(!targetSet_) {
         targetSet_=true; sample_.targetGeneration++; sample_.resetGeneration++;
         filter_.reset(); sample_.state=TrackingState::tracking;
+    } else if(lastAcceptedWasTracking_&&lastAcceptedNs_>=0&&!longLossReset_&&seconds(captureNs,lastAcceptedNs_)<=config_.holdSeconds) {
+        // A brief rejected observation does not lose an established target. All
+        // quality/association/speed gates above still pass before this resume.
+        sample_.state=TrackingState::tracking;recoveryCount_=0;recoveryStartNs_=-1;
     } else if(sample_.state!=TrackingState::tracking) {
         if(recoveryCount_==0) { recoveryStartEye_=sample_.eyeFilteredWorldM; recoveryStartNs_=-1; }
         recoveryCount_++;
@@ -175,6 +218,7 @@ EyeSample TrackingEngine::process(uint64_t sequence,int64_t captureNs,int64_t co
     sample_.detectionConfidence=float(c.confidence); sample_.reprojectionRmsPx=float(c.reprojectionRmsPx);
     sample_.accepted=true; sample_.rejectionReason.clear();
     lastAcceptedNs_=captureNs; lastRaw_=c.eyeWorldM; lastCandidate_=c; longLossReset_=false;
+    lastAcceptedWasTracking_=sample_.state==TrackingState::tracking;
     return sample_;
 }
 } // namespace portal

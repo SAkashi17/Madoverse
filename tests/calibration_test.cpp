@@ -3,6 +3,7 @@
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -76,6 +77,35 @@ void fileTests(){
     expect(cli(combine)==0,"Explicit measured viewer combines");
     const auto measured=loadTrackingCalibration(base+"/tracking.yml");expect(!measured.approximate,"Measured flags propagate into combined calibration");near(measured.faceScale,1.1,1e-12,"Personal scale preserved");
     expect(cli({"portal-calibrate","intrinsics","--kind","viewer","--output",base+"/bad.yml"})==1,"Wrong command option rejected");
+    const std::vector<std::string> manual{"portal-calibrate","manual-extrinsics","--camera",base+"/camera.yml",
+        "--position-x-m",".02","--position-y-m",".14","--position-z-m","-.003",
+        "--assume-screen-normal","--output",base+"/manual.yml"};
+    expect(cli(manual)==0,"Explicit manual position and orientation assumption accepted");
+    {cv::FileStorage f(base+"/manual.yml",cv::FileStorage::READ);
+        expect(static_cast<int>(f["approximate"])==1&&static_cast<int>(f["orientation_assumed"])==1,"Manual pose always labelled approximate");
+        expect(f["rms_px"].empty()&&static_cast<int>(f["reprojection_rms_available"])==0,"No invented residual for manual pose");}
+    auto manualCombine=combine;
+    for(auto& argument:manualCombine)if(argument==base+"/extrinsics.yml")argument=base+"/manual.yml";
+    expect(cli(manualCombine)==0,"Manual pose combines with measured viewer");
+    const auto approximate=loadTrackingCalibration(base+"/tracking.yml");
+    expect(approximate.approximate,"Measured viewer cannot promote an assumed camera pose to measured");
+    const auto& transform=approximate.worldFromCamera;
+    const auto origin=transform.apply({0,0,0,1});
+    near(origin[0],.02,1e-12,"Manual optical centre X");near(origin[1],.14,1e-12,"Manual optical centre Y");near(origin[2],-.003,1e-12,"Manual optical centre Z");
+    const auto right=transform.apply({1,0,0,0}),down=transform.apply({0,1,0,0}),forward=transform.apply({0,0,1,0});
+    near(right[0],-1,0,"Outward camera image-right points to screen-left");
+    near(down[1],-1,0,"Camera image-down points to screen-down");
+    near(forward[2],1,0,"Camera forward points toward viewer; positive world Z");
+    std::ifstream beforeManual(base+"/manual.yml");const std::string previousManual((std::istreambuf_iterator<char>(beforeManual)),{});beforeManual.close();
+    auto missingAssumption=manual;missingAssumption.erase(std::find(missingAssumption.begin(),missingAssumption.end(),"--assume-screen-normal"));
+    expect(cli(missingAssumption)==1,"No implicit orientation assumption");
+    auto nonfinite=manual;nonfinite[std::find(nonfinite.begin(),nonfinite.end(),"--position-y-m")-nonfinite.begin()+1]="nan";
+    expect(cli(nonfinite)==1,"Nonfinite manual position rejected");
+    auto missingPosition=manual;auto position=std::find(missingPosition.begin(),missingPosition.end(),"--position-z-m");missingPosition.erase(position,position+2);
+    expect(cli(missingPosition)==1,"All three position coordinates required");
+    auto wrongMode=combine;wrongMode.push_back("--assume-screen-normal");expect(cli(wrongMode)==1,"Assumption flag rejected on other commands");
+    std::ifstream afterManual(base+"/manual.yml");const std::string retainedManual((std::istreambuf_iterator<char>(afterManual)),{});
+    expect(retainedManual==previousManual,"Invalid manual updates preserve prior pose byte for byte");
 }
 }
 int main(){try{mathTests();fileTests();std::cout<<"calibration: "<<checks<<" synthetic checks passed; no real calibration performed\n";return 0;}catch(const std::exception& e){std::cerr<<"calibration FAILED: "<<e.what()<<'\n';return 1;}}

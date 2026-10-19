@@ -123,6 +123,9 @@ kill -HUP "$PORTAL_PID"
 `portal-calibrate intrinsics` → `extrinsics` → `combine` を使う。
 カメラを自動起動するツールではない。テンプレートのボード世界姿勢は未測定であり、
 実測した `T_W_B` と `world_pose_measured` を設定するまで外部校正で拒否される。
+手測定による初回の近似確認には、別の`manual-extrinsics`経路と
+[APPROXIMATE_CAMERA_CHECK.md](APPROXIMATE_CAMERA_CHECK.md)を使える。
+位置の3成分と画面法線を仮定する指定を明示し、一般顔モデルも含めて近似のまま保存する。
 顔スケールのテンプレートも本人校正済みではない。未測定値を含む結合出力は近似として扱う。
 
 追跡校正の入力形式は、`schema_version`、`image_width_px`、`image_height_px`、`camera_matrix`（行順9値）、

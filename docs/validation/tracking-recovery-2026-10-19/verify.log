@@ -1,0 +1,414 @@
+./build/geometry-test
+geometry: 170 checks passed (T01/T02/T03/T18/T20, budgets, registry)
+./build/latest-slot-test
+T13 PASS: capture_latest_slot published=2000 consumed=2 overwrites=1998 peak_pending_frames=1 peak_pending_bytes=4096 peak_pending_plus_consumer_bytes=8192 close_wakeup=pass
+python3 -m unittest discover -s tests -v
+test_clock_reversal_or_nonfinite_input_is_rejected (test_benchmark_evidence.BenchmarkEvidence.test_clock_reversal_or_nonfinite_input_is_rejected) ... ok
+test_cpu_renderer_cannot_be_reported_as_hardware (test_benchmark_evidence.BenchmarkEvidence.test_cpu_renderer_cannot_be_reported_as_hardware) ... ok
+test_missing_frame_unexpected_surface_or_invalid_projection_is_rejected (test_benchmark_evidence.BenchmarkEvidence.test_missing_frame_unexpected_surface_or_invalid_projection_is_rejected) ... ok
+test_missing_or_duplicate_surface_does_not_count_as_complete_cycle (test_benchmark_evidence.BenchmarkEvidence.test_missing_or_duplicate_surface_does_not_count_as_complete_cycle) ... ok
+test_rate_uses_complete_cycle_start_intervals_after_warmup (test_benchmark_evidence.BenchmarkEvidence.test_rate_uses_complete_cycle_start_intervals_after_warmup) ... ok
+test_same_timestamp_cannot_hide_different_eye_or_scene (test_benchmark_evidence.BenchmarkEvidence.test_same_timestamp_cannot_hide_different_eye_or_scene) ... ok
+test_four_normals (test_sample_layouts.LayoutFixtures.test_four_normals) ... ok
+test_ray_intersection_and_projection (test_sample_layouts.LayoutFixtures.test_ray_intersection_and_projection) ... ok
+test_rectangles_and_output_aspect (test_sample_layouts.LayoutFixtures.test_rectangles_and_output_aspect) ... ok
+test_reference_eye_in_front (test_sample_layouts.LayoutFixtures.test_reference_eye_in_front) ... ok
+test_sample_edge_gaps (test_sample_layouts.LayoutFixtures.test_sample_edge_gaps) ... ok
+test_surface_counts_and_stable_ids (test_sample_layouts.LayoutFixtures.test_surface_counts_and_stable_ids) ... ok
+test_total_pixel_policy (test_sample_layouts.LayoutFixtures.test_total_pixel_policy) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.002s
+
+OK
+python3 scripts/check_environment.py --require-dev --output artifacts/environment.json
+{
+  "system": "Linux",
+  "machine": "x86_64",
+  "python": "3.12.14",
+  "checks": {
+    "compiler": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "g++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+    },
+    "cxx17": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "",
+      "run": {
+        "ok": true,
+        "exit_code": 0,
+        "output": ""
+      }
+    },
+    "opencv4": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "4.6.0"
+    },
+    "egl": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "1.5"
+    },
+    "gl": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "1.2"
+    },
+    "opencv_4_6": {
+      "ok": true,
+      "actual": "4.6.0"
+    },
+    "native_build": {
+      "ok": true,
+      "exit_code": 0,
+      "output": "",
+      "run": {
+        "ok": true,
+        "exit_code": 0,
+        "output": "headers=4.6.0 runtime=4.6.0 JPEG=633 EGL=12448"
+      }
+    }
+  },
+  "runtime_libraries": {
+    "EGL": "libEGL.so.1",
+    "GL": "libGL.so.1"
+  },
+  "dev_ready": true
+}
+python3 scripts/gl_smoke.py --software --output artifacts/gl-smoke.json
+{
+  "egl_version": "1.5",
+  "vendor": "Mesa",
+  "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+  "gl_version": "4.5 (Core Profile) Mesa 25.0.7-2+deb13u1",
+  "glsl_version": "4.50",
+  "rgba32f_pixel": [
+    0.25,
+    0.5,
+    0.75,
+    1.0
+  ],
+  "ok": true,
+  "software_renderer": true,
+  "scope": "Environment smoke test, not the artwork or a performance benchmark"
+}
+make -C reference/path_tracing_demo
+make[1]: Entering directory '/workspace/portal-path-tracing/reference/path_tracing_demo'
+make[1]: 'path_tracing' is up to date.
+make[1]: Leaving directory '/workspace/portal-path-tracing/reference/path_tracing_demo'
+make -C reference/portal_path_tracing
+make[1]: Entering directory '/workspace/portal-path-tracing/reference/portal_path_tracing'
+make[1]: 'portal_path_tracing' is up to date.
+make[1]: Leaving directory '/workspace/portal-path-tracing/reference/portal_path_tracing'
+g++ -Iinclude -DPORTAL_RESOURCE_ROOT='"/workspace/portal-path-tracing"' -O2 -g -std=c++17 -Wall -Wextra -Wpedantic -pthread -I/workspace/portal-path-tracing/local/sysroot/usr/include/opencv4  -DPORTAL_CALIBRATION_NO_MAIN src/calibration.cpp src/geometry/geometry.cpp src/tracking/pose.cpp src/tracking/tracking.cpp tests/calibration_test.cpp -o build/calibration-test -Wl,-rpath,/workspace/portal-path-tracing/local/sysroot/usr/lib/x86_64-linux-gnu -Wl,-rpath,/workspace/portal-path-tracing/local/sysroot/usr/lib -Wl,-rpath,/workspace/portal-path-tracing/local/sysroot/usr/lib/x86_64-linux-gnu -Wl,-rpath,/workspace/portal-path-tracing/local/sysroot/usr/lib -lopencv_stitching -lopencv_highgui -lopencv_videoio -lopencv_imgcodecs -lopencv_objdetect -lopencv_calib3d -lopencv_dnn -lopencv_features2d -lopencv_flann -lopencv_photo -lopencv_video -lopencv_ml -lopencv_imgproc -lopencv_core -lEGL -lGL 
+./build/config-test
+geometry: 341 checks passed (T01/T02/T03/T18/T20, budgets, registry, JSON save/load)
+./build/tracking-test
+T11 PASS: timestamps, loss/recovery, association, explicit reset with in-flight cutoff and unchanged gates, One Euro, synthetic PnP, CSV replay, model SHA-256, runtime configuration (no camera opened)
+./build/stream-test
+PASS publisher 1 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS publisher 2 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS publisher 3 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS publisher 4 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS reconfiguration and JPEG byte cap
+./build/calibration-test
+Expected/error diagnostic: Calibration failed: T_W_B is UNMEASURED: measure a fixed board pose before extrinsics
+Expected/error diagnostic: Calibration failed: No images match /tmp/portal-calibration-test-Toj2OF/missing*.png
+Expected/error diagnostic: Calibration failed: Argument --kind is not valid for intrinsics
+Expected/error diagnostic: Calibration failed: manual-extrinsics requires explicit --assume-screen-normal; no orientation is inferred
+Expected/error diagnostic: Calibration failed: Invalid number --position-y-m
+Expected/error diagnostic: Calibration failed: Missing --position-z-m
+Expected/error diagnostic: Calibration failed: --assume-screen-normal is only valid for manual-extrinsics
+calibration: 80 synthetic checks passed; no real calibration performed
+MESA_SHADER_CACHE_DISABLE=true python3 tests/render_checks.py --software
+Render checks PASS: deterministic, finite, light Le, 64/1024spp convergence, diffuse reprojection, specular history=1, filtering, stable IDs, four PBO outputs
+{
+  "ok": true,
+  "scope": "software EGL only; not Ubuntu GPU/display validation",
+  "emitter_max_abs_error": 2.28882e-06,
+  "lambert_area_light_relative_error": 0.012741,
+  "reference_1024spp_different_seed_mse": 0.000681875,
+  "seed2_1spp_mse": 0.273119,
+  "seed2_64spp_mse": 0.002327,
+  "one_spp_mse": 0.113585,
+  "reference_64spp_mse": 0.00382189,
+  "temporal_diffuse_mse": 0.00386379,
+  "filtered_diffuse_mse": 0.0022889,
+  "different_seed_mse": 0.294202,
+  "equal_32frame_diffuse_mse": [
+    0.154204,
+    0.00455489,
+    0.0027211
+  ],
+  "diffuse_temporal_change_mse": [
+    0.300535,
+    0.000261487,
+    1.34987e-05
+  ],
+  "environment": {
+    "vendor": "Mesa",
+    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "gl_version": "4.5 (Core Profile) Mesa 25.0.7-2+deb13u1",
+    "software_renderer": true,
+    "max_draw_buffers": 8,
+    "four_mrt_fallback": false,
+    "submitted_cycles": 16,
+    "gpu_backpressure": 0,
+    "pbo_skipped": 0,
+    "readbacks": 16,
+    "invalid_surfaces": 0,
+    "nonfinite_diagnostic_values": 0,
+    "mean_submit_cpu_ms": 75.4419,
+    "mean_cycle_gpu_ms": 75.4229,
+    "gpu_timer_samples": 16,
+    "inflight_cycles": 0,
+    "max_inflight_cycles": 2,
+    "surfaces": [
+      {
+        "id": "A",
+        "frames": 16,
+        "resets": 0,
+        "internal_width": 64,
+        "internal_height": 48,
+        "gpu_bytes": 835584,
+        "pbo_slots": 3
+      }
+    ],
+    "gpu_timer_queries_skipped": 0,
+    "timing_percentile_window": 4096,
+    "timings_gpu_ms": {
+      "compose": {
+        "count": 16,
+        "window_samples": 16,
+        "mean": 11.6816,
+        "p50": 0.264458,
+        "p95": 0.316626,
+        "p99": 0.316626,
+        "max": 183.007
+      },
+      "cycle": {
+        "count": 16,
+        "window_samples": 16,
+        "mean": 75.4229,
+        "p50": 30.5199,
+        "p95": 34.3589,
+        "p99": 34.3589,
+        "max": 741.2
+      },
+      "pathtrace": {
+        "count": 16,
+        "window_samples": 16,
+        "mean": 54.839,
+        "p50": 29.3485,
+        "p95": 33.1932,
+        "p99": 33.1932,
+        "max": 428.775
+      },
+      "readback": {
+        "count": 16,
+        "window_samples": 16,
+        "mean": 0.0971141,
+        "p50": 0.0733,
+        "p95": 0.182955,
+        "p99": 0.182955,
+        "max": 0.219901
+      },
+      "temporal": {
+        "count": 16,
+        "window_samples": 16,
+        "mean": 6.93885,
+        "p50": 0.639242,
+        "p95": 0.738501,
+        "p99": 0.738501,
+        "max": 101.231
+      }
+    },
+    "timings_cpu_ms": {
+      "submit": {
+        "count": 16,
+        "window_samples": 16,
+        "mean": 75.4419,
+        "p50": 30.4885,
+        "p95": 34.5765,
+        "p99": 34.5765,
+        "max": 741.148
+      }
+    }
+  },
+  "realtime_profile": {
+    "vendor": "Mesa",
+    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "gl_version": "4.5 (Core Profile) Mesa 25.0.7-2+deb13u1",
+    "software_renderer": true,
+    "max_draw_buffers": 8,
+    "four_mrt_fallback": false,
+    "submitted_cycles": 32,
+    "gpu_backpressure": 0,
+    "pbo_skipped": 0,
+    "readbacks": 32,
+    "invalid_surfaces": 0,
+    "nonfinite_diagnostic_values": 0,
+    "mean_submit_cpu_ms": 30.9075,
+    "mean_cycle_gpu_ms": 30.8866,
+    "gpu_timer_samples": 32,
+    "inflight_cycles": 0,
+    "max_inflight_cycles": 2,
+    "surfaces": [
+      {
+        "id": "A",
+        "frames": 32,
+        "resets": 0,
+        "internal_width": 64,
+        "internal_height": 48,
+        "gpu_bytes": 835584,
+        "pbo_slots": 3
+      }
+    ],
+    "gpu_timer_queries_skipped": 0,
+    "timing_percentile_window": 4096,
+    "timings_gpu_ms": {
+      "compose": {
+        "count": 32,
+        "window_samples": 32,
+        "mean": 6.35961,
+        "p50": 0.230768,
+        "p95": 0.63479,
+        "p99": 3.37619,
+        "max": 192.72
+      },
+      "cycle": {
+        "count": 32,
+        "window_samples": 32,
+        "mean": 30.8866,
+        "p50": 5.17921,
+        "p95": 7.46284,
+        "p99": 9.89666,
+        "max": 819.197
+      },
+      "filter": {
+        "count": 32,
+        "window_samples": 32,
+        "mean": 7.62109,
+        "p50": 3.83608,
+        "p95": 5.5079,
+        "p99": 6.25684,
+        "max": 119.452
+      },
+      "pathtrace": {
+        "count": 32,
+        "window_samples": 32,
+        "mean": 12.9159,
+        "p50": 0.607905,
+        "p95": 0.849278,
+        "p99": 0.91031,
+        "max": 393.407
+      },
+      "readback": {
+        "count": 32,
+        "window_samples": 32,
+        "mean": 0.0784915,
+        "p50": 0.061993,
+        "p95": 0.153026,
+        "p99": 0.180227,
+        "max": 0.194353
+      },
+      "temporal": {
+        "count": 32,
+        "window_samples": 32,
+        "mean": 3.14543,
+        "p50": 0.255193,
+        "p95": 0.428545,
+        "p99": 0.438865,
+        "max": 92.0418
+      }
+    },
+    "timings_cpu_ms": {
+      "submit": {
+        "count": 32,
+        "window_samples": 32,
+        "mean": 30.9075,
+        "p50": 5.18367,
+        "p95": 7.46606,
+        "p99": 9.83848,
+        "max": 819.068
+      }
+    }
+  }
+}
+python3 scripts/test_stream.py
+PASS publisher 1 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS publisher 2 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS publisher 3 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS publisher 4 surfaces: orientation, metadata, fair bounded latest queue, epochs
+PASS reconfiguration and JPEG byte cap
+PASS JS mocked tracking rejection/reset, delayed decode/resize, one frame request, resource release, 64-bit frame ID
+{
+  "result": "pass",
+  "environment": "cloud loopback CPU/OpenCV 4.6; no GPU/camera/browser",
+  "javascript_mock_delayed_decode_resize": "pass",
+  "bounded_encode_send_timing_and_global_cpu_queue": "pass",
+  "explicit_tracking_reset_post": "pass",
+  "cases": [
+    {
+      "surfaces": 1,
+      "http": "pass",
+      "latest_jpeg": "pass",
+      "slow_D_and_queue_bounds": "not applicable"
+    },
+    {
+      "surfaces": 2,
+      "http": "pass",
+      "latest_jpeg": "pass",
+      "slow_D_and_queue_bounds": "not applicable"
+    },
+    {
+      "surfaces": 3,
+      "http": "pass",
+      "latest_jpeg": "pass",
+      "slow_D_and_queue_bounds": "not applicable"
+    },
+    {
+      "surfaces": 4,
+      "http": "pass",
+      "latest_jpeg": "pass",
+      "slow_D_and_queue_bounds": "pass"
+    }
+  ],
+  "process_restart_epoch": "pass",
+  "viewport_invalidation_api": "pass",
+  "not_run": [
+    "actual browser fullscreen/resize/decode",
+    "Ubuntu/Mac SSH display",
+    "physical viewport calibration",
+    "display skew",
+    "motion-to-photon latency"
+  ]
+}
+LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true python3 scripts/validate_app.py
+one_screen render/encode/HTTP PASS
+l_two render/encode/HTTP PASS
+front_left_right render/encode/HTTP PASS
+front_left_right_floor render/encode/HTTP PASS
+T04/T12/T14/T16/T17/T19 integration PASS; results: /workspace/portal-path-tracing/artifacts/integration
+python3 scripts/test_capture.py
+PASS known 9x6 board accepted; blank rejected without a camera
+PASS invalid acquisition arguments rejected before creating output or opening device
+PASS probe rejects offline-image mode and requires a new output directory
+PASS diagnostic mode conflicts and missing display rejected before camera/output access; no GUI opened
+PASS existing photo directory preserved in both board and probe modes
+PASS nonexistent-device failure retained as private uncalibrated metadata
+PASS board-free probe records a real device-open failure without photos or a calibration claim
+PASS snapshot device-open failure retained without an image or false board/calibration success
+PASS PDF generator refuses to overwrite the print target
+PASS independent PDF rasterizer -> OpenCV finds the printed 9x6 target
+No actual camera opened; Ubuntu acquisition and physical printed dimensions remain untested.
+python3 scripts/test_camera_prepare.py
+PASS synthetic screen geometry, coordinate units, private permissions, preserved intrinsics and approximate propagation
+PASS existing preparation preserved byte for byte
+PASS missing and invalid inputs refused without implicit position or orientation
+PASS rounded output dimensions and internal pixel budget match renderer configuration
+PASS invalid intrinsics produce failure metadata and no runnable setup
+No camera, model, GUI, GL rendering or HTTP server opened; no physical acceptance performed.

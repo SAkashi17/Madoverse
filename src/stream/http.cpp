@@ -71,6 +71,7 @@ struct HttpServer::Impl {
     std::string webRoot, status;
     std::function<void(double,double)> eyeHandler;
     std::function<void(const std::string&,double,double,double)> viewportHandler;
+    std::function<void()> trackingResetHandler;
     unsigned maxConnections, sendTimeoutMs;
     std::atomic<bool> stopping{false};
     std::atomic<std::uint64_t> accepted{0}, dropped{0}, writeFailures{0};
@@ -145,6 +146,13 @@ struct HttpServer::Impl {
         std::istringstream line(request); std::string method, target, version; line >> method >> target >> version;
         auto question = target.find('?'); auto path = target.substr(0, question);
         auto params = queryParams(question == std::string::npos ? "" : target.substr(question + 1));
+        if(path=="/api/v1/tracking/reset") {
+            if(method!="POST") { textResponse(fd,400,"{\"error\":\"POST required\"}");return; }
+            std::function<void()> handler;
+            {std::lock_guard<std::mutex> lock(mutex);handler=trackingResetHandler;}
+            if(!handler) {textResponse(fd,400,"{\"error\":\"camera tracking reset unavailable\"}");return;}
+            handler();textResponse(fd,200,"{\"accepted\":true}");return;
+        }
         const std::string viewportPrefix = "/api/v1/viewport/";
         if (method == "POST" && path.rfind(viewportPrefix,0) == 0) {
             auto id = path.substr(viewportPrefix.size());
@@ -264,4 +272,5 @@ std::uint16_t HttpServer::port() const { return impl_->boundPort; }
 void HttpServer::setStatusJson(std::string json) { std::lock_guard<std::mutex> lock(impl_->mutex); impl_->status = std::move(json); }
 void HttpServer::setEyeHandler(std::function<void(double,double)> handler) { std::lock_guard<std::mutex> lock(impl_->mutex); impl_->eyeHandler = std::move(handler); }
 void HttpServer::setViewportHandler(std::function<void(const std::string&,double,double,double)> handler) { std::lock_guard<std::mutex> lock(impl_->mutex); impl_->viewportHandler = std::move(handler); }
+void HttpServer::setTrackingResetHandler(std::function<void()> handler) { std::lock_guard<std::mutex> lock(impl_->mutex);impl_->trackingResetHandler=std::move(handler); }
 } // namespace portal

@@ -1,0 +1,52 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud software EGL and synthetic tracking; separate from user-reported Ubuntu rejection evidence",
+  "ubuntu_patch_base": "0044eece13a35fbadf921e4af5ff8cdb78e06067",
+  "build": {
+    "command": "make -j2 all build/tracking-test build/stream-test",
+    "exit_code": 0,
+    "log": "artifacts/tracking-recovery/build-final.log",
+    "initial_failure": "missing <atomic> include in HTTP fixture, corrected before final build and verify"
+  },
+  "verify": {
+    "command": "MESA_SHADER_CACHE_DISABLE=true make verify",
+    "exit_code": 0,
+    "log": "docs/validation/tracking-recovery-2026-10-19/verify.log",
+    "sha256": "63ad8b17597d36b0200f7bd1c2e4f4241aa1b45aef8e3a8bcc629c9f688a0315"
+  },
+  "checks": {
+    "explicit_target_reset_after_loss": "pass",
+    "in_flight_capture_cutoff": "pass",
+    "reset_keeps_reprojection_and_multiple_face_gates": "pass",
+    "reset_POST_handler_and_GET_rejection": "pass",
+    "non_camera_mode_reset_refused": "pass",
+    "mocked_browser_waiting_reason_and_reset_button": "pass",
+    "rejected_replay_with_continuing_render_and_HTTP": "pass",
+    "64bit_sequence_timestamps_and_quoted_reason": "pass",
+    "one_through_four_surface_regression": "pass"
+  },
+  "source_sha256": {
+    "src/main.cpp": "df4a9bf7528d8a07238a0bab8e857cbcb0810b5a8499aeda04fbe820ee6bb247",
+    "src/tracking/tracking.cpp": "e71bf184dbd483553fc01f3ae8e804c7054b3fd6df9712d5d03bf7d9fed8ff3b",
+    "src/tracking/camera.cpp": "914797eb2db7b5a4c4d1030b19d234fb727e7b57e259a512145fe36593dfa958",
+    "src/stream/http.cpp": "0bcb46d675551f36fe4e2bb41375b8423ce87df1dd1d88d10763d4665e7a854d",
+    "include/portal/tracking.hpp": "3790d6d970181fd5613ce4627b1a929ed11e330a305c762192f86877876f0364",
+    "include/portal/stream.hpp": "d42be2d93fa651d17224e1cae6dba62952f5d26b261c846f60349f429bfb5b3c",
+    "web/client.js": "30c42320bbc2b54d2c7d143110209d85fdba44462a50383aef9ba3b9e9233b9f",
+    "web/index.html": "23542e07177376e439a3b2b249323f2b4c2be858cb0cfe8900693065fb900259",
+    "tests/tracking_test.cpp": "335badb48b7994b92aaf6f42958bf854fce37bd61128919769e0f4837d55b2dc",
+    "tests/stream_client_test.js": "c9efb25149e92a466367d3991139ab8c668e7807065f90c6b9bc0e2105b9c18c",
+    "tests/stream_test.cpp": "0f00512dbb7c7c13cc21c8d23e2bddaa8fd6e5cfec3321b808e66ced5a1863f8",
+    "scripts/test_stream.py": "2e484f58e0f98d080bd093c47e1c522c24acab1f9788b2a1e5a4e80535ac688d",
+    "scripts/validate_app.py": "8cc4c18e201bb97811e31e59940f44e4d31a7f63b5b0eeef8654cd846533d376"
+  },
+  "physical_camera_opened": false,
+  "actual_YuNet_loaded": false,
+  "native_browser_opened": false,
+  "ubuntu_post_reset_recovery": "not_run",
+  "actual_rejected_candidate_RMS": "not_received",
+  "changed_reprojection_threshold": false,
+  "local_calibration_committed": false,
+  "installation_validated": false,
+  "overall_status": "in_progress"
+}

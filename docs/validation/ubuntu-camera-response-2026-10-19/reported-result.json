@@ -1,0 +1,21 @@
+{
+  "reported_date": "2026-10-19",
+  "reported_timezone": "Asia/Tokyo",
+  "scope": "qualitative user observation after approximate one-screen camera instructions",
+  "source_revision_reference": "0044eece13a35fbadf921e4af5ff8cdb78e06067",
+  "actual_ubuntu_git_head_received": false,
+  "user_statement": "格子は変わりました",
+  "result": "reported_visual_response",
+  "camera_mode_verified_by_api": false,
+  "tracking_state_verified": false,
+  "current_run_gpu_verified": false,
+  "capture_inference_accepted_hz_received": false,
+  "api_or_launch_log_received": false,
+  "run_output_directory_received": false,
+  "exit_status_received": false,
+  "personal_scale_measured": false,
+  "physical_position_accuracy_verified": false,
+  "installation_validated": false,
+  "new_build_or_verify_run": false,
+  "next_step": "collect live status, surfaces and metrics before personal-scale and accuracy checks"
+}

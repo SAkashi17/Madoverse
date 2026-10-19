@@ -1,4 +1,5 @@
 #include "portal/stream.hpp"
+#include <atomic>
 #include "../src/stream/timing.hpp"
 #include <opencv2/imgcodecs.hpp>
 #include <chrono>
@@ -92,9 +93,11 @@ void runUnitTests() {
 int fixture(int count,const std::string& web,std::uint16_t port) {
     std::signal(SIGTERM,stopFixture); std::signal(SIGINT,stopFixture);
     FramePublisher publisher(surfaces(count,512,256));
+    std::atomic<unsigned> trackingResets{0};
     HttpServer server(publisher,web,"{\"calibrated\":false,\"fixture\":true}",12,250);
     server.setEyeHandler([](double,double){});
     server.setViewportHandler([&](const std::string& id,double,double,double) { publisher.invalidateSurface(id); });
+    server.setTrackingResetHandler([&] { server.setStatusJson("{\"fixture\":true,\"tracking_resets\":"+std::to_string(++trackingResets)+"}"); });
     server.start(port); std::cout<<server.port()<<std::endl;
     std::mt19937 random(1234);
     std::vector<std::vector<unsigned char>> frames(count,std::vector<unsigned char>(512*256*4));

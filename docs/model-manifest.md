@@ -5,6 +5,10 @@
 これらは SPEC 14.5 における残るソフトウェア検証条件であり、クラウド検証全体を
 `software_complete` とする根拠にはしない。
 
+2026-10-19追記：Ubuntu通常端末から、固定取得スクリプトと`make model-test`の終了0が報告された。
+保存先は`local/ubuntu-model.ouA6AkPj`。詳細ログ・実体はこのクラウドへ未転送。
+[ubuntu-reported-results.md](ubuntu-reported-results.md) に、クラウドの未配置状態と区別して記録する。
+
 | 項目 | 上流で確認した固定情報 |
 |---|---|
 | リポジトリ | `https://github.com/opencv/opencv_zoo` |
@@ -57,4 +61,5 @@ source_url=https://github.com/opencv/opencv_zoo/raw/7e062e54cf5410c09b795ff71b4a
 黒一色の 320×320 BGR 合成画像に顔が検出されないことを確認する。
 これは CPU 上の形式・実行互換性確認であり、本人の顔の精度、姿勢推定、
 実カメラの取得周期、実環境の追跡品質の確認には代えない。
-現在は実体がないため、この試験の成功は記録できない。
+このクラウドには実体がないため、ここでの試験成功は記録しない。
+Ubuntuでの終了0報告を実カメラ・本人の検出精度の受入に読み替えない。

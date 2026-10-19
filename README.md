@@ -10,7 +10,10 @@ Ubuntuで共通の眼位置・シーンからN面を描画し、各面をブラ�
 **Ubuntu初回検証は [UBUNTU_HANDOFF.md](docs/UBUNTU_HANDOFF.md) から開始する。**
 実装ブランチは `work`、実装コミットは `b7505836fff70f01dcc4852e5f24e3670818237a`。
 依存導入、1面→2面、MacのURL/SSH転送、実寸入力、YuNet、採取ログ・合否をまとめている。
-Ubuntu/Mac実機での手順は未検証。リモートへのpushはこの作業では行わない。
+Ubuntuから共有された初回結果は [ubuntu-reported-results.md](docs/ubuntu-reported-results.md) に分離して記録。
+Mac通信を待たずに行う作品表示・GPU性能測定は [UBUNTU_LOCAL_VALIDATION.md](docs/UBUNTU_LOCAL_VALIDATION.md) を参照。
+Ubuntu通常端末で1・2面のGPU生成測定結果が報告された。Mac実機の受入は未検証。
+リモートへのpushはこの作業では行わない。
 
 ## ビルドと検証
 
@@ -37,11 +40,22 @@ Ubuntu 24.04のパッケージ構成を基準とする。非root・Debian 13等�
 | `make stream-test` | 1〜4面HTTP、低速D、上限、epoch、模擬DOMの遅延デコード |
 | `make integration` | アプリの描画→圧縮→HTTP、2→3→4→2面再読込、起動・終了 |
 | `make reference-build` | アーカイブの旧試作2件のビルド |
+| `make capture-test` | カメラを開かない取得probeの入力/失敗記録、校正画像検出・保存条件・PDFの検査 |
+| `make camera-prepare-test` | 合成内部校正を使う近似1面設定、座標・権限・入力保全。カメラは起動しない |
+
+カメラモードでは、待機理由と「顔追跡をやり直す」をブラウザに表示する。
+画角外から戻った後の追従停止の報告を受けて追加した操作で、Ubuntuでの復帰は未検証。
+再投影誤差が続く場合の診断と再確認は
+[APPROXIMATE_CAMERA_CHECK.md](docs/APPROXIMATE_CAMERA_CHECK.md#画角外から戻っても視点が動かない場合)を参照する。
+
+`python3 scripts/benchmark-surfaces.py --help` で、HTTP・カメラなしの1〜4面の生成性能比較を確認できる。
+既定はソフトウェア描画。`--renderer hardware` は実行時のCPU描画を拒否し、実機GPUの生成率を採取する。
+出力先は毎回新規作成し、物理表示の受入とは区別する。
 
 `make verify` は上記すべてを実行する。HTTP試験はloopbackソケットの利用が必要。
 ブラウザ、表示ウィンドウ、SSH、実カメラは自動試験で起動しない。
-実モデルの残る検証入口は別途 `make model-test`。現在は実体がなく失敗するため、
-`make verify` の成功だけでソフトウェア全体を完成扱いしない。
+実モデルの検証入口は別途 `make model-test`。Ubuntuから取得・モデル検証の終了0が報告された
+（詳細ログは未受領）。このクラウドには実体がなく、`make verify` 単独で実モデルや実顔を検証したとは扱わない。
 
 ## カメラなしで起動
 
@@ -74,11 +88,29 @@ Ubuntu 24.04のパッケージ構成を基準とする。非root・Debian 13等�
 ## 校正と実機
 
 [calibration.md](docs/calibration.md) のオフラインツールで内部／外部校正を保存し、本人スケールを入力する。
+ボードと写真がない場合は [CALIBRATION_START.md](docs/CALIBRATION_START.md) のボードなし取得probeから始める。
+印刷が難しい場合のMac画面へのボード表示も記載したが、実寸の実測が必要で、実機精度は未検証。
+Ubuntuではボードなし取得probeの成功報告がある（MJPEG、297枚/約10秒、約29.69Hz）。実顔の採用率・精度とは別の試験。
+検出に失敗する場合は同手順の`--preview`または`--snapshot`で映り方を確認する。
+Ubuntuから`--preview`付き12枚保存・終了0が報告された。GUI警告があり、表示・キー操作の詳細と`--snapshot`は未確認。
+内部校正も12枚採用・既定RMS条件内・終了0との報告がある。外部校正と本人スケールは未検証。
+内部校正後、近似を明示した初回確認には[APPROXIMATE_CAMERA_CHECK.md](docs/APPROXIMATE_CAMERA_CHECK.md)を使う。
+設定準備はカメラを起動せず、一般顔モデルと姿勢の仮定を近似として保存する。
+Ubuntuで格子が変わった後、画角外から戻ると追従が止まると報告された。
+APIとログで推論の継続・採用の停止を確認し、明示的な追跡やり直しと棄却理由の診断を追加した。
+新操作によるUbuntu実機での復帰・継続追従は未検証。
+カクつきの報告を受け、検出入力の縮小・短期欠測後の継続・描画眼位置の補間を追加した。
+比較手順と「近づくと奥の格子が画面上で小さくなる」投影の説明は
+[SMOOTH_CAMERA_CHECK.md](docs/SMOOTH_CAMERA_CHECK.md)を参照する。改善後の実機速度・精度・滑らかさは未検証。
+背景や物体をもっと奥へ置く場合は[SCENE_DEPTH.md](docs/SCENE_DEPTH.md)を参照する。
+`--scene-depth-offset-m 0.5`で全シーンを50cm奥へ移す。既存の起動スクリプトには
+`PORTAL_SCENE_DEPTH_OFFSET_M=0.5`を渡せる。既定は0、実機の見え方は未検証。
 [tracking.md](docs/tracking.md) にモデルmanifest、YuNet/PnP、取得設定、追跡CSVと再生を記載。
 [installation.md](docs/installation.md) にUbuntu＋Macの表示・校正・停止・復旧・外部動画による受入手順を記載。
 実測校正・本人画像・顔ログはGit除外対象の `local/` に保存する。
 
-実際のYuNetモデルは未提供。モデルと出典・実体SHA-256の検査が済むまでカメラモードは開始しない。
+固定YuNetはUbuntuで取得・互換性検証の成功報告があり、このクラウドには実体がない。
+カメラモードではモデルの検査に加え、実カメラ用の追跡校正データが必要。
 固定情報・クラウドの取得制限・Ubuntu側での明示的な一度だけの取得は [model-manifest.md](docs/model-manifest.md) を参照。
 実カメラの取得Hz、横向きの追跡範囲、Intel GPU性能、物理画面の継ぎ目、面間時間差、総遅延、
 カメラ＋実画面の10分連続運転は現場で検証する。30Hz等は目標であり達成済みの値ではない。

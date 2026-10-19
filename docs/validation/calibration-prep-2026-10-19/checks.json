@@ -1,0 +1,63 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud camera-free software validation",
+  "build": {
+    "command": "make -j2 all",
+    "exit_code": 0,
+    "log_sha256": "c5eadb4f3241ea8a120a1f1466e953186ff4d7e032f809189d164d9aa7deb7fa",
+    "log": "artifacts/calibration-prep/build-final.log"
+  },
+  "verify": {
+    "command": "MESA_SHADER_CACHE_DISABLE=true make verify",
+    "exit_code": 0,
+    "log_sha256": "0b4a2787868bce862ac396a7eb8648a8f061ed215cb9e27cdbd1bf1084c45283",
+    "includes_capture_test": true,
+    "log": "artifacts/calibration-prep/verify-final.log"
+  },
+  "capture_test": {
+    "exit_code": 0,
+    "synthetic_9x6_board": "pass",
+    "blank_rejected": "pass",
+    "invalid_arguments_before_device_access": "pass",
+    "existing_photos_preserved": "pass",
+    "nonexistent_device_failure_metadata": "pass",
+    "directory_0700_and_file_0600": "pass",
+    "pdf_overwrite_refused": "pass",
+    "independent_pdf_rasterization_then_opencv_detection": "pass"
+  },
+  "print_target": {
+    "file": "artifacts/calibration-prep/chessboard-9x6-20mm.pdf",
+    "sha256": "9e459c5ea4ce9ebf650c0c54bd360095fe4a35274a404a3aa67798b387698f5a",
+    "size_bytes": 2766,
+    "pdf_page_size_mm": [
+      297,
+      210
+    ],
+    "inner_corners": [
+      9,
+      6
+    ],
+    "design_square_mm": 20,
+    "physical_printed_square_measurement": "not_run",
+    "preview_visually_inspected": true
+  },
+  "source_sha256": {
+    "src/capture.cpp": "d27baee16d3a87544ab3bae5b571d0cd92953c1af2976baa0366dfe00f29e844",
+    "src/tracking/camera.cpp": "88fbf7b1b586e5c5cba09092c00ffadebc2d31f92e419930bfe7898b337076ef",
+    "include/portal/capture.hpp": "16d1fdd105327b6d423fc55350a46bd128c88929e9174d8c44ba120099309cb7",
+    "scripts/capture-board.sh": "dd3d183db501206f358b93083ecbd6692c9bcc8ee00aedef2f751419de61dbd4",
+    "scripts/make-calibration-board.py": "77394063d7e17d6c078e2f65b3c4f58b6f90a1ba3eb5aa3b93dfc4ae54c82c82",
+    "scripts/test_capture.py": "8de217555593ec14de5f0c151f237ff60c06bb45c439c45410f473689bfcc9ca",
+    "Makefile": "443259c444422bf0be58c1173ac370de1165d6f3c6d5393474cdff8c877f8ee7"
+  },
+  "binary_sha256": {
+    "build/portal": "91a428b1278d0a8a014ad33bc295baac1d66ee52d797ae0e196bbd9426c78fe3",
+    "build/portal-capture": "a053db9beba13941dd913fde485172fb355f81f5ac60045f32f976bb3d8a7dbf",
+    "build/portal-calibrate": "b63fcd4a25b711eb6729bcfa05be36aaa273be914eddce13418530ed0208d453"
+  },
+  "real_camera_opened_in_cloud": false,
+  "ubuntu_acquisition": "not_run",
+  "real_calibration": "not_run",
+  "physical_face_tracking": "not_run",
+  "installation_validated": false
+}

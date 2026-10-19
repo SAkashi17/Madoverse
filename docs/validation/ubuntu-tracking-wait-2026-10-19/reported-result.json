@@ -1,0 +1,25 @@
+{
+  "reported_date": "2026-10-19",
+  "scope": "user-pasted Ubuntu live API and eye.csv rejection summary; no cloud camera access",
+  "source_revision_reference": "0044eece13a35fbadf921e4af5ff8cdb78e06067",
+  "actual_ubuntu_git_head_received": false,
+  "result": "reported_tracking_wait_with_continuing_capture_inference_and_delivery",
+  "user_observation": "頭を動かしても格子が変わらない（画面の番号は進む）",
+  "reported_trigger": "たぶん一回カメラの画角から外れてしまったのが原因だと思う。そこから動かなくなった",
+  "trigger_is_user_hypothesis": true,
+  "samples_approximately_two_seconds_apart": [
+    {"frame_id": "17404", "delivered_frame_id": "17403", "tracking_state": "waiting", "input_age_ns": "153018337", "captured": 17455, "inferred": 9570, "accepted": 314},
+    {"frame_id": "17464", "delivered_frame_id": "17463", "tracking_state": "waiting", "input_age_ns": "126081017", "captured": 17515, "inferred": 9602, "accepted": 314},
+    {"frame_id": "17524", "delivered_frame_id": "17523", "tracking_state": "waiting", "input_age_ns": "98277869", "captured": 17575, "inferred": 9634, "accepted": 314}
+  ],
+  "interval_deltas": {"captured": 120, "inferred": 64, "accepted": 0},
+  "reported_lifetime_average_hz_last_sample": {"capture": 30.0777, "inference": 16.4876, "accepted": 0.537377},
+  "latest_120_observation_rejection_counts": {"reprojection_error": 116, "target_mismatch": 4},
+  "last_observation": {"sequence": "19657", "state": "waiting", "accepted": false, "rejection_reason": "reprojection_error"},
+  "rejected_candidate_actual_rms_received": false,
+  "raw_eye_coordinates_images_landmarks_or_calibration_committed": false,
+  "post_reset_physical_recovery": "not_run",
+  "physical_tracking_accuracy": "not_validated",
+  "installation_validated": false,
+  "next_step": "explicit reacquisition with one frontal face, record accepted counter progress and current candidate RMS; preserve 5px gate"
+}

@@ -17,12 +17,13 @@ NATIVE_FLAGS = $(shell pkg-config --cflags opencv4 egl gl 2>/dev/null)
 NATIVE_LIBS = $(shell pkg-config --libs opencv4 egl gl 2>/dev/null)
 LOCAL_RPATH = -Wl,-rpath,$(LOCAL)/sysroot/usr/lib/x86_64-linux-gnu -Wl,-rpath,$(LOCAL)/sysroot/usr/lib
 TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp
+TRACKING_HEADERS = include/portal/tracking.hpp src/tracking/latest_slot.hpp src/tracking/detector_input.hpp
 STREAM_SRC = src/stream/publisher.cpp src/stream/http.cpp
 APP_SRC = src/main.cpp src/geometry/geometry.cpp src/geometry/config.cpp $(TRACKING_SRC) src/render/renderer.cpp $(STREAM_SRC)
 
 .PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native
 
-all: build/portal build/portal-calibrate
+all: build/portal build/portal-calibrate build/portal-capture
 
 help:
 	@echo 'all              Build the new C++17 EGL application'
@@ -32,6 +33,8 @@ help:
 	@echo 'doctor           Check C++17, OpenCV 4.6, EGL and GL development tools'
 	@echo 'smoke-gl         Render a pixel with software EGL + GLSL 3.3 + RGBA32F FBO'
 	@echo 'reference-build  Build both archived C++ prototypes'
+	@echo 'capture-test     Check calibration image acquisition without opening a camera'
+	@echo 'camera-prepare-test  Check explicit approximate setup using synthetic intrinsics'
 	@echo 'verify           Run all environment checks'
 
 build:
@@ -41,12 +44,23 @@ check-native:
 	@test "$$(pkg-config --modversion opencv4)" = 4.6.0 || { echo 'OpenCV 4.6.0 development files required; see docs/native-dependencies.md' >&2; exit 1; }
 	@pkg-config --exists egl gl
 
-build/portal: $(APP_SRC) $(wildcard include/portal/*.hpp) src/stream/timing.hpp src/tracking/latest_slot.hpp | build check-native
+build/portal: $(APP_SRC) $(wildcard include/portal/*.hpp) src/stream/timing.hpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(APP_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 CALIBRATION_SRC = src/calibration.cpp src/geometry/geometry.cpp src/tracking/pose.cpp src/tracking/tracking.cpp
 build/portal-calibrate: $(CALIBRATION_SRC) $(wildcard include/portal/*.hpp) src/tracking/latest_slot.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(CALIBRATION_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+build/portal-capture: src/capture.cpp $(TRACKING_SRC) src/geometry/geometry.cpp $(wildcard include/portal/*.hpp) $(TRACKING_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/capture.cpp $(TRACKING_SRC) src/geometry/geometry.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+.PHONY: capture-test
+capture-test: build/portal-capture
+	$(PYTHON) scripts/test_capture.py
+
+.PHONY: camera-prepare-test
+camera-prepare-test: build/portal-calibrate build/portal
+	$(PYTHON) scripts/test_camera_prepare.py
 
 build/calibration-test: $(CALIBRATION_SRC) tests/calibration_test.cpp $(wildcard include/portal/*.hpp) src/tracking/latest_slot.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN $(CALIBRATION_SRC) tests/calibration_test.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -67,7 +81,7 @@ test: core-test
 build/config-test: src/geometry/geometry.cpp src/geometry/config.cpp tests/geometry_test.cpp include/portal/geometry.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_TEST_CONFIG src/geometry/geometry.cpp src/geometry/config.cpp tests/geometry_test.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-build/tracking-test: $(TRACKING_SRC) src/geometry/geometry.cpp tests/tracking_test.cpp include/portal/tracking.hpp src/tracking/latest_slot.hpp | build check-native
+build/tracking-test: $(TRACKING_SRC) src/geometry/geometry.cpp tests/tracking_test.cpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(TRACKING_SRC) src/geometry/geometry.cpp tests/tracking_test.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 build/stream-test: $(STREAM_SRC) tests/stream_test.cpp include/portal/stream.hpp src/stream/timing.hpp | build check-native
@@ -82,8 +96,8 @@ native-test: build/config-test build/tracking-test build/stream-test build/calib
 stream-test: build/stream-test
 	$(PYTHON) scripts/test_stream.py
 
-build/render-checks: src/geometry/geometry.cpp src/render/renderer.cpp tests/render_checks.cpp include/portal/geometry.hpp include/portal/renderer.hpp | build check-native
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/geometry/geometry.cpp src/render/renderer.cpp tests/render_checks.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+build/render-checks: src/geometry/geometry.cpp src/render/renderer.cpp src/tracking/tracking.cpp tests/render_checks.cpp include/portal/geometry.hpp include/portal/renderer.hpp include/portal/tracking.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/geometry/geometry.cpp src/render/renderer.cpp src/tracking/tracking.cpp tests/render_checks.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 render-test: build/render-checks
 	MESA_SHADER_CACHE_DISABLE=true $(PYTHON) tests/render_checks.py --software
@@ -92,7 +106,7 @@ integration: build/portal
 	LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true $(PYTHON) scripts/validate_app.py
 
 MODEL_PATH ?= $(ROOT)/local/models/face_detection_yunet_2022mar.onnx
-build/model-check: tests/model_check.cpp | build check-native
+build/model-check: tests/model_check.cpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/model_check.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 .PHONY: model-test
@@ -111,7 +125,7 @@ reference-build:
 	$(MAKE) -C reference/path_tracing_demo
 	$(MAKE) -C reference/portal_path_tracing
 
-verify: test doctor smoke-gl reference-build native-test render-test stream-test integration
+verify: test doctor smoke-gl reference-build native-test render-test stream-test integration capture-test camera-prepare-test
 
 clean:
 	rm -rf build

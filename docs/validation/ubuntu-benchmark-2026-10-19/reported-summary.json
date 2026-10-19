@@ -1,0 +1,60 @@
+{
+  "date": "2026-10-19",
+  "evidence_origin": "user_pasted_ubuntu_terminal_output",
+  "scope": "reported_hardware_offscreen_generation_only",
+  "cloud_agent_executed_on_ubuntu": false,
+  "full_report_received": false,
+  "script_completion_message_observed": true,
+  "numeric_process_exit_code_shared": false,
+  "benchmark_change_source_commit": "5809a27efaaf077d07068c01bfc36641c5285a76",
+  "ubuntu_current_head": "not_shared",
+  "report_path_on_ubuntu": "local/surface-benchmark-shk9vzu4/report.json",
+  "device_name_from_this_benchmark_report": "not_shared",
+  "previous_status_device_name": "Mesa Intel(R) Graphics (ARL)",
+  "command": "python3 scripts/benchmark-surfaces.py --renderer hardware --surfaces 1 2 --policies fixed_per_surface --width 960 --frames 300 --warmup 30 --timeout 600",
+  "settings": {
+    "renderer_selection": "hardware",
+    "policy": "fixed_per_surface",
+    "output_width_px": 960,
+    "output_height_px": 640,
+    "internal_scale": 0.5,
+    "frames": 300,
+    "warmup_frames": 30,
+    "seed_default": 7,
+    "spp_default": 1,
+    "scene": "portal_showcase",
+    "input": "fixed_sample_eye",
+    "http_consumers": false,
+    "camera": false
+  },
+  "reported_cases": [
+    {
+      "surfaces": 1,
+      "total_internal_pixels": 153600,
+      "cycle_start_mean_ms": 3.284,
+      "cycle_start_p95_ms": 4.012,
+      "generation_sets_per_second": 304.52
+    },
+    {
+      "surfaces": 2,
+      "total_internal_pixels": 307200,
+      "cycle_start_mean_ms": 7.170,
+      "cycle_start_p95_ms": 8.213,
+      "generation_sets_per_second": 139.47
+    }
+  ],
+  "two_surface_generation_goal_at_reported_conditions": {
+    "target_sets_per_second": 30,
+    "interval_budget_ms": 33.333333333333336,
+    "status": "met_in_reported_offscreen_measurement"
+  },
+  "gpu_per_pass_timing": "not_shared",
+  "jpeg_delivery_rate": "not_measured",
+  "physical_refresh_rate": "not_measured",
+  "tracking_rate": "not_measured",
+  "motion_to_photon_latency": "not_measured",
+  "physical_display_skew": "not_measured",
+  "model_compatibility": "not_run",
+  "installation_validated": false,
+  "project_status": "in_progress"
+}

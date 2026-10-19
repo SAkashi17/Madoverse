@@ -1,5 +1,7 @@
 #include "portal/tracking.hpp"
+#include "portal/capture.hpp"
 #include "latest_slot.hpp"
+#include "detector_input.hpp"
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -215,21 +217,32 @@ struct CameraTracker::Impl {
         try {
             while(!stopping) {
                 auto taken=pending.waitTake();if(!taken||stopping)break;Frame frame=std::move(*taken);
-                cv::Mat faces;detector->detect(frame.pixels,faces);
+                const tracking_detail::DetectorInput input(options.width,options.height,options.detectorWidth);
+                cv::Mat faces;detector->detect(input.prepare(frame.pixels),faces);
                 std::vector<EyeCandidate> candidates;
+                uint64_t poseCandidates=0;double minRms=0,maxRms=0;
                 for(int row=0;row<faces.rows;row++) {
                     const float* values=faces.ptr<float>(row);EyeCandidate candidate;
                     candidate.confidence=values[14];candidate.hasImageGeometry=true;
                     for(int i=0;i<4;i++)candidate.rectanglePx[i]=values[i];
                     for(int i=0;i<5;i++)candidate.landmarksPx[i]={values[4+i*2],values[5+i*2]};
+                    input.restore(candidate); // PnP and association retain original capture pixel coordinates/K.
                     const auto pose=estimateFacePose(calibration,candidate.landmarksPx);
                     if(!pose.valid) {candidate.rejectionReason=pose.reason;candidates.push_back(candidate);continue;}
+                    if(!poseCandidates++) minRms=maxRms=pose.reprojectionRmsPx;
+                    else {minRms=std::min(minRms,pose.reprojectionRmsPx);maxRms=std::max(maxRms,pose.reprojectionRmsPx);}
                     candidate.eyeWorldM=pose.eyeWorldM;candidate.reprojectionRmsPx=pose.reprojectionRmsPx;candidate.cameraDepthM=pose.cameraDepthM;candidate.yawDegrees=pose.yawDegrees;
                     candidates.push_back(candidate);
                 }
                 const int64_t completed=monotonicNowNs();
                 EyeSample sample;
-                {std::lock_guard<std::mutex> lock(resultMutex);sample=engine.process(frame.sequence,frame.receivedNs,completed,candidates,calibration.generation);counters.inferred++;if(sample.accepted)counters.accepted++;}
+                {
+                    std::lock_guard<std::mutex> lock(resultMutex);
+                    sample=engine.process(frame.sequence,frame.receivedNs,completed,candidates,calibration.generation);
+                    counters.lastObservation=sample;counters.faceCandidates=candidates.size();counters.poseCandidates=poseCandidates;
+                    counters.minPoseReprojectionRmsPx=minRms;counters.maxPoseReprojectionRmsPx=maxRms;
+                    counters.inferred++;if(sample.accepted)counters.accepted++;
+                }
                 if(observationLog)observationLog->write(sample);
             }
         } catch(const std::exception& e) {failure(e.what());}
@@ -243,17 +256,19 @@ void CameraTracker::start() {
         throw std::runtime_error("camera dimensions require 1..8192 per side and at most 16777216 pixels");
     if(!std::isfinite(p.options.requestedFps)||p.options.requestedFps<=0||p.options.requestedFps>1000)
         throw std::runtime_error("invalid requested camera frame rate");
+    const tracking_detail::DetectorInput input(p.options.width,p.options.height,p.options.detectorWidth);
     const std::string actualHash=verifyModel(p.options);
     if(p.options.calibrationPath.empty())throw std::runtime_error("camera mode requires measured or explicitly approximate tracking calibration");
     p.calibration=loadTrackingCalibration(p.options.calibrationPath);
     if(p.calibration.imageWidth!=p.options.width||p.calibration.imageHeight!=p.options.height)
         throw std::runtime_error("camera mode/calibration resolution mismatch; no automatic K rescale is assumed");
     // Validate model loading before touching the physical camera.
-    try {p.detector=cv::FaceDetectorYN::create(p.options.modelPath,"",cv::Size(p.options.width,p.options.height),float(p.options.tracking.minConfidence));}
+    try {p.detector=cv::FaceDetectorYN::create(p.options.modelPath,"",input.size,float(p.options.tracking.minConfidence));}
     catch(const cv::Exception& e) {throw std::runtime_error(std::string("verified local YuNet model cannot be loaded with OpenCV 4.6: ")+e.what());}
     if(!p.options.observationLogPath.empty())p.observationLog=std::make_unique<EyeLog>(p.options.observationLogPath);
     try {p.capture.open(p.options);}catch(...) {p.capture.close();throw;}
     p.startedNs=monotonicNowNs();p.counters={};p.counters.pixelFormat=p.capture.pixelFormat();
+    p.counters.detectorWidth=input.size.width;p.counters.detectorHeight=input.size.height;
     p.counters.diagnostic="model_sha256="+actualHash+"; source_commit=7e062e54cf5410c09b795ff71b4a255e58498c79; calibration="+(p.calibration.approximate?std::string("approximate"):std::string("measured"));
     p.engine=TrackingEngine(p.options.referenceEye,p.options.tracking);p.pending.reset(size_t(p.options.width)*p.options.height*3);p.stopping=false;
     try {p.captureThread=std::thread([&p]{p.captureLoop();});p.inferenceThread=std::thread([&p]{p.inferenceLoop();});}
@@ -272,5 +287,34 @@ TrackingMetrics CameraTracker::metrics() const {
     result.elapsedSeconds=p.startedNs?double(monotonicNowNs()-p.startedNs)*1e-9:0;
     if(result.elapsedSeconds>0) {result.captureHz=result.captured/result.elapsedSeconds;result.inferenceHz=result.inferred/result.elapsedSeconds;result.acceptedHz=result.accepted/result.elapsedSeconds;}
     return result;
+}
+void CameraTracker::resetTarget() {
+    auto& p=*impl_;std::lock_guard<std::mutex> lock(p.resultMutex);
+    p.engine.resetTarget(monotonicNowNs());p.counters.lastObservation=p.engine.latest();
+    p.counters.faceCandidates=p.counters.poseCandidates=0;
+    p.counters.minPoseReprojectionRmsPx=p.counters.maxPoseReprojectionRmsPx=0;
+}
+CameraCaptureSummary captureCameraFrames(const CameraCaptureSettings& settings,
+    const std::function<bool(const cv::Mat&,int64_t)>& consumer,const std::function<bool()>& cancelled) {
+    if(!tracking_detail::validCaptureDimensions(settings.width,settings.height)||
+       !std::isfinite(settings.requestedFps)||settings.requestedFps<=0||settings.requestedFps>1000||
+       !std::isfinite(settings.timeoutSeconds)||settings.timeoutSeconds<=0||settings.timeoutSeconds>600||!consumer)
+        throw std::runtime_error("invalid explicit camera capture dimensions, rate, timeout, or consumer");
+    CameraTrackerOptions options;options.device=settings.device;options.width=settings.width;
+    options.height=settings.height;options.requestedFps=settings.requestedFps;
+    CameraCapture capture;capture.open(options);
+    CameraCaptureSummary summary;summary.pixelFormat=capture.pixelFormat();
+    const int64_t started=monotonicNowNs();
+    while(double(monotonicNowNs()-started)*1e-9<settings.timeoutSeconds) {
+        if(cancelled&&cancelled())break;
+        cv::Mat frame;int64_t received=0;uint64_t drained=0;
+        const bool decoded=capture.next(frame,received,drained);
+        summary.dequeued+=drained;
+        if(!decoded)continue;
+        ++summary.decoded;
+        if(!consumer(frame,received))break;
+    }
+    summary.elapsedSeconds=double(monotonicNowNs()-started)*1e-9;
+    return summary;
 }
 } // namespace portal

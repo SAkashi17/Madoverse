@@ -54,6 +54,19 @@ void projectionTests() {
     near(p.projection.m[0],16.0/3.0,"Independent frustum horizontal scale");
     near(p.projection.m[5],8,"Independent frustum vertical scale");
     near(p.view.m[14],-0.8,"View eye translation");
+    // Similar triangles at a fixed physical screen: a point behind it shrinks
+    // in screen millimetres when the eye approaches, while its angular size grows.
+    double previousScreenX=0,previousAngle=1;
+    for(double z:{.4,.8,1.2}) {
+        const auto projected=pixel(makeProjection(s,{0,0,z}),{.1,0,-.8},960,640);
+        const double screenX=(projected[0]/960-.5)*.3;
+        near(screenX,.1*z/(z+.8),"Fixed-window depth follows independent similar triangles");
+        const double angle=std::atan2(screenX,z);
+        expect(screenX>previousScreenX&&angle<previousAngle,"Screen footprint and retinal angle have distinct near/far trends");
+        previousScreenX=screenX;previousAngle=angle;
+        const auto anchored=pixel(makeProjection(s,{0,0,z}),{.1,0,0},960,640);
+        near(anchored[0],800,"Point on physical screen stays anchored at all eye depths");
+    }
     const auto clipNear=p.projection.apply({0,0,-0.01,1});
     near(clipNear[2]/clipNear[3],-1,"OpenGL near depth");
     const auto clipFar=p.projection.apply({0,0,-100,1});

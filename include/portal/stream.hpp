@@ -70,6 +70,7 @@ public:
     void setStatusJson(std::string json);
     void setEyeHandler(std::function<void(double, double)> handler);
     void setViewportHandler(std::function<void(const std::string&, double, double, double)> handler);
+    void setTrackingResetHandler(std::function<void()> handler);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

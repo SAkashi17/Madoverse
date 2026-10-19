@@ -115,7 +115,7 @@ CameraCalibrationResult readCamera(const std::string& path) {
 struct Arguments {
     std::string command;
     std::map<std::string,std::vector<std::string>> values;
-    bool help=false,reverse=false;
+    bool help=false,reverse=false,assumeScreenNormal=false;
     std::string get(const std::string& key,const std::string& fallback="")const {
         const auto it=values.find(key);return it==values.end()?fallback:it->second.at(0);
     }
@@ -132,11 +132,12 @@ struct Arguments {
 Arguments parse(int argc,char** argv) {
     Arguments a;if(argc<2){a.help=true;return a;}a.command=argv[1];
     if(a.command=="--help"||a.command=="help"){a.help=true;return a;}
-    const std::set<std::string> flags{"--cols","--rows","--square-m","--output","--camera","--image","--board-world","--viewer","--extrinsics","--kind","--max-rms-px","--generation","--camera-id","--corners-output"};
+    const std::set<std::string> flags{"--cols","--rows","--square-m","--output","--camera","--image","--board-world","--viewer","--extrinsics","--kind","--max-rms-px","--generation","--camera-id","--corners-output","--position-x-m","--position-y-m","--position-z-m"};
     for(int i=2;i<argc;++i) {
         const std::string key=argv[i];
         if(key=="--help"){a.help=true;continue;}
         if(key=="--reverse-corners"){a.reverse=true;continue;}
+        if(key=="--assume-screen-normal") {require(!a.assumeScreenNormal,"Repeated --assume-screen-normal");a.assumeScreenNormal=true;continue;}
         require(!a.values.count(key),"Repeated argument "+key);
         if(key=="--images") {
             auto& values=a.values[key];
@@ -149,11 +150,13 @@ Arguments parse(int argc,char** argv) {
     const std::map<std::string,std::set<std::string>> allowed{
         {"intrinsics",{"--images","--cols","--rows","--square-m","--output","--max-rms-px","--camera-id"}},
         {"extrinsics",{"--camera","--image","--board-world","--cols","--rows","--square-m","--output","--max-rms-px","--corners-output"}},
+        {"manual-extrinsics",{"--camera","--position-x-m","--position-y-m","--position-z-m","--output"}},
         {"template",{"--kind","--output"}},
         {"combine",{"--camera","--extrinsics","--viewer","--output","--generation"}}};
     require(allowed.count(a.command),"Unknown calibration command "+a.command);
     for(const auto& kv:a.values)require(allowed.at(a.command).count(kv.first),"Argument "+kv.first+" is not valid for "+a.command);
-    require(!a.reverse||a.command=="extrinsics","--reverse-corners is only valid for extrinsics");return a;
+    require(!a.reverse||a.command=="extrinsics","--reverse-corners is only valid for extrinsics");
+    require(!a.assumeScreenNormal||a.command=="manual-extrinsics","--assume-screen-normal is only valid for manual-extrinsics");return a;
 }
 ChessboardSpec board(const Arguments& a) { ChessboardSpec b{a.integer("--cols"),a.integer("--rows"),a.number("--square-m")};validateBoard(b);return b; }
 std::vector<cv::Point2f> findCorners(const cv::Mat& gray,const ChessboardSpec& b) {
@@ -169,6 +172,7 @@ void printHelp() {
     std::cout<<"Offline calibration; never opens a camera or window. Units: metres, pixels.\n"
              <<"portal-calibrate intrinsics --images paths... --cols N --rows N --square-m F --output local/camera.yml [--max-rms-px 1.5] [--camera-id identifier]\n"
              <<"portal-calibrate extrinsics --camera local/camera.yml --image image.png --board-world local/board-world.yml --cols N --rows N --square-m F --output local/extrinsics.yml [--reverse-corners] [--max-rms-px 1.5] [--corners-output local/corners.png]\n"
+             <<"portal-calibrate manual-extrinsics --camera local/camera.yml --position-x-m X --position-y-m Y --position-z-m Z --assume-screen-normal --output local/extrinsics.yml (always approximate; no image residual)\n"
              <<"portal-calibrate template --kind board-world|viewer --output local/file.yml\n"
              <<"portal-calibrate combine --camera local/camera.yml --extrinsics local/extrinsics.yml --viewer local/viewer.yml --output local/tracking.yml [--generation N]\n";
 }
@@ -295,6 +299,26 @@ int calibrationMain(int argc,char** argv) {
                 writeNumbers(out,"rvec_C_B",result.rotationCameraFromBoard.val,3);writeNumbers(out,"tvec_C_B_m",result.translationCameraFromBoard.val,3);
             });
             std::cout<<"Extrinsics: T_W_C=T_W_B*inverse(T_C_B), RMS="<<result.rmsPx<<" px, approximate="<<approximate<<"; "<<output<<'\n';return 0;
+        }
+        if(a.command=="manual-extrinsics") {
+            require(a.assumeScreenNormal,"manual-extrinsics requires explicit --assume-screen-normal; no orientation is inferred");
+            const auto camera=readCamera(a.required("--camera"));
+            Mat4 transform=Mat4::identity();
+            // W: screen-right, screen-up, toward viewer. An outward-looking,
+            // unmirrored camera has image-right=-W.X, image-down=-W.Y, forward=+W.Z.
+            transform.m[0]=-1;transform.m[5]=-1;
+            transform.m[12]=a.number("--position-x-m");
+            transform.m[13]=a.number("--position-y-m");
+            transform.m[14]=a.number("--position-z-m");
+            validateRigid(transform);
+            writeAtomic(output,[&](cv::FileStorage& out){
+                out<<"schema_version"<<1<<"calibrated"<<1<<"calibration_status"<<"approximate"<<"approximate"<<1
+                   <<"method"<<"manual_position_assumed_screen_normal"<<"orientation_assumed"<<1
+                   <<"reprojection_rms_available"<<0<<"source_camera"<<a.required("--camera")
+                   <<"image_width_px"<<camera.width<<"image_height_px"<<camera.height;
+                writeNumbers(out,"T_W_C_column_major",transform.m.data(),16);
+            });
+            std::cout<<"Manual extrinsics: approximate=1, assumed screen-normal orientation; no image residual; "<<output<<'\n';return 0;
         }
         if(a.command=="combine") {
             const auto camera=readCamera(a.required("--camera"));auto extrinsic=readFile(a.required("--extrinsics"));auto viewer=readFile(a.required("--viewer"));

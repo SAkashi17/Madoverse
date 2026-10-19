@@ -1,0 +1,127 @@
+{
+  "date": "2026-10-19",
+  "scope": "Debian cloud; synthetic eye/screen inputs, llvmpipe EGL and loopback HTTP; separate from Ubuntu physical results",
+  "implementation_parent": "a28f9324b3a819d8140db14677138c4625b334ab",
+  "request": "Place background and objects farther behind the physical screen",
+  "setting": {
+    "CLI": "--scene-depth-offset-m",
+    "wrapper_environment": "PORTAL_SCENE_DEPTH_OFFSET_M",
+    "default_m": 0,
+    "minimum_m": 0,
+    "maximum_m": 10,
+    "trial_offset_m": 0.5,
+    "direction": "world -Z, same translation for all surfaces, geometry and lights",
+    "scope": "startup only; explicit CLI wins over wrapper environment"
+  },
+  "verify": {
+    "command": "MESA_SHADER_CACHE_DISABLE=true make -j2 all verify",
+    "exit_code": 0,
+    "log": "docs/validation/scene-depth-2026-10-19/verify.log",
+    "sha256": "00ac8dbe44553ed13c1832f368e42aacb2c7f1587cd7a4a8c0e85ee53a8b0763",
+    "raw_log_sha256": "e16c5cf4c8b256e3cacc3ca4ec8ef77c3c263ac8d26871be9fdc7b978ee8f255",
+    "normalization": "Only trailing whitespace removed from committed log; raw output retained at artifacts/scene-depth/verify.log"
+  },
+  "renderer": {
+    "renderer": "llvmpipe (LLVM 19.1.7, 256 bits)",
+    "software_renderer": true
+  },
+  "checks": {
+    "fixed_screen_eye_intersections_at_0_05_1_m": "pass",
+    "world_position_and_view_depth_G_buffer": "pass",
+    "joint_translation_ID_HDR_light_mirror_covariance": "pass",
+    "four_MRT_fallback": "pass",
+    "wrapper_environment_and_CLI_precedence": "pass",
+    "wrapper_other_working_directory": "pass",
+    "different_saved_preview_images": "pass",
+    "CLI_and_renderer_nonfinite_and_range_rejection": "pass",
+    "tracking_smoothing_and_quality_gates_regression": "pass",
+    "one_to_four_HTTP_and_same_surface_cycle_setting": "pass"
+  },
+  "integration": {
+    "ok": true,
+    "layouts": [
+      {
+        "layout": "one_screen",
+        "surface_ids": [
+          "A"
+        ],
+        "reload_surface_sets": []
+      },
+      {
+        "layout": "l_two",
+        "surface_ids": [
+          "A",
+          "B"
+        ],
+        "reload_surface_sets": [
+          [
+            "A",
+            "B",
+            "C"
+          ],
+          [
+            "A",
+            "B",
+            "C",
+            "D"
+          ],
+          [
+            "A",
+            "B"
+          ]
+        ]
+      },
+      {
+        "layout": "front_left_right",
+        "surface_ids": [
+          "A",
+          "B",
+          "C"
+        ],
+        "reload_surface_sets": []
+      },
+      {
+        "layout": "front_left_right_floor",
+        "surface_ids": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "reload_surface_sets": []
+      }
+    ],
+    "cli": {
+      "other_working_directory": "pass",
+      "missing_model_diagnostic": "pass",
+      "missing_aquarium_diagnostic": "pass",
+      "synthetic_replay": "pass",
+      "record_then_replay": "pass",
+      "per_surface_backface_and_all_invalid": "pass",
+      "valid_to_all_invalid_shutdown": "pass",
+      "dotted_stable_surface_id": "pass",
+      "wrapper_scene_depth_and_CLI_precedence": "pass"
+    }
+  },
+  "preview_sha256": {
+    "preview-original.png": "493d2c834a41f0588a6702d7dd2db7036385819a579bccbf944987f2f3cb64a6",
+    "preview-plus-50cm.png": "994a6da23a39afebb5858b2cd88761d5c74cb2e34b6e5cf88b54140f9cb19f4e"
+  },
+  "source_sha256": {
+    "include/portal/renderer.hpp": "d769f17b99494dc85c3b6f471c6a59141ef924ba78232e4f025509c0402efcbd",
+    "shaders/pathtrace.frag": "5ac23c03f39ff033de0860465d29f0feec0bc17ae84eba5a1e151badce84576f",
+    "src/render/renderer.cpp": "323318173f50d075eb5ffc3533d87ab2f1490891330fd580d228f5f666d7eb26",
+    "src/main.cpp": "dbf1aad049b9857e405b5e0533929ba5f00456ca47537d55fa2d2d00dd6734c9",
+    "scripts/run.sh": "3e0a530b0fa0e5ede17c15b9304bc88d08a43a06104426ccdf766a815d369911",
+    "scripts/validate_app.py": "6e66470fad5d99e4e2d831ae0a9b5fb9fd6ddc9ccaafc888c8d39fe750282cb7",
+    "tests/render_checks.cpp": "a566b867b0ab3c8cb0aee10439c7c0d1d4b94ab3b56571db43e01de2aa24834f"
+  },
+  "real_camera_opened": false,
+  "native_browser_opened": false,
+  "face_model_loaded": false,
+  "personal_calibration_committed": false,
+  "Ubuntu_scene_placement_smoothness_model_resize_compatibility": "not_run; previous smoothing patch not applied or still in progress per user",
+  "legacy_aquarium": "blocked_missing_source",
+  "installation_validated": false,
+  "overall_status": "in_progress"
+}

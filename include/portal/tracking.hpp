@@ -27,6 +27,19 @@ struct EyeSample {
     std::string rejectionReason="unacquired";
 };
 
+// Render-only interpolation toward observed eyes. Never predicts a future eye,
+// changes tracking acceptance, or re-filters an observation with One Euro.
+class EyePresentation {
+public:
+    explicit EyePresentation(double transitionSeconds=0.05);
+    Vec3 update(const EyeSample&,int64_t nowNs);
+private:
+    int64_t durationNs_=0,startedNs_=0,lastNowNs_=0;
+    uint64_t sequence_=0,reset_=0,target_=0,calibration_=0;
+    Vec3 eye_{},from_{},to_{};
+    bool initialized_=false,moving_=false;
+};
+
 struct OneEuroConfig { double minCutoffHz=1.0,beta=4.0,derivativeCutoffHz=1.0; };
 class OneEuroFilter {
 public:
@@ -65,7 +78,7 @@ public:
                       const std::vector<EyeCandidate>& candidates,uint64_t calibrationGeneration=1);
     EyeSample advance(int64_t nowNs); // aging only; never filters a repeated observation
     const EyeSample& latest() const { return sample_; }
-    void resetTarget(); // explicit target change; never automatically chooses a larger new face
+    void resetTarget(int64_t notBeforeCaptureNs=0); // explicit target change; excludes in-flight older captures
 private:
     TrackingConfig config_;
     OneEuroFilter filter_;
@@ -73,8 +86,9 @@ private:
     Vec3 reference_,lastRaw_{},recoveryStartEye_{};
     EyeCandidate lastCandidate_{};
     int64_t lastInputNs_=-1,lastAcceptedNs_=-1,recoveryStartNs_=-1;
+    int64_t notBeforeCaptureNs_=0;
     int recoveryCount_=0;
-    bool targetSet_=false,longLossReset_=false;
+    bool targetSet_=false,longLossReset_=false,lastAcceptedWasTracking_=false;
     void lose(int64_t now,const std::string& reason,bool ambiguous=false);
 };
 
@@ -130,6 +144,7 @@ private:
 struct CameraTrackerOptions {
     std::string device="/dev/video0",modelPath,modelManifestPath,calibrationPath,observationLogPath;
     int width=1280,height=720;
+    int detectorWidth=640; // 0: full capture; resizing does not alter calibration K
     double requestedFps=30;
     Vec3 referenceEye{0,0,0.8};
     TrackingConfig tracking;
@@ -139,6 +154,11 @@ struct TrackingMetrics {
     double elapsedSeconds=0,captureHz=0,inferenceHz=0,acceptedHz=0;
     int64_t newestCaptureNs=0;
     std::string pixelFormat,diagnostic;
+    // Preserve the actual inference decision: render-time aging may change engine.latest().
+    EyeSample lastObservation;
+    uint64_t faceCandidates=0,poseCandidates=0;
+    double minPoseReprojectionRmsPx=0,maxPoseReprojectionRmsPx=0;
+    int detectorWidth=0,detectorHeight=0;
 };
 class CameraTracker {
 public:
@@ -152,6 +172,7 @@ public:
     void stop();
     EyeSample latest(int64_t nowNs=monotonicNowNs());
     TrackingMetrics metrics() const;
+    void resetTarget(); // explicit user action; keeps the camera and calibration running
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

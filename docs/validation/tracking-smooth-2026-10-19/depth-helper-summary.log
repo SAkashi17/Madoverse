@@ -1,0 +1,6 @@
+PASS synthetic depth summary: expected expected_direction
+PASS synthetic depth summary: opposite opposite_direction
+PASS synthetic depth summary: small movement inconclusive
+PASS synthetic depth summary: changed session inconclusive
+PASS synthetic depth summary: no accepted samples inconclusive
+No camera, live log, or physical calibration used.

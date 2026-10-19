@@ -1,0 +1,23 @@
+./build/geometry-test
+geometry: 170 checks passed (T01/T02/T03/T18/T20, budgets, registry)
+./build/latest-slot-test
+T13 PASS: capture_latest_slot published=2000 consumed=2 overwrites=1998 peak_pending_frames=1 peak_pending_bytes=4096 peak_pending_plus_consumer_bytes=8192 close_wakeup=pass
+python3 -m unittest discover -s tests -v
+test_clock_reversal_or_nonfinite_input_is_rejected (test_benchmark_evidence.BenchmarkEvidence.test_clock_reversal_or_nonfinite_input_is_rejected) ... ok
+test_cpu_renderer_cannot_be_reported_as_hardware (test_benchmark_evidence.BenchmarkEvidence.test_cpu_renderer_cannot_be_reported_as_hardware) ... ok
+test_missing_frame_unexpected_surface_or_invalid_projection_is_rejected (test_benchmark_evidence.BenchmarkEvidence.test_missing_frame_unexpected_surface_or_invalid_projection_is_rejected) ... ok
+test_missing_or_duplicate_surface_does_not_count_as_complete_cycle (test_benchmark_evidence.BenchmarkEvidence.test_missing_or_duplicate_surface_does_not_count_as_complete_cycle) ... ok
+test_rate_uses_complete_cycle_start_intervals_after_warmup (test_benchmark_evidence.BenchmarkEvidence.test_rate_uses_complete_cycle_start_intervals_after_warmup) ... ok
+test_same_timestamp_cannot_hide_different_eye_or_scene (test_benchmark_evidence.BenchmarkEvidence.test_same_timestamp_cannot_hide_different_eye_or_scene) ... ok
+test_four_normals (test_sample_layouts.LayoutFixtures.test_four_normals) ... ok
+test_ray_intersection_and_projection (test_sample_layouts.LayoutFixtures.test_ray_intersection_and_projection) ... ok
+test_rectangles_and_output_aspect (test_sample_layouts.LayoutFixtures.test_rectangles_and_output_aspect) ... ok
+test_reference_eye_in_front (test_sample_layouts.LayoutFixtures.test_reference_eye_in_front) ... ok
+test_sample_edge_gaps (test_sample_layouts.LayoutFixtures.test_sample_edge_gaps) ... ok
+test_surface_counts_and_stable_ids (test_sample_layouts.LayoutFixtures.test_surface_counts_and_stable_ids) ... ok
+test_total_pixel_policy (test_sample_layouts.LayoutFixtures.test_total_pixel_policy) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 0.003s
+
+OK

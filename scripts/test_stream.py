@@ -89,6 +89,9 @@ def main():
             assert server.get('/view/absent')[0] == 404
             assert server.get('/api/v1/frame/A?after=-1')[0] == 400
             assert server.get('/api/v1/eye?x=0.1&y=-0.2', 'POST')[0] == 200
+            assert server.get('/api/v1/tracking/reset')[0] == 400
+            assert server.get('/api/v1/tracking/reset', 'POST')[0] == 200
+            assert json.loads(server.get('/api/v1/status')[2])['tracking_resets'] == 1
             headers = server.frame()
             # A future after in the current epoch yields 204 within 100ms,
             # regardless of new frames arriving in the meantime.
@@ -163,7 +166,7 @@ def main():
         restarted.close()
     report = {'result': 'pass', 'environment': 'cloud loopback CPU/OpenCV 4.6; no GPU/camera/browser',
               'javascript_mock_delayed_decode_resize': 'pass' if node else 'skipped (Node unavailable)',
-              'bounded_encode_send_timing_and_global_cpu_queue': 'pass',
+              'bounded_encode_send_timing_and_global_cpu_queue': 'pass', 'explicit_tracking_reset_post': 'pass',
               'cases': results, 'process_restart_epoch': 'pass', 'viewport_invalidation_api': 'pass',
               'not_run': ['actual browser fullscreen/resize/decode', 'Ubuntu/Mac SSH display',
                           'physical viewport calibration', 'display skew', 'motion-to-photon latency']}
