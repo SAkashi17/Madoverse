@@ -1,8 +1,8 @@
 # Madoverse
 
 頭の位置に合わせて、複数の物理画面の向こうに同じ3D空間として風景を映す1人用の窓アプリ。
-仕様は [SPEC.md](SPEC.md)（Madoverse v2.2）。現在は**フェーズ1**（手持ちの風景動画を取り込んで、
-奥行き付きの窓として実機受入まで仕上げる、M0〜M8）を `madoverse-phase1` ブランチで進めている。
+仕様は [SPEC.md](SPEC.md)（Madoverse v2.3）。現在は**フェーズ1**（手持ちの風景動画・写真・パノラマを取り込んで、
+動き・音のある奥行き付きの窓として実機受入まで仕上げる、M0〜M12）を `madoverse-phase1` ブランチで進めている。
 声での依頼とAI生成はフェーズ2で、まだ実装しない。
 
 - M0の監査・再利用表・再測定：[docs/madoverse/M0-audit.md](docs/madoverse/M0-audit.md)
