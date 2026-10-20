@@ -106,6 +106,14 @@ build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp $(MADOVERSE_P
 build/madoverse-pack-test: tests/madoverse_pack_test.cpp tests/media_fixture.cpp tests/media_fixture.hpp $(MADOVERSE_PACK_SRC) src/madoverse/scene.cpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_pack_test.cpp tests/media_fixture.cpp $(MADOVERSE_PACK_SRC) src/madoverse/scene.cpp build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
+MADOVERSE_IMPORT_SRC = src/madoverse/import_media.cpp src/madoverse/normalize.cpp src/madoverse/reconstruct.cpp src/madoverse/coverage.cpp \
+	src/madoverse/audio.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC)
+build/madoverse-import: src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
+build/madoverse-import-test: tests/madoverse_import_test.cpp $(MADOVERSE_IMPORT_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_import_test.cpp $(MADOVERSE_IMPORT_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
 MADOVERSE_SCENE_TEST_ALL = tests/madoverse_scene_test.cpp tests/media_fixture.cpp $(MADOVERSE_RENDER_SRC) $(MADOVERSE_SCENE_SRC) src/madoverse/video.cpp src/madoverse/media_time.cpp
 build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp src/madoverse/scene_gl.hpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_SCENE_TEST_ALL) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)

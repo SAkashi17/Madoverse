@@ -1,0 +1,206 @@
+// madoverse-import: the import path's media steps for Studio (SPEC 5.0). Every command prints one
+// JSON object on stdout; failures print {"error": ...} and exit 1 (usage errors exit 2).
+//   probe PATH                                   I1 survey
+//   motion PATH [--start-ns N] [--end-ns N] [--rms-limit PX] [--drift-limit PX]
+//               [--min-segment-ns N] [--loop-min-ns N] [--loop-max-ns N]      I2
+//   normalize --input P --output O.mp4 [--audio-output O.wav] [--start-ns N] [--end-ns N]
+//             [--crossfade-ns N] [--long-edge PX] [--equirect] [--stabilize] [--crf N] [--preset P]  I3
+//   coverage --screens P --hfov DEG [--width PX --height PX] [--yaw DEG]
+//            [--eye-volume x0,y0,z0,x1,y1,z1] [--depths a,b,...]                 F39
+//   reconstruct (--clip P | --image P) --output DIR --id ID --screens P --hfov DEG
+//               [--hfov-source S] [--title T] [--version N] [--yaw DEG] [--eye-volume ...]
+//               [--near M] [--far M] [--layers N] [--sample-fps F] [--work-width PX]
+//               [--model P] [--depth-input P] [--audio P] [--equirect] [--front-azimuth DEG]
+//               [--provenance FILE] [--duration-ns N]                            I4-I7
+// The depth model is local/models/midas_v21_small.onnx (scripts/fetch-depth-model.sh), checked
+// against its pinned SHA-256 before use; nothing is downloaded here.
+#include "madoverse/import.hpp"
+
+#include "madoverse/http.hpp"
+#include "madoverse/pack.hpp"
+
+extern "C" {
+#include <libavutil/log.h>
+}
+
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#ifndef PORTAL_RESOURCE_ROOT
+#define PORTAL_RESOURCE_ROOT "."
+#endif
+
+namespace fs = std::filesystem;
+using namespace madoverse;
+
+namespace {
+
+constexpr const char* kModelSha256 = "2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58";
+
+struct UsageError : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct Args {
+    std::map<std::string, std::string> values;
+    std::vector<std::string> positional;
+    Args(int argc, char** argv, int from, const std::vector<std::string>& flags) {
+        for (int i = from; i < argc; ++i) {
+            const std::string a = argv[i];
+            if (a.rfind("--", 0) == 0) {
+                if (std::find(flags.begin(), flags.end(), a) != flags.end()) values[a] = "1";
+                else if (i + 1 < argc) values[a] = argv[++i];
+                else throw UsageError("missing value for " + a);
+            } else positional.push_back(a);
+        }
+    }
+    bool has(const std::string& k) const { return values.count(k) > 0; }
+    std::string text(const std::string& k, const std::string& fallback = "") const { return has(k) ? values.at(k) : fallback; }
+    std::string required(const std::string& k) const {
+        if (!has(k)) throw UsageError("missing " + k);
+        return values.at(k);
+    }
+    double number(const std::string& k, double fallback) const { return has(k) ? std::stod(values.at(k)) : fallback; }
+    int64_t integer(const std::string& k, int64_t fallback) const { return has(k) ? std::stoll(values.at(k)) : fallback; }
+    void only(const std::vector<std::string>& allowed) const {
+        for (const auto& [k, v] : values)
+            if (std::find(allowed.begin(), allowed.end(), k) == allowed.end()) throw UsageError("unknown option " + k);
+    }
+};
+
+std::vector<double> numbers(const std::string& text) {
+    std::vector<double> out;
+    std::stringstream s(text);
+    std::string item;
+    while (std::getline(s, item, ',')) out.push_back(std::stod(item));
+    return out;
+}
+
+EyeBox eyeVolume(const Args& a) {
+    if (!a.has("--eye-volume")) return EyeBox{{0, 0, 0}, {-1, -1, -1}}; // empty: the screens' range
+    const auto v = numbers(a.values.at("--eye-volume"));
+    if (v.size() != 6) throw UsageError("--eye-volume needs x0,y0,z0,x1,y1,z1");
+    return EyeBox{{v[0], v[1], v[2]}, {v[3], v[4], v[5]}};
+}
+
+std::string modelPath(const Args& a) {
+    const std::string path = a.text("--model", std::string(PORTAL_RESOURCE_ROOT) + "/local/models/midas_v21_small.onnx");
+    if (!fs::is_regular_file(path)) throw std::runtime_error("depth model missing: " + path + " (run scripts/fetch-depth-model.sh)");
+    if (sha256File(path) != kModelSha256) throw std::runtime_error("depth model hash mismatch: " + path);
+    return path;
+}
+
+std::string readFile(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("cannot read " + path);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+int run(int argc, char** argv) {
+    if (argc < 2) throw UsageError("command missing");
+    const std::string command = argv[1];
+    if (command == "probe") {
+        const Args a(argc, argv, 2, {});
+        a.only({});
+        if (a.positional.size() != 1) throw UsageError("probe PATH");
+        std::cout << surveyJson(surveySource(a.positional[0])) << '\n';
+    } else if (command == "motion") {
+        const Args a(argc, argv, 2, {});
+        a.only({"--start-ns", "--end-ns", "--rms-limit", "--drift-limit", "--min-segment-ns", "--loop-min-ns", "--loop-max-ns", "--analysis-width"});
+        if (a.positional.size() != 1) throw UsageError("motion PATH");
+        MotionOptions o;
+        o.startNs = a.integer("--start-ns", 0);
+        o.endNs = a.integer("--end-ns", 0);
+        o.rmsLimit1080 = a.number("--rms-limit", o.rmsLimit1080);
+        o.driftLimit1080 = a.number("--drift-limit", o.driftLimit1080);
+        o.minSegmentNs = a.integer("--min-segment-ns", o.minSegmentNs);
+        o.loopMinNs = a.integer("--loop-min-ns", o.loopMinNs);
+        o.loopMaxNs = a.integer("--loop-max-ns", o.loopMaxNs);
+        o.analysisWidth = int(a.integer("--analysis-width", o.analysisWidth));
+        std::cout << motionJson(analyzeMotion(a.positional[0], o)) << '\n';
+    } else if (command == "normalize") {
+        const Args a(argc, argv, 2, {"--equirect", "--stabilize"});
+        a.only({"--input", "--output", "--audio-output", "--start-ns", "--end-ns", "--crossfade-ns", "--long-edge", "--equirect", "--stabilize", "--crf", "--preset"});
+        NormalizeOptions o;
+        o.inputPath = a.required("--input");
+        o.outputPath = a.required("--output");
+        o.audioOutputPath = a.text("--audio-output");
+        o.startNs = a.integer("--start-ns", 0);
+        o.endNs = a.integer("--end-ns", 0);
+        o.crossfadeNs = a.integer("--crossfade-ns", 0);
+        o.equirectangular = a.has("--equirect");
+        o.longEdge = int(a.integer("--long-edge", o.equirectangular ? 3840 : 1920));
+        o.stabilize = a.has("--stabilize");
+        o.crf = int(a.integer("--crf", o.crf));
+        o.preset = a.text("--preset", o.preset);
+        std::cout << normalizeJson(normalizeClip(o)) << '\n';
+    } else if (command == "coverage") {
+        const Args a(argc, argv, 2, {});
+        a.only({"--screens", "--hfov", "--width", "--height", "--yaw", "--eye-volume", "--depths"});
+        const Screens screens = loadScreens(a.required("--screens"));
+        EyeBox volume = eyeVolume(a);
+        if (isEmpty(volume)) {
+            if (!screens.hasObservationVolume) throw UsageError("the screens have no observation volume: give --eye-volume");
+            volume = screens.observationVolume;
+        }
+        const SourceCamera camera{int(a.integer("--width", 1920)), int(a.integer("--height", 1080)), a.number("--hfov", 65)};
+        const auto plan = planCoverage(screens, volume, cameraAtReferenceEye(screens, a.number("--yaw", 0)), camera,
+                                       a.has("--depths") ? numbers(a.values.at("--depths")) : std::vector<double>{});
+        ReconstructReport r;
+        r.coverage = plan;
+        std::cout << reconstructJson(r) << '\n';
+    } else if (command == "reconstruct") {
+        const Args a(argc, argv, 2, {"--equirect"});
+        a.only({"--clip", "--image", "--output", "--id", "--title", "--version", "--screens", "--eye-volume", "--hfov", "--hfov-source", "--yaw", "--near", "--far",
+                "--layers", "--sample-fps", "--work-width", "--model", "--depth-input", "--audio", "--equirect", "--front-azimuth", "--provenance", "--duration-ns"});
+        ReconstructOptions o;
+        o.clipPath = a.text("--clip");
+        o.imagePath = a.text("--image");
+        o.outputDir = a.required("--output");
+        o.packId = a.required("--id");
+        o.title = a.text("--title");
+        o.version = uint64_t(a.integer("--version", 1));
+        o.screensPath = a.required("--screens");
+        o.eyeVolume = eyeVolume(a);
+        o.hfovDeg = std::stod(a.required("--hfov"));
+        o.hfovSource = a.text("--hfov-source", "user");
+        o.yawDeg = a.number("--yaw", 0);
+        o.nearM = a.number("--near", o.nearM);
+        o.farM = a.number("--far", o.farM);
+        o.layers = int(a.integer("--layers", o.layers));
+        o.sampleFps = a.number("--sample-fps", o.sampleFps);
+        o.workWidth = int(a.integer("--work-width", o.workWidth));
+        o.depthInputPath = a.text("--depth-input");
+        if (o.depthInputPath.empty()) o.modelPath = modelPath(a);
+        o.audioPath = a.text("--audio");
+        o.equirectangular = a.has("--equirect");
+        o.frontAzimuthDeg = a.number("--front-azimuth", 0);
+        if (a.has("--provenance")) o.provenanceJson = readFile(a.values.at("--provenance"));
+        o.durationNs = a.integer("--duration-ns", 0);
+        std::cout << reconstructJson(reconstructPack(o)) << '\n';
+    } else throw UsageError("unknown command " + command);
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    av_log_set_level(AV_LOG_ERROR); // encoder chatter would mix with the JSON consumers read
+    try {
+        return run(argc, argv);
+    } catch (const UsageError& e) {
+        std::cerr << "madoverse-import: " << e.what() << "\nusage: madoverse-import probe|motion|normalize|coverage|reconstruct ... (see the source header)\n";
+        return 2;
+    } catch (const std::exception& e) {
+        std::cout << "{\"error\":" << jsonQuote(e.what()) << "}\n";
+        return 1;
+    }
+}

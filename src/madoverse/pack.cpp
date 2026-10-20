@@ -821,8 +821,18 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                 error(where, e.what());
             }
         }
-        // Masks share the plate rectangle: same size as the plate image.
+        // Masks share the plate rectangle: same size as the plate image. Fill and extrapolation
+        // are counted over the plate's visible pixels (alpha > 0; all of an opaque plate).
         const auto plate = imageSize.find(n.assetId);
+        std::vector<uint8_t> visible;
+        if (const PackAsset* a = p.asset(n.assetId); a && a->kind == "image" && a->alpha != "none" && (!n.inpaintMask.empty() || !n.outpaintMask.empty())) {
+            try {
+                const LinearImage img = loadColourImage(file(a->path), a->transfer, a->alpha);
+                for (size_t k = 3; k < img.pixels.size(); k += 4) visible.push_back(img.pixels[k] > 0.5f / 255 ? 1 : 0);
+            } catch (const std::exception&) {
+                visible.clear(); // reported with the asset
+            }
+        }
         for (const auto& [kind, path] : {std::pair{"dynamic_mask", n.dynamicMask}, std::pair{"inpaint_mask", n.inpaintMask},
                                          std::pair{"outpaint_mask", n.outpaintMask}}) {
             if (path.empty() || !exists(path, where)) continue;
@@ -830,13 +840,14 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                 const LinearImage m = loadMaskImage(file(path));
                 if (plate != imageSize.end() && (m.width != plate->second.first || m.height != plate->second.second))
                     error(where, std::string(kind) + " size differs from the plate");
+                const bool weighted = visible.size() == m.pixels.size();
                 if (std::string(kind) != "dynamic_mask") {
                     double sum = 0;
-                    for (float v : m.pixels) sum += v;
+                    for (size_t k = 0; k < m.pixels.size(); ++k) sum += weighted && !visible[k] ? 0 : m.pixels[k];
                     (std::string(kind) == "inpaint_mask" ? inpaintCovered : outpaintCovered) += sum;
                 }
                 if (std::string(kind) == "inpaint_mask" || (n.inpaintMask.empty() && std::string(kind) == "outpaint_mask"))
-                    maskArea += double(m.width) * m.height;
+                    maskArea += weighted ? double(std::count(visible.begin(), visible.end(), uint8_t(1))) : double(m.width) * m.height;
             } catch (const std::exception& e) {
                 error(where, e.what());
             }
