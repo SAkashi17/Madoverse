@@ -80,7 +80,14 @@ struct EyeCandidate {
     // move the eye along the ray from here; without it the eye moves along W z.
     Vec3 rayOriginWorldM{};
     bool hasRayOrigin=false;
+    // Madoverse SPEC 10.5: landmarks still seen (a face cut by the image edge keeps >= 3), and
+    // whether the face is within half a face width of the image edge (about to leave the view).
+    std::array<bool,5> landmarkVisible{{true,true,true,true,true}};
+    bool nearImageEdge=false;
+    bool landmarksFromFlow=false;      // followed by optical flow, not from the detector
 };
+// Within fraction x face width (rectangle width) of the image border, or partly outside it.
+bool faceNearImageEdge(const std::array<double,4>& rectanglePx,int imageWidth,int imageHeight,double fraction=0.5);
 class TrackingEngine {
 public:
     explicit TrackingEngine(Vec3 referenceEye,TrackingConfig config={});
@@ -124,15 +131,19 @@ struct PoseEstimate {
     double reprojectionRmsPx=0,cameraDepthM=0,yawDegrees=0;
     std::array<double,3> rotationVector{},translationM{};
     bool warmStarted=false; // the kept solution came from the previous pose
+    int landmarksUsed=0;
     std::string reason;
 };
+using LandmarkVisibility=std::array<bool,5>;
 // initial: a previous pose of the same face used as the starting point of the iterative solve
 // (Madoverse SPEC 10.4). The cold solution (EPNP, then ITERATIVE) is computed as well and the
 // warm one is kept unless it reprojects worse by more than 0.05 px, so a warm start can only
 // choose between near-equal solutions (continuity), never accept a worse fit.
+// visible: landmarks to use (all when null). With fewer than five (a face cut by the image edge,
+// Madoverse SPEC 10.5) only the warm solve runs: at least three points and a previous pose.
 PoseEstimate estimateFacePose(const TrackingCalibration&,
                              const std::array<std::array<double,2>,5>& landmarksPx,
-                             const PoseEstimate* initial=nullptr);
+                             const PoseEstimate* initial=nullptr,const LandmarkVisibility* visible=nullptr);
 
 // PnP over a sequence of frames with the previous frame's pose as the initial guess. Stateful:
 // a replay must feed the same frames in the same order to get the same poses.
@@ -146,6 +157,9 @@ public:
     explicit FacePoseSolver(TrackingCalibration calibration,FacePoseSolverConfig config={});
     // All faces of one frame. Only the face nearest to the previous one may start warm.
     std::vector<PoseEstimate> solve(const std::vector<std::array<std::array<double,2>,5>>& faces,int64_t captureNs);
+    // visibility[i] for faces[i] (same length).
+    std::vector<PoseEstimate> solve(const std::vector<std::array<std::array<double,2>,5>>& faces,
+                                    const std::vector<LandmarkVisibility>& visibility,int64_t captureNs);
     void reset();
     uint64_t warmStarts() const { return warm_; }
     const TrackingCalibration& calibration() const { return calibration_; }
@@ -211,6 +225,7 @@ struct TrackingMetrics {
     EyeSample lastObservation;
     uint64_t faceCandidates=0,poseCandidates=0;
     uint64_t detectedFrames=0,flowFrames=0,flowLost=0,warmStarts=0;
+    uint64_t detectionMisses=0,partialFaces=0; // detector found nothing while flow kept the face; faces with < 5 points
     std::string captureControls;           // what the camera accepted (exposure, priority)
     double minPoseReprojectionRmsPx=0,maxPoseReprojectionRmsPx=0;
     int detectorWidth=0,detectorHeight=0;

@@ -8,6 +8,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include <cmath>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
 #include <iostream>
@@ -27,6 +28,12 @@ void usage(std::ostream& out) {
            "madoverse-calibrate viewer --output viewer.json [--eye-z-ref-m 0.8]\n"
            "  The viewer's usual viewing distance (W z of the eyes, SPEC 10.6): the depth the fixed and smoothed\n"
            "  eye modes hold. Measure it from the anchor surface to the eyes in the usual seat (default 0.8 m).\n"
+           "  Tracking ranges already in the file are kept.\n"
+           "madoverse-calibrate tracking-range --render-eye RENDER_EYE_CSV --cameras cameras.json --viewer viewer.json\n"
+           "    [--percentile 1]\n"
+           "  The tracking range of this camera configuration (SPEC 10.5) from a camera-mode recording in which\n"
+           "  the viewer moved to the left, right, up, down, near and far limits: per axis the [p, 100-p] percent\n"
+           "  of the measured eyes. Written into viewer.json (created with eye_z_ref_m 0.8 when absent).\n"
            "Exit codes: 0 ok, 1 usage, 2 calibration failed (previous output preserved).\n";
 }
 
@@ -53,11 +60,43 @@ int viewer(const std::vector<std::string>& args) {
         std::cerr << "eye_z_ref_m must be 0.2..5 m\n";
         return 1;
     }
-    std::ostringstream out;
-    out << std::setprecision(10) << "{\n  \"schema_version\": 1,\n  \"eye_z_ref_m\": " << eyeZ << "\n}\n";
-    portal::writeFileAtomically(output, out.str());
+    madoverse::ViewerConfig config;
+    if (std::filesystem::exists(output)) config = madoverse::loadViewerConfig(output);
+    config.eyeZRefM = eyeZ;
+    madoverse::saveViewerConfig(config, output);
     madoverse::loadViewerConfig(output); // read back with the Window's reader
     std::cout << "wrote " << output << " (eye_z_ref_m " << eyeZ << ")\n";
+    return 0;
+}
+
+int trackingRange(const std::vector<std::string>& args) {
+    std::map<std::string, std::string> o;
+    for (size_t i = 0; i + 1 < args.size(); i += 2) o[args[i]] = args[i + 1];
+    if (args.size() % 2 || !o.count("--render-eye") || !o.count("--cameras") || !o.count("--viewer") || o.size() > 4 ||
+        (o.size() == 4 && !o.count("--percentile"))) {
+        usage(std::cerr);
+        return 1;
+    }
+    const double percentile = o.count("--percentile") ? std::stod(o["--percentile"]) : 1.0;
+    const auto cameras = madoverse::loadCamerasConfig(o["--cameras"]);
+    const std::string key = madoverse::cameraConfigurationKey(cameras);
+    madoverse::TrackingRange range =
+        madoverse::measureTrackingRange(madoverse::readRenderEyeLog(o["--render-eye"]), key, percentile);
+    range.source = std::filesystem::path(o["--render-eye"]).filename().string();
+    madoverse::ViewerConfig config;
+    if (std::filesystem::exists(o["--viewer"])) config = madoverse::loadViewerConfig(o["--viewer"]);
+    bool replaced = false;
+    for (auto& r : config.trackingRanges)
+        if (r.cameras == key) {
+            r = range;
+            replaced = true;
+        }
+    if (!replaced) config.trackingRanges.push_back(range);
+    madoverse::saveViewerConfig(config, o["--viewer"]);
+    madoverse::loadViewerConfig(o["--viewer"]);
+    const auto& b = range.box;
+    std::cout << std::setprecision(4) << "tracking range of " << key << " from " << range.observations << " observations: x " << b.min.x << ".."
+              << b.max.x << ", y " << b.min.y << ".." << b.max.y << ", z " << b.min.z << ".." << b.max.z << " m; wrote " << o["--viewer"] << "\n";
     return 0;
 }
 
@@ -142,8 +181,9 @@ int main(int argc, char** argv) {
     if (!args.empty() && args[0] == "stereo") return stereo({args.begin() + 1, args.end()});
     try {
         if (!args.empty() && args[0] == "viewer") return viewer({args.begin() + 1, args.end()});
+        if (!args.empty() && args[0] == "tracking-range") return trackingRange({args.begin() + 1, args.end()});
     } catch (const std::exception& e) {
-        std::cerr << "madoverse-calibrate viewer: " << e.what() << "\n";
+        std::cerr << "madoverse-calibrate " << args[0] << ": " << e.what() << "\n";
         return 2;
     }
     usage(std::cerr);

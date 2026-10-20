@@ -15,7 +15,8 @@
 - M5（奥行き付きパック）の記録：[docs/madoverse/M5-report.md](docs/madoverse/M5-report.md)
 - M6（取込経路）の記録：[docs/madoverse/M6-report.md](docs/madoverse/M6-report.md)
 - M7（視点の滑らかさと奥行き軸）の記録：[docs/madoverse/M7-report.md](docs/madoverse/M7-report.md)
-- 視点の滑らかさの調整と奥行き軸のモード：[docs/madoverse/viewpoint-tuning.md](docs/madoverse/viewpoint-tuning.md)
+- M8（覗き込み時の追跡範囲）の記録：[docs/madoverse/M8-report.md](docs/madoverse/M8-report.md)
+- 視点の滑らかさの調整・奥行き軸のモード・覗き込み（追跡可能範囲の測定、視点の増幅）：[docs/madoverse/viewpoint-tuning.md](docs/madoverse/viewpoint-tuning.md)
 - 動画・写真の取り込み方（Studio）：[docs/madoverse/import-studio.md](docs/madoverse/import-studio.md)
 - 風景パックの形式：[docs/madoverse/pack-format.md](docs/madoverse/pack-format.md)
 - カメラの校正と cameras.json（1台・2台）：[docs/madoverse/camera-calibration.md](docs/madoverse/camera-calibration.md)
@@ -26,7 +27,7 @@
 全面の画像がそろった組（FrameSet）だけを公開し、面別の表示ページへ配信する（待受は127.0.0.1のみ）。
 表示するのは1つの風景（パック、manifest v2）：組み込みの foundation_lab、ライブラリのパック（遠景・奥行きの違うレイヤー・
 動画・マット・動的マスク・GLB・環境音）、または `--video` の動画1本（平面に貼るD0のパック）。動画と音は1つの再生時計に従い、
-コントロールページ（`/control`）から風景の切替（0.5秒の暗転）・再生・音量・頭の追跡のOn／Off・前後（奥行き）の動きの扱いができる。
+コントロールページ（`/control`）から風景の切替（0.5秒の暗転）・再生・音量・頭の追跡のOn／Off・前後（奥行き）の動きの扱い・左右の動きの増幅ができる。
 手持ちの動画・写真は、Studio（`bin/madoverse-studio serve`）を動かすとコントロールページから取り込める（外部サービスなし。
 区間選択・ループ化・正規化・奥行き推定・層・補完・外挿・プレビュー・登録。[import-studio.md](docs/madoverse/import-studio.md)）。
 

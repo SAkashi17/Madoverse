@@ -1,4 +1,4 @@
-# 視点の滑らかさと奥行き軸（SPEC 10.4・10.6、M7）
+# 視点の滑らかさ・奥行き軸・覗き込み（SPEC 10.4〜10.6、M7・M8）
 
 頭の追従のカクつきを原因ごとに切り分け、ジッター（静止時の揺れ）と遅延（動いてから表示が追いつくまで）を
 **同じ記録で両方**測って設定を決める手順。あわせて、奥行き（z）の扱いを内容に合わせて切り替える仕組みの使い方。
@@ -86,8 +86,54 @@
    `--tracking-config local/tracking-runtime.json` を渡す。外挿の上限は `runtime.json` の `viewpoint.render_time_extrapolation_ms`。
 6. 決めた値と、その根拠の表（report.json の該当行）を記録に残す。
 
-## 5. 記録の列（`render-eye.csv`、schema 2）
+## 5. 覗き込み（SPEC 10.5、M8）
 
-M5の24列に、`z_mode`、`z_blend`（切替中は0〜1）、`measured_x_m`〜`measured_z_m`（規則を通す前の推定）、
-`velocity_x_mps`〜`velocity_z_mps`、`extrapolation_ns`、`extrapolation_weight` を加えた。`raw_*` はzの規則を通した後の追跡の入力、
-`filtered_*` は One Euro の出力、`render_*` は外挿・規則・観察範囲を通した描画の眼。schema 1 の記録も読める。
+画面へ近づきながら横へ寄ると、顔がカメラの画角から外れて追跡が止まる。次のように扱う。
+
+- **顔が欠けても追う**：検出器が顔を見失っても、直前の5点を光学フローで追い続ける（検出なしで最大30フレーム）。
+  画像の縁から10px以内に入った点や、追えなかった点は使わず、3点以上残っていれば前フレームの姿勢から姿勢を解き続ける。
+  状態の `camera.detection_misses`（検出器が見失いフローで続けた回数）、`camera.partial_faces`（5点未満の顔）で確かめられる。
+- **画像端で切れたとき**：顔が画像の縁から顔幅の半分以内にあったときに切れたら、直前の速度で最大100ms進め、
+  そのあと追跡可能範囲の境界の最も近い点へ0.2秒でなめらかに寄せて止める。画像端でなければその場で止める。
+  追跡が戻ると、寄せた分を0.2秒で消して追跡の眼へつなぐ。
+- **戻る方向を示す暗さ**：範囲の外へ出た方向の画面端を、`runtime.json` の `viewpoint.edge_dim`（既定0.15、0で無効）の強さで
+  わずかに暗くする（0.2秒で出入り）。全部の面に同じ規則で、外れた向きを各面の右・上の向きへ射影して掛かる
+  （例：右へ出たら正面の右端。L字の横の面は、その面の左右の向きに沿って出たときだけ）。
+- **視点の増幅**：`eye_virtual = eye_ref + gain × (eye_real − eye_ref)`（`eye_ref` は画面設定の基準眼位置）。
+  `runtime.json` の `viewpoint.gain`（既定 [1, 1, 1]）、操作画面の「左右の動きの増幅」（1.0〜1.5）、
+  `POST /api/v1/viewpoint` に `{"gain": [1.4, 1, 1]}`。全面が同じ仮想の眼を使うので継ぎ目は保たれる。
+  **実物との位置合わせの確認は等倍で行う**。記録（描画の眼のログ・manifest）には実際の眼と仮想の眼の両方が残る。
+
+### 追跡可能範囲の測定（カメラを使う）
+
+1. 普段の席から、カメラで追跡しながらゆっくり動く。左右・上下・前後それぞれ、追跡が切れる手前まで行って戻る
+   （1〜2分。覗き込む姿勢も含める）。`--record local/records/range-1` を付けて起動する（画像は保存されない）。
+2. 範囲を書く：
+   ```bash
+   ./build/madoverse-calibrate tracking-range --render-eye local/records/range-1/render-eye.csv \
+     --cameras local/cameras.json --viewer local/viewer.json
+   ```
+   受け付けた観測の推定の眼（zの規則の前）の各軸1〜99%を、カメラ構成（例：`mono_pnp:cam_primary`）ごとに `viewer.json` へ書く
+   （観測300以上・各軸5cm以上が必要。足りなければ書かずに理由を出す）。
+3. `--viewer local/viewer.json` を付けてカメラモードで起動すると、状態の `viewpoint.tracking_range` にその範囲、
+   `viewpoint.effective_eyebox` に素材・設置の範囲との共通部分が出る。隠し要素など覗き込みを前提にする内容はこの内側に置く。
+4. カメラの位置・向き・解像度を変えたら測り直す。
+
+追跡中の眼はこの範囲で止めない（範囲は寄せ先と、有効な観察範囲の計算に使う）。
+
+### 合格の確かめ方（実機、SPEC 10.5）
+
+Aから0.3〜1.2m、左右±0.35m、上下±0.2mの範囲で、0.2m/sで横へ動きながら近づく軌跡を10回。描画の眼のログで、
+`state` が `tracking` 以外になった区間のうち0.2秒以上のものを数える（0回が合格）。広角カメラ・増幅の各条件で、
+同じ軌跡の追跡範囲・ジッター・遅延（4章の道具）を並べて記録する。
+
+## 6. 記録の列
+
+`render-eye.csv`（描画の眼、schema 3）：M5の24列に、M7の `z_mode`、`z_blend`（切替中は0〜1）、`measured_x_m`〜`measured_z_m`
+（規則を通す前の推定）、`velocity_x_mps`〜`velocity_z_mps`、`extrapolation_ns`、`extrapolation_weight`、M8の `real_x_m`〜`real_z_m`
+（増幅の前の実際の眼）、`gain_x`〜`gain_z`、`edge_dim_x`〜`edge_dim_z`（暗さの向き）、`edge_dim_strength` を加えた。
+`raw_*` はzの規則を通した後の追跡の入力、`filtered_*` は One Euro の出力、`render_*` は外挿・規則・保持・増幅・観察範囲を通した描画の眼。
+schema 1・2 の記録も読める。
+
+`landmarks.csv`（schema 2）：5点に加えて、見えている点の印 `visible_mask`（ビットiが点i）と `landmark_source`（detector／flow）。
+schema 1 も読める。

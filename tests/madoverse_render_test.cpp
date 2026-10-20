@@ -104,6 +104,44 @@ void occlusionAndPositions(RasterSceneRenderer& renderer) {
     expect(nearPixel.r > 150 && nearPixel.g < 110, "near post drawn at its projected position");
 }
 
+// SPEC 10.5 (T55): the edges towards where the eye left are darkened on every surface by the same
+// rule, after the scene; other edges and the inside are unchanged.
+void edgeDimming(RasterSceneRenderer& renderer) {
+    const Screens l2 = sample("screens-l2.json");
+    renderer.configure(l2, 11);
+    auto render = [&](const Vec3& direction, double strength) {
+        ViewFamily f = family(l2, 70, {0, 0, 0.8}, 11);
+        f.drawSetCode = false;
+        f.eye.edgeDimDirection = direction;
+        f.eye.edgeDimStrength = strength;
+        renderer.submit(f);
+        return renderer.poll(true).at(0);
+    };
+    const RenderedSet plain = render({}, 0), right = render({1, 0, 0}, 1.0), up = render({0, 1, 0}, 1.0);
+    const RenderedSurface &a0 = surfaceOf(plain, "A"), &a1 = surfaceOf(right, "A"), &b0 = surfaceOf(plain, "B"), &b1 = surfaceOf(right, "B");
+    const int w = a0.width, h = a0.height;
+    auto same = [](const RenderedSurface& x, const RenderedSurface& y, int px, int py) {
+        const Rgb p = pixel(x, px, py), q = pixel(y, px, py);
+        return p.r == q.r && p.g == q.g && p.b == q.b;
+    };
+    const Rgb edge = pixel(a1, w - 1, h / 2), before = pixel(a0, w - 1, h / 2);
+    expect(edge.r <= 2 && edge.g <= 2 && edge.b <= 2 && before.r > 10, "T55 the right edge of A goes dark (strength 1 at the border)");
+    const Rgb half = pixel(a1, w - 1 - int(0.04 * std::min(w, h)), h / 2);
+    expect(half.r > edge.r && half.r < before.r, "T55 the darkening ramps over the band");
+    expect(same(a0, a1, 0, h / 2) && same(a0, a1, w / 2, h / 2) && same(a0, a1, w / 2, h - 1), "T55 left edge, inside and top of A unchanged");
+    // B's right axis is +z (towards the viewer): leaving to +x darkens none of its edges.
+    bool unchanged = true;
+    for (int y = 0; y < b0.height; y += 7)
+        for (int x = 0; x < b0.width; x += 7) unchanged = unchanged && same(b0, b1, x, y);
+    expect(unchanged, "T55 B unchanged when the eye left along its normal");
+    // Upwards: the top edges of every surface, by the same rule.
+    for (const char* id : {"A", "B"}) {
+        const RenderedSurface &p = surfaceOf(plain, id), &q = surfaceOf(up, id);
+        const Rgb top = pixel(q, p.width / 2, p.height - 1);
+        expect(top.r <= 2 && same(p, q, p.width / 2, 0), std::string("T55 the top edge of ") + id + " darkened, the bottom not");
+    }
+}
+
 void setCodes(RasterSceneRenderer& renderer) {
     const Screens flrf = sample("screens-flrf.json");
     renderer.configure(flrf, 7);
@@ -423,6 +461,7 @@ int main() {
         std::cout << "renderer: " << renderer.glRenderer() << (renderer.softwareRenderer() ? " (software)" : "") << "\n";
         occlusionAndPositions(renderer);
         setCodes(renderer);
+        edgeDimming(renderer);
         reconfiguration(renderer);
         gpuBudget();
         mediaDir = std::filesystem::temp_directory_path() / ("madoverse-render-test-" + std::to_string(::getpid()));
@@ -438,6 +477,6 @@ int main() {
         if (!mediaDir.empty()) std::filesystem::remove_all(mediaDir);
         return 1;
     }
-    std::cout << "madoverse render: " << checks << " checks passed (depth/position, T07 set codes, T08/T26/T27 renderer, T21 colour/orientation/SAR, T15 shared picture)\n";
+    std::cout << "madoverse render: " << checks << " checks passed (depth/position, T07 set codes, T55 edge darkening, T08/T26/T27 renderer, T21 colour/orientation/SAR, T15 shared picture)\n";
     return 0;
 }

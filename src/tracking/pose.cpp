@@ -104,8 +104,9 @@ PoseEstimate finishPose(const TrackingCalibration& c,const std::vector<cv::Point
     result.yawDegrees=std::atan2(R(0,2),R(2,2))*180.0/CV_PI;
     std::vector<cv::Point2d> projected;cv::projectPoints(object,rotation,translation,K,dist,projected);
     double squared=0;
-    for(size_t i=0;i<5;i++) {const auto d=projected[i]-image[i];squared+=d.dot(d);}
-    result.reprojectionRmsPx=std::sqrt(squared/5.0);
+    for(size_t i=0;i<projected.size();i++) {const auto d=projected[i]-image[i];squared+=d.dot(d);}
+    result.reprojectionRmsPx=std::sqrt(squared/double(projected.size()));
+    result.landmarksUsed=int(projected.size());
     for(size_t i=0;i<3;i++) {result.rotationVector[i]=rotation[int(i)];result.translationM[i]=translation[int(i)];}
     result.valid=finite(result.eyeWorldM)&&std::isfinite(result.reprojectionRmsPx)&&result.cameraDepthM>0&&std::isfinite(result.yawDegrees);
     if(!result.valid) result.reason="nonfinite_pose";
@@ -123,31 +124,38 @@ double largestShift(const Landmarks& a,const Landmarks& b) {
 }
 } // namespace
 
-PoseEstimate estimateFacePose(const TrackingCalibration& c,const Landmarks& pixels,const PoseEstimate* initial) {
+PoseEstimate estimateFacePose(const TrackingCalibration& c,const Landmarks& pixels,const PoseEstimate* initial,const LandmarkVisibility* visible) {
     validateTrackingCalibration(c);
     PoseEstimate result;
     std::vector<cv::Point3d> object;
     std::vector<cv::Point2d> image;
     for(size_t i=0;i<5;i++) {
+        if(visible&&!(*visible)[i]) continue;
         if(!std::isfinite(pixels[i][0])||!std::isfinite(pixels[i][1])) {result.reason="nonfinite_landmarks";return result;}
         auto p=c.facePointsHeadM[i]*c.faceScale; object.emplace_back(p.x,p.y,p.z); image.emplace_back(pixels[i][0],pixels[i][1]);
     }
+    const bool warmAvailable=initial&&initial->valid&&initial->translationM[2]>0;
+    if(object.size()<3) {result.reason="too_few_landmarks";return result;}
+    if(object.size()<5&&!warmAvailable) {result.reason="partial_face_without_previous_pose";return result;}
     const cv::Matx33d K(c.cameraMatrix.data());
     const cv::Mat dist(c.distortion,true);
     try {
         // Five noncoplanar points need EPNP first. ITERATIVE receives this valid initial solution.
+        // A partial face is solved from the previous pose only (three or four points).
         cv::Vec3d rotation,translation;
-        if(!cv::solvePnP(object,image,K,dist,rotation,translation,false,cv::SOLVEPNP_EPNP)) result.reason="epnp_failed";
+        if(object.size()<5) result.reason="partial_face";
+        else if(!cv::solvePnP(object,image,K,dist,rotation,translation,false,cv::SOLVEPNP_EPNP)) result.reason="epnp_failed";
         else if(!cv::checkRange(cv::Mat(rotation))||!cv::checkRange(cv::Mat(translation))||translation[2]<=0) result.reason="invalid_epnp_pose";
         else if(!cv::solvePnP(object,image,K,dist,rotation,translation,true,cv::SOLVEPNP_ITERATIVE)) result.reason="iterative_failed";
         else result=finishPose(c,object,image,K,dist,rotation,translation);
-        if(initial&&initial->valid&&initial->translationM[2]>0) {
+        if(warmAvailable) {
             cv::Vec3d warmRotation(initial->rotationVector[0],initial->rotationVector[1],initial->rotationVector[2]);
             cv::Vec3d warmTranslation(initial->translationM[0],initial->translationM[1],initial->translationM[2]);
             if(cv::solvePnP(object,image,K,dist,warmRotation,warmTranslation,true,cv::SOLVEPNP_ITERATIVE)) {
                 PoseEstimate warm=finishPose(c,object,image,K,dist,warmRotation,warmTranslation);
                 warm.warmStarted=true;
                 if(warm.valid&&(!result.valid||warm.reprojectionRmsPx<=result.reprojectionRmsPx+0.05)) result=warm;
+                else if(!warm.valid&&!result.valid) result.reason=warm.reason;
             }
         }
     } catch(const cv::Exception& e) {result=PoseEstimate{};result.reason=std::string("pnp_error: ")+e.what();}
@@ -162,6 +170,11 @@ FacePoseSolver::FacePoseSolver(TrackingCalibration calibration,FacePoseSolverCon
 }
 
 std::vector<PoseEstimate> FacePoseSolver::solve(const std::vector<Landmarks>& faces,int64_t captureNs) {
+    return solve(faces,std::vector<LandmarkVisibility>(faces.size(),LandmarkVisibility{{true,true,true,true,true}}),captureNs);
+}
+
+std::vector<PoseEstimate> FacePoseSolver::solve(const std::vector<Landmarks>& faces,const std::vector<LandmarkVisibility>& visibility,int64_t captureNs) {
+    if(visibility.size()!=faces.size()) throw std::invalid_argument("one landmark visibility per face");
     // The face continuing the previous one: the smallest landmark shift within the limit.
     int match=-1;
     double best=0;
@@ -174,7 +187,7 @@ std::vector<PoseEstimate> FacePoseSolver::solve(const std::vector<Landmarks>& fa
     std::vector<PoseEstimate> poses;
     poses.reserve(faces.size());
     for(size_t i=0;i<faces.size();i++) {
-        poses.push_back(estimateFacePose(calibration_,faces[i],int(i)==match?&last_:nullptr));
+        poses.push_back(estimateFacePose(calibration_,faces[i],int(i)==match?&last_:nullptr,&visibility[i]));
         if(poses.back().warmStarted) ++warm_;
     }
     // Remember the continuing face, else the largest (nearest) valid one.
@@ -187,4 +200,8 @@ std::vector<PoseEstimate> FacePoseSolver::solve(const std::vector<Landmarks>& fa
 
 void FacePoseSolver::reset() {have_=false;last_=PoseEstimate{};lastNs_=0;}
 
+bool faceNearImageEdge(const std::array<double,4>& r,int imageWidth,int imageHeight,double fraction) {
+    const double border=std::min({r[0],r[1],double(imageWidth)-(r[0]+r[2]),double(imageHeight)-(r[1]+r[3])});
+    return border<fraction*std::max(r[2],1.0);
+}
 } // namespace portal

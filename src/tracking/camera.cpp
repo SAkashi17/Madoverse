@@ -268,6 +268,7 @@ struct CameraTracker::Impl {
             auto followed=flow->track(gray);
             if(!followed.empty()) {detected=false;return followed;}
         }
+        const bool following=flow->hasFaces();
         detected=true;
         const tracking_detail::DetectorInput input(options.width,options.height,options.detectorWidth);
         cv::Mat faces;detector->detect(input.prepare(frame.pixels),faces);
@@ -280,8 +281,12 @@ struct CameraTracker::Impl {
             FlowFace face;face.confidence=values[14];face.rectanglePx=candidate.rectanglePx;face.landmarksPx=candidate.landmarksPx;
             found.push_back(face);
         }
-        flow->seed(gray,found);
-        return found;
+        if(found.empty()&&following) {
+            // SPEC 10.5: the detector misses a face cut by the image edge; keep following its points.
+            auto followed=flow->track(gray,true);
+            if(!followed.empty()) {detected=false;return followed;}
+        }
+        return flow->seed(gray,found);
     }
     void inferenceLoop() {
         try {
@@ -291,8 +296,10 @@ struct CameraTracker::Impl {
                 bool detected=true;
                 const auto faces=landmarks(frame,detected);
                 std::vector<std::array<std::array<double,2>,5>> points;
-                for(const auto& f:faces)points.push_back(f.landmarksPx);
-                const auto poses=solver->solve(points,frame.receivedNs);
+                std::vector<LandmarkVisibility> visibility;
+                for(const auto& f:faces) {points.push_back(f.landmarksPx);visibility.push_back(f.visible);}
+                const auto poses=solver->solve(points,visibility,frame.receivedNs);
+                uint64_t partial=0;
                 std::vector<EyeCandidate> candidates;
                 uint64_t poseCandidates=0;double minRms=0,maxRms=0;
                 for(size_t i=0;i<faces.size();i++) {
@@ -300,6 +307,9 @@ struct CameraTracker::Impl {
                     candidate.confidence=faces[i].confidence;candidate.hasImageGeometry=true;
                     candidate.rectanglePx=faces[i].rectanglePx;candidate.landmarksPx=faces[i].landmarksPx;
                     candidate.rayOriginWorldM=rayOrigin;candidate.hasRayOrigin=true;
+                    candidate.landmarkVisible=faces[i].visible;candidate.landmarksFromFlow=faces[i].tracked;
+                    candidate.nearImageEdge=faceNearImageEdge(faces[i].rectanglePx,options.width,options.height)||faces[i].visibleCount()<5;
+                    if(faces[i].visibleCount()<5)++partial;
                     const auto& pose=poses[i];
                     if(!pose.valid) {candidate.rejectionReason=pose.reason;candidates.push_back(candidate);continue;}
                     if(!poseCandidates++) minRms=maxRms=pose.reprojectionRmsPx;
@@ -318,6 +328,7 @@ struct CameraTracker::Impl {
                     counters.inferred++;if(sample.accepted)counters.accepted++;
                     if(detected)counters.detectedFrames++;else counters.flowFrames++;
                     counters.flowLost=flow->lostFaces();counters.warmStarts=solver->warmStarts();
+                    counters.detectionMisses=flow->detectionMisses();counters.partialFaces+=partial;
                 }
                 if(observationLog)observationLog->write(sample);
             }

@@ -74,6 +74,7 @@
       const source = { pack: '風景パックの指定', geometry: '窓から一番近い物までの距離', builtin: '基本画面' }[v.scene_z_mode_source] || v.scene_z_mode_source;
       const distance = typeof v.scene_window_distance_m === 'number' ? `、${v.scene_window_distance_m.toFixed(2)} m` : '';
       $('#eye-z-note').textContent = `この風景の自動設定: ${zModes[v.scene_z_mode] || v.scene_z_mode}（${source}${distance}）`;
+      if (Array.isArray(v.gain)) $('#gain-x').value = String(v.gain[0]);
     }
     const p = s.playback;
     $('#playback').hidden = !p;
@@ -172,6 +173,11 @@
   $('#mute').addEventListener('change', (e) => playback({ mute: e.target.checked ? '1' : '0' }));
   $('#tracking').addEventListener('change', (e) => send('/api/v1/tracking', { enabled: e.target.checked }).then(refresh));
   $('#eye-z-mode').addEventListener('change', (e) => send('/api/v1/viewpoint', { eye_z_mode: e.target.value }).then(refresh));
+  // SPEC 10.5: horizontal gain only; the vertical and depth gains stay as set.
+  $('#gain-x').addEventListener('change', (e) => {
+    const g = status && status.viewpoint && Array.isArray(status.viewpoint.gain) ? status.viewpoint.gain : [1, 1, 1];
+    return send('/api/v1/viewpoint', { gain: [Number(e.target.value), g[1], g[2]] }).then(refresh);
+  });
 
   refresh();
   refreshScenes();

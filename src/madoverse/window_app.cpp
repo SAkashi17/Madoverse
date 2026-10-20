@@ -138,6 +138,7 @@ struct WindowApp::Impl {
     WindowOptions options;
     RuntimeConfig runtime;
     std::optional<double> viewerZRef;                  // viewer.json eye_z_ref_m (SPEC 10.6)
+    std::optional<TrackingRange> trackingRange;        // viewer.json, this camera configuration (SPEC 10.5; camera mode)
     portal::TrackingConfig trackingConfig;             // states and One Euro (--tracking-config; SPEC 10.4 tuning)
     Screens screens;
     uint64_t surfaceSetGeneration = 1, layoutGeneration = 1, calibrationGeneration = 1;
@@ -216,7 +217,13 @@ struct WindowApp::Impl {
     std::set<std::string> knownSurfaces;
     Screens screensForChecks;
     std::optional<std::pair<double, double>> mouse;
-    std::optional<std::string> pendingZSetting;        // POST /api/v1/viewpoint, applied by the render thread
+    // POST /api/v1/viewpoint, applied by the render thread.
+    struct ViewpointChange {
+        std::optional<std::string> zMode;
+        std::optional<std::array<double, 3>> gain;
+        std::optional<double> edgeDim;
+    };
+    std::optional<ViewpointChange> pendingViewpoint;
     std::atomic<bool> trackingReset{false}, trackingEnabled{true};
     struct Viewport {
         double width = 0, height = 0, dpr = 0;
@@ -269,7 +276,14 @@ struct WindowApp::Impl {
                                          std::to_string(replay.size()) + " cycles)");
         }
         libraryDir = expandHome(!options.libraryDir.empty() ? options.libraryDir : runtime.libraryDir);
-        if (!options.viewerPath.empty()) viewerZRef = loadViewerConfig(options.viewerPath).eyeZRefM;
+        if (!options.viewerPath.empty()) {
+            const ViewerConfig viewer = loadViewerConfig(options.viewerPath);
+            viewerZRef = viewer.eyeZRefM;
+            // The range measured with this camera configuration (none: no boundary to move to).
+            if (options.mode == "camera")
+                if (const TrackingRange* r = findTrackingRange(viewer, cameraConfigurationKey(loadCamerasConfig(options.camerasPath))))
+                    trackingRange = *r;
+        }
         if (!options.trackingConfigPath.empty()) trackingConfig = portal::loadTrackingConfig(options.trackingConfigPath);
         if (options.webRoot.empty()) options.webRoot = std::string(PORTAL_RESOURCE_ROOT) + "/web";
         rememberSurfaces();
@@ -290,6 +304,9 @@ struct WindowApp::Impl {
         config.tracking = trackingConfig;
         config.zMode = effectiveZMode();
         config.eyeZRefM = viewerZRef;
+        config.gain = runtime.viewpointGain;
+        config.edgeDim = runtime.edgeDim;
+        if (trackingRange) config.trackingRange = trackingRange->box;
         config.extrapolationCapNs = int64_t(std::llround(runtime.renderTimeExtrapolationMs * 1e6));
         provider = std::make_unique<EyeProvider>(screens, config);
         if (activePack) provider->setMaterialVolumes({activePack->supportedEyeVolume});
@@ -344,6 +361,9 @@ struct WindowApp::Impl {
                     l.confidence = candidates[i].confidence;
                     l.rectanglePx = candidates[i].rectanglePx;
                     l.landmarksPx = candidates[i].landmarksPx;
+                    l.visibleMask = 0;
+                    for (int k = 0; k < 5; ++k) l.visibleMask |= uint8_t(candidates[i].landmarkVisible[size_t(k)] ? 1 << k : 0);
+                    l.fromFlow = candidates[i].landmarksFromFlow;
                     landmarkLog->write(l);
                 }
             }
@@ -761,14 +781,24 @@ struct WindowApp::Impl {
 
     // ---- eye --------------------------------------------------------------------------------
     RenderEye eyeFor(int64_t now) {
-        std::optional<std::string> zSetting;
+        std::optional<ViewpointChange> change;
         {
             std::lock_guard<std::mutex> lock(shared);
-            zSetting.swap(pendingZSetting);
+            change.swap(pendingViewpoint);
         }
-        if (zSetting) {
-            runtime.eyeZMode = *zSetting;
-            if (provider) provider->setZMode(effectiveZMode(), now, false); // the user's change: z moves over 0.5 s
+        if (change && provider) {
+            if (change->zMode) {
+                runtime.eyeZMode = *change->zMode;
+                provider->setZMode(effectiveZMode(), now, false); // the user's change: z moves over 0.5 s
+            }
+            if (change->gain) {
+                runtime.viewpointGain = *change->gain;
+                provider->setGain(runtime.viewpointGain);
+            }
+            if (change->edgeDim) {
+                runtime.edgeDim = *change->edgeDim;
+                provider->setEdgeDim(runtime.edgeDim);
+            }
         }
         if (options.mode == "replay") {
             const int64_t elapsed = now - startedNs;
@@ -984,6 +1014,18 @@ struct WindowApp::Impl {
         return out.str();
     }
 
+    // SPEC 6.3, 10.5: the material's range, the installation's range and the camera's measured
+    // tracking range together (null: nothing declares one, or they do not overlap).
+    std::string effectiveEyeboxJson() const {
+        std::optional<EyeBox> box;
+        auto narrow = [&](const EyeBox& b) { box = box ? intersect(*box, b) : b; };
+        if (screens.hasObservationVolume) narrow(screens.observationVolume);
+        if (activePack) narrow(activePack->supportedEyeVolume);
+        if (trackingRange) narrow(trackingRange->box);
+        if (!box || isEmpty(*box)) return "null";
+        return "{\"min_m\":" + vec(box->min) + ",\"max_m\":" + vec(box->max) + "}";
+    }
+
     std::string statusSnapshot() {
         std::ostringstream out;
         const auto latest = publisher->latest();
@@ -993,7 +1035,7 @@ struct WindowApp::Impl {
         const int64_t now = nowNs();
         const std::string scene = sceneJson();
         const auto session = activePlayback();
-        out << "{\"app\":\"madoverse-window\",\"version\":\"0.7.0-m7\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
+        out << "{\"app\":\"madoverse-window\",\"version\":\"0.8.0-m8\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
             << ",\"server_epoch\":" << jsonQuote(publisher->epoch()) << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
             << ",\"eye\":{\"state\":" << jsonQuote(lastEye.state) << ",\"source\":" << jsonQuote(toString(lastEye.source))
             << ",\"selection\":" << jsonQuote(lastEye.selection) << ",\"render_eye_world_m\":" << vec(lastEye.renderEyeWorldM)
@@ -1001,12 +1043,19 @@ struct WindowApp::Impl {
             << ",\"z_mode\":" << jsonQuote(toString(lastEye.zMode)) << ",\"z_blend\":" << lastEye.zBlend
             << ",\"velocity_mps\":" << vec(lastEye.velocityWorldMps) << ",\"extrapolation_ms\":" << double(lastEye.extrapolationNs) / 1e6
             << ",\"extrapolation_weight\":" << lastEye.extrapolationWeight
-            << ",\"observation_age_ms\":" << (lastEye.observedNs > 0 ? double(lastEye.renderNs - lastEye.observedNs) / 1e6 : -1.0) << "}"
+            << ",\"observation_age_ms\":" << (lastEye.observedNs > 0 ? double(lastEye.renderNs - lastEye.observedNs) / 1e6 : -1.0)
+            << ",\"real_world_m\":" << vec(lastEye.realWorldM) << ",\"edge_dim\":{\"direction\":" << vec(lastEye.edgeDimDirection)
+            << ",\"strength\":" << lastEye.edgeDimStrength << "}}"
             << ",\"viewpoint\":{\"eye_z_mode_setting\":" << jsonQuote(runtime.eyeZMode) << ",\"scene_z_mode\":" << jsonQuote(toString(sceneZ.mode))
             << ",\"scene_z_mode_source\":" << jsonQuote(sceneZ.source) << ",\"scene_window_distance_m\":"
             << (std::isfinite(sceneZ.distanceM) ? std::to_string(sceneZ.distanceM) : std::string("null"))
             << ",\"eye_z_ref_m\":" << (provider ? provider->eyeZRefM() : screens.layout.referenceEye.z)
-            << ",\"render_time_extrapolation_ms\":" << runtime.renderTimeExtrapolationMs << "}"
+            << ",\"render_time_extrapolation_ms\":" << runtime.renderTimeExtrapolationMs << ",\"gain\":[" << runtime.viewpointGain[0] << ','
+            << runtime.viewpointGain[1] << ',' << runtime.viewpointGain[2] << "],\"edge_dim\":" << runtime.edgeDim << ",\"tracking_range\":"
+            << (trackingRange ? "{\"cameras\":" + jsonQuote(trackingRange->cameras) + ",\"min_m\":" + vec(trackingRange->box.min) +
+                                    ",\"max_m\":" + vec(trackingRange->box.max) + ",\"observations\":" + std::to_string(trackingRange->observations) + "}"
+                              : std::string("null"))
+            << ",\"effective_eyebox\":" << effectiveEyeboxJson() << "}"
             << ",\"tracking\":{\"enabled\":" << (trackingEnabled.load() ? "true" : "false") << '}'
             << ",\"screens\":{\"path\":" << jsonQuote(options.screensPath) << ",\"calibration_status\":" << jsonQuote(screens.layout.calibrationStatus)
             << ",\"layout_generation\":" << big(layoutGeneration) << ",\"surface_set_generation\":" << big(surfaceSetGeneration)
@@ -1055,6 +1104,7 @@ struct WindowApp::Impl {
                 << ",\"pixel_format\":" << jsonQuote(m.pixelFormat) << ",\"diagnostic\":" << jsonQuote(m.diagnostic)
                 << ",\"capture_controls\":" << jsonQuote(m.captureControls) << ",\"detected_frames\":" << m.detectedFrames
                 << ",\"flow_frames\":" << m.flowFrames << ",\"flow_lost\":" << m.flowLost << ",\"warm_starts\":" << m.warmStarts
+                << ",\"detection_misses\":" << m.detectionMisses << ",\"partial_faces\":" << m.partialFaces
                 << ",\"queue_dropped\":" << cameraQueueDropped << "}";
         }
         out << '}';
@@ -1171,17 +1221,35 @@ struct WindowApp::Impl {
         return {204, "application/json", "", {}};
     }
 
-    // SPEC 10.6, 16.2: the user's depth-axis mode (auto: follow the scene), kept in runtime.json.
+    // SPEC 10.5, 10.6, 16.2: the user's depth-axis mode (auto: follow the scene), viewpoint gain and
+    // edge darkening, kept in runtime.json. Any of the three keys; at least one.
     HttpResponse handleViewpoint(const HttpRequest& r) {
         if (options.mode == "replay") return error(409, "the eye follows the recording during a replay");
-        std::string mode;
+        ViewpointChange change;
         try {
             const Json body = Json::parse(r.body);
-            const Json* m = body.isObject() ? body.find("eye_z_mode") : nullptr;
-            if (!m || !m->isString() || body.members().size() != 1) return error(400, "{\"eye_z_mode\": \"auto|fixed|smoothed|tracked\"} required");
-            mode = m->string();
-            if (mode != "auto" && mode != "fixed" && mode != "smoothed" && mode != "tracked")
-                return error(400, "eye_z_mode must be auto, fixed, smoothed or tracked");
+            if (!body.isObject() || body.members().empty()) return error(400, "{\"eye_z_mode\", \"gain\" or \"edge_dim\"} required");
+            for (const auto& [key, value] : body.members()) {
+                if (key == "eye_z_mode") {
+                    if (!value.isString()) return error(400, "eye_z_mode must be a string");
+                    const std::string mode = value.string();
+                    if (mode != "auto" && mode != "fixed" && mode != "smoothed" && mode != "tracked")
+                        return error(400, "eye_z_mode must be auto, fixed, smoothed or tracked");
+                    change.zMode = mode;
+                } else if (key == "gain") {
+                    if (!value.isArray() || value.items().size() != 3) return error(400, "gain must be three numbers (x, y, z)");
+                    std::array<double, 3> g{};
+                    for (size_t i = 0; i < 3; ++i) {
+                        if (!value.items()[i].isNumber()) return error(400, "gain must be three numbers (x, y, z)");
+                        g[i] = value.items()[i].number();
+                        if (!(g[i] >= 0.5 && g[i] <= 3)) return error(400, "gain must be 0.5..3 per axis");
+                    }
+                    change.gain = g;
+                } else if (key == "edge_dim") {
+                    if (!value.isNumber() || !(value.number() >= 0 && value.number() <= 1)) return error(400, "edge_dim must be 0..1");
+                    change.edgeDim = value.number();
+                } else return error(400, "unknown key " + key);
+            }
         } catch (const std::exception& e) {
             return error(400, e.what());
         }
@@ -1189,7 +1257,9 @@ struct WindowApp::Impl {
             std::lock_guard<std::mutex> lock(runtimeSaveMutex);
             try {
                 RuntimeConfig saved = loadRuntimeConfig(options.runtimePath);
-                saved.eyeZMode = mode;
+                if (change.zMode) saved.eyeZMode = *change.zMode;
+                if (change.gain) saved.viewpointGain = *change.gain;
+                if (change.edgeDim) saved.edgeDim = *change.edgeDim;
                 saveRuntimeConfig(saved, options.runtimePath);
                 ++runtimeSaves;
                 runtimeSaveError.clear();
@@ -1200,7 +1270,10 @@ struct WindowApp::Impl {
         }
         {
             std::lock_guard<std::mutex> lock(shared);
-            pendingZSetting = mode;
+            if (!pendingViewpoint) pendingViewpoint = ViewpointChange{};
+            if (change.zMode) pendingViewpoint->zMode = change.zMode;
+            if (change.gain) pendingViewpoint->gain = change.gain;
+            if (change.edgeDim) pendingViewpoint->edgeDim = change.edgeDim;
         }
         lastSnapshotNs = 0;
         return {204, "application/json", "", {}};

@@ -107,6 +107,75 @@ class Viewpoint(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("beta", run.stderr)
 
+    def test_t55_gain_and_edge_dim_in_the_window(self):
+        screens = small_screens("screens-l2.json", self.directory)
+        runtime = self.directory / "runtime.json"
+        runtime.write_text(json.dumps({"schema_version": 1, "app": "madoverse_window"}))
+        server = Server(screens, "--mode", "mouse", "--runtime", str(runtime))
+        try:
+            vp = server.json("/api/v1/status")["viewpoint"]
+            self.assertEqual((vp["gain"], vp["edge_dim"], vp["tracking_range"]), ([1, 1, 1], 0.15, None))
+            self.assertEqual(vp["effective_eyebox"], {"min_m": [-0.2, -0.15, 0.6], "max_m": [0.2, 0.15, 1.2]},
+                             "foundation_lab, no camera range: the installation's observation range")
+            self.assertEqual(server.request("/api/v1/eye?u=0.75&v=0.5", "POST")[0], 204)  # x 0.1
+            self.assertEqual(server.request("/api/v1/viewpoint", "POST", body={"gain": [1.4, 1, 1]})[0], 204)
+            manifest = server.wait_for(lambda: (lambda m: m if m and m["eye"]["gain"] == [1.4, 1, 1] else None)(server.latest()[2]))
+            self.assertIsNotNone(manifest, "the manifest records the gain")
+            self.assertAlmostEqual(manifest["eye"]["real_eye_world_m"][0], 0.1, places=9)
+            self.assertAlmostEqual(manifest["eye"]["render_eye_world_m"][0], 0.14, places=9, msg="eye_ref + 1.4 (eye - eye_ref)")
+            self.assertEqual(json.loads(runtime.read_text())["viewpoint"]["gain"], [1.4, 1, 1])
+            # Out of the range by the gain: held, and the edges towards +x darken (recorded in the manifest).
+            self.assertEqual(server.request("/api/v1/eye?u=1&v=0.5", "POST")[0], 204)  # x 0.2 -> 0.28
+            dimmed = server.wait_for(lambda: (lambda m: m if m and m["eye"]["edge_dim"]["strength"] >= 0.15 - 1e-9 else None)(server.latest()[2]))
+            self.assertIsNotNone(dimmed, "the darkening reaches edge_dim")
+            self.assertEqual(dimmed["eye"]["state"], "outside_eyebox")
+            self.assertGreater(dimmed["eye"]["edge_dim"]["direction"][0], 0.99)
+            self.assertEqual(server.request("/api/v1/viewpoint", "POST", body={"edge_dim": 0})[0], 204)
+            off = server.wait_for(lambda: (lambda m: m if m and m["eye"]["edge_dim"]["strength"] == 0 else None)(server.latest()[2]))
+            self.assertIsNotNone(off, "edge_dim 0 switches the darkening off")
+            for body in ({"gain": [4, 1, 1]}, {"gain": [1, 1]}, {"edge_dim": 2}, {"zoom": 1}, {}):
+                self.assertEqual(server.request("/api/v1/viewpoint", "POST", body=body)[0], 400, body)
+        finally:
+            self.assertEqual(server.stop()[0], 0)
+
+    def test_t55_tracking_range_tool(self):
+        cameras = self.directory / "cameras.json"
+        cameras.write_text(json.dumps({"schema_version": 1, "mode": "mono_pnp", "primary": "cam_primary", "cameras": [
+            {"id": "cam_primary", "device": "/dev/video0", "tracking_calibration": "cal.yml", "width_px": 640, "height_px": 480,
+             "fps": 30, "enabled": True}]}))
+        header = ("schema_version,cycle,render_ns,observation_sequence,observed_ns,completed_ns,source,state,"
+                  "raw_x_m,raw_y_m,raw_z_m,filtered_x_m,filtered_y_m,filtered_z_m,render_x_m,render_y_m,render_z_m,"
+                  "selection,accepted,rejection_reason,target_generation,calibration_generation,reset_generation,time_base_generation,"
+                  "z_mode,z_blend,measured_x_m,measured_y_m,measured_z_m,velocity_x_mps,velocity_y_mps,velocity_z_mps,"
+                  "extrapolation_ns,extrapolation_weight")
+        rows = [header]
+        for i in range(400):
+            x, y, z = -0.25 + 0.5 * (i % 20) / 19, -0.1 + 0.2 * ((i // 20) % 20) / 19, 0.55 + 0.6 * (i % 7) / 6
+            rows.append(f"2,{i + 1},{i * 1000},{i + 1},{i * 1000},{i * 1000},mono_primary,tracking,{x},{y},{z},{x},{y},{z},{x},{y},{z},"
+                        f"tracking_filtered,1,,1,1,1,1,tracked,1,{x},{y},{z},0,0,0,0,0")
+        log = self.directory / "render-eye.csv"
+        log.write_text("\n".join(rows) + "\n")
+        viewer = self.directory / "viewer.json"
+        run = subprocess.run([str(CALIBRATE), "tracking-range", "--render-eye", str(log), "--cameras", str(cameras), "--viewer", str(viewer),
+                              "--percentile", "0"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        data = json.loads(viewer.read_text())
+        self.assertEqual(data["eye_z_ref_m"], 0.8, "a new viewer.json starts with the default distance")
+        (r,) = data["tracking_ranges"]
+        self.assertEqual((r["cameras"], r["observations"], r["source"]), ("mono_pnp:cam_primary", 400, "render-eye.csv"))
+        for got, want in zip(r["min_m"] + r["max_m"], [-0.25, -0.1, 0.55, 0.25, 0.1, 1.15]):
+            self.assertAlmostEqual(got, want, places=9)
+        run = subprocess.run([str(CALIBRATE), "viewer", "--output", str(viewer), "--eye-z-ref-m", "0.9"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        data = json.loads(viewer.read_text())
+        self.assertEqual((data["eye_z_ref_m"], len(data["tracking_ranges"])), (0.9, 1), "the distance changes, the range stays")
+        log.write_text("\n".join(rows[:100]) + "\n")
+        run = subprocess.run([str(CALIBRATE), "tracking-range", "--render-eye", str(log), "--cameras", str(cameras), "--viewer", str(viewer)],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("at least 300", run.stderr)
+        self.assertEqual(json.loads(viewer.read_text())["eye_z_ref_m"], 0.9, "a failed measurement leaves the file as it was")
+
     def test_t54_eye_tune_tool(self):
         report = self.directory / "tune.json"
         run = subprocess.run([str(TUNE), "--synthetic", "--screens", str(ROOT / "config/sample/madoverse/screens-l2.json"), "--output", str(report)],

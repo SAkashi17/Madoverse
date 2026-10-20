@@ -49,6 +49,12 @@ struct RenderEye {
     Vec3 velocityWorldMps{};           // of the filtered eye between accepted observations
     int64_t extrapolationNs = 0;       // render-time extrapolation applied (before the speed weight)
     double extrapolationWeight = 0;    // 0..1 from the eye speed (0: at rest, no extrapolation)
+    // Schema 3 (SPEC 10.5): the real eye (after the z mode, extrapolation and the hold, before the
+    // viewpoint gain), the gain, and the darkening of the screen edges towards where the eye left.
+    Vec3 realWorldM{};
+    std::array<double, 3> gain{1, 1, 1};
+    Vec3 edgeDimDirection{};           // unit vector in W (zero: no direction)
+    double edgeDimStrength = 0;        // 0..1, already faded in or out
 };
 
 // One observation for the engine: candidates from one camera frame or one stereo pair.
@@ -77,6 +83,17 @@ struct EyeProviderConfig {
     int64_t extrapolationCapNs = 0;
     double extrapolationRestMps = 0.04, extrapolationFullMps = 0.12;
     int64_t velocityMaxGapNs = 250'000'000; // accepted observations further apart give no velocity
+    // SPEC 10.5. When tracking is lost: a face last seen near the image edge goes on with its last
+    // velocity for up to edgeExtrapolationNs after its last observation; then the eye moves over
+    // boundaryApproachNs to the nearest point of the tracking range (if measured) and is held there.
+    std::optional<EyeBox> trackingRange;
+    int64_t edgeExtrapolationNs = 100'000'000;
+    int64_t boundaryApproachNs = 200'000'000;
+    // eye_virtual = eye_ref + gain * (eye_real - eye_ref) per axis (1: the real eye).
+    std::array<double, 3> gain{1, 1, 1};
+    // Darkening of the screen edges towards where the eye left (0: off), faded over edgeDimFadeNs.
+    double edgeDim = 0;
+    int64_t edgeDimFadeNs = 200'000'000;
 };
 
 // Single owner of the eye state. Not thread-safe: the frame coordinator calls it. The screens
@@ -100,6 +117,9 @@ public:
     // Depth-axis mode for every surface. immediate: during a scene fade; otherwise z moves to the
     // new mode's value over zTransitionNs. A switch during a switch starts from the blend.
     void setZMode(ZAxisMode mode, int64_t nowNs, bool immediate);
+    // Runtime settings (SPEC 16.2 viewpoint.gain, edge_dim); validated like the configuration.
+    void setGain(const std::array<double, 3>& gain);
+    void setEdgeDim(double strength);
     ZAxisMode zMode() const { return zMode_; }
     double eyeZRefM() const { return zRef_; }
     // Once per render cycle: ages the tracking state and chooses the render eye.
@@ -136,14 +156,20 @@ private:
     bool haveRayOrigin_ = false;
     // extrapolation
     Vec3 previousFiltered_{}, velocity_{}, offset_{};
-    int64_t previousCaptureNs_ = 0, offsetNs_ = 0;
+    int64_t previousCaptureNs_ = 0;
     uint64_t previousReset_ = 0, previousTarget_ = 0;
     bool havePrevious_ = false, haveVelocity_ = false;
     double cutoffHz_ = 0;
+    // loss and return (SPEC 10.5)
+    bool lastNearEdge_ = false, lost_ = false, lostAtEdge_ = false, resuming_ = false;
+    int64_t lostSinceNs_ = 0, lostEdgeEndNs_ = 0, resumeNs_ = 0, lastFrameNs_ = 0;
+    Vec3 lostFrom_{}, lostVelocity_{}, resumeOffset_{}, lastReal_{}, lostBase_{};
+    double edgeDimLevel_ = 0;
+    Vec3 edgeDimDirection_{};
 };
 
 // Render-eye log (versioned CSV, no images). Replay returns the logged render eyes unchanged.
-// Writes schema 2; reads schemas 1 (M5, without the z-mode and extrapolation columns) and 2.
+// Writes schema 3; reads schemas 1 (M5), 2 (M7: z mode, extrapolation) and 3 (M8: real eye, gain, edge dim).
 class RenderEyeLog {
 public:
     explicit RenderEyeLog(const std::string& path);
@@ -168,6 +194,10 @@ struct LandmarkObservation {
     double confidence = 0;
     std::array<double, 4> rectanglePx{};
     std::array<std::array<double, 2>, 5> landmarksPx{};
+    // Landmark log schema 2 (SPEC 10.5): the points still seen (bit i: landmark i), and whether
+    // the points were followed by optical flow instead of coming from the detector.
+    uint8_t visibleMask = 0x1f;
+    bool fromFlow = false;
 };
 class LandmarkLog {
 public:
@@ -180,14 +210,30 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+// Writes schema 2; reads schemas 1 (all points seen, detector) and 2.
 std::vector<LandmarkObservation> readLandmarkLog(const std::string& path);
 
 // viewer.json (SPEC 9.1): the viewer's usual viewing distance eye_z_ref_m (W z, default 0.8 m when
-// written by calibration). The face model stays in the tracking calibration for now.
+// written by calibration) and the measured tracking range of each camera configuration (SPEC
+// 10.5, W metres). The face model stays in the tracking calibration for now.
+struct TrackingRange {
+    std::string cameras;               // cameraConfigurationKey() of the configuration it was measured with
+    EyeBox box{};
+    uint64_t observations = 0;         // distinct accepted observations it was measured from
+    double percentile = 1;             // per axis: [p, 100 - p] percent of the measured eyes
+    std::string source;                // the recording's file name (no directories)
+};
 struct ViewerConfig {
     double eyeZRefM = 0.8;
+    std::vector<TrackingRange> trackingRanges;
 };
 ViewerConfig loadViewerConfig(const std::string& path);
+void saveViewerConfig(const ViewerConfig& viewer, const std::string& path); // atomic
+const TrackingRange* findTrackingRange(const ViewerConfig& viewer, const std::string& cameras);
+// The tracking range from a render-eye log recorded in camera mode while the viewer moved to the
+// limits: the measured eyes (before the z mode) of distinct accepted observations, per axis between
+// the given percentiles. Needs 300 observations and 5 cm on each axis.
+TrackingRange measureTrackingRange(const std::vector<RenderEye>& log, const std::string& cameras, double percentile = 1);
 
 // Builds the mono observation of one camera frame: every face candidate of the frame (entries with
 // candidateIndex >= 0) goes through PnP with the camera's tracking calibration (cold start: no
@@ -240,6 +286,9 @@ struct CamerasConfig {
 // Reads cameras.json, or a legacy single-camera tracking calibration (as cam_primary, mono_pnp).
 // Relative paths resolve against the file's directory. mono_pnp never requires stereo files.
 CamerasConfig loadCamerasConfig(const std::string& path);
+// "mono_pnp:cam_primary" or "stereo_landmarks:cam_primary+cam_secondary": the configuration a
+// tracking range belongs to (SPEC 10.5: measured per camera configuration).
+std::string cameraConfigurationKey(const CamerasConfig& cameras);
 void validateCamerasConfig(const CamerasConfig&);
 
 } // namespace madoverse

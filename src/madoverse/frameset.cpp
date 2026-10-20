@@ -309,7 +309,10 @@ std::string FrameSetPublisher::manifestJson(const PublishedSet& s) const {
         << ',' << h.eye.renderEyeWorldM.y << ',' << h.eye.renderEyeWorldM.z << "],\"state\":" << quote(h.eye.state)
         << ",\"source\":" << quote(toString(h.eye.source)) << ",\"selection\":" << quote(h.eye.selection)
         << ",\"target_generation\":" << big(h.eye.targetGeneration) << ",\"reset_generation\":" << big(h.eye.resetGeneration)
-        << ",\"time_base_generation\":" << big(h.eye.timeBaseGeneration) << "},\"content\":{\"pack_id\":" << quote(h.packId)
+        << ",\"time_base_generation\":" << big(h.eye.timeBaseGeneration) << ",\"real_eye_world_m\":[" << h.eye.realWorldM.x << ','
+        << h.eye.realWorldM.y << ',' << h.eye.realWorldM.z << "],\"gain\":[" << h.eye.gain[0] << ',' << h.eye.gain[1] << ',' << h.eye.gain[2]
+        << "],\"edge_dim\":{\"direction\":[" << h.eye.edgeDimDirection.x << ',' << h.eye.edgeDimDirection.y << ','
+        << h.eye.edgeDimDirection.z << "],\"strength\":" << h.eye.edgeDimStrength << "}},\"content\":{\"pack_id\":" << quote(h.packId)
         << ",\"pack_version\":" << big(h.packVersion) << ",\"content_epoch\":" << big(h.contentEpoch)
         << ",\"loop_index\":" << big(h.loopIndex) << ",\"content_time_ns\":" << big(h.contentTimeNs)
         << ",\"media\":" << (h.mediaActive ? "true" : "false") << ",\"playing\":" << (h.playing ? "true" : "false")

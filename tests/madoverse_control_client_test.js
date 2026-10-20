@@ -30,7 +30,7 @@ function list() {
 
 const elements = {};
 for (const id of ['connection', 'scene-title', 'scene-depth', 'scene-note', 'transition', 'eye-state', 'playback-off', 'playback', 'play', 'time',
-  'loop', 'seek', 'volume', 'volume-db', 'mute', 'audio-note', 'library-note', 'tracking', 'eye-z-mode', 'eye-z-note', 'studio', 'message'])
+  'loop', 'seek', 'volume', 'volume-db', 'mute', 'audio-note', 'library-note', 'tracking', 'eye-z-mode', 'eye-z-note', 'gain-x', 'studio', 'message'])
   elements[`#${id}`] = element();
 elements['#scenes'] = list();
 elements['#surfaces'] = list();
@@ -41,7 +41,7 @@ let status = {
     transition: { phase: 'idle', pending: '', last_error: '' } },
   eye: { state: 'tracking' }, tracking: { enabled: true }, studio: { available: false, port: 8766 },
   viewpoint: { eye_z_mode_setting: 'auto', scene_z_mode: 'smoothed', scene_z_mode_source: 'geometry', scene_window_distance_m: 0.84,
-    eye_z_ref_m: 0.8, render_time_extrapolation_ms: 100 },
+    eye_z_ref_m: 0.8, render_time_extrapolation_ms: 100, gain: [1, 1.1, 1], edge_dim: 0.15, tracking_range: null },
   surfaces: [{ id: 'A', view_url: '/view/A' }, { id: 'B', view_url: '/view/B' }],
   playback: { playing: true, buffering: false, loop: true, content_time_ns: '61500000000', duration_ns: '9007199254740993',
     audio: { volume_db: -6, muted: false, state: 'running' } },
@@ -137,6 +137,13 @@ const context = {
   assert.deepEqual(JSON.parse(p.body), { eye_z_mode: 'fixed' });
   assert.equal(p.token, 'tok-abc');
 
+  // Viewpoint gain (SPEC 10.5): horizontal only, the other axes kept.
+  assert.equal(elements['#gain-x'].value, '1');
+  await elements['#gain-x'].listeners.change({ target: { value: '1.4' } });
+  await settle();
+  p = posts.filter((x) => x.url === '/api/v1/viewpoint').pop();
+  assert.deepEqual(JSON.parse(p.body), { gain: [1.4, 1.1, 1] });
+
   // A refused command shows its reason.
   failNext = { status: 409, error: 'the current scene has no video or audio' };
   await elements['#play'].listeners.click();
@@ -151,7 +158,7 @@ const context = {
   assert.equal(elements['#playback'].hidden, true);
   assert.equal(elements['#playback-off'].hidden, false);
   assert.equal(elements['#scene-depth'].textContent, '奥行きあり D2');
-  console.log('madoverse control client: mocked DOM checks passed (status, library, activate, playback, volume, mute, loop, tracking, depth axis, token, errors)');
+  console.log('madoverse control client: mocked DOM checks passed (status, library, activate, playback, volume, mute, loop, tracking, depth axis, gain, token, errors)');
   process.exit(0);
 })().catch((error) => {
   console.error('madoverse control client FAILED:', error);

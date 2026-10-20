@@ -2,6 +2,7 @@
 
 #include <opencv2/core.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <filesystem>
@@ -122,14 +123,17 @@ const std::string kRenderHeaderV1 =
     "schema_version,cycle,render_ns,observation_sequence,observed_ns,completed_ns,source,state,"
     "raw_x_m,raw_y_m,raw_z_m,filtered_x_m,filtered_y_m,filtered_z_m,render_x_m,render_y_m,render_z_m,"
     "selection,accepted,rejection_reason,target_generation,calibration_generation,reset_generation,time_base_generation";
-const std::string kRenderHeader = kRenderHeaderV1 +
+const std::string kRenderHeaderV2 = kRenderHeaderV1 +
     ",z_mode,z_blend,measured_x_m,measured_y_m,measured_z_m,velocity_x_mps,velocity_y_mps,velocity_z_mps,"
     "extrapolation_ns,extrapolation_weight";
-const std::string kLandmarkHeader =
+const std::string kRenderHeader = kRenderHeaderV2 +
+    ",real_x_m,real_y_m,real_z_m,gain_x,gain_y,gain_z,edge_dim_x,edge_dim_y,edge_dim_z,edge_dim_strength";
+const std::string kLandmarkHeaderV1 =
     "schema_version,camera_id,camera_epoch,frame_sequence,received_ns,completed_ns,exposure_known,candidate_index,"
     "confidence,rect_x_px,rect_y_px,rect_w_px,rect_h_px,"
     "right_eye_x_px,right_eye_y_px,left_eye_x_px,left_eye_y_px,nose_x_px,nose_y_px,"
     "right_mouth_x_px,right_mouth_y_px,left_mouth_x_px,left_mouth_y_px";
+const std::string kLandmarkHeader = kLandmarkHeaderV1 + ",visible_mask,landmark_source";
 
 bool trackedSource(EyeSource s) {
     return s == EyeSource::monoPrimary || s == EyeSource::monoSecondary || s == EyeSource::stereo;
@@ -217,10 +221,18 @@ EyeProvider::EyeProvider(Screens screens, EyeProviderConfig config)
     if (!(config_.extrapolationRestMps >= 0) || !(config_.extrapolationFullMps > config_.extrapolationRestMps) ||
         !std::isfinite(config_.extrapolationFullMps) || config_.velocityMaxGapNs <= 0)
         throw std::invalid_argument("invalid extrapolation speed range or velocity gap");
+    for (double g : config_.gain)
+        if (!std::isfinite(g) || g < 0.5 || g > 3) throw std::invalid_argument("viewpoint gain must be 0.5..3 per axis");
+    if (!std::isfinite(config_.edgeDim) || config_.edgeDim < 0 || config_.edgeDim > 1) throw std::invalid_argument("edge dim must be 0..1");
+    if (config_.edgeExtrapolationNs < 0 || config_.edgeExtrapolationNs > 500'000'000 || config_.boundaryApproachNs < 0 ||
+        config_.edgeDimFadeNs < 0)
+        throw std::invalid_argument("invalid loss handling times");
+    if (config_.trackingRange && isEmpty(*config_.trackingRange)) throw std::invalid_argument("empty tracking range");
     zMode_ = config_.zMode;
     zFrom_ = {0, 0, 0};
     zFrom_[size_t(zMode_)] = 1;
-    last_.renderEyeWorldM = last_.rawWorldM = last_.filteredWorldM = last_.measuredWorldM = screens_.layout.referenceEye;
+    last_.renderEyeWorldM = last_.rawWorldM = last_.filteredWorldM = last_.measuredWorldM = last_.realWorldM = screens_.layout.referenceEye;
+    lastReal_ = screens_.layout.referenceEye;
     last_.selection = "unacquired_reference";
     last_.zMode = zMode_;
 }
@@ -261,6 +273,17 @@ void EyeProvider::forgetMotion() {
     velocity_ = offset_ = Vec3{};
 }
 
+void EyeProvider::setGain(const std::array<double, 3>& gain) {
+    for (double g : gain)
+        if (!std::isfinite(g) || g < 0.5 || g > 3) throw std::invalid_argument("viewpoint gain must be 0.5..3 per axis");
+    config_.gain = gain;
+}
+
+void EyeProvider::setEdgeDim(double strength) {
+    if (!std::isfinite(strength) || strength < 0 || strength > 1) throw std::invalid_argument("edge dim must be 0..1");
+    config_.edgeDim = strength;
+}
+
 void EyeProvider::observe(const Observation& o) {
     if (!trackedSource(o.source)) throw std::invalid_argument("observe() takes camera observations only");
     // The z mode acts on the estimates before the filter, so depth noise never reaches it.
@@ -296,6 +319,7 @@ void EyeProvider::observe(const Observation& o) {
         measured_ = pending[i].measured;
         rayOrigin_ = c.rayOriginWorldM;
         haveRayOrigin_ = c.hasRayOrigin;
+        lastNearEdge_ = c.nearImageEdge;
         break;
     }
     // Velocity of the filtered eye between consecutive accepted tracking observations. A recovery
@@ -338,6 +362,7 @@ void EyeProvider::resetTarget(int64_t notBeforeCaptureNs) {
     trackedSource_ = EyeSource::none;
     zTracked_.reset();
     haveSmoothedZ_ = haveRayOrigin_ = false;
+    lost_ = lastNearEdge_ = resuming_ = false;
     forgetMotion();
 }
 
@@ -356,6 +381,16 @@ void EyeProvider::changeTimeBase() {
     forgetMotion();
 }
 
+namespace {
+double smoothstep(double x) {
+    x = std::clamp(x, 0.0, 1.0);
+    return x * x * (3 - 2 * x);
+}
+Vec3 clampTo(const EyeBox& box, const Vec3& p) {
+    return {std::clamp(p.x, box.min.x, box.max.x), std::clamp(p.y, box.min.y, box.max.y), std::clamp(p.z, box.min.z, box.max.z)};
+}
+} // namespace
+
 RenderEye EyeProvider::frame(int64_t nowNs) {
     RenderEye r;
     r.cycle = ++cycle_;
@@ -368,8 +403,11 @@ RenderEye EyeProvider::frame(int64_t nowNs) {
     const ZWeights w = zWeightsAt(nowNs);
     r.zMode = zMode_;
     r.zBlend = w[size_t(zMode_)];
+    const Vec3 reference = screens_.layout.referenceEye;
+    Vec3 lostDirection{};
 
-    Vec3 candidate;
+    Vec3 real;
+    bool exact = false;
     if (manual_) {
         const Vec3 eye = manual_->first;
         r.source = manual_->second;
@@ -377,7 +415,8 @@ RenderEye EyeProvider::frame(int64_t nowNs) {
         r.measuredWorldM = eye;
         r.accepted = true;
         if (manualExact_) {
-            candidate = eye;
+            real = eye;
+            exact = true;
             r.selection = "manual_exact";
         } else {
             // One sample per render time: the filter restarts on a time that does not advance.
@@ -385,77 +424,134 @@ RenderEye EyeProvider::frame(int64_t nowNs) {
                 zManualSmoothed_ = zManual_.filter({0, 0, eye.z}, nowNs).z;
                 zManualNs_ = nowNs;
             }
-            candidate = ontoPlane(eye, planeZ(w, eye.z, zManualSmoothed_), nullptr);
+            real = ontoPlane(eye, planeZ(w, eye.z, zManualSmoothed_), nullptr);
             r.selection = "manual_input";
         }
-        r.rawWorldM = r.filteredWorldM = candidate;
+        r.rawWorldM = r.filteredWorldM = real;
         offset_ = Vec3{};
+        lost_ = false;
     } else {
         r.observationSequence = sample.sequence;
         r.observedNs = sample.captureReceivedNs;
         r.completedNs = sample.estimateCompletedNs;
         r.rawWorldM = sample.eyeRawWorldM;
         r.filteredWorldM = sample.eyeFilteredWorldM;
-        r.measuredWorldM = sample.state == portal::TrackingState::unacquired ? screens_.layout.referenceEye : measured_;
+        r.measuredWorldM = sample.state == portal::TrackingState::unacquired ? reference : measured_;
         r.accepted = sample.accepted;
         r.rejectionReason = sample.rejectionReason;
         r.state = portal::toString(sample.state);
         r.source = sample.state == portal::TrackingState::unacquired ? EyeSource::none : trackedSource_;
         const Vec3 shown = presentation_ ? presentation_->update(sample, nowNs) : sample.eyeFilteredWorldM;
-        switch (sample.state) {
-        case portal::TrackingState::unacquired:
-            candidate = screens_.layout.referenceEye;
+        const Vec3* origin = sample.state != portal::TrackingState::unacquired && haveRayOrigin_ ? &rayOrigin_ : nullptr;
+        auto zRule = [&](const Vec3& p) { return ontoPlane(p, planeZ(w, p.z, haveSmoothedZ_ ? smoothedZ_ : zRef_), origin); };
+        const bool lostState = sample.state == portal::TrackingState::holding || sample.state == portal::TrackingState::waiting;
+        if (sample.state == portal::TrackingState::unacquired) {
+            real = zRule(reference);
             r.selection = "unacquired_reference";
-            break;
-        case portal::TrackingState::tracking:
-            candidate = shown;
-            r.selection = presentation_ ? "tracking_presented" : "tracking_filtered";
-            break;
-        case portal::TrackingState::recovering:
-            candidate = shown;
-            r.selection = "recovering_blend";
-            break;
-        case portal::TrackingState::holding:
-            candidate = shown;
-            r.selection = "holding_last_accepted";
-            break;
-        case portal::TrackingState::waiting:
-            candidate = shown;
-            r.selection = "waiting_last_accepted";
-            break;
-        }
-        // Render-time extrapolation (SPEC 10.4): position + velocity * (t_render - t_observed), at
-        // most the cap and at most the filter's time constant; it ends with the next observation.
-        if (sample.state == portal::TrackingState::tracking && config_.extrapolationCapNs > 0 && haveVelocity_) {
-            int64_t limit = config_.extrapolationCapNs;
-            if (cutoffHz_ > 0) limit = std::min<int64_t>(limit, int64_t(1e9 / (2 * M_PI * cutoffHz_)));
-            const int64_t dt = std::clamp<int64_t>(nowNs - previousCaptureNs_, 0, limit);
-            const double speed = portal::length(velocity_);
-            const double weight = std::clamp((speed - config_.extrapolationRestMps) /
-                                                 (config_.extrapolationFullMps - config_.extrapolationRestMps), 0.0, 1.0);
-            offset_ = velocity_ * (weight * double(dt) * 1e-9);
-            r.extrapolationNs = dt;
-            r.extrapolationWeight = weight;
-            r.velocityWorldMps = velocity_;
-            if (weight > 0 && dt > 0) r.selection += "_extrapolated";
-        } else if (sample.state == portal::TrackingState::unacquired) {
             offset_ = Vec3{};
-        } else if (offsetNs_ < nowNs) {
-            // Lost or recovering: an extrapolated eye returns to the filtered one (0.1 s constant).
-            offset_ = offset_ * std::exp(-double(nowNs - offsetNs_) * 1e-8);
+            lost_ = false;
+        } else if (!lostState) {
+            r.selection = sample.state == portal::TrackingState::tracking ? (presentation_ ? "tracking_presented" : "tracking_filtered")
+                                                                          : "recovering_blend";
+            offset_ = Vec3{};
+            // Render-time extrapolation (SPEC 10.4): position + velocity * (t_render - t_observed),
+            // at most the cap and at most the filter's time constant (One Euro: alpha/(1-alpha) =
+            // dt/tau, so the filtered eye plus velocity * tau is exactly the latest measurement and
+            // the eye never passes it); it ends with the next observation.
+            if (sample.state == portal::TrackingState::tracking && config_.extrapolationCapNs > 0 && haveVelocity_) {
+                int64_t limit = config_.extrapolationCapNs;
+                if (cutoffHz_ > 0) limit = std::min<int64_t>(limit, int64_t(1e9 / (2 * M_PI * cutoffHz_)));
+                const int64_t dt = std::clamp<int64_t>(nowNs - previousCaptureNs_, 0, limit);
+                const double speed = portal::length(velocity_);
+                const double weight = std::clamp((speed - config_.extrapolationRestMps) /
+                                                     (config_.extrapolationFullMps - config_.extrapolationRestMps), 0.0, 1.0);
+                offset_ = velocity_ * (weight * double(dt) * 1e-9);
+                r.extrapolationNs = dt;
+                r.extrapolationWeight = weight;
+                r.velocityWorldMps = velocity_;
+                if (weight > 0 && dt > 0) r.selection += "_extrapolated";
+            }
+            real = zRule(shown + offset_);
+            if (lost_) {
+                // Back from a loss: what the loss handling moved (edge extrapolation, boundary)
+                // returns over boundaryApproachNs; the filtered eye itself is continuous.
+                resumeOffset_ = lastReal_ - lostBase_;
+                resumeNs_ = nowNs;
+                resuming_ = portal::length(resumeOffset_) > 0 && config_.boundaryApproachNs > 0;
+                lost_ = false;
+            }
+            if (resuming_ && nowNs - resumeNs_ >= config_.boundaryApproachNs) resuming_ = false;
+            if (resuming_) {
+                real = real + resumeOffset_ * (1 - smoothstep(double(nowNs - resumeNs_) / double(config_.boundaryApproachNs)));
+                r.selection += "_returning";
+            }
+        } else {
+            // Lost (SPEC 10.5): a face last seen near the image edge goes on with its velocity for up
+            // to edgeExtrapolationNs after its last observation; then the eye moves to the nearest
+            // point of the tracking range over boundaryApproachNs and stays there.
+            if (!lost_) {
+                lost_ = true;
+                lostSinceNs_ = nowNs;
+                lostFrom_ = lastReal_;
+                resuming_ = false; // a loss ends an unfinished return (lastReal_ already contains it)
+                const double speed = portal::length(velocity_);
+                const double weight = std::clamp((speed - config_.extrapolationRestMps) /
+                                                     (config_.extrapolationFullMps - config_.extrapolationRestMps), 0.0, 1.0);
+                lostAtEdge_ = lastNearEdge_ && haveVelocity_ && config_.edgeExtrapolationNs > 0 && weight > 0;
+                lostVelocity_ = lostAtEdge_ ? velocity_ * weight : Vec3{};
+                lostEdgeEndNs_ = lostAtEdge_ ? std::max(lostSinceNs_, previousCaptureNs_ + config_.edgeExtrapolationNs) : lostSinceNs_;
+            }
+            offset_ = Vec3{};
+            lostBase_ = zRule(shown);
+            const Vec3 escape = lostFrom_ + lostVelocity_ * (double(lostEdgeEndNs_ - lostSinceNs_) * 1e-9);
+            if (nowNs < lostEdgeEndNs_) {
+                real = lostFrom_ + lostVelocity_ * (double(nowNs - lostSinceNs_) * 1e-9);
+                r.extrapolationNs = nowNs - previousCaptureNs_;
+                r.extrapolationWeight = 1;
+                r.velocityWorldMps = lostVelocity_;
+                r.selection = std::string(portal::toString(sample.state)) + "_edge_extrapolated";
+            } else {
+                // Non-edge: settle on the filtered eye (the extrapolated part returns).
+                Vec3 target = lostAtEdge_ ? escape : zRule(shown);
+                if (config_.trackingRange) {
+                    const double z = target.z;
+                    target = clampTo(*config_.trackingRange, target);
+                    if (w[2] != 1) target.z = z; // the z mode decides z
+                }
+                const double s = config_.boundaryApproachNs > 0
+                                     ? smoothstep(double(nowNs - lostEdgeEndNs_) / double(config_.boundaryApproachNs)) : 1.0;
+                real = escape + (target - escape) * s;
+                const bool moving = s < 1 && portal::length(target - escape) > 0;
+                r.selection = std::string(portal::toString(sample.state)) + (moving ? "_approaching_boundary" : "_last_accepted");
+                if (portal::length(escape - target) > 1e-3) lostDirection = escape - target; // left the tracking range
+            }
+            if (lostAtEdge_ && portal::length(lostDirection) == 0) lostDirection = lostVelocity_;
         }
-        candidate = candidate + offset_;
-        candidate = ontoPlane(candidate, planeZ(w, candidate.z, haveSmoothedZ_ ? smoothedZ_ : zRef_),
-                              sample.state != portal::TrackingState::unacquired && haveRayOrigin_ ? &rayOrigin_ : nullptr);
     }
-    offsetNs_ = nowNs;
+    lastReal_ = real;
+    r.realWorldM = real;
+    // Viewpoint gain (SPEC 10.5): every surface gets the same virtual eye; exact eyes keep theirs.
+    r.gain = exact ? std::array<double, 3>{1, 1, 1} : config_.gain;
+    const Vec3 candidate = exact ? real
+                                 : Vec3{reference.x + r.gain[0] * (real.x - reference.x), reference.y + r.gain[1] * (real.y - reference.y),
+                                        reference.z + r.gain[2] * (real.z - reference.z)};
     // One gate for every surface: outside the observation range the last admitted eye is kept.
     const EyeGate::Result gated = gate_.update(candidate, checkObservation(screens_, config_.volumes, candidate));
     r.renderEyeWorldM = gated.eye;
     if (gated.outsideEyebox) {
         r.state = "outside_eyebox";
         r.selection = "outside_eyebox_hold: " + gated.reason;
+        if (portal::length(candidate - gated.eye) > 1e-3) lostDirection = candidate - gated.eye;
     }
+    // Edge darkening towards where the eye left (SPEC 10.5), faded in and out.
+    const double elapsed = lastFrameNs_ > 0 && nowNs > lastFrameNs_ ? double(nowNs - lastFrameNs_) : 0.0;
+    const double step = config_.edgeDimFadeNs > 0 ? elapsed / double(config_.edgeDimFadeNs) : 1.0;
+    const bool dim = config_.edgeDim > 0 && portal::length(lostDirection) > 0;
+    if (dim) edgeDimDirection_ = portal::normalized(lostDirection);
+    edgeDimLevel_ = std::clamp(edgeDimLevel_ + (dim ? step : -step), 0.0, 1.0);
+    r.edgeDimStrength = config_.edgeDim * edgeDimLevel_;
+    r.edgeDimDirection = r.edgeDimStrength > 0 ? edgeDimDirection_ : Vec3{};
+    lastFrameNs_ = nowNs;
     last_ = r;
     return r;
 }
@@ -472,14 +568,17 @@ RenderEyeLog::~RenderEyeLog() = default;
 
 void RenderEyeLog::write(const RenderEye& r) {
     auto& o = impl_->out;
-    o << 2 << ',' << r.cycle << ',' << r.renderNs << ',' << r.observationSequence << ',' << r.observedNs << ','
+    o << 3 << ',' << r.cycle << ',' << r.renderNs << ',' << r.observationSequence << ',' << r.observedNs << ','
       << r.completedNs << ',' << toString(r.source) << ',' << csvQuote(r.state);
     for (const Vec3& v : {r.rawWorldM, r.filteredWorldM, r.renderEyeWorldM}) o << ',' << v.x << ',' << v.y << ',' << v.z;
     o << ',' << csvQuote(r.selection) << ',' << (r.accepted ? 1 : 0) << ',' << csvQuote(r.rejectionReason) << ','
       << r.targetGeneration << ',' << r.calibrationGeneration << ',' << r.resetGeneration << ',' << r.timeBaseGeneration
       << ',' << toString(r.zMode) << ',' << r.zBlend;
     for (const Vec3& v : {r.measuredWorldM, r.velocityWorldMps}) o << ',' << v.x << ',' << v.y << ',' << v.z;
-    o << ',' << r.extrapolationNs << ',' << r.extrapolationWeight << '\n';
+    o << ',' << r.extrapolationNs << ',' << r.extrapolationWeight;
+    o << ',' << r.realWorldM.x << ',' << r.realWorldM.y << ',' << r.realWorldM.z;
+    for (double g : r.gain) o << ',' << g;
+    o << ',' << r.edgeDimDirection.x << ',' << r.edgeDimDirection.y << ',' << r.edgeDimDirection.z << ',' << r.edgeDimStrength << '\n';
     o.flush();
     require(static_cast<bool>(o), "cannot write render eye log");
 }
@@ -487,7 +586,7 @@ void RenderEyeLog::write(const RenderEye& r) {
 std::vector<RenderEye> readRenderEyeLog(const std::string& path) {
     std::vector<RenderEye> out;
     int schema = 0;
-    for (const auto& f : readCsv(path, {kRenderHeaderV1, kRenderHeader}, {24, 34}, &schema)) {
+    for (const auto& f : readCsv(path, {kRenderHeaderV1, kRenderHeaderV2, kRenderHeader}, {24, 34, 44}, &schema)) {
         RenderEye r;
         r.cycle = csvCount(f[1]);
         r.renderNs = csvInteger(f[2]);
@@ -519,6 +618,15 @@ std::vector<RenderEye> readRenderEyeLog(const std::string& path) {
         } else {
             r.measuredWorldM = r.rawWorldM; // schema 1 had no z mode: the estimate was used as is
         }
+        if (schema >= 3) {
+            r.realWorldM = {csvReal(f[34]), csvReal(f[35]), csvReal(f[36])};
+            for (int i = 0; i < 3; ++i) r.gain[size_t(i)] = csvReal(f[37 + i]);
+            r.edgeDimDirection = {csvReal(f[40]), csvReal(f[41]), csvReal(f[42])};
+            r.edgeDimStrength = csvReal(f[43]);
+            require(r.edgeDimStrength >= 0 && r.edgeDimStrength <= 1, "render eye log edge_dim_strength out of range");
+        } else {
+            r.realWorldM = r.renderEyeWorldM; // before schema 3 the render eye was the real eye (gain 1)
+        }
         require(out.empty() || r.cycle > out.back().cycle, "render eye log cycles must increase");
         out.push_back(r);
     }
@@ -537,18 +645,20 @@ LandmarkLog::~LandmarkLog() = default;
 void LandmarkLog::write(const LandmarkObservation& l) {
     require(validIdentifier(l.cameraId), "landmark log camera id must be a short identifier");
     auto& o = impl_->out;
-    o << 1 << ',' << l.cameraId << ',' << l.cameraEpoch << ',' << l.frameSequence << ',' << l.receivedNs << ','
+    require(l.visibleMask <= 0x1f, "landmark visibility mask has five bits");
+    o << 2 << ',' << l.cameraId << ',' << l.cameraEpoch << ',' << l.frameSequence << ',' << l.receivedNs << ','
       << l.completedNs << ',' << (l.exposureKnown ? 1 : 0) << ',' << l.candidateIndex << ',' << l.confidence;
     for (double v : l.rectanglePx) o << ',' << v;
     for (const auto& p : l.landmarksPx) o << ',' << p[0] << ',' << p[1];
-    o << '\n';
+    o << ',' << int(l.visibleMask) << ',' << (l.fromFlow ? "flow" : "detector") << '\n';
     o.flush();
     require(static_cast<bool>(o), "cannot write landmark log");
 }
 
 std::vector<LandmarkObservation> readLandmarkLog(const std::string& path) {
     std::vector<LandmarkObservation> out;
-    for (const auto& f : readCsv(path, {kLandmarkHeader}, {23})) {
+    int schema = 0;
+    for (const auto& f : readCsv(path, {kLandmarkHeaderV1, kLandmarkHeader}, {23, 25}, &schema)) {
         LandmarkObservation l;
         l.cameraId = f[1];
         require(validIdentifier(l.cameraId), "invalid camera id in landmark log");
@@ -562,6 +672,13 @@ std::vector<LandmarkObservation> readLandmarkLog(const std::string& path) {
         l.confidence = csvReal(f[8]);
         for (int i = 0; i < 4; ++i) l.rectanglePx[i] = csvReal(f[9 + i]);
         for (int i = 0; i < 5; ++i) l.landmarksPx[i] = {csvReal(f[13 + 2 * i]), csvReal(f[14 + 2 * i])};
+        if (schema >= 2) {
+            const int64_t mask = csvInteger(f[23]);
+            require(mask >= 0 && mask <= 0x1f, "visible_mask must be 0..31");
+            l.visibleMask = uint8_t(mask);
+            require(f[24] == "detector" || f[24] == "flow", "landmark_source must be detector or flow");
+            l.fromFlow = f[24] == "flow";
+        }
         require(l.completedNs >= l.receivedNs, "landmark completion precedes receipt");
         out.push_back(l);
     }
@@ -587,7 +704,10 @@ Observation monoObservation(const portal::TrackingCalibration& calibration, uint
         const portal::Mat4& m = calibration.worldFromCamera;
         c.rayOriginWorldM = {m.m[12], m.m[13], m.m[14]};
         c.hasRayOrigin = true;
-        const portal::PoseEstimate pose = portal::estimateFacePose(calibration, face.landmarksPx);
+        for (int i = 0; i < 5; ++i) c.landmarkVisible[size_t(i)] = (face.visibleMask >> i) & 1;
+        c.landmarksFromFlow = face.fromFlow;
+        c.nearImageEdge = portal::faceNearImageEdge(face.rectanglePx, calibration.imageWidth, calibration.imageHeight) || face.visibleMask != 0x1f;
+        const portal::PoseEstimate pose = portal::estimateFacePose(calibration, face.landmarksPx, nullptr, &c.landmarkVisible);
         if (!pose.valid) c.rejectionReason = pose.reason;
         else {
             c.eyeWorldM = pose.eyeWorldM;
@@ -612,9 +732,16 @@ Observation MonoObservationBuilder::build(uint64_t sequence, const std::vector<L
     o.source = source;
     o.calibrationGeneration = generation_;
     std::vector<std::array<std::array<double, 2>, 5>> points;
+    std::vector<portal::LandmarkVisibility> visibility;
     for (const auto& face : frameFaces)
-        if (face.candidateIndex >= 0) points.push_back(face.landmarksPx);
-    const auto poses = solver_.solve(points, receivedNs);
+        if (face.candidateIndex >= 0) {
+            points.push_back(face.landmarksPx);
+            portal::LandmarkVisibility v;
+            for (int i = 0; i < 5; ++i) v[size_t(i)] = (face.visibleMask >> i) & 1;
+            visibility.push_back(v);
+        }
+    const auto poses = solver_.solve(points, visibility, receivedNs);
+    const portal::TrackingCalibration& calibration = solver_.calibration();
     const portal::Mat4& m = solver_.calibration().worldFromCamera;
     size_t k = 0;
     for (const auto& face : frameFaces) {
@@ -626,6 +753,9 @@ Observation MonoObservationBuilder::build(uint64_t sequence, const std::vector<L
         c.landmarksPx = face.landmarksPx;
         c.rayOriginWorldM = {m.m[12], m.m[13], m.m[14]};
         c.hasRayOrigin = true;
+        c.landmarkVisible = visibility[k];
+        c.landmarksFromFlow = face.fromFlow;
+        c.nearImageEdge = portal::faceNearImageEdge(face.rectanglePx, calibration.imageWidth, calibration.imageHeight) || face.visibleMask != 0x1f;
         const portal::PoseEstimate& pose = poses[k++];
         if (!pose.valid) c.rejectionReason = pose.reason;
         else {
@@ -667,6 +797,10 @@ bool boolField(const cv::FileNode& n, const std::string& name) {
 }
 
 } // namespace
+
+std::string cameraConfigurationKey(const CamerasConfig& c) {
+    return c.mode == "stereo_landmarks" ? c.mode + ":" + c.primaryId + "+" + c.secondaryId : c.mode + ":" + c.primaryId;
+}
 
 void validateCamerasConfig(const CamerasConfig& c) {
     require(c.mode == "mono_pnp" || c.mode == "stereo_landmarks", "cameras mode must be mono_pnp or stereo_landmarks");
@@ -795,12 +929,95 @@ ViewerConfig loadViewerConfig(const std::string& path) {
         const auto root = fs.root();
         require(numberField(root["schema_version"], "schema_version") == 1, "viewer schema_version must be 1");
         if (!root["eye_z_ref_m"].empty()) v.eyeZRefM = numberField(root["eye_z_ref_m"], "eye_z_ref_m");
+        const auto ranges = root["tracking_ranges"];
+        if (!ranges.empty()) {
+            require(ranges.isSeq(), "tracking_ranges must be an array");
+            for (const auto& n : ranges) {
+                require(n.isMap(), "tracking range must be an object");
+                TrackingRange r;
+                r.cameras = stringField(n["cameras"], "cameras");
+                auto vec = [&](const char* key) {
+                    const auto a = n[key];
+                    require(a.isSeq() && a.size() == 3, std::string("tracking range ") + key + " needs three numbers");
+                    return Vec3{numberField(a[0], key), numberField(a[1], key), numberField(a[2], key)};
+                };
+                r.box = {vec("min_m"), vec("max_m")};
+                require(!isEmpty(r.box), "tracking range min_m must be below max_m");
+                if (!n["observations"].empty()) r.observations = uint64_t(numberField(n["observations"], "observations"));
+                if (!n["percentile"].empty()) r.percentile = numberField(n["percentile"], "percentile");
+                if (!n["source"].empty()) r.source = stringField(n["source"], "source");
+                require(findTrackingRange(v, r.cameras) == nullptr, "two tracking ranges for " + r.cameras);
+                v.trackingRanges.push_back(r);
+            }
+        }
     } catch (const cv::Exception& e) {
         throw std::runtime_error("invalid viewer configuration " + path + ": " + e.what());
     }
     // W z: the viewer is in front of the anchor surface (SPEC 8.1, +Z towards the viewer).
     require(v.eyeZRefM >= 0.2 && v.eyeZRefM <= 5, "eye_z_ref_m must be 0.2..5 m");
     return v;
+}
+
+void saveViewerConfig(const ViewerConfig& v, const std::string& path) {
+    require(v.eyeZRefM >= 0.2 && v.eyeZRefM <= 5, "eye_z_ref_m must be 0.2..5 m");
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(10) << "{\n  \"schema_version\": 1,\n  \"eye_z_ref_m\": " << v.eyeZRefM;
+    if (!v.trackingRanges.empty()) {
+        out << ",\n  \"tracking_ranges\": [";
+        for (size_t i = 0; i < v.trackingRanges.size(); ++i) {
+            const auto& r = v.trackingRanges[i];
+            require(validIdentifier(r.source) || r.source.empty(), "tracking range source must be a plain file name");
+            out << (i ? ",\n" : "\n") << "    {\"cameras\": \"" << r.cameras << "\", \"min_m\": [" << r.box.min.x << ", " << r.box.min.y << ", "
+                << r.box.min.z << "], \"max_m\": [" << r.box.max.x << ", " << r.box.max.y << ", " << r.box.max.z
+                << "], \"observations\": " << r.observations << ", \"percentile\": " << r.percentile;
+            if (!r.source.empty()) out << ", \"source\": \"" << r.source << "\"";
+            out << "}";
+        }
+        out << "\n  ]";
+    }
+    out << "\n}\n";
+    portal::writeFileAtomically(path, out.str());
+}
+
+const TrackingRange* findTrackingRange(const ViewerConfig& v, const std::string& cameras) {
+    for (const auto& r : v.trackingRanges)
+        if (r.cameras == cameras) return &r;
+    return nullptr;
+}
+
+TrackingRange measureTrackingRange(const std::vector<RenderEye>& log, const std::string& cameras, double percentile) {
+    require(percentile >= 0 && percentile < 25, "percentile must be 0..25");
+    std::vector<double> xs, ys, zs;
+    uint64_t lastSequence = 0;
+    for (const auto& r : log) {
+        if (!r.accepted || r.observationSequence == 0 || r.observationSequence == lastSequence) continue;
+        if (r.source != EyeSource::monoPrimary && r.source != EyeSource::monoSecondary && r.source != EyeSource::stereo) continue;
+        if (r.state != "tracking" && r.state != "recovering" && r.state != "outside_eyebox") continue;
+        lastSequence = r.observationSequence;
+        xs.push_back(r.measuredWorldM.x);
+        ys.push_back(r.measuredWorldM.y);
+        zs.push_back(r.measuredWorldM.z);
+    }
+    require(xs.size() >= 300, "the recording has " + std::to_string(xs.size()) +
+                                  " accepted camera observations; at least 300 are needed (move through the whole range)");
+    auto at = [&](std::vector<double>& v, double p) {
+        std::sort(v.begin(), v.end());
+        const double position = p / 100 * double(v.size() - 1);
+        const size_t i = size_t(std::floor(position));
+        const double f = position - double(i);
+        return i + 1 < v.size() ? v[i] * (1 - f) + v[i + 1] * f : v[i];
+    };
+    TrackingRange out;
+    out.cameras = cameras;
+    out.percentile = percentile;
+    out.observations = xs.size();
+    out.box.min = {at(xs, percentile), at(ys, percentile), at(zs, percentile)};
+    out.box.max = {at(xs, 100 - percentile), at(ys, 100 - percentile), at(zs, 100 - percentile)};
+    const Vec3 span = out.box.max - out.box.min;
+    require(span.x >= 0.05 && span.y >= 0.05 && span.z >= 0.05,
+            "the measured eyes cover less than 5 cm on an axis; move to the left, right, up, down, near and far limits");
+    return out;
 }
 
 } // namespace madoverse

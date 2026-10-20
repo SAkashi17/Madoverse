@@ -42,6 +42,8 @@ Wは画面設定（[screen-measurement.md](screen-measurement.md)）と同じ、
 
 普段の視聴距離 `eye_z_ref_m`（SPEC 10.6、奥行き軸のモードで使う）は `./build/madoverse-calibrate viewer --output local/viewer.json --eye-z-ref-m 0.8`
 で書き、Windowに `--viewer local/viewer.json` で渡す（面Aの平面から普段の席の両眼の中点までの距離をメジャーで測る）。
+同じ `viewer.json` に、カメラ構成ごとの追跡可能範囲（SPEC 10.5）を `madoverse-calibrate tracking-range` で書く
+（手順は [viewpoint-tuning.md](viewpoint-tuning.md) の5章）。どちらのコマンドも、もう一方の値は残す。
 
 相対パスは `cameras.json` の置き場所から解決する。`cameras.json` を作らずに `local/tracking.yml` だけを渡しても、
 `cam_primary` の `mono_pnp` として同じ意味で読む（旧1台設定の移行、T28）。単眼では2台目やステレオ校正のファイルを要求しない。

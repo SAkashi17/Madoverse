@@ -1,5 +1,5 @@
 // M2 tracking tests (SPEC 18.1): T09, T10, T11, T12, T28, T29 (eye/landmark/render-eye part);
-// M7: T53 (depth-axis modes) and T54 (smoothness), and T29 again with the M7 settings.
+// M7: T53 (depth-axis modes) and T54 (smoothness), and T29 again with the M7 settings; M8: T55.
 // Synthetic, noise-free input: the five face-model points are placed at a known world eye and
 // projected into known cameras with distortion; expected values come from that construction.
 #include "madoverse/stereo.hpp"
@@ -1174,7 +1174,7 @@ void t54Smoothness() {
         RenderEye r;
         for (int i = 0; i < 30; ++i) {
             t += kFrameNs;
-            provider.observe(monoObservation(L, ++seq, {face("cam_primary", seq, t, project(L, facePoints(L, {-0.15 + 0.01 * i, 0.02, 0.85}, 0)))}, t,
+            provider.observe(monoObservation(L, ++seq, {face("cam_primary", seq, t, project(L, facePoints(L, {-0.15 + 0.01 * i, 0.12, 0.85}, 0)))}, t,
                                              t + 15 * kMs));
             r = provider.frame(t + 20 * kMs);
         }
@@ -1185,7 +1185,7 @@ void t54Smoothness() {
         r = provider.frame(last + 300 * kMs);
         expect((r.state == "holding" || r.state == "waiting") && r.extrapolationNs == 0, "T54 lost (" + r.state + "): no extrapolation");
         r = provider.frame(last + 900 * kMs);
-        nearly(portal::length(r.renderEyeWorldM - r.filteredWorldM), 0, 1e-4, "T54 the held eye returns to the filtered eye");
+        nearly(portal::length(r.renderEyeWorldM - r.filteredWorldM), 0, 1e-12, "T54 the held eye returns to the filtered eye (face not at the image edge)");
     }
     // At rest with landmark noise the extrapolation adds (almost) no jitter; jitter and lag are both reported.
     {
@@ -1386,6 +1386,317 @@ void t29ReplayWithModes() {
     std::filesystem::remove_all(dir);
 }
 
+// ---------------------------------------------------------------------------------------------
+// M8 (SPEC 10.5): a face cut by the image edge, the loss at the edge, the move to the tracking
+// range's boundary, edge darkening, viewpoint gain, and the measured tracking range.
+
+Observation observationAt(uint64_t sequence, int64_t t, const Vec3& eye, bool nearEdge) {
+    Observation o;
+    o.sequence = sequence;
+    o.observedNs = t;
+    o.completedNs = t + 15 * kMs;
+    o.source = EyeSource::monoPrimary;
+    portal::EyeCandidate c;
+    c.eyeWorldM = eye;
+    c.confidence = 0.95;
+    c.reprojectionRmsPx = 0.5;
+    c.cameraDepthM = eye.z;
+    c.rayOriginWorldM = {0, 0.22, 0};
+    c.hasRayOrigin = true;
+    c.nearImageEdge = nearEdge;
+    o.candidates.push_back(c);
+    return o;
+}
+
+Observation emptyObservation(uint64_t sequence, int64_t t) {
+    Observation o;
+    o.sequence = sequence;
+    o.observedNs = t;
+    o.completedNs = t + 15 * kMs;
+    o.source = EyeSource::monoPrimary;
+    return o;
+}
+
+void t55PeekingRange() {
+    const auto L = leftCamera();
+    // Three or four landmarks with the previous pose: the pose goes on; without it or with two, no pose.
+    {
+        const Vec3 eye{0.05, 0.03, 0.85};
+        const Landmarks l = project(L, facePoints(L, eye, 10));
+        const portal::PoseEstimate full = portal::estimateFacePose(L, l);
+        expect(full.valid && full.landmarksUsed == 5, "T55 five points");
+        const Landmarks moved = project(L, facePoints(L, eye + Vec3{0.01, 0, 0}, 12));
+        for (const auto& visible : {portal::LandmarkVisibility{{true, true, true, false, false}}, portal::LandmarkVisibility{{false, true, true, true, true}}}) {
+            const portal::PoseEstimate partial = portal::estimateFacePose(L, moved, &full, &visible);
+            int n = 0;
+            for (bool v : visible) n += v;
+            expect(partial.valid && partial.warmStarted && partial.landmarksUsed == n, "T55 a partial face from the previous pose (" + std::to_string(n) + " points)");
+            nearly(portal::length(partial.eyeWorldM - (eye + Vec3{0.01, 0, 0})), 0, 2e-3, "T55 partial face: the eye within 2 mm");
+            expect(!portal::estimateFacePose(L, moved, nullptr, &visible).valid &&
+                       portal::estimateFacePose(L, moved, nullptr, &visible).reason == "partial_face_without_previous_pose",
+                   "T55 a partial face needs the previous pose");
+        }
+        const portal::LandmarkVisibility two{{true, true, false, false, false}};
+        expect(portal::estimateFacePose(L, moved, &full, &two).reason == "too_few_landmarks", "T55 two points are not enough");
+        // The builder (replay) keeps going on a partial face with the same warm start.
+        MonoObservationBuilder builder(L, true);
+        LandmarkObservation first = face("cam_primary", 1, 0, l);
+        LandmarkObservation cut = face("cam_primary", 2, kFrameNs, moved);
+        cut.visibleMask = 0b00111;
+        cut.fromFlow = true;
+        expect(builder.build(1, {first}, 0, 15 * kMs).candidates[0].rejectionReason.empty(), "T55 builder first frame");
+        const Observation o = builder.build(2, {cut}, kFrameNs, kFrameNs + 15 * kMs);
+        expect(o.candidates[0].rejectionReason.empty() && o.candidates[0].nearImageEdge && o.candidates[0].landmarksFromFlow &&
+                   !o.candidates[0].landmarkVisible[3],
+               "T55 builder: a partial face is a candidate near the edge");
+        expect(!monoObservation(L, 2, {cut}, kFrameNs, kFrameNs + 15 * kMs).candidates[0].rejectionReason.empty(),
+               "T55 without the previous pose (cold replay) a partial face is rejected");
+    }
+    // Near the image edge: within half a face width of the border, or partly outside.
+    expect(portal::faceNearImageEdge({40, 300, 100, 120}, 1280, 720) && !portal::faceNearImageEdge({60, 300, 100, 120}, 1280, 720) &&
+               portal::faceNearImageEdge({1150, 300, 100, 120}, 1280, 720) && portal::faceNearImageEdge({500, -20, 100, 120}, 1280, 720),
+           "T55 near-edge rule (0.5 face width)");
+    // Optical flow: points leaving the image stop being seen; three keep the face; a detector miss falls back to flow.
+    {
+        cv::Mat texture(600, 900, CV_8UC1);
+        cv::RNG rng(9);
+        rng.fill(texture, cv::RNG::UNIFORM, 0, 255);
+        cv::GaussianBlur(texture, texture, cv::Size(0, 0), 2.0);
+        auto frameAt = [&](double dx) {
+            cv::Mat out;
+            cv::warpAffine(texture, out, cv::Matx23d(1, 0, dx - 100, 0, 1, -60), cv::Size(640, 480), cv::INTER_CUBIC);
+            return out;
+        };
+        portal::FlowFace f;
+        // Eyes at x 560/600, nose 580, mouth 565/595: moving right by 12 px per frame they leave in turn.
+        f.landmarksPx = {{{560, 200}, {600, 200}, {580, 230}, {565, 260}, {595, 260}}};
+        f.rectanglePx = {540, 170, 80, 110};
+        f.confidence = 0.9;
+        portal::LandmarkFlow flow(1);
+        flow.seed(frameAt(0), {f});
+        std::vector<int> counts;
+        for (int k = 1; k <= 6; ++k) {
+            const auto followed = flow.track(frameAt(12.0 * k), true);
+            counts.push_back(followed.empty() ? 0 : followed[0].visibleCount());
+            if (!followed.empty())
+                for (int i = 0; i < 5; ++i)
+                    if (followed[0].visible[size_t(i)])
+                        expect(std::abs(followed[0].landmarksPx[size_t(i)][0] - (f.landmarksPx[size_t(i)][0] + 12.0 * k)) < 0.2,
+                               "T55 a seen point follows the image (k " + std::to_string(k) + " point " + std::to_string(i) + " x " +
+                                   std::to_string(followed[0].landmarksPx[size_t(i)][0]) + " expected " +
+                                   std::to_string(f.landmarksPx[size_t(i)][0] + 12.0 * k) + ")");
+        }
+        // A point stops being seen past x 629 (10 px, half the flow window, from the border): the right
+        // eye (600) and right mouth (595) at k = 3, the nose (580) at k = 5, which leaves two: lost.
+        std::string seen;
+        for (int c : counts) seen += std::to_string(c);
+        expect(seen == "553300", "T55 points leave one by one; below three the face is lost (" + seen + ")");
+        expect(flow.detectionMisses() >= 4 && flow.detectNext(), "T55 detector misses counted; the detector is asked again");
+        portal::LandmarkFlow limited(1, 1.0, 21, 3);
+        limited.seed(frameAt(0), {f});
+        for (int k = 1; k <= 3; ++k) expect(!limited.track(frameAt(0.5 * k), true).empty(), "T55 flow without detection, frame " + std::to_string(k));
+        expect(limited.track(frameAt(2.0), true).empty(), "T55 at most maxFlowFrames without a detection");
+    }
+    // Lost at the image edge: the velocity goes on for 100 ms after the last observation, then the
+    // eye moves to the tracking range's boundary over 0.2 s and stays; the edges towards +x darken.
+    {
+        EyeProviderConfig config;
+        config.extrapolationCapNs = 100 * kMs;
+        config.trackingRange = EyeBox{{-0.15, -0.12, 0.6}, {0.15, 0.12, 1.1}};
+        config.edgeDim = 0.15;
+        EyeProvider provider(l2(), config);
+        int64_t t = 1'000'000'000;
+        uint64_t seq = 0;
+        RenderEye r;
+        for (int i = 0; i <= 30; ++i) {
+            t += kFrameNs;
+            const Vec3 eye{-0.15 + 0.01 * i, 0.02, 0.85}; // 0.3 m/s to the right, x 0.15 at the end
+            provider.observe(observationAt(++seq, t, eye, eye.x > 0.1));
+            r = provider.frame(t + 20 * kMs);
+        }
+        expect(r.state == "tracking" && r.edgeDimStrength == 0, "T55 tracking at the edge: no darkening yet");
+        const int64_t last = t;
+        std::vector<RenderEye> lost;
+        for (int k = 1; k <= 24; ++k) {
+            const int64_t now = last + 20 * kMs + k * 16'666'667; // after the last tracked frame
+            if (now >= t + kFrameNs) {
+                t += kFrameNs;
+                provider.observe(emptyObservation(++seq, t));
+            }
+            lost.push_back(provider.frame(now));
+        }
+        // Extrapolated while within 100 ms of the last observation, moving to +x.
+        double previousX = r.realWorldM.x;
+        bool sawEdgeExtrapolation = false;
+        for (const auto& e : lost) {
+            if (e.renderNs - last <= 100 * kMs) {
+                // Before the empty frame arrives the state is still tracking (render-time extrapolation).
+                expect(e.selection.find("extrapolated") != std::string::npos && e.realWorldM.x >= previousX - 1e-12,
+                       "T55 edge: goes on with the last velocity (" + e.selection + ")");
+                sawEdgeExtrapolation = sawEdgeExtrapolation || e.selection.find("edge_extrapolated") != std::string::npos;
+            }
+            previousX = e.realWorldM.x;
+        }
+        expect(sawEdgeExtrapolation, "T55 the loss at the edge is extrapolated");
+        const RenderEye& end = lost.back(); // 420 ms after the last observation
+        nearly(end.realWorldM.x, 0.15, 1e-12, "T55 held on the tracking range's boundary");
+        expect(end.selection.find("last_accepted") != std::string::npos, "T55 then held (" + end.selection + ")");
+        // At most 100 ms of extrapolation: the furthest point is the last place plus velocity * 0.1 s.
+        double furthest = 0;
+        for (const auto& e : lost) furthest = std::max(furthest, e.realWorldM.x);
+        expect(furthest <= r.realWorldM.x + 0.3 * 0.1 + 1e-9 && furthest > 0.15, "T55 extrapolated no more than 100 ms at the edge");
+        // The boundary is reached 0.2 s after the extrapolation ends (smoothstep).
+        for (const auto& e : lost)
+            if (e.renderNs - last >= 100 * kMs + 200 * kMs + 1) nearly(e.realWorldM.x, 0.15, 1e-12, "T55 boundary after 0.2 s");
+        nearly(end.edgeDimStrength, 0.15, 1e-12, "T55 edges darkened at full strength after 0.2 s");
+        expect(end.edgeDimDirection.x > 0.99 && std::abs(end.edgeDimDirection.y) < 0.1, "T55 darkening towards +x, where the eye left");
+        // Back: the eye returns without a jump, the darkening fades.
+        double largestStep = 0;
+        Vec3 before = end.renderEyeWorldM;
+        for (int i = 0; i < 30; ++i) {
+            t += kFrameNs;
+            provider.observe(observationAt(++seq, t, {0.12, 0.02, 0.85}, true));
+            const RenderEye e = provider.frame(t + 20 * kMs);
+            largestStep = std::max(largestStep, portal::length(e.renderEyeWorldM - before));
+            before = e.renderEyeWorldM;
+            r = e;
+        }
+        expect(largestStep < 0.012, "T55 back from the loss without a jump (largest step " + std::to_string(largestStep) + " m)");
+        expect(r.state == "tracking" && r.edgeDimStrength == 0 && std::abs(r.realWorldM.x - 0.12) < 0.002, "T55 tracked again, no darkening");
+    }
+    // Lost away from the edge, inside the range: held where it was, no darkening.
+    {
+        EyeProviderConfig config;
+        config.trackingRange = EyeBox{{-0.15, -0.12, 0.6}, {0.15, 0.12, 1.1}};
+        config.edgeDim = 0.15;
+        EyeProvider provider(l2(), config);
+        int64_t t = 1'000'000'000;
+        RenderEye r;
+        for (int i = 1; i <= 20; ++i) {
+            t += kFrameNs;
+            provider.observe(observationAt(uint64_t(i), t, {0.02, 0.02, 0.85}, false));
+            r = provider.frame(t + 20 * kMs);
+        }
+        const Vec3 held = r.renderEyeWorldM;
+        for (int i = 21; i <= 40; ++i) {
+            t += kFrameNs;
+            provider.observe(emptyObservation(uint64_t(i), t));
+            r = provider.frame(t + 20 * kMs);
+            expect(portal::length(r.renderEyeWorldM - held) == 0 && r.edgeDimStrength == 0, "T55 lost inside the range: held, no darkening");
+        }
+    }
+    // Viewpoint gain: the same virtual eye for every surface; gain 1 is the eye itself.
+    {
+        EyeProviderConfig plain, gained;
+        gained.gain = {1.4, 1.2, 1.0};
+        EyeProvider a(l2(), plain), b(l2(), gained);
+        const Vec3 ref{0, 0, 0.8};
+        for (int i = 0; i < 20; ++i) {
+            const Vec3 eye{-0.1 + 0.01 * i, 0.05, 0.9};
+            a.setManualEye(eye, EyeSource::mouse, 0);
+            b.setManualEye(eye, EyeSource::mouse, 0);
+            const RenderEye ra = a.frame((i + 1) * kFrameNs), rb = b.frame((i + 1) * kFrameNs);
+            expect(portal::length(ra.renderEyeWorldM - eye) == 0 && ra.gain == std::array<double, 3>{1, 1, 1}, "T55 gain 1: the eye itself");
+            const Vec3 expected{ref.x + 1.4 * (eye.x - ref.x), ref.y + 1.2 * (eye.y - ref.y), eye.z};
+            if (rb.state == "outside_eyebox") continue;
+            nearly(portal::length(rb.renderEyeWorldM - expected), 0, 1e-15, "T55 eye_virtual = eye_ref + gain (eye_real - eye_ref)");
+            expect(portal::length(rb.realWorldM - eye) == 0, "T55 the real eye is recorded");
+            const ViewPlan plan = planViews(l2(), rb.renderEyeWorldM);
+            expect(portal::length(plan.eye - rb.renderEyeWorldM) == 0, "T55 every surface uses the virtual eye");
+        }
+        b.setManualEye({0.17, 0.0, 0.9}, EyeSource::mouse, 0);
+        expect(b.frame(30 * kFrameNs).state == "outside_eyebox", "T55 a virtual eye outside the range is held like any eye");
+        b.setManualEye({0.17, 0.0, 0.9}, EyeSource::mouse, 0, true);
+        expect(portal::length(b.frame(31 * kFrameNs).renderEyeWorldM - Vec3{0.17, 0, 0.9}) == 0, "T55 the exact eye has no gain");
+        // The provider with gain 1 renders exactly what M7 rendered (the T29 replay with M7 settings re-runs below).
+        expectThrows([] { EyeProviderConfig c; c.gain = {4, 1, 1}; EyeProvider p(l2(), c); }, "gain", "T55 gain range");
+    }
+    // The tracking range measured from a recording, saved and read back by camera configuration.
+    {
+        std::vector<RenderEye> log;
+        uint64_t sequence = 0;
+        for (int i = 0; i < 400; ++i) {
+            RenderEye e;
+            e.cycle = uint64_t(2 * i + 1);
+            e.observationSequence = ++sequence;
+            e.accepted = true;
+            e.source = EyeSource::monoPrimary;
+            e.state = "tracking";
+            e.measuredWorldM = {-0.2 + 0.4 * double(i % 20) / 19, -0.1 + 0.2 * double((i / 20) % 20) / 19, 0.6 + 0.5 * double(i % 7) / 6};
+            log.push_back(e);
+            e.cycle += 1; // the same observation in the next render cycle counts once
+            log.push_back(e);
+            RenderEye mouse = e;
+            mouse.source = EyeSource::mouse;
+            mouse.observationSequence = 0;
+            mouse.measuredWorldM = {5, 5, 5};
+            log.push_back(mouse); // not a camera observation
+        }
+        const TrackingRange range = measureTrackingRange(log, "mono_pnp:cam_primary", 0);
+        expect(range.observations == 400, "T55 distinct camera observations only");
+        nearly(range.box.min.x, -0.2, 1e-12, "T55 range min x");
+        nearly(range.box.max.y, 0.1, 1e-12, "T55 range max y");
+        nearly(range.box.max.z, 1.1, 1e-12, "T55 range max z");
+        const TrackingRange trimmed = measureTrackingRange(log, "mono_pnp:cam_primary", 5);
+        expect(trimmed.box.min.x > -0.2 && trimmed.box.max.x < 0.2, "T55 percentiles trim the extremes");
+        expectThrows([&] { measureTrackingRange(std::vector<RenderEye>(log.begin(), log.begin() + 300), "k", 1); }, "at least 300",
+                     "T55 too few observations");
+        const auto dir = tempDir("t55");
+        ViewerConfig viewer;
+        viewer.eyeZRefM = 0.82;
+        TrackingRange named = range;
+        named.source = "render-eye.csv";
+        viewer.trackingRanges.push_back(named);
+        TrackingRange stereoRange = range;
+        stereoRange.cameras = "stereo_landmarks:cam_primary+cam_secondary";
+        viewer.trackingRanges.push_back(stereoRange);
+        saveViewerConfig(viewer, (dir / "viewer.json").string());
+        const ViewerConfig back = loadViewerConfig((dir / "viewer.json").string());
+        expect(back.eyeZRefM == 0.82 && back.trackingRanges.size() == 2, "T55 viewer.json round trip");
+        const TrackingRange* found = findTrackingRange(back, "mono_pnp:cam_primary");
+        expect(found && found->observations == 400 && found->source == "render-eye.csv" && portal::length(found->box.max - range.box.max) == 0,
+               "T55 the range of this camera configuration");
+        expect(findTrackingRange(back, "mono_pnp:cam_secondary") == nullptr, "T55 another configuration has none");
+        CamerasConfig cameras;
+        cameras.primaryId = "cam_primary";
+        expect(cameraConfigurationKey(cameras) == "mono_pnp:cam_primary", "T55 mono key");
+        cameras.mode = "stereo_landmarks";
+        cameras.secondaryId = "cam_secondary";
+        expect(cameraConfigurationKey(cameras) == "stereo_landmarks:cam_primary+cam_secondary", "T55 stereo key");
+        std::filesystem::remove_all(dir);
+    }
+    // Logs: render-eye schema 3 keeps the real eye, the gain and the darkening; landmark schema 2 the seen points.
+    {
+        const auto dir = tempDir("t55-logs");
+        RenderEye e;
+        e.cycle = 1;
+        e.source = EyeSource::mouse;
+        e.realWorldM = {0.1, 0.02, 0.9};
+        e.renderEyeWorldM = {0.14, 0.024, 0.9};
+        e.gain = {1.4, 1.2, 1};
+        e.edgeDimDirection = {1, 0, 0};
+        e.edgeDimStrength = 0.075;
+        {
+            RenderEyeLog log((dir / "render.csv").string());
+            log.write(e);
+        }
+        const auto back = readRenderEyeLog((dir / "render.csv").string());
+        expect(back.size() == 1 && portal::length(back[0].realWorldM - e.realWorldM) == 0 && back[0].gain == e.gain &&
+                   portal::length(back[0].edgeDimDirection - e.edgeDimDirection) == 0 && back[0].edgeDimStrength == 0.075,
+               "T55 render-eye schema 3 round trip");
+        LandmarkObservation l = face("cam_primary", 3, 5, project(L, facePoints(L, {0, 0.02, 0.8}, 0)));
+        l.visibleMask = 0b10110;
+        l.fromFlow = true;
+        {
+            LandmarkLog log((dir / "landmarks.csv").string());
+            log.write(l);
+        }
+        const auto faces = readLandmarkLog((dir / "landmarks.csv").string());
+        expect(faces.size() == 1 && faces[0].visibleMask == 0b10110 && faces[0].fromFlow, "T55 landmark schema 2 keeps the seen points and the source");
+        std::filesystem::remove_all(dir);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -1403,10 +1714,11 @@ int main() {
         t53ZModes();
         t54Smoothness();
         t29ReplayWithModes();
+        t55PeekingRange();
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         return 1;
     }
-    std::cout << "madoverse tracking: " << checks << " checks passed (T09 T10 T11 T12 T28 T29-eye T53 T54)\n";
+    std::cout << "madoverse tracking: " << checks << " checks passed (T09 T10 T11 T12 T28 T29-eye T53 T54 T55)\n";
     return 0;
 }

@@ -57,6 +57,26 @@ in vec3 vColour;
 out vec4 fragColour;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 void main() { fragColour = vec4(toLinear(vColour), 1.0); })";
+// Edge darkening (SPEC 10.5): a full-screen triangle that multiplies the image, in linear light,
+// by 1 - d, where d ramps from the given strength at an edge to 0 at band pixels inside.
+const char* kEdgeVertex = R"(#version 330 core
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+})";
+const char* kEdgeFragment = R"(#version 330 core
+uniform vec4 strength; // left, right, bottom, top
+uniform vec2 size;
+uniform float band;
+out vec4 fragColour;
+void main() {
+    vec2 p = gl_FragCoord.xy;
+    float l = strength.x * (1.0 - smoothstep(0.0, band, p.x));
+    float r = strength.y * (1.0 - smoothstep(0.0, band, size.x - p.x));
+    float b = strength.z * (1.0 - smoothstep(0.0, band, p.y));
+    float t = strength.w * (1.0 - smoothstep(0.0, band, size.y - p.y));
+    fragColour = vec4(vec3(1.0 - max(max(l, r), max(b, t))), 1.0);
+})";
 GLuint compile(GLenum type, const char* source) {
     const GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -158,6 +178,8 @@ struct RasterSceneRenderer::Impl {
     EGLContext context = EGL_NO_CONTEXT;
     std::string vendor, renderer, version;
     GLuint sceneProgram = 0, overlayProgram = 0, sceneVao = 0, sceneVbo = 0, overlayVao = 0, overlayVbo = 0;
+    GLuint edgeProgram = 0, edgeVao = 0;
+    GLint edgeStrength = -1, edgeSize = -1, edgeBand = -1;
     GLint viewProjectionLocation = -1;
     // Scene packs (M5): the committed scene and one being built for a change.
     ScenePrograms scenePrograms;
@@ -220,6 +242,11 @@ struct RasterSceneRenderer::Impl {
         version = text(GL_VERSION);
         sceneProgram = link(kSceneVertex, kFragment);
         overlayProgram = link(kOverlayVertex, kFragment);
+        edgeProgram = link(kEdgeVertex, kEdgeFragment);
+        edgeStrength = glGetUniformLocation(edgeProgram, "strength");
+        edgeSize = glGetUniformLocation(edgeProgram, "size");
+        edgeBand = glGetUniformLocation(edgeProgram, "band");
+        glGenVertexArrays(1, &edgeVao);
         viewProjectionLocation = glGetUniformLocation(sceneProgram, "viewProjection");
         scenePrograms.create();
         for (GLuint* vao : {&sceneVao, &overlayVao}) glGenVertexArrays(1, vao);
@@ -246,6 +273,8 @@ struct RasterSceneRenderer::Impl {
         scenePrograms.destroy();
         glDeleteProgram(sceneProgram);
         glDeleteProgram(overlayProgram);
+        glDeleteProgram(edgeProgram);
+        glDeleteVertexArrays(1, &edgeVao);
         glDeleteVertexArrays(1, &sceneVao);
         glDeleteVertexArrays(1, &overlayVao);
         glDeleteBuffers(1, &sceneVbo);
@@ -343,6 +372,26 @@ struct RasterSceneRenderer::Impl {
         }
         glBindBuffer(GL_ARRAY_BUFFER, sceneVbo);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(all.size() * sizeof(Vertex)), all.data(), GL_STATIC_DRAW);
+    }
+
+    // SPEC 10.5: the edges of every surface towards where the eye left, darkened by the same rule
+    // (the direction projected on the surface's right and up axes). Drawn last, like overlays.
+    void drawEdgeDim(const Target& t, const Surface& sf, const RenderEye& eye) {
+        const Vec3 right = portal::normalized(sf.b - sf.a), up = portal::normalized(sf.c - sf.a);
+        const double along = portal::dot(eye.edgeDimDirection, right), upward = portal::dot(eye.edgeDimDirection, up);
+        const double k = eye.edgeDimStrength;
+        const float strength[4] = {float(k * std::max(0.0, -along)), float(k * std::max(0.0, along)), float(k * std::max(0.0, -upward)),
+                                   float(k * std::max(0.0, upward))};
+        if (std::max({strength[0], strength[1], strength[2], strength[3]}) <= 0) return;
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_DST_COLOR, GL_ZERO);
+        glUseProgram(edgeProgram);
+        glUniform4fv(edgeStrength, 1, strength);
+        glUniform2f(edgeSize, float(t.width), float(t.height));
+        glUniform1f(edgeBand, float(0.08 * std::min(t.width, t.height)));
+        glBindVertexArray(edgeVao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisable(GL_BLEND);
     }
 
     // The frame-set number as 16 black/white cells after a red marker, top right: identical on
@@ -528,6 +577,7 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
             if (ruler != p.rulers.end()) glDrawArrays(GL_LINES, ruler->second.first, ruler->second.second);
         }
         glDisable(GL_DEPTH_TEST);
+        if (!coverage && family.eye.edgeDimStrength > 0) p.drawEdgeDim(t, p.surfaces.at(view.id), family.eye);
         if (!coverage && family.drawSetCode) p.drawSetCode(t, family.frameSetNumber);
         glDisable(GL_FRAMEBUFFER_SRGB); // read the stored sRGB-coded bytes as they are
         glBindBuffer(GL_PIXEL_PACK_BUFFER, t.pbos[size_t(slot)]);
