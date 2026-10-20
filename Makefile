@@ -15,6 +15,10 @@ CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -pthread
 CPPFLAGS += -Iinclude -DPORTAL_RESOURCE_ROOT='"$(ROOT)"'
 NATIVE_FLAGS = $(shell pkg-config --cflags opencv4 egl gl 2>/dev/null)
 NATIVE_LIBS = $(shell pkg-config --libs opencv4 egl gl 2>/dev/null)
+FFMPEG_FLAGS = $(shell pkg-config --cflags libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
+FFMPEG_LIBS = $(shell pkg-config --libs libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
+
+MINIAUDIO_LIBS = build/miniaudio.o -ldl -lm
 LOCAL_RPATH = -Wl,-rpath,$(LOCAL)/sysroot/usr/lib/x86_64-linux-gnu -Wl,-rpath,$(LOCAL)/sysroot/usr/lib
 TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp
 TRACKING_HEADERS = include/portal/tracking.hpp src/tracking/latest_slot.hpp src/tracking/detector_input.hpp
@@ -48,12 +52,18 @@ check-native:
 build/portal: $(APP_SRC) $(wildcard include/portal/*.hpp) src/stream/timing.hpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(APP_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
+# miniaudio 0.11.21, vendored (third_party/miniaudio): one C translation unit.
+build/miniaudio.o: src/madoverse/miniaudio_impl.c third_party/miniaudio/miniaudio.h | build
+	$(CC) -O2 -std=c99 -D_GNU_SOURCE -w -Ithird_party/miniaudio -c src/madoverse/miniaudio_impl.c -o $@
+
 MADOVERSE_GEOMETRY_SRC = src/madoverse/geometry.cpp src/madoverse/screens.cpp src/madoverse/diagnostics.cpp src/geometry/geometry.cpp src/geometry/config.cpp
 MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.hpp
 MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
-	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
-build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) | build check-native
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp \
+	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
+	$(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
+build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) build/miniaudio.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(MINIAUDIO_LIBS)
 
 build/madoverse-geometry-test: tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -70,16 +80,29 @@ build/madoverse-frameset-test: tests/madoverse_frameset_test.cpp $(MADOVERSE_FRA
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 MADOVERSE_RENDER_SRC = src/madoverse/raster.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
-build/madoverse-render-test: tests/madoverse_render_test.cpp $(MADOVERSE_RENDER_SRC) $(MADOVERSE_HEADERS) | build check-native
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_render_test.cpp $(MADOVERSE_RENDER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+build/madoverse-render-test: tests/madoverse_render_test.cpp tests/media_fixture.cpp tests/media_fixture.hpp $(MADOVERSE_RENDER_SRC) src/madoverse/video.cpp src/madoverse/media_time.cpp $(MADOVERSE_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_render_test.cpp tests/media_fixture.cpp $(MADOVERSE_RENDER_SRC) src/madoverse/video.cpp src/madoverse/media_time.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
-madoverse-test: build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-frameset-test build/madoverse-render-test
+MADOVERSE_AUDIO_SRC = src/madoverse/audio.cpp src/madoverse/audio_output.cpp
+MADOVERSE_MEDIA_SRC = src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp $(MADOVERSE_AUDIO_SRC) src/madoverse/http.cpp
+build/madoverse-media-test: tests/madoverse_media_test.cpp tests/media_fixture.cpp tests/media_fixture.hpp $(MADOVERSE_MEDIA_SRC) $(MADOVERSE_HEADERS) build/miniaudio.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio $(CXXFLAGS) $(FFMPEG_FLAGS) tests/madoverse_media_test.cpp tests/media_fixture.cpp $(MADOVERSE_MEDIA_SRC) -o $@ $(FFMPEG_LIBS) $(MINIAUDIO_LIBS)
+build/madoverse-audio-test: tests/madoverse_audio_test.cpp tests/media_fixture.cpp tests/media_fixture.hpp $(MADOVERSE_AUDIO_SRC) src/madoverse/media_time.cpp $(MADOVERSE_HEADERS) build/miniaudio.o | build
+	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio $(CXXFLAGS) $(FFMPEG_FLAGS) tests/madoverse_audio_test.cpp tests/media_fixture.cpp $(MADOVERSE_AUDIO_SRC) src/madoverse/media_time.cpp -o $@ $(FFMPEG_LIBS) $(MINIAUDIO_LIBS)
+
+build/madoverse-make-media: tests/make_media_main.cpp tests/media_fixture.cpp tests/media_fixture.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(FFMPEG_FLAGS) tests/make_media_main.cpp tests/media_fixture.cpp -o $@ $(FFMPEG_LIBS)
+
+madoverse-test: build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-frameset-test
+	./build/madoverse-media-test
+	./build/madoverse-audio-test
 	LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true ./build/madoverse-render-test
 	node tests/madoverse_view_client_test.js
 	$(PYTHON) tests/madoverse_window_app_check.py
+	$(PYTHON) tests/madoverse_media_app_check.py
 	$(PYTHON) tests/madoverse_window_check.py
 
 CALIBRATION_SRC = src/calibration.cpp src/geometry/geometry.cpp src/tracking/pose.cpp src/tracking/tracking.cpp

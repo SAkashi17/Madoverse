@@ -64,6 +64,10 @@ FrameSetHeader headerOf(const ViewFamily& f) {
     h.contentEpoch = f.contentEpoch;
     h.loopIndex = f.loopIndex;
     h.contentTimeNs = f.contentTimeNs;
+    h.mediaActive = f.mediaActive;
+    h.playing = f.playing;
+    h.buffering = f.buffering;
+    h.assets = f.assets;
     h.layoutGeneration = f.layoutGeneration;
     h.calibrationGeneration = f.calibrationGeneration;
     h.surfaceSetGeneration = f.surfaceSetGeneration;
@@ -307,7 +311,18 @@ std::string FrameSetPublisher::manifestJson(const PublishedSet& s) const {
         << ",\"target_generation\":" << big(h.eye.targetGeneration) << ",\"reset_generation\":" << big(h.eye.resetGeneration)
         << ",\"time_base_generation\":" << big(h.eye.timeBaseGeneration) << "},\"content\":{\"pack_id\":" << quote(h.packId)
         << ",\"pack_version\":" << big(h.packVersion) << ",\"content_epoch\":" << big(h.contentEpoch)
-        << ",\"loop_index\":" << big(h.loopIndex) << ",\"content_time_ns\":" << big(h.contentTimeNs) << ",\"asset_pts\":{}},\"surfaces\":[";
+        << ",\"loop_index\":" << big(h.loopIndex) << ",\"content_time_ns\":" << big(h.contentTimeNs)
+        << ",\"media\":" << (h.mediaActive ? "true" : "false") << ",\"playing\":" << (h.playing ? "true" : "false")
+        << ",\"buffering\":" << (h.buffering ? "true" : "false") << ",\"asset_pts\":{";
+    bool firstAsset = true;
+    for (const auto& a : h.assets) {
+        // The frame shown for each asset: its PTS in the stream time base and its valid interval.
+        out << (firstAsset ? "" : ",") << quote(a.id) << ":{\"pts\":" << quote(std::to_string(a.pts)) << ",\"time_base\":\""
+            << a.timeBaseNum << '/' << a.timeBaseDen << "\",\"frame_index\":" << big(a.frameIndex) << ",\"loop_index\":" << big(a.loopIndex)
+            << ",\"start_ns\":" << quote(std::to_string(a.startNs)) << ",\"end_ns\":" << quote(std::to_string(a.endNs)) << '}';
+        firstAsset = false;
+    }
+    out << "}},\"surfaces\":[";
     bool first = true;
     for (const auto& id : h.targets) {
         const auto image = s.images.at(id);

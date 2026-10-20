@@ -27,6 +27,16 @@ struct RuntimeConfig {
     uint64_t maxRetainedJpegBytes = 64ull << 20;
     int maxHttpConnections = 16;
     int httpSendTimeoutMs = 500;
+    // Media (SPEC 11, 16.2).
+    int maxDecodedCandidateFramesPerAsset = 3;
+    uint64_t maxMediaCpuBytes = 512ull << 20;
+    std::string videoTransferPolicy = "bt1886"; // bt1886 | as_srgb (streams not tagged sRGB)
+    bool audioEnabled = true;
+    double audioVolumeDb = -6;
+    bool audioMuted = false;
+    std::string audioBackend = "default";       // default | null
+    double duckDuringVoiceDb = -18;             // phase 2 (kept, not used yet)
+    double duckAutoReleaseS = 30;               // phase 2 (kept, not used yet)
     int64_t renderPeriodNs() const;
     int64_t frameSetDeadlineNs() const;
 };
@@ -34,6 +44,10 @@ struct RuntimeConfig {
 // Defaults when path is empty. Relative paths in the file (none yet) resolve against it.
 RuntimeConfig loadRuntimeConfig(const std::string& path);
 void validateRuntimeConfig(const RuntimeConfig&);
+// Writes every setting (the format loadRuntimeConfig reads) atomically: volume and mute are
+// normal operations saved here (SPEC 11.3).
+void saveRuntimeConfig(const RuntimeConfig&, const std::string& path);
+std::string runtimeConfigJson(const RuntimeConfig&);
 // Parses "0-3,6" style lists; throws on malformed input.
 std::vector<int> parseCpuList(const std::string& text);
 // The CPUs chosen for the encoders and a short reason; empty means no affinity is set.

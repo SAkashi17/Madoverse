@@ -28,6 +28,8 @@ struct FrameSetHeader {
     std::string packId;
     uint64_t packVersion = 0, contentEpoch = 0, loopIndex = 0;
     int64_t contentTimeNs = 0;
+    bool mediaActive = false, playing = false, buffering = false;
+    std::vector<AssetSample> assets;
     uint64_t layoutGeneration = 0, calibrationGeneration = 0, surfaceSetGeneration = 0;
     std::vector<std::string> targets;
     std::vector<std::pair<std::string, std::string>> excluded;

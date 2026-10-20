@@ -2,6 +2,7 @@
 
 #include "madoverse/frameset.hpp"
 #include "madoverse/http.hpp"
+#include "madoverse/playback.hpp"
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
 #include "madoverse/tracking.hpp"
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cmath>
 #include <deque>
 #include <filesystem>
@@ -118,6 +120,19 @@ struct WindowApp::Impl {
     std::string rendererVendor, rendererName, rendererVersion;
     bool rendererSoftware = false;
     std::ofstream manifests;
+    // Media (M4).
+    std::unique_ptr<PlaybackSession> playback;
+    std::unique_ptr<MediaLog> mediaLog;
+    std::vector<MediaRecord> mediaReplay;
+    MediaSample lastMedia;
+    std::optional<std::pair<int64_t, MediaSample>> prepared; // media sampled and uploaded ahead of its slot
+    RateWindow videoUpdateRate;
+    std::mutex stallMutex;
+    std::condition_variable stallCv;
+    bool stallDecode = false;
+    std::mutex runtimeSaveMutex;
+    std::string runtimeSaveError;
+    uint64_t runtimeSaves = 0;
 
     // Shared with HTTP threads.
     mutable std::mutex shared;
@@ -136,6 +151,13 @@ struct WindowApp::Impl {
     uint64_t cameraQueueDropped = 0;
 
     explicit Impl(WindowOptions o) : options(std::move(o)) {}
+    ~Impl() {
+        // Also on an exception from run(): the decoder thread may be held by the stall hook,
+        // whose mutex and condition variable are destroyed before `playback` otherwise.
+        if (http) http->stop();
+        releaseStall();
+        playback.reset();
+    }
 
     // ---- setup -------------------------------------------------------------------------------
     void loadConfiguration() {
@@ -151,6 +173,14 @@ struct WindowApp::Impl {
         if (options.mode == "replay") {
             replay = readRenderEyeLog(options.replayPath);
             if (replay.empty()) throw std::runtime_error("replay log has no render eyes: " + options.replayPath);
+        }
+        if (!options.mediaReplayPath.empty()) {
+            if (options.mode != "replay") throw std::runtime_error("--media-replay needs --mode replay");
+            if (options.videoPath.empty()) throw std::runtime_error("--media-replay needs the recorded --video");
+            mediaReplay = readMediaLog(options.mediaReplayPath);
+            if (mediaReplay.size() != replay.size())
+                throw std::runtime_error("media log and render-eye log differ in length (" + std::to_string(mediaReplay.size()) + " vs " +
+                                         std::to_string(replay.size()) + " cycles)");
         }
         if (options.webRoot.empty()) options.webRoot = std::string(PORTAL_RESOURCE_ROOT) + "/web";
         rememberSurfaces();
@@ -223,6 +253,91 @@ struct WindowApp::Impl {
         camera->start();
     }
 
+    // ---- media ------------------------------------------------------------------------------
+    std::optional<VideoLayer> videoLayer() const {
+        if (!playback || !playback->hasVideo()) return std::nullopt;
+        const VideoInfo& i = *playback->videoInfo();
+        return VideoLayer{i.width, i.height, i.rotationDegrees, i.transferUsed,
+                          defaultVideoPlane(screens, i.displayAspect, options.videoPlaneDistanceM, options.videoPlaneFill)};
+    }
+
+    void startPlayback() {
+        if (options.videoPath.empty() && options.audioPath.empty()) return;
+        PlaybackOptions o;
+        o.videoPath = options.videoPath;
+        o.audioPath = options.audioPath;
+        o.loop = options.loop;
+        o.startPlaying = !options.startPaused;
+        o.transferPolicy = runtime.videoTransferPolicy;
+        o.audioBackend = !options.audioBackend.empty() ? options.audioBackend : (runtime.audioEnabled ? runtime.audioBackend : "none");
+        if (options.mode == "replay") o.audioBackend = "none"; // a replay reproduces pictures, not sound
+        o.volumeDb = runtime.audioVolumeDb;
+        o.muted = runtime.audioMuted;
+        o.maxCandidates = runtime.maxDecodedCandidateFramesPerAsset;
+        o.maxMediaBytes = runtime.maxMediaCpuBytes;
+        o.bufferingGraceNs = runtime.renderPeriodNs();
+        if (options.testHooks)
+            o.beforeDecode = [this] {
+                std::unique_lock<std::mutex> lock(stallMutex);
+                stallCv.wait(lock, [this] { return !stallDecode || gStop.load(); });
+            };
+        playback = std::make_unique<PlaybackSession>(o);
+        renderer->setVideo(videoLayer());
+    }
+
+    void releaseStall() {
+        {
+            std::lock_guard<std::mutex> lock(stallMutex);
+            stallDecode = false;
+        }
+        stallCv.notify_all();
+    }
+
+    // Volume and mute are normal operations kept in runtime.json (SPEC 11.3).
+    void saveAudioSettings() {
+        if (options.runtimePath.empty() || !playback) return;
+        std::lock_guard<std::mutex> lock(runtimeSaveMutex);
+        try {
+            RuntimeConfig saved = loadRuntimeConfig(options.runtimePath);
+            saved.audioVolumeDb = playback->volumeDb();
+            saved.audioMuted = playback->muted();
+            saveRuntimeConfig(saved, options.runtimePath);
+            ++runtimeSaves;
+            runtimeSaveError.clear();
+        } catch (const std::exception& e) {
+            runtimeSaveError = e.what();
+        }
+    }
+
+    // Half a period before a cycle the render thread is idle: sample the media for that cycle's
+    // slot and upload a new picture then, keeping the upload out of the cycle-to-publish path.
+    void prepareMedia(int64_t slot) {
+        if (!playback || !mediaReplay.empty() || (prepared && prepared->first == slot)) return;
+        MediaSample m = mediaFor(slot);
+        renderer->uploadVideo(m.frame);
+        prepared.emplace(slot, std::move(m));
+    }
+
+    MediaSample mediaFor(int64_t now) {
+        if (!playback) return {};
+        if (mediaReplay.empty()) return playback->sample(now);
+        const MediaRecord& r = mediaReplay[replayIndex];
+        MediaSample m;
+        if (r.frameIndex >= 0) m = playback->replay(r.frameLoopIndex, r.frameStartNs, 3000);
+        else m.active = true;
+        m.contentTimeNs = r.contentTimeNs; // exactly the logged clock (SPEC 17.3)
+        m.loopIndex = r.loopIndex;
+        m.contentEpoch = r.contentEpoch;
+        m.seekGeneration = r.seekGeneration;
+        m.playing = r.playing;
+        m.buffering = r.buffering;
+        if (r.frameIndex < 0) {
+            m.frame.reset();
+            m.assets.clear();
+        }
+        return m;
+    }
+
     // ---- eye --------------------------------------------------------------------------------
     RenderEye eyeFor(int64_t now) {
         if (options.mode == "replay") {
@@ -252,20 +367,64 @@ struct WindowApp::Impl {
     }
 
     // ---- render loop ------------------------------------------------------------------------
-    void cycle(int64_t now) {
+    // slot: the scheduled time of this cycle. Media is sampled there, not at the (jittery) wake-up
+    // time, so a 30 fps video on the 30 Hz cycle shows every frame once instead of skipping one
+    // and repeating another whenever wake-ups straddle a frame boundary.
+    void cycle(int64_t now, int64_t slot) {
         ++cycles;
         cycleRate.add(now);
         const RenderEye eye = eyeFor(now);
         lastEye = eye;
         if (renderLog) renderLog->write(eye);
+        // The media sample advances every cycle, submitted or not, so playback never waits for the GPU.
+        MediaSample media;
+        if (prepared && prepared->first == slot) media = std::move(prepared->second);
+        else media = mediaFor(slot);
+        prepared.reset();
+        if (media.newFrame) videoUpdateRate.add(now);
+        uint64_t submittedSet = 0;
+        auto logMedia = [&] {
+            if (!mediaLog) return;
+            MediaRecord r;
+            r.cycle = cycles;
+            r.renderNs = now;
+            r.frameSetId = submittedSet;
+            r.playing = media.playing;
+            r.buffering = media.buffering;
+            r.contentTimeNs = media.contentTimeNs;
+            r.loopIndex = media.loopIndex;
+            r.contentEpoch = media.contentEpoch;
+            r.seekGeneration = media.seekGeneration;
+            if (media.frame) {
+                r.frameIndex = int64_t(media.frame->index);
+                r.pts = media.frame->pts;
+                r.frameLoopIndex = media.frame->loopIndex;
+                r.frameStartNs = media.frame->startNs;
+                r.frameEndNs = media.frame->endNs;
+            }
+            mediaLog->write(r);
+        };
+        lastMedia = media;
+        lastMedia.frame.reset();
         if (!renderer->canSubmit()) {
             ++skippedBusy; // GPU back-pressure: skip this cycle rather than queue more work
+            logMedia();
             return;
         }
         ViewFamily family;
         family.frameSetNumber = ++setNumber;
         family.startedNs = now;
         family.eye = eye;
+        if (media.active) {
+            family.mediaActive = true;
+            family.contentTimeNs = media.contentTimeNs;
+            family.loopIndex = media.loopIndex;
+            family.contentEpoch = media.contentEpoch;
+            family.playing = media.playing;
+            family.buffering = media.buffering;
+            family.assets = media.assets;
+            family.videoFrame = media.frame;
+        }
         family.layoutGeneration = layoutGeneration;
         family.calibrationGeneration = calibrationGeneration;
         family.surfaceSetGeneration = surfaceSetGeneration;
@@ -275,9 +434,12 @@ struct WindowApp::Impl {
         family.requiredMissing = plan.requiredMissing;
         if (!publisher->begin(headerOf(family))) {
             ++beginRejected;
+            logMedia();
             return;
         }
         renderer->submit(family);
+        submittedSet = family.frameSetNumber;
+        logMedia();
     }
 
     void collect(bool wait) {
@@ -297,6 +459,7 @@ struct WindowApp::Impl {
             renderer->configure(next, generation);
             publisher->setCurrentGeneration(generation);
             screens = std::move(next);
+            renderer->setVideo(videoLayer()); // the plane follows the anchor surface
             surfaceSetGeneration = generation;
             ++layoutGeneration;
             if (screens.hasObservationVolume) manualVolume = screens.observationVolume;
@@ -340,7 +503,7 @@ struct WindowApp::Impl {
         std::map<std::string, std::string> excluded(plan.excluded.begin(), plan.excluded.end());
         std::set<std::string> required(screens.requiredSurfaceIds.begin(), screens.requiredSurfaceIds.end());
         const int64_t now = nowNs();
-        out << "{\"app\":\"madoverse-window\",\"version\":\"0.3.0-m3\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
+        out << "{\"app\":\"madoverse-window\",\"version\":\"0.4.0-m4\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
             << ",\"server_epoch\":" << jsonQuote(publisher->epoch())
             << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
             << ",\"eye\":{\"state\":" << jsonQuote(lastEye.state) << ",\"source\":" << jsonQuote(toString(lastEye.source))
@@ -369,7 +532,14 @@ struct WindowApp::Impl {
             out << '}';
             first = false;
         }
-        out << "],\"content\":{\"pack_id\":\"foundation_lab\",\"content_time_ns\":\"0\",\"media\":\"none\"}"
+        out << "],\"content\":{\"pack_id\":\"foundation_lab\",\"media\":" << (playback ? "\"video_plane\"" : "\"none\"") << '}';
+        if (playback) {
+            out << ",\"playback\":" << playback->statusJson(now);
+            std::lock_guard<std::mutex> saveLock(runtimeSaveMutex);
+            out << ",\"audio_settings\":{\"saved_to\":" << jsonQuote(options.runtimePath) << ",\"saves\":" << runtimeSaves
+                << ",\"last_error\":" << jsonQuote(runtimeSaveError) << '}';
+        }
+        out
             << ",\"renderer\":{\"vendor\":" << jsonQuote(rendererVendor) << ",\"renderer\":" << jsonQuote(rendererName)
             << ",\"version\":" << jsonQuote(rendererVersion) << ",\"software_renderer\":" << (rendererSoftware ? "true" : "false") << "}"
             << ",\"reload\":{\"ok\":" << reloadsOk << ",\"failed\":" << reloadsFailed << ",\"last_error\":" << jsonQuote(lastReloadError) << "}"
@@ -402,7 +572,16 @@ struct WindowApp::Impl {
             << ",\"last_readback_ms\":" << rendererCounters.lastReadbackMs << ",\"max_readback_ms\":" << rendererCounters.maxReadbackMs
             << ",\"owned_gpu_bytes\":" << rendererCounters.ownedGpuBytes
             << ",\"max_owned_gpu_bytes\":" << runtime.maxOwnedGpuBytes << ",\"encoder_cpus\":" << jsonQuote(encoderCpusText)
-            << "},\"publisher\":" << publisher->metricsJson();
+            << ",\"video_uploads\":" << rendererCounters.videoUploads << ",\"last_upload_ms\":" << rendererCounters.lastUploadMs
+            << ",\"video_texture_bytes\":" << rendererCounters.videoTextureBytes << "},\"publisher\":" << publisher->metricsJson();
+        if (playback) {
+            // Decoded, newly shown, rendered and published rates are different things (SPEC 11.2, 17.4).
+            const PlaybackCounters c = playback->counters();
+            out << ",\"media\":{\"video_new_frames_hz_10s\":" << videoUpdateRate.hz(now, 10'000'000'000)
+                << ",\"video_new_frames\":" << c.newFrames << ",\"buffering_events\":" << c.bufferingEvents
+                << ",\"buffering_ms\":" << c.bufferingNs / 1'000'000 << ",\"late_samples\":" << c.lateSamples
+                << ",\"nominal_fps\":" << (playback->hasVideo() ? playback->videoInfo()->averageFps : 0.0) << '}';
+        }
         if (http) {
             const HttpStats h = http->stats();
             out << ",\"http\":{\"accepted\":" << h.accepted << ",\"served\":" << h.served << ",\"active\":" << h.active
@@ -507,6 +686,46 @@ struct WindowApp::Impl {
             }
             return {204, "application/json", "", {}};
         }
+        if (path == "/api/v1/playback" && r.method == "POST") {
+            if (!playback) return error(409, "no media is loaded (start with --video or --audio)");
+            if (!mediaReplay.empty()) return error(409, "playback follows the media log during a replay");
+            try {
+                bool audioChanged = false;
+                if (r.params.count("action")) {
+                    const std::string& a = r.params.at("action");
+                    if (a == "play") playback->play();
+                    else if (a == "pause") playback->pause();
+                    else return error(400, "action must be play or pause");
+                }
+                if (r.params.count("seek_ms")) {
+                    const double ms = std::stod(r.params.at("seek_ms"));
+                    if (!std::isfinite(ms)) return error(400, "seek_ms must be finite");
+                    playback->seek(int64_t(std::llround(ms * 1e6)));
+                }
+                if (r.params.count("loop")) playback->setLoop(r.params.at("loop") == "1" || r.params.at("loop") == "true");
+                if (r.params.count("volume_db")) {
+                    playback->setVolume(std::stod(r.params.at("volume_db")));
+                    audioChanged = true;
+                }
+                if (r.params.count("mute")) {
+                    playback->setMuted(r.params.at("mute") == "1" || r.params.at("mute") == "true");
+                    audioChanged = true;
+                }
+                if (audioChanged) saveAudioSettings();
+            } catch (const std::exception& e) {
+                return error(400, e.what());
+            }
+            return {204, "application/json", "", {}};
+        }
+        if (path == "/api/v1/debug/decode-stall" && r.method == "POST") {
+            if (!options.testHooks || !playback) return error(404, "no such resource");
+            const bool on = r.params.count("on") && r.params.at("on") == "1";
+            if (on) {
+                std::lock_guard<std::mutex> lock(stallMutex);
+                stallDecode = true;
+            } else releaseStall();
+            return {204, "application/json", "", {}};
+        }
         if (path == "/api/v1/tracking/reset" && r.method == "POST") {
             if (options.mode != "camera") return error(409, "tracking reset is only available in camera mode");
             trackingReset = true;
@@ -557,10 +776,12 @@ struct WindowApp::Impl {
         rendererName = renderer->glRenderer();
         rendererVersion = renderer->glVersion();
         rendererSoftware = renderer->softwareRenderer();
+        startPlayback();
         makeProvider();
         if (!options.recordDir.empty()) {
             std::filesystem::create_directories(options.recordDir);
             renderLog = std::make_unique<RenderEyeLog>((std::filesystem::path(options.recordDir) / "render-eye.csv").string());
+            if (playback) mediaLog = std::make_unique<MediaLog>((std::filesystem::path(options.recordDir) / "media.csv").string());
             if (options.mode == "camera")
                 landmarkLog = std::make_unique<LandmarkLog>((std::filesystem::path(options.recordDir) / "landmarks.csv").string());
         }
@@ -589,8 +810,9 @@ struct WindowApp::Impl {
         while (!gStop.load()) {
             if (gReload.exchange(false)) reload();
             int64_t now = nowNs();
+            if (now >= next - period / 2 && now < next) prepareMedia(next);
             if (now >= next) {
-                cycle(now);
+                cycle(now, next);
                 next += period;
                 if (now - next > period) next = now + period; // never burst to catch up
                 if (options.frames > 0 && cycles >= uint64_t(options.frames)) break;
@@ -622,6 +844,8 @@ struct WindowApp::Impl {
         writeOutput();
         if (http) http->stop();
         if (camera) camera->stop();
+        releaseStall();
+        playback.reset(); // joins the decoder and closes the audio device
         return 0;
     }
 };

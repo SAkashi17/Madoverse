@@ -2,14 +2,23 @@
 // against the independent math (F03, F12), the frame-set code read back from every surface's
 // pixels (T07 pixel part), in-flight limits (T26 renderer part), and resource counts across
 // 2->3->4->2 reconfiguration and a rejected GPU budget (T08, T27 renderer part).
+// M4: decoded video on the W-fixed plane: colour through matrix, range and transfer against
+// independently computed codes, orientation marker under display rotation, sample aspect ratio
+// (T21), and one uploaded picture seen by every surface (T15 pixel part).
 #include "madoverse/frame.hpp"
 #include "madoverse/raster.hpp"
+#include "madoverse/video.hpp"
+#include "media_fixture.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <map>
 #include <stdexcept>
 #include <string>
+
+#include <unistd.h>
 
 using namespace madoverse;
 
@@ -158,6 +167,233 @@ void gpuBudget() {
     expect(keeps, "four surfaces fit the default 512 MiB budget");
 }
 
+// ---- video (M4) ----------------------------------------------------------------------------
+
+std::filesystem::path mediaDir;
+
+double srgbEncode(double l) { return l <= 0.0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - 0.055; }
+double srgbDecode(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+// The 8-bit code an sRGB display needs for coded value v under the transfer (SPEC 12.3).
+int expectedCode(double v, const std::string& transfer) {
+    const double light = transfer == "srgb" ? srgbDecode(v) : std::pow(v, 2.4); // BT.1886 with zero black
+    return int(std::lround(255 * srgbEncode(light)));
+}
+
+struct Shown {
+    RenderedSet set;
+    ViewFamily family;
+};
+
+Shown show(RasterSceneRenderer& r, const Screens& screens, uint64_t generation, uint64_t number, const Vec3& eye,
+           const std::shared_ptr<const VideoFrame>& frame) {
+    Shown out;
+    out.family = family(screens, number, eye, generation);
+    out.family.videoFrame = frame;
+    r.submit(out.family);
+    auto sets = r.poll(true);
+    if (sets.size() != 1) throw std::runtime_error("one rendered set expected");
+    out.set = std::move(sets.front());
+    return out;
+}
+
+// The pixel showing display point (du, dv) of the plane (0,0 = top-left of the displayed picture),
+// located with the independent projection; nullopt when it falls outside the surface.
+std::optional<Rgb> planePixel(const Shown& shown, const Screens& screens, const char* id, const VideoPlane& plane, double du, double dv) {
+    const Vec3 p = plane.center + plane.right * ((du - 0.5) * plane.width) + plane.up * ((0.5 - dv) * plane.height);
+    for (const auto& view : shown.family.targets)
+        if (view.id == id) {
+            const PixelPoint px = projectToPixel(view.projection, *findSurface(screens, id), p);
+            const RenderedSurface& image = surfaceOf(shown.set, id);
+            if (!px.inFront || px.x < 1 || px.y < 1 || px.x >= image.width - 1 || px.y >= image.height - 1) return std::nullopt;
+            return pixel(image, int(px.x), int(px.y));
+        }
+    return std::nullopt;
+}
+
+std::shared_ptr<const VideoFrame> firstFrame(VideoAsset& asset) {
+    auto f = asset.waitFrameAt(0, 0, 0, 5000);
+    if (!f) throw std::runtime_error("no decoded frame");
+    return f;
+}
+
+void videoColour(RasterSceneRenderer& r) {
+    const Screens one = sample("screens-one.json");
+    r.configure(one, 300);
+    struct Case {
+        const char* name;
+        std::array<double, 3> rgb;
+        bool fullRange, bt601;
+        const char* policy;
+    };
+    const Case cases[] = {
+        {"grey 50% limited BT.709, bt1886", {0.5, 0.5, 0.5}, false, false, "bt1886"},
+        {"grey 50% limited BT.709, as_srgb", {0.5, 0.5, 0.5}, false, false, "as_srgb"},
+        {"grey 50% full range", {0.5, 0.5, 0.5}, true, false, "bt1886"},
+        {"orange limited BT.709", {0.8, 0.3, 0.1}, false, false, "bt1886"},
+        {"orange limited BT.601", {0.8, 0.3, 0.1}, false, true, "bt1886"},
+        {"orange full range BT.709, as_srgb", {0.8, 0.3, 0.1}, true, false, "as_srgb"},
+        {"dark blue limited BT.709", {0.1, 0.15, 0.6}, false, false, "bt1886"},
+    };
+    int n = 0;
+    std::map<std::string, int> greyCodes;
+    for (const auto& c : cases) {
+        fixture::VideoSpec spec;
+        spec.path = (mediaDir / ("colour" + std::to_string(n++) + ".mkv")).string();
+        spec.frames = 2;
+        spec.uniform = true;
+        spec.uniformColour = c.rgb;
+        spec.fullRange = c.fullRange;
+        spec.bt601 = c.bt601;
+        fixture::writeVideo(spec);
+        VideoOptions options;
+        options.transferPolicy = c.policy;
+        VideoAsset asset(spec.path, options);
+        const VideoInfo& info = asset.info();
+        expect(info.matrixUsed == (c.bt601 ? "bt601" : "bt709") && info.rangeUsed == (c.fullRange ? "full" : "limited"),
+               std::string("T21 ") + c.name + ": matrix and range read from the stream tags");
+        VideoLayer layer{info.width, info.height, info.rotationDegrees, info.transferUsed, defaultVideoPlane(one, info.displayAspect)};
+        r.setVideo(layer);
+        const Shown shown = show(r, one, 300, 900 + n, one.layout.referenceEye, firstFrame(asset));
+        const std::string transfer = std::string(c.policy) == "as_srgb" ? "srgb" : "bt1886";
+        for (double du : {0.35, 0.6})
+            for (double dv : {0.3, 0.55}) {
+                const auto px = planePixel(shown, one, "A", layer.plane, du, dv);
+                expect(px.has_value(), "plane point visible");
+                const int want[3] = {expectedCode(c.rgb[0], transfer), expectedCode(c.rgb[1], transfer), expectedCode(c.rgb[2], transfer)};
+                const int got[3] = {px->r, px->g, px->b};
+                for (int k = 0; k < 3; ++k)
+                    expect(std::abs(got[k] - want[k]) <= 3, std::string("T21 ") + c.name + ": channel " + std::to_string(k) + " code " +
+                                                              std::to_string(got[k]) + ", expected " + std::to_string(want[k]));
+                if (c.rgb[0] == 0.5) greyCodes[c.policy] = got[0];
+            }
+    }
+    expect(greyCodes["bt1886"] < greyCodes["as_srgb"] - 4, "T21 BT.1886 and sRGB transfers give different codes (" +
+                                                               std::to_string(greyCodes["bt1886"]) + " vs " + std::to_string(greyCodes["as_srgb"]) + ")");
+    expect(r.counters().videoUploads >= 7, "one upload per new picture");
+}
+
+bool isRed(const Rgb& c) { return c.r > 150 && c.g < 80 && c.b < 80; }
+
+void videoOrientation(RasterSceneRenderer& r) {
+    const Screens one = sample("screens-one.json");
+    r.configure(one, 400);
+    // A clockwise display rotation moves the coded top-left marker: 90 -> top-right,
+    // 180 -> bottom-right, 270 -> bottom-left of the displayed picture.
+    const std::map<int, std::pair<double, double>> marker{{0, {0, 0}}, {90, {1, 0}}, {180, {1, 1}}, {270, {0, 1}}};
+    for (const auto& [rotation, corner] : marker) {
+        fixture::VideoSpec spec;
+        spec.path = (mediaDir / ("rotate" + std::to_string(rotation) + ".mp4")).string();
+        spec.frames = 2;
+        spec.rotationDegrees = rotation;
+        fixture::writeVideo(spec);
+        VideoAsset asset(spec.path);
+        const VideoInfo& info = asset.info();
+        const double aspect = rotation % 180 ? 240.0 / 320 : 320.0 / 240;
+        expect(info.rotationDegrees == rotation && std::abs(info.displayAspect - aspect) < 1e-9,
+               "T21 rotation " + std::to_string(rotation) + " read from the display matrix (aspect " + std::to_string(info.displayAspect) + ")");
+        VideoLayer layer{info.width, info.height, info.rotationDegrees, info.transferUsed, defaultVideoPlane(one, info.displayAspect, 0.6, 0.4)};
+        r.setVideo(layer);
+        const Shown shown = show(r, one, 400, 1000 + uint64_t(rotation), one.layout.referenceEye, firstFrame(asset));
+        // 8 coded pixels in from each corner: inside the 16-pixel marker when it is there.
+        const double inset = 8.0 / (rotation % 180 ? 240 : 320), insetV = 8.0 / (rotation % 180 ? 320 : 240);
+        for (const auto& [r2, c2] : marker) {
+            const double du = c2.first ? 1 - inset : inset, dv = c2.second ? 1 - insetV : insetV;
+            const auto px = planePixel(shown, one, "A", layer.plane, du, dv);
+            expect(px.has_value(), "corner of the displayed picture is on the surface");
+            const bool expected = c2 == corner;
+            expect(isRed(*px) == expected, "T21 rotation " + std::to_string(rotation) + ": marker " + (expected ? "at" : "not at") + " corner (" +
+                                                std::to_string(c2.first) + "," + std::to_string(c2.second) + ")");
+        }
+    }
+}
+
+void videoAspect(RasterSceneRenderer& r) {
+    const Screens one = sample("screens-one.json");
+    r.configure(one, 500);
+    fixture::VideoSpec spec;
+    spec.path = (mediaDir / "sar2.mkv").string();
+    spec.frames = 2;
+    spec.sarNum = 2;
+    spec.sarDen = 1;
+    fixture::writeVideo(spec);
+    VideoAsset asset(spec.path);
+    const VideoInfo& info = asset.info();
+    expect(info.sarNum == 2 && info.sarDen == 1 && std::abs(info.displayAspect - 640.0 / 240) < 1e-9, "T21 SAR 2:1 read; display aspect 8:3");
+    VideoLayer layer{info.width, info.height, 0, info.transferUsed, defaultVideoPlane(one, info.displayAspect, 0.6, 0.4)};
+    r.setVideo(layer);
+    const Shown shown = show(r, one, 500, 1100, one.layout.referenceEye, firstFrame(asset));
+    const int background = expectedCode(fixture::backgroundLevel(0), "bt1886");
+    // Just inside and just outside the top and bottom edges of the 8:3 picture, away from patches.
+    const auto inTop = planePixel(shown, one, "A", layer.plane, 0.75, 0.12), outTop = planePixel(shown, one, "A", layer.plane, 0.75, -0.06);
+    const auto inBottom = planePixel(shown, one, "A", layer.plane, 0.9, 0.95), outBottom = planePixel(shown, one, "A", layer.plane, 0.9, 1.06);
+    expect(inTop && outTop && inBottom && outBottom, "aspect sample points on the surface");
+    expect(std::abs(inTop->g - background) <= 3 && std::abs(inBottom->g - background) <= 3, "T21 the picture fills its 8:3 rectangle");
+    expect(std::abs(outTop->g - background) > 8 && std::abs(outBottom->g - background) > 8,
+           "T21 nothing of the picture outside the 8:3 rectangle (SAR applied)");
+}
+
+// One picture per cycle on every surface: the frame index read from the background grey on A and
+// B is the same and is the uploaded frame's.
+void videoShared(RasterSceneRenderer& r) {
+    const Screens l2 = sample("screens-l2.json");
+    r.configure(l2, 600);
+    fixture::VideoSpec spec;
+    spec.path = (mediaDir / "shared.mkv").string();
+    spec.frames = 6;
+    const auto written = fixture::writeVideo(spec);
+    VideoAsset asset(spec.path);
+    const VideoInfo& info = asset.info();
+    VideoLayer layer{info.width, info.height, 0, info.transferUsed, defaultVideoPlane(l2, info.displayAspect)};
+    r.setVideo(layer);
+    const uint64_t uploadsBefore = r.counters().videoUploads;
+    for (size_t index = 0; index < written.startsNs.size(); ++index) {
+        const auto frame = asset.waitFrameAt(0, written.startsNs[index], 0, 5000);
+        expect(frame && frame->index == index, "frame decoded");
+        const Shown shown = show(r, l2, 600, 1200 + index, l2.layout.referenceEye, frame);
+        for (const char* id : {"A", "B"}) {
+            int seen = 0;
+            for (double du = 0.3; du < 0.99; du += 0.02) {
+                const auto px = planePixel(shown, l2, id, layer.plane, du, 0.42);
+                if (!px || std::abs(px->r - px->g) > 3 || std::abs(px->g - px->b) > 3) continue; // off-surface or covered by the scene
+                int best = -1, bestError = 1000;
+                for (int k = 0; k < 16; ++k) {
+                    const int e = std::abs(px->g - expectedCode(fixture::backgroundLevel(k), "bt1886"));
+                    if (e < bestError) {
+                        bestError = e;
+                        best = k;
+                    }
+                }
+                if (bestError > 3) continue; // a grid line or post edge
+                expect(best == int(index % 16), std::string("T15 surface ") + id + " shows frame " + std::to_string(index) + " (read " +
+                                                    std::to_string(best) + ")");
+                ++seen;
+            }
+            expect(seen >= 2, std::string("T15 the video plane is visible on surface ") + id + " (" + std::to_string(seen) + " samples)");
+        }
+    }
+    expect(r.counters().videoUploads - uploadsBefore == written.startsNs.size(), "T15 one upload per new picture, not per surface");
+    // The same picture again is not uploaded again.
+    const auto again = asset.waitFrameAt(0, written.startsNs.back(), 0, 5000);
+    show(r, l2, 600, 1300, l2.layout.referenceEye, again);
+    expect(r.counters().videoUploads - uploadsBefore == written.startsNs.size(), "T15 an unchanged picture is not uploaded again");
+    r.setVideo(std::nullopt);
+    expect(r.counters().videoTextureBytes == 0, "T27 video textures released with the layer");
+}
+
+void videoBudget() {
+    RuntimeConfig small;
+    small.maxOwnedGpuBytes = 24ull << 20; // fits the two surfaces (~19 MiB), not 1920x1080 video textures
+    RasterSceneRenderer renderer(small);
+    renderer.configure(sample("screens-l2.json"), 1);
+    bool rejected = false;
+    try {
+        renderer.setVideo(VideoLayer{1920, 1080, 0, "bt1886", VideoPlane{}});
+    } catch (const std::exception& e) {
+        rejected = std::string(e.what()).find("max_owned_gpu_bytes") != std::string::npos;
+    }
+    expect(rejected && renderer.counters().videoTextureBytes == 0, "T26 video textures over the GPU budget are refused before allocation");
+}
+
 } // namespace
 
 int main() {
@@ -169,10 +405,19 @@ int main() {
         setCodes(renderer);
         reconfiguration(renderer);
         gpuBudget();
+        mediaDir = std::filesystem::temp_directory_path() / ("madoverse-render-test-" + std::to_string(::getpid()));
+        std::filesystem::create_directories(mediaDir);
+        videoColour(renderer);
+        videoOrientation(renderer);
+        videoAspect(renderer);
+        videoShared(renderer);
+        videoBudget();
+        std::filesystem::remove_all(mediaDir);
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
+        if (!mediaDir.empty()) std::filesystem::remove_all(mediaDir);
         return 1;
     }
-    std::cout << "madoverse render: " << checks << " checks passed (depth/position, T07 set codes, T08/T26/T27 renderer)\n";
+    std::cout << "madoverse render: " << checks << " checks passed (depth/position, T07 set codes, T08/T26/T27 renderer, T21 colour/orientation/SAR, T15 shared picture)\n";
     return 0;
 }

@@ -1,9 +1,12 @@
 #include "madoverse/runtime.hpp"
 
+#include "portal/geometry.hpp"
+
 #include <opencv2/core.hpp>
 
 #include <cmath>
 #include <fstream>
+#include <iomanip>
 #include <map>
 #include <set>
 #include <sstream>
@@ -43,6 +46,14 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     require(c.maxRetainedJpegBytes >= (1ull << 20), "max_retained_jpeg_bytes must be at least 1 MiB");
     require(c.maxHttpConnections >= 2 && c.maxHttpConnections <= 128, "max_http_connections must be 2..128");
     require(c.httpSendTimeoutMs >= 10 && c.httpSendTimeoutMs <= 10000, "http_send_timeout_ms must be 10..10000");
+    require(c.maxDecodedCandidateFramesPerAsset >= 1 && c.maxDecodedCandidateFramesPerAsset <= 16,
+            "max_decoded_candidate_frames_per_asset must be 1..16");
+    require(c.maxMediaCpuBytes >= (16ull << 20), "max_media_cpu_bytes must be at least 16 MiB");
+    require(c.videoTransferPolicy == "bt1886" || c.videoTransferPolicy == "as_srgb", "video_transfer_policy must be bt1886 or as_srgb");
+    require(std::isfinite(c.audioVolumeDb) && c.audioVolumeDb >= -60 && c.audioVolumeDb <= 0, "audio.volume_db must be -60..0");
+    require(c.audioBackend == "default" || c.audioBackend == "null", "audio.backend must be default or null");
+    require(std::isfinite(c.duckDuringVoiceDb) && c.duckDuringVoiceDb <= 0 && c.duckDuringVoiceDb >= -60, "audio.duck_during_voice_db must be -60..0");
+    require(std::isfinite(c.duckAutoReleaseS) && c.duckAutoReleaseS > 0 && c.duckAutoReleaseS <= 600, "audio.duck_auto_release_s must be 0..600");
 }
 
 RuntimeConfig loadRuntimeConfig(const std::string& path) {
@@ -59,7 +70,8 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "max_inflight_render_cycles", "pbo_slots_per_surface", "max_building_frame_sets",
                                           "frame_set_deadline_render_periods", "max_retained_frame_sets", "encoder_workers",
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
-                                          "http_send_timeout_ms"};
+                                          "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
+                                          "video_transfer_policy", "audio"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -99,12 +111,61 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
         if (!root["max_owned_gpu_bytes"].empty()) c.maxOwnedGpuBytes = static_cast<uint64_t>(number(root["max_owned_gpu_bytes"], "max_owned_gpu_bytes"));
         if (!root["max_retained_jpeg_bytes"].empty())
             c.maxRetainedJpegBytes = static_cast<uint64_t>(number(root["max_retained_jpeg_bytes"], "max_retained_jpeg_bytes"));
+        integer("max_decoded_candidate_frames_per_asset", c.maxDecodedCandidateFramesPerAsset);
+        if (!root["max_media_cpu_bytes"].empty()) c.maxMediaCpuBytes = static_cast<uint64_t>(number(root["max_media_cpu_bytes"], "max_media_cpu_bytes"));
+        if (!root["video_transfer_policy"].empty()) {
+            require(root["video_transfer_policy"].isString(), "runtime: video_transfer_policy must be a string");
+            c.videoTransferPolicy = static_cast<std::string>(root["video_transfer_policy"]);
+        }
+        if (!root["audio"].empty()) {
+            const auto audio = root["audio"];
+            require(audio.isMap(), "runtime audio must be an object");
+            const std::set<std::string> audioKeys{"enabled", "volume_db", "muted", "backend", "duck_during_voice_db", "duck_auto_release_s"};
+            for (const auto& n : audio) require(audioKeys.count(n.name()) > 0, "unknown runtime key: audio." + n.name());
+            auto flag = [&](const char* key, bool& out) {
+                if (audio[key].empty()) return;
+                // OpenCV reads JSON true/false as integers 1/0.
+                require(audio[key].isInt() && (int(audio[key]) == 0 || int(audio[key]) == 1), std::string("runtime: audio.") + key + " must be true or false");
+                out = int(audio[key]) == 1;
+            };
+            flag("enabled", c.audioEnabled);
+            flag("muted", c.audioMuted);
+            if (!audio["volume_db"].empty()) c.audioVolumeDb = number(audio["volume_db"], "audio.volume_db");
+            if (!audio["duck_during_voice_db"].empty()) c.duckDuringVoiceDb = number(audio["duck_during_voice_db"], "audio.duck_during_voice_db");
+            if (!audio["duck_auto_release_s"].empty()) c.duckAutoReleaseS = number(audio["duck_auto_release_s"], "audio.duck_auto_release_s");
+            if (!audio["backend"].empty()) {
+                require(audio["backend"].isString(), "runtime: audio.backend must be a string");
+                c.audioBackend = static_cast<std::string>(audio["backend"]);
+            }
+        }
     } catch (const cv::Exception& e) {
         throw std::runtime_error("invalid runtime settings " + path + ": " + e.what());
     }
     validateRuntimeConfig(c);
     return c;
 }
+
+std::string runtimeConfigJson(const RuntimeConfig& c) {
+    validateRuntimeConfig(c);
+    std::ostringstream out;
+    out << std::setprecision(10);
+    auto q = [](const std::string& v) { return '"' + v + '"'; }; // values here never need escaping
+    out << "{\n  \"schema_version\": 1,\n  \"app\": \"madoverse_window\",\n  \"listen\": {\"host\": " << q(c.listenHost) << ", \"port\": " << c.port
+        << "},\n  \"render_target_hz\": " << c.renderTargetHz << ",\n  \"jpeg_quality\": " << c.jpegQuality << ",\n  \"encoder_workers\": "
+        << c.encoderWorkers << ",\n  \"encoder_cpus\": " << q(c.encoderCpus) << ",\n  \"max_inflight_render_cycles\": " << c.maxInflightRenderCycles
+        << ",\n  \"pbo_slots_per_surface\": " << c.pboSlotsPerSurface << ",\n  \"max_building_frame_sets\": " << c.maxBuildingFrameSets
+        << ",\n  \"frame_set_deadline_render_periods\": " << c.frameSetDeadlineRenderPeriods << ",\n  \"max_retained_frame_sets\": "
+        << c.maxRetainedFrameSets << ",\n  \"max_decoded_candidate_frames_per_asset\": " << c.maxDecodedCandidateFramesPerAsset
+        << ",\n  \"max_owned_gpu_bytes\": " << c.maxOwnedGpuBytes << ",\n  \"max_media_cpu_bytes\": " << c.maxMediaCpuBytes
+        << ",\n  \"max_retained_jpeg_bytes\": " << c.maxRetainedJpegBytes << ",\n  \"max_http_connections\": " << c.maxHttpConnections
+        << ",\n  \"http_send_timeout_ms\": " << c.httpSendTimeoutMs << ",\n  \"video_transfer_policy\": " << q(c.videoTransferPolicy)
+        << ",\n  \"audio\": {\"enabled\": " << (c.audioEnabled ? "true" : "false") << ", \"volume_db\": " << c.audioVolumeDb
+        << ", \"muted\": " << (c.audioMuted ? "true" : "false") << ", \"backend\": " << q(c.audioBackend)
+        << ", \"duck_during_voice_db\": " << c.duckDuringVoiceDb << ", \"duck_auto_release_s\": " << c.duckAutoReleaseS << "}\n}\n";
+    return out.str();
+}
+
+void saveRuntimeConfig(const RuntimeConfig& c, const std::string& path) { portal::writeFileAtomically(path, runtimeConfigJson(c)); }
 
 std::vector<int> parseCpuList(const std::string& text) {
     std::vector<int> cpus;

@@ -3,7 +3,8 @@
 - Read `SPEC.md` (Madoverse v2.2), `README.md`, and `docs/madoverse/M0-audit.md` first. `docs/previous-spec-v1.2.md` is the superseded path-tracing specification; `docs/spec-review-v2.md` records why v2.0 was revised.
 - Current scope is phase 1 (SPEC 0.6): finish the window with imported landscape videos, milestones M0–M8 in SPEC 19, in order. Judge each gate before moving on.
 - Do not implement phase 2 (voice input, intent parsing, AI generation, external provider calls, API keys, billing) until it is requested. Keep the phase 2 names in schemas and job states reserved (SPEC 0.6, 2.3).
-- Window: C++17 / Make / pkg-config / OpenCV 4.6.0 / EGL / OpenGL 3.3 Core on Ubuntu 24.04. Do not add Python or machine-learning dependencies to the Window. Studio is a separate Python 3.12 virtual environment.
+- Window: C++17 / Make / pkg-config / OpenCV 4.6.0 / EGL / OpenGL 3.3 Core on Ubuntu 24.04, with the FFmpeg 6.1 libraries (no `ffmpeg` command) and vendored miniaudio 0.11.21 for media (M4). Do not add Python or machine-learning dependencies to the Window. Studio is a separate Python 3.12 virtual environment.
+- Automated audio tests use miniaudio's null backend; never play sound through the real device in tests.
 - Preserve user changes. `reference/` is an archived prototype; record any intentional change there.
 - The path tracer (`src/render/`, `shaders/pathtrace.frag`, `temporal.frag`, `filter.frag`, `compose.frag`, `scene.glsl`) is frozen: do not extend or delete it. Madoverse uses a new raster renderer.
 - Reuse and extend the geometry, calibration, tracking and streaming code (SPEC 3.4). Settings stay JSON.

@@ -24,7 +24,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.3.0-m3";
+constexpr const char* kVersion = "0.4.0-m4";
 constexpr const char* kRequiredOpenCv = "4.6.0";
 
 enum Exit { kOk = 0, kUsage = 1, kInvalidConfig = 2, kEnvironment = 3, kOutput = 4 };
@@ -56,8 +56,14 @@ void usage(std::ostream& out) {
            "  --run --screens PATH [--runtime PATH] [--mode fixed|mouse|trajectory|replay|camera]\n"
            "        [--eye X,Y,Z] [--replay RENDER_EYE_LOG] [--cameras PATH --model PATH --model-manifest PATH]\n"
            "        [--serve] [--port N] [--frames N] [--output DIR] [--record DIR] [--web-root DIR]\n"
+           "        [--video PATH] [--audio PATH] [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
+           "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks]\n"
            "                       run the display core: render foundation_lab through every surface and publish\n"
            "                       complete frame sets; --serve opens the loopback HTTP API and /view/<id> pages.\n"
+           "                       --video shows a video on a plane behind the anchor surface (one decoder for all\n"
+           "                       surfaces), --audio plays ambient sound on this host, both on one playback clock;\n"
+           "                       POST /api/v1/playback controls them. --record also writes media.csv, which\n"
+           "                       --mode replay --media-replay reproduces with the same --video.\n"
            "                       SIGHUP reloads the screens file at a cycle boundary; SIGINT/SIGTERM stop.\n"
            "  --help               show this help\n"
            "Exit codes: 0 ok, 1 usage, 2 invalid screens, 3 environment check failed, 4 output failed, 5 run failed.\n"
@@ -249,6 +255,25 @@ int main(int argc, char** argv) {
                 else if (key == "--output") o.outputDir = value();
                 else if (key == "--record") o.recordDir = value();
                 else if (key == "--web-root") o.webRoot = value();
+                else if (key == "--video") o.videoPath = value();
+                else if (key == "--audio") o.audioPath = value();
+                else if (key == "--no-loop") o.loop = false;
+                else if (key == "--paused") o.startPaused = true;
+                else if (key == "--video-plane") {
+                    const std::string v = value();
+                    const auto comma = v.find(',');
+                    if (comma == std::string::npos) valid = false;
+                    else {
+                        o.videoPlaneDistanceM = std::stod(v.substr(0, comma));
+                        o.videoPlaneFill = std::stod(v.substr(comma + 1));
+                        valid = std::isfinite(o.videoPlaneDistanceM) && std::isfinite(o.videoPlaneFill) && o.videoPlaneDistanceM > 0 &&
+                                o.videoPlaneFill > 0;
+                    }
+                } else if (key == "--audio-backend") {
+                    o.audioBackend = value();
+                    valid = o.audioBackend == "default" || o.audioBackend == "null" || o.audioBackend == "none";
+                } else if (key == "--media-replay") o.mediaReplayPath = value();
+                else if (key == "--test-hooks") o.testHooks = true;
                 else valid = false;
             } catch (...) {
                 valid = false;

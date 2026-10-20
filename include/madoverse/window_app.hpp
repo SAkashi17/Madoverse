@@ -1,7 +1,8 @@
 #pragma once
 
 // The Window process (SPEC 7.1): render loop, eye input, frame-set publication and the local
-// HTTP API. M3 shows the static foundation_lab pack (contentTimeNs = 0).
+// HTTP API. It shows the foundation_lab pack and, from M4, an optional video on a W-fixed
+// diagnostic plane with ambient audio, both driven by one playback clock.
 #include "madoverse/geometry.hpp"
 
 #include <memory>
@@ -21,7 +22,14 @@ struct WindowOptions {
     std::string webRoot;                    // default: <resource root>/web
     int frames = 0;                         // stop after this many render cycles (0: until stopped)
     std::string outputDir;                  // manifests.jsonl and the last set's JPEGs
-    std::string recordDir;                  // render-eye log (and landmark log in camera mode)
+    std::string recordDir;                  // render-eye log, media log (and landmark log in camera mode)
+    // M4 media.
+    std::string videoPath, audioPath;
+    bool loop = true, startPaused = false;
+    double videoPlaneDistanceM = 0.6, videoPlaneFill = 1.3;
+    std::string audioBackend;               // default | null | none; empty: runtime audio settings
+    std::string mediaReplayPath;            // mode replay: the media log recorded with the eye log
+    bool testHooks = false;                 // POST /api/v1/debug/decode-stall (tests only)
 };
 
 class WindowApp {

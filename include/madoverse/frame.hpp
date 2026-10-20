@@ -2,9 +2,12 @@
 
 // The immutable per-cycle snapshot shared by every target surface (SPEC 7.3 ViewFamily).
 #include "madoverse/geometry.hpp"
+#include "madoverse/media_time.hpp"
 #include "madoverse/tracking.hpp"
+#include "madoverse/video.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -46,10 +49,14 @@ struct ViewFamily {
     uint64_t frameSetNumber = 0;          // increases within one server epoch
     int64_t startedNs = 0;                // monotonic time the cycle was fixed
     RenderEye eye;                        // the one render eye of this cycle
-    // Content: M3 shows the static foundation_lab pack (contentTimeNs = 0, no media assets).
+    // Content: the foundation_lab pack, and from M4 an optional diagnostic video plane whose
+    // picture is the same for every surface of the cycle (SceneMediaSample, SPEC 11.2).
     std::string packId = "foundation_lab";
     uint64_t packVersion = 1, contentEpoch = 1, loopIndex = 0;
-    int64_t contentTimeNs = 0;
+    int64_t contentTimeNs = 0;            // the playback clock (requested time)
+    bool mediaActive = false, playing = false, buffering = false;
+    std::vector<AssetSample> assets;      // PTS vector actually shown
+    std::shared_ptr<const VideoFrame> videoFrame;
     uint64_t layoutGeneration = 1, calibrationGeneration = 1, surfaceSetGeneration = 1;
     std::vector<SurfaceView> targets;     // projections from planViews(), configuration order
     std::vector<std::pair<std::string, std::string>> excluded;
