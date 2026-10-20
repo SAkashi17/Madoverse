@@ -60,6 +60,7 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
                 (!c.startupScene.empty() && c.startupScene.find('/') == std::string::npos && c.startupScene[0] != '.'),
             "startup_scene must be last_used, none or a pack id");
     require(c.sceneTransition == "fade_black_500ms" || c.sceneTransition == "none", "scene_transition must be fade_black_500ms or none");
+    require(c.studioPort >= 0 && c.studioPort <= 65535 && (c.studioPort == 0 || c.studioPort != c.port), "studio_port must be 0..65535 and not the Window's port");
 }
 
 RuntimeConfig loadRuntimeConfig(const std::string& path) {
@@ -77,7 +78,8 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "frame_set_deadline_render_periods", "max_retained_frame_sets", "encoder_workers",
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
-                                          "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition"};
+                                          "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
+                                          "studio_port"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -113,6 +115,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             c.encoderCpus = static_cast<std::string>(root["encoder_cpus"]);
         }
         integer("max_http_connections", c.maxHttpConnections);
+        integer("studio_port", c.studioPort);
         integer("http_send_timeout_ms", c.httpSendTimeoutMs);
         if (!root["max_owned_gpu_bytes"].empty()) c.maxOwnedGpuBytes = static_cast<uint64_t>(number(root["max_owned_gpu_bytes"], "max_owned_gpu_bytes"));
         if (!root["max_retained_jpeg_bytes"].empty())
@@ -176,7 +179,7 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ",\n  \"audio\": {\"enabled\": " << (c.audioEnabled ? "true" : "false") << ", \"volume_db\": " << c.audioVolumeDb
         << ", \"muted\": " << (c.audioMuted ? "true" : "false") << ", \"backend\": " << q(c.audioBackend)
         << ", \"duck_during_voice_db\": " << c.duckDuringVoiceDb << ", \"duck_auto_release_s\": " << c.duckAutoReleaseS << "},\n  \"library_dir\": "
-        << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << "\n}\n";
+        << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << ",\n  \"studio_port\": " << c.studioPort << "\n}\n";
     return out.str();
 }
 

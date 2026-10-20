@@ -38,7 +38,7 @@ elements['meta[name="madoverse-token"]'] = { content: 'tok-abc' };
 let status = {
   scene: { pack_id: 'video_plane', title: 'clip.mkv', depth_level: 'D0', depth_window: false, warnings: [],
     transition: { phase: 'idle', pending: '', last_error: '' } },
-  eye: { state: 'tracking' }, tracking: { enabled: true }, studio: 'absent',
+  eye: { state: 'tracking' }, tracking: { enabled: true }, studio: { available: false, port: 8766 },
   surfaces: [{ id: 'A', view_url: '/view/A' }, { id: 'B', view_url: '/view/B' }],
   playback: { playing: true, buffering: false, loop: true, content_time_ns: '61500000000', duration_ns: '9007199254740993',
     audio: { volume_db: -6, muted: false, state: 'running' } },

@@ -118,6 +118,18 @@ void ptsAndVfr() {
     const auto cfrWritten = fixture::writeVideo(cfr);
     VideoOptions once;
     once.loop = false;
+    // A width that is not a multiple of 16 (portrait phones: 1080): swscale's vector stores run past
+    // the row; the frame buffers carry a tail for it (heap corruption otherwise, found in M6).
+    {
+        fixture::VideoSpec narrow;
+        narrow.path = (workDir / "narrow-344.mkv").string();
+        narrow.width = 344;
+        narrow.height = 200;
+        narrow.frames = 12;
+        const auto written = fixture::writeVideo(narrow);
+        VideoAsset asset(narrow.path, once);
+        expectFrames(asset, written, "344 px wide");
+    }
     {
         VideoAsset asset(cfr.path, once);
         const auto& info = asset.info();

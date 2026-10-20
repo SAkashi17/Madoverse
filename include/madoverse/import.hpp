@@ -138,7 +138,7 @@ struct ReconstructOptions {
     std::string packId, title;
     uint64_t version = 1;
     std::string screensPath;
-    EyeBox eyeVolume{};                      // W; empty: the screens' observation range
+    std::optional<EyeBox> eyeVolume;         // W; none: the screens' observation range
     double hfovDeg = 65;
     std::string hfovSource = "user";         // metadata | user | estimated
     double yawDeg = 0;                       // facing: turned right of the anchor normal
@@ -148,6 +148,8 @@ struct ReconstructOptions {
     int workWidth = 960;                     // processing width (plates are written at this width)
     std::string modelPath;                   // MiDaS small ONNX
     std::string depthInputPath;              // known depth (32F TIFF, metres along the axis): skips the model (tests, RGB-D)
+    std::string classMapPath;                // corrected layers (8-bit PNG: 0..layers-1, 255 sky) instead of the automatic ones
+    std::string debugDir;                    // where to write the intermediate maps (classes.png can be edited and given back)
     bool equirectangular = false;            // 360x180 clip: the clip is the direction background (D1) and
                                              // the D2 layers come from a perspective view of it at frontAzimuthDeg
     double frontAzimuthDeg = 0;              // 360x180: azimuth of the front in the clip (0 = centre column, + right)
@@ -161,6 +163,7 @@ struct ReconstructReport {
     CoveragePlan coverage;
     std::map<std::string, double> timingsMs;
     int discontinuityTrianglesDropped = 0;   // triangles not built across depth steps (SPEC 5.5)
+    std::string discontinuityRule;           // what counted as a step
     std::vector<std::string> approximations;
 };
 ReconstructReport reconstructPack(const ReconstructOptions& options);

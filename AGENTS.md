@@ -3,7 +3,7 @@
 - Read `SPEC.md` (Madoverse v2.2), `README.md`, and `docs/madoverse/M0-audit.md` first. `docs/previous-spec-v1.2.md` is the superseded path-tracing specification; `docs/spec-review-v2.md` records why v2.0 was revised.
 - Current scope is phase 1 (SPEC 0.6): finish the window with imported landscape videos, milestones M0–M8 in SPEC 19, in order. Judge each gate before moving on.
 - Do not implement phase 2 (voice input, intent parsing, AI generation, external provider calls, API keys, billing) until it is requested. Keep the phase 2 names in schemas and job states reserved (SPEC 0.6, 2.3).
-- Window: C++17 / Make / pkg-config / OpenCV 4.6.0 / EGL / OpenGL 3.3 Core on Ubuntu 24.04, with the FFmpeg 6.1 libraries (no `ffmpeg` command) and vendored miniaudio 0.11.21 for media (M4). Do not add Python or machine-learning dependencies to the Window. Studio is a separate Python 3.12 virtual environment.
+- Window: C++17 / Make / pkg-config / OpenCV 4.6.0 / EGL / OpenGL 3.3 Core on Ubuntu 24.04, with the FFmpeg 6.1 libraries (no `ffmpeg` command) and vendored miniaudio 0.11.21 for media (M4). Do not add Python or machine-learning dependencies to the Window. Studio is a separate Python 3.12 virtual environment (`studio/`, standard library only, `make studio-venv`); its media work is the C++ `madoverse-import` tool (FFmpeg libraries with libx264, OpenCV DNN with MiDaS v2.1 small), still without the `ffmpeg` command (M6).
 - Automated audio tests use miniaudio's null backend; never play sound through the real device in tests.
 - Preserve user changes. `reference/` is an archived prototype; record any intentional change there.
 - The path tracer (`src/render/`, `shaders/pathtrace.frag`, `temporal.frag`, `filter.frag`, `compose.frag`, `scene.glsl`) is frozen: do not extend or delete it. Madoverse uses a new raster renderer.
@@ -11,11 +11,11 @@
 - Support stable surface IDs and N surfaces; software validation for 1, 2, 3 and 4 surfaces is required. Do not hardcode A/B or two-element arrays.
 - All surfaces in one render cycle use the same immutable eye, SceneMediaSample and generations. Publish only complete FrameSets.
 - Listeners bind loopback only. State-changing requests must pass the Host, Origin and session-token checks in SPEC 7.2.
-- Do not download models or assets on normal startup. Use the pinned YuNet 2022mar model for OpenCV 4.6 (`docs/model-manifest.md`).
+- Do not download models or assets on normal startup. Use the pinned YuNet 2022mar model for OpenCV 4.6 and MiDaS v2.1 small (`docs/model-manifest.md`; `scripts/fetch-depth-model.sh` is the explicit fetch).
 - Never log or commit credentials, personal calibration data, face images or recordings. Private data lives in the git-ignored `local/`.
 - Automated tests must not open `/dev/video0`, display windows, SSH or browsers. Open the camera only for an explicit hardware measurement on this Ubuntu host, and save no images unless the procedure requires it.
 - Check free space before large builds, model downloads or video imports (about 12 GB free on 2026-10-19; 169 GB on 2026-10-20).
 - Main commands: `make`, `make test`, `make native-test`, `make madoverse-test`, `make verify` (everything), `make model-test`, `make window-lab` (the synthetic reference pack). Record exact commands and results.
 - Scene packs follow docs/madoverse/pack-format.md (manifest v2); keep schemas/manifest-v2.schema.json and the parser in src/madoverse/pack.cpp in step.
-- Tests must not use the user's library or remembered scene: pass `--library` and a private `XDG_STATE_HOME`.
+- Tests must not use the user's library or remembered scene: pass `--library` and a private `XDG_STATE_HOME`. Studio tests use private library, state, work, import and `XDG_RUNTIME_DIR` directories, the mock depth adapter (the real model only where marked), and stop every process they start.
 - Report results as pass / fail / not_run / blocked. Never count unmeasured, synthetic, software-rendered or mock results as hardware or real-provider passes (SPEC 0.5).

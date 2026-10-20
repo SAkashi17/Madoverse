@@ -18,7 +18,8 @@ struct OfflineOptions {
     std::string libraryDir, scene;       // a library pack (id or id@version)
     std::string outputDir;
     std::vector<std::pair<std::string, Vec3>> eyes; // named eyes; empty: the point set below
-    std::string points = "p7";           // p7 | p15 (inside the pack's supported eye volume and the screens' range)
+    std::string points = "p7";           // p7 | p15 | sweep (nine eyes left to right through the centre); inside the
+                                         // pack's supported eye volume and the screens' range
     int64_t timeNs = 0;                  // content time of the pictures
 };
 

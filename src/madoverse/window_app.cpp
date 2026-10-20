@@ -8,6 +8,7 @@
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
 #include "madoverse/scene.hpp"
+#include "madoverse/studio_relay.hpp"
 #include "madoverse/tracking.hpp"
 #include "portal/geometry.hpp"
 #include "portal/tracking.hpp"
@@ -139,6 +140,11 @@ struct WindowApp::Impl {
     EyeBox manualVolume{};
     std::unique_ptr<FrameSetPublisher> publisher;
     std::unique_ptr<HttpServer> http;
+    std::unique_ptr<StudioRelay> studio; // /studio/api/v1 relay (with --serve)
+    std::thread studioProbe;
+    std::mutex studioProbeMutex;
+    std::condition_variable studioProbeCv;
+    bool stopStudioProbe = false;
     std::unique_ptr<RasterSceneRenderer> renderer;
     std::unique_ptr<EyeProvider> provider;
     std::unique_ptr<RenderEyeLog> renderLog;
@@ -451,6 +457,26 @@ struct WindowApp::Impl {
         }
         prepareCv.notify_all();
         if (preparer.joinable()) preparer.join();
+        {
+            std::lock_guard<std::mutex> lock(studioProbeMutex);
+            stopStudioProbe = true;
+        }
+        studioProbeCv.notify_all();
+        if (studioProbe.joinable()) studioProbe.join();
+    }
+
+    // Whether the Studio answers, every 5 s on its own thread (the status page shows it; the
+    // control page disables import and library edits while it is down).
+    void startStudioProbe() {
+        studioProbe = std::thread([this] {
+            std::unique_lock<std::mutex> lock(studioProbeMutex);
+            while (!stopStudioProbe) {
+                lock.unlock();
+                studio->probe();
+                lock.lock();
+                studioProbeCv.wait_for(lock, std::chrono::seconds(5), [this] { return stopStudioProbe; });
+            }
+        });
     }
 
     void retire(std::unique_ptr<Incoming> in) {
@@ -923,7 +949,7 @@ struct WindowApp::Impl {
         const int64_t now = nowNs();
         const std::string scene = sceneJson();
         const auto session = activePlayback();
-        out << "{\"app\":\"madoverse-window\",\"version\":\"0.5.0-m5\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
+        out << "{\"app\":\"madoverse-window\",\"version\":\"0.6.0-m6\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
             << ",\"server_epoch\":" << jsonQuote(publisher->epoch()) << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
             << ",\"eye\":{\"state\":" << jsonQuote(lastEye.state) << ",\"source\":" << jsonQuote(toString(lastEye.source))
             << ",\"selection\":" << jsonQuote(lastEye.selection) << ",\"render_eye_world_m\":" << vec(lastEye.renderEyeWorldM)
@@ -955,6 +981,11 @@ struct WindowApp::Impl {
             }
         }
         out << "],\"scene\":" << scene << ",\"library\":{\"dir\":" << jsonQuote(libraryDir) << '}';
+        if (studio) {
+            const RelayStats rs = studio->stats();
+            out << ",\"studio\":{\"available\":" << (studio->available() ? "true" : "false") << ",\"port\":" << studio->port()
+                << ",\"relay_requests\":" << rs.requests << ",\"relay_unavailable\":" << rs.unavailable << ",\"relay_failures\":" << rs.failures << '}';
+        } else out << ",\"studio\":null";
         if (session) {
             out << ",\"playback\":" << session->statusJson(now);
             std::lock_guard<std::mutex> saveLock(runtimeSaveMutex);
@@ -964,7 +995,7 @@ struct WindowApp::Impl {
         out << ",\"renderer\":{\"vendor\":" << jsonQuote(rendererVendor) << ",\"renderer\":" << jsonQuote(rendererName)
             << ",\"version\":" << jsonQuote(rendererVersion) << ",\"software_renderer\":" << (rendererSoftware ? "true" : "false") << "}"
             << ",\"reload\":{\"ok\":" << reloadsOk << ",\"failed\":" << reloadsFailed << ",\"last_error\":" << jsonQuote(lastReloadError) << "}"
-            << ",\"control_url\":\"/control\",\"studio\":\"absent\"";
+            << ",\"control_url\":\"/control\"";
         if (camera) {
             const auto m = camera->metrics();
             out << ",\"camera\":{\"capture_hz\":" << m.captureHz << ",\"inference_hz\":" << m.inferenceHz << ",\"accepted_hz\":" << m.acceptedHz
@@ -1139,7 +1170,8 @@ struct WindowApp::Impl {
             }
             return page("view.html");
         }
-        if ((path == "/madoverse/view.js" || path == "/madoverse/view.css" || path == "/madoverse/control.js" || path == "/madoverse/control.css") &&
+        if ((path == "/madoverse/view.js" || path == "/madoverse/view.css" || path == "/madoverse/control.js" || path == "/madoverse/control.css" ||
+             path == "/madoverse/import.js") &&
             r.method == "GET") {
             const std::string file = readFile(options.webRoot + path);
             if (file.empty()) return error(404, "missing " + path);
@@ -1192,6 +1224,11 @@ struct WindowApp::Impl {
                      {"X-Frame-Set-Id", std::to_string(number)},
                      {"X-Surface-Id", id},
                      {"X-Surface-Set-Generation", std::to_string(found.set->header.surfaceSetGeneration)}}};
+        }
+        if (path.rfind("/studio/api/v1/", 0) == 0) {
+            // SPEC 7.2: same origin for the control page; this worker thread waits, the render loop does not.
+            if (!studio) return error(503, "no Studio relay");
+            return studio->forward(r);
         }
         if (path == "/api/v1/status" && r.method == "GET") {
             std::lock_guard<std::mutex> lock(shared);
@@ -1311,6 +1348,8 @@ struct WindowApp::Impl {
             http = std::make_unique<HttpServer>([this](const HttpRequest& r) { return handle(r); }, runtime.maxHttpConnections,
                                                 runtime.httpSendTimeoutMs);
             http->setSessionToken(sessionToken);
+            studio = std::make_unique<StudioRelay>(runtime.studioPort);
+            startStudioProbe();
         }
         {
             // The API answers with a real status from the first request on.

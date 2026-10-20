@@ -1,8 +1,8 @@
 'use strict';
 // Madoverse control page (SPEC 14.1, F26, T31): scene choice from the library, playback, volume,
 // tracking on/off and the surface pages. It reads /api/v1/status and /api/v1/scenes and sends
-// commands with this page's session token (SPEC 7.2). Studio is absent in this version: import
-// and generation stay disabled while playback, switching and tracking keep working.
+// commands with this page's session token (SPEC 7.2). Import lives in import.js; while the Studio
+// is down, playback, switching and tracking keep working.
 (() => {
   const $ = (selector) => document.querySelector(selector);
   const tokenMeta = $('meta[name="madoverse-token"]');
@@ -95,9 +95,9 @@
         list.appendChild(item);
       }
     }
-    $('#studio').textContent = s.studio === 'absent'
-      ? 'Studioが起動していません。取込は使えません（再生・切替・追跡は使えます）。'
-      : 'Studio: 接続中';
+    $('#studio').textContent = s.studio && s.studio.available
+      ? 'Studio: 接続中'
+      : 'Studioが起動していません。取込とライブラリの整理は使えません（再生・切替・追跡は使えます）。';
     $('#connection').textContent = '接続中';
   }
 

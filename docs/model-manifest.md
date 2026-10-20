@@ -63,3 +63,19 @@ source_url=https://github.com/opencv/opencv_zoo/raw/7e062e54cf5410c09b795ff71b4a
 実カメラの取得周期、実環境の追跡品質の確認には代えない。
 このクラウドには実体がないため、ここでの試験成功は記録しない。
 Ubuntuでの終了0報告を実カメラ・本人の検出精度の受入に読み替えない。
+
+## MiDaS v2.1 small（取込の奥行き推定、M6）
+
+| 項目 | 値 |
+|---|---|
+| 取得元 | `https://github.com/isl-org/MiDaS/releases/download/v2_1/model-small.onnx`（タグ `v2_1`、コミット `94afff70fe0873c3af70355e5388e4d482bfc807`） |
+| 保存先 | `local/models/midas_v21_small.onnx`（Git管理外） |
+| SHA-256 | `2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58` |
+| サイズ | 66764249 バイト |
+| ライセンス | MIT（`https://raw.githubusercontent.com/isl-org/MiDaS/94afff70fe0873c3af70355e5388e4d482bfc807/LICENSE`、SHA-256 `99ec0b9f9bcc9234b649787b8f03b07dbece95764b7879e1e72fb76cb0f96876`） |
+| 入出力 | 入力 256×256 RGB、平均 (0.485, 0.456, 0.406)、標準偏差 (0.229, 0.224, 0.225)。出力 256×256 の相対逆深度（大きいほど近い。スケール・シフト不定） |
+| 実行 | OpenCV 4.6.0 DNN、CPU。このホスト（Arrow Lake-U）で1枚約0.12秒 |
+| 検証 | 2026-10-20、このUbuntuホストで `scripts/fetch-depth-model.sh` を実行しハッシュ一致。`local/models/midas.manifest` に記録 |
+
+取得は明示的なコマンドだけで行う（`scripts/fetch-depth-model.sh`）。`madoverse-import reconstruct` は読み込む前にSHA-256を確かめ、
+一致しなければ使わない。試験は合成の深度（モック）で動き、モデルがなければ実モデルの試験だけを not_run にする。

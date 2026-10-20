@@ -254,10 +254,11 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     if (!(o.nearM > 0.3 && o.farM > o.nearM)) throw std::invalid_argument("need 0.3 m < near < far");
     if (o.packId.empty()) throw std::invalid_argument("pack id missing");
     const Screens screens = loadScreens(o.screensPath);
-    EyeBox volume = o.eyeVolume;
-    if (isEmpty(volume))
-        volume = screens.hasObservationVolume ? screens.observationVolume
-                                              : EyeBox{screens.layout.referenceEye - Vec3{0.2, 0.15, 0.3}, screens.layout.referenceEye + Vec3{0.2, 0.15, 0.3}};
+    const EyeBox volume = o.eyeVolume ? *o.eyeVolume
+                                      : screens.hasObservationVolume
+                                            ? screens.observationVolume
+                                            : EyeBox{screens.layout.referenceEye - Vec3{0.2, 0.15, 0.3}, screens.layout.referenceEye + Vec3{0.2, 0.15, 0.3}};
+    if (!(volume.min.x < volume.max.x && volume.min.y < volume.max.y && volume.min.z < volume.max.z)) throw std::invalid_argument("eye volume must have min below max");
     const bool video = !o.clipPath.empty();
 
     // 1. Samples of the source at the processing size, in the view C.
@@ -349,11 +350,24 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         for (const auto& s : samples) inv.push_back(model.inverseDepth(s));
         // Static depth: the temporal median removes the flicker of single estimates (SPEC 5.5 step 1).
         const cv::Mat inverse = inv.size() > 2 ? medianOf(inv) : inv.front();
+        std::vector<float> values(inverse.begin<float>(), inverse.end<float>());
+        std::sort(values.begin(), values.end());
+        const double lo0 = values[values.size() / 100], hi0 = values[values.size() * 99 / 100];
+        // Sky: the farthest few per cent of the inverse-depth range, connected to the top edge.
+        const cv::Mat farthest = inverse <= float(lo0 + 0.04 * (hi0 - lo0));
+        cv::Mat labels;
+        const int n = cv::connectedComponents(farthest, labels, 8, CV_32S);
+        std::vector<bool> top(size_t(n), false);
+        for (int x = 0; x < W; ++x)
+            if (farthest.at<uint8_t>(0, x)) top[size_t(labels.at<int>(0, x))] = true;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (farthest.at<uint8_t>(y, x) && top[size_t(labels.at<int>(y, x))]) sky.at<uint8_t>(y, x) = 255;
         if (inv.size() > 2) {
-            // T41: flicker of the single estimates in static regions. Each frame is first fitted to
+            // T41: flicker of the single estimates in static regions (sky excluded). Each frame is first fitted to
             // the median by scale and shift (relative depth has neither), then the per-pixel
             // coefficient of variation over time; the median over static pixels is reported.
-            const cv::Mat still = dynamic < 8;
+            const cv::Mat still = (dynamic < 8) & (sky == 0); // static, not sky (inverse depth ~0 there)
             std::vector<cv::Mat> aligned;
             for (const auto& f : inv) {
                 double sxx = 0, sx = 0, sxy = 0, sy = 0, n = 0;
@@ -389,19 +403,6 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                 report.quality["depth_temporal_cv_median"] = cvs[cvs.size() / 2];
             }
         }
-        std::vector<float> values(inverse.begin<float>(), inverse.end<float>());
-        std::sort(values.begin(), values.end());
-        const double lo0 = values[values.size() / 100], hi0 = values[values.size() * 99 / 100];
-        // Sky: the farthest few per cent of the inverse-depth range, connected to the top edge.
-        const cv::Mat farthest = inverse <= float(lo0 + 0.04 * (hi0 - lo0));
-        cv::Mat labels;
-        const int n = cv::connectedComponents(farthest, labels, 8, CV_32S);
-        std::vector<bool> top(size_t(n), false);
-        for (int x = 0; x < W; ++x)
-            if (farthest.at<uint8_t>(0, x)) top[size_t(labels.at<int>(0, x))] = true;
-        for (int y = 0; y < H; ++y)
-            for (int x = 0; x < W; ++x)
-                if (farthest.at<uint8_t>(y, x) && top[size_t(labels.at<int>(y, x))]) sky.at<uint8_t>(y, x) = 255;
         // Scale and shift in inverse depth (SPEC 5.5 step 2): the 2nd/98th percentiles of the
         // non-sky content become the assumed far/near distances (scale_source estimated).
         std::vector<float> ground;
@@ -421,31 +422,96 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     report.timingsMs["depth"] = msSince(t0);
 
     // 3. Layers: k-means on log depth (the histogram's clusters), nearest first (SPEC 5.5 step 4).
+    //    Islands smaller than 0.2 % of the frame (estimation noise) join the class around them, so
+    //    layers do not break into confetti. A class map from the user (manual correction) wins.
     t0 = clock::now();
     cv::Mat logZ;
     cv::log(cv::max(depth, 0.1f), logZ);
-    std::vector<float> logs;
-    for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x)
-            if (!sky.at<uint8_t>(y, x)) logs.push_back(logZ.at<float>(y, x));
-    if (logs.size() < size_t(W * H / 50)) throw std::runtime_error("almost the whole frame is sky: nothing to make layers of");
-    const std::vector<float> centres = kmeans1d(logs, o.layers);
-    std::vector<float> cuts; // class k: logZ below cuts[k]
-    for (size_t k = 0; k + 1 < centres.size(); ++k) cuts.push_back(0.5f * (centres[k] + centres[k + 1]));
     cv::Mat cls(H, W, CV_8U);
-    for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x)
-            cls.at<uint8_t>(y, x) = sky.at<uint8_t>(y, x) ? uint8_t(o.layers) // beyond every layer
-                                                           : uint8_t(std::upper_bound(cuts.begin(), cuts.end(), logZ.at<float>(y, x)) - cuts.begin());
+    std::vector<float> centres;
+    if (!o.classMapPath.empty()) {
+        cv::Mat given = cv::imread(o.classMapPath, cv::IMREAD_GRAYSCALE);
+        if (given.empty()) throw std::runtime_error("cannot read class map " + o.classMapPath);
+        cv::resize(given, cls, {W, H}, 0, 0, cv::INTER_NEAREST);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                uint8_t& c = cls.at<uint8_t>(y, x);
+                if (c == 255) c = uint8_t(o.layers);
+                else if (c >= o.layers) throw std::runtime_error("class map values must be 0.." + std::to_string(o.layers - 1) + " or 255 (sky)");
+            }
+        sky = cls == o.layers;
+        report.approximations.push_back("manual_layers");
+    } else {
+        cv::Mat smoothLog;
+        cv::medianBlur(logZ, smoothLog, 5);
+        std::vector<float> logs;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                if (!sky.at<uint8_t>(y, x)) logs.push_back(smoothLog.at<float>(y, x));
+        if (logs.size() < size_t(W * H / 50)) throw std::runtime_error("almost the whole frame is sky: nothing to make layers of");
+        centres = kmeans1d(logs, o.layers);
+        std::vector<float> cuts; // class k: logZ below cuts[k]
+        for (size_t k = 0; k + 1 < centres.size(); ++k) cuts.push_back(0.5f * (centres[k] + centres[k + 1]));
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                cls.at<uint8_t>(y, x) = sky.at<uint8_t>(y, x) ? uint8_t(o.layers) // beyond every layer
+                                                               : uint8_t(std::upper_bound(cuts.begin(), cuts.end(), smoothLog.at<float>(y, x)) - cuts.begin());
+        // Small islands of any class (sky included) take the class of the nearest kept pixel.
+        const int minArea = std::max(16, W * H / 500);
+        cv::Mat unassigned = cv::Mat::zeros(H, W, CV_8U);
+        for (int k = 0; k <= o.layers; ++k) {
+            cv::Mat labels, stats, centroids;
+            const int n = cv::connectedComponentsWithStats(cls == k, labels, stats, centroids, 8, CV_32S);
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const int l = labels.at<int>(y, x);
+                    if (l > 0 && l < n && stats.at<int>(l, cv::CC_STAT_AREA) < minArea) unassigned.at<uint8_t>(y, x) = 255;
+                }
+        }
+        if (cv::countNonZero(unassigned) && cv::countNonZero(unassigned) < W * H) {
+            cv::Mat distance, nearest;
+            cv::distanceTransform(unassigned, distance, nearest, cv::DIST_L2, 3, cv::DIST_LABEL_PIXEL);
+            std::vector<uint8_t> classOfLabel(1, 0); // labels number the zero (kept) pixels in raster order from 1
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x)
+                    if (!unassigned.at<uint8_t>(y, x)) classOfLabel.push_back(cls.at<uint8_t>(y, x));
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x)
+                    if (unassigned.at<uint8_t>(y, x)) {
+                        const int l = nearest.at<int>(y, x);
+                        if (l > 0 && size_t(l) < classOfLabel.size()) cls.at<uint8_t>(y, x) = classOfLabel[size_t(l)];
+                    }
+        }
+        sky = cls == o.layers;
+    }
     for (int k = 0; k < o.layers; ++k) {
         std::vector<float> d;
         for (int y = 0; y < H; ++y)
             for (int x = 0; x < W; ++x)
                 if (cls.at<uint8_t>(y, x) == k) d.push_back(depth.at<float>(y, x));
         std::sort(d.begin(), d.end());
+        if (d.empty() && centres.empty()) throw std::runtime_error("class map has no pixels of layer " + std::to_string(k));
         report.layerDepthsM.push_back(d.empty() ? std::exp(double(centres[size_t(k)])) : d[d.size() / 2]);
     }
     report.timingsMs["layers"] = msSince(t0);
+    if (!o.debugDir.empty()) {
+        // Intermediate maps at the processing size: classes.png is the editable class map
+        // (0..layers-1 nearest first, 255 sky) that --class-map accepts back.
+        fs::create_directories(o.debugDir);
+        cv::Mat classes = cls.clone();
+        classes.setTo(255, sky);
+        writePng(fs::path(o.debugDir) / "classes.png", classes);
+        writePng(fs::path(o.debugDir) / "plate.png", plate);
+        writePng(fs::path(o.debugDir) / "dynamic.png", dynamic);
+        cv::Mat depth16;
+        logZ.convertTo(depth16, CV_16U, 65535.0 / std::log(1000.0), 0); // log metres, 0..1000 m
+        writePng(fs::path(o.debugDir) / "log_depth16.png", depth16);
+        cv::Mat preview(H, W, CV_8UC3);
+        const cv::Vec3b colours[6] = {{40, 40, 220}, {40, 200, 40}, {220, 120, 40}, {200, 40, 200}, {40, 200, 200}, {200, 200, 200}};
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) preview.at<cv::Vec3b>(y, x) = colours[std::min<int>(cls.at<uint8_t>(y, x), 5)] / 2 + plate.at<cv::Vec3b>(y, x) / 2;
+        writePng(fs::path(o.debugDir) / "classes_preview.png", preview);
+    }
 
     // 4. Coverage plan (SPEC 5.6) for the view C: T_W_C puts C at the reference eye facing the
     //    anchor; T_W_S = T_W_C * (S -> C).
@@ -464,7 +530,17 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     fs::create_directories(out / "layers");
     double visibleSum = 0, inpaintSum = 0, outpaintSum = 0;
     std::ostringstream nodes, plateAssets;
-    const float kDiscontinuity = 0.08f; // a triangle may span at most 8 % in depth
+    // Depth steps (SPEC 5.5 step 4): a triangle is not built when, seen from the farthest eye of
+    // the supported volume, its two ends would part by more than 3 source pixels (the rubber
+    // sheet that would otherwise cover what was never seen). Continuous slopes such as ground
+    // running to the horizon stay whole; occlusion edges between objects do not.
+    double baseline = 0;
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 corner{i & 1 ? volume.max.x : volume.min.x, i & 2 ? volume.max.y : volume.min.y, i & 4 ? volume.max.z : volume.min.z};
+        baseline = std::max(baseline, portal::length(corner - screens.layout.referenceEye));
+    }
+    const double maxInverseStep = 3.0 / (view.camera.focalPx() * std::max(baseline, 0.01)); // 1/m
+    report.discontinuityRule = "parallax_px>3 from " + num(baseline) + " m";
     for (int k = o.layers - 1; k >= 0; --k) {
         t0 = clock::now();
         const LayerNeed& need = report.coverage.layers[size_t(k)];
@@ -493,6 +569,8 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
             cv::resize(filled, filled, {W, H}, 0, 0, cv::INTER_LINEAR);
             filled.copyTo(logOwn, notOwn);
         }
+        // Smoothed within the layer (estimation noise would otherwise tear the mesh at the 8 % rule).
+        if (o.depthInputPath.empty()) cv::GaussianBlur(logOwn, logOwn, {0, 0}, 3.0);
         cv::exp(logOwn, layerDepth);
         // Extrapolation beyond the frame (step 6) in C space.
         const cv::Mat extColour = extendEdges(colour, left, top, right, bottom);
@@ -559,7 +637,7 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                 for (const auto& tri : tris) {
                     auto zOf = [&](uint32_t i) { return i == a ? za : i == b ? zb : i == c ? zc : zd; };
                     const float lo = std::min({zOf(tri[0]), zOf(tri[1]), zOf(tri[2])}), hi = std::max({zOf(tri[0]), zOf(tri[1]), zOf(tri[2])});
-                    if (hi > lo * (1 + kDiscontinuity)) {
+                    if (1.0 / lo - 1.0 / hi > maxInverseStep) {
                         ++report.discontinuityTrianglesDropped;
                         continue;
                     }
@@ -698,7 +776,7 @@ std::string reconstructJson(const ReconstructReport& r) {
     }
     o << "},\"layer_depths_m\":[";
     for (size_t i = 0; i < r.layerDepthsM.size(); ++i) o << (i ? "," : "") << r.layerDepthsM[i];
-    o << "],\"discontinuity_triangles_dropped\":" << r.discontinuityTrianglesDropped << ",\"coverage\":{\"captured_ratio\":" << r.coverage.capturedRatio
+    o << "],\"discontinuity_rule\":" << jsonQuote(r.discontinuityRule) << ",\"discontinuity_triangles_dropped\":" << r.discontinuityTrianglesDropped << ",\"coverage\":{\"captured_ratio\":" << r.coverage.capturedRatio
       << ",\"azimuth_deg\":[" << r.coverage.azimuth.minDeg << ',' << r.coverage.azimuth.maxDeg << "],\"elevation_deg\":[" << r.coverage.elevation.minDeg << ','
       << r.coverage.elevation.maxDeg << "],\"deficient_surfaces\":[";
     for (size_t i = 0; i < r.coverage.deficientSurfaces.size(); ++i) o << (i ? "," : "") << jsonQuote(r.coverage.deficientSurfaces[i]);

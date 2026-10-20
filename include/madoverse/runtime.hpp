@@ -41,6 +41,8 @@ struct RuntimeConfig {
     std::string libraryDir = "~/.local/share/madoverse/library";
     std::string startupScene = "last_used";     // last_used | none | <pack id>
     std::string sceneTransition = "fade_black_500ms"; // fade_black_500ms | none
+    // Studio (SPEC 7.2): the loopback port the /studio/api/v1 relay forwards to; 0: no Studio.
+    int studioPort = 8766;
     int64_t renderPeriodNs() const;
     int64_t frameSetDeadlineNs() const;
 };

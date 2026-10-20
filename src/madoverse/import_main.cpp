@@ -11,7 +11,7 @@
 //               [--hfov-source S] [--title T] [--version N] [--yaw DEG] [--eye-volume ...]
 //               [--near M] [--far M] [--layers N] [--sample-fps F] [--work-width PX]
 //               [--model P] [--depth-input P] [--audio P] [--equirect] [--front-azimuth DEG]
-//               [--provenance FILE] [--duration-ns N]                            I4-I7
+//               [--provenance FILE] [--duration-ns N] [--class-map PNG] [--debug-dir DIR]  I4-I7
 // The depth model is local/models/midas_v21_small.onnx (scripts/fetch-depth-model.sh), checked
 // against its pinned SHA-256 before use; nothing is downloaded here.
 #include "madoverse/import.hpp"
@@ -27,6 +27,7 @@ extern "C" {
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -82,8 +83,8 @@ std::vector<double> numbers(const std::string& text) {
     return out;
 }
 
-EyeBox eyeVolume(const Args& a) {
-    if (!a.has("--eye-volume")) return EyeBox{{0, 0, 0}, {-1, -1, -1}}; // empty: the screens' range
+std::optional<EyeBox> eyeVolume(const Args& a) {
+    if (!a.has("--eye-volume")) return std::nullopt; // the screens' observation range
     const auto v = numbers(a.values.at("--eye-volume"));
     if (v.size() != 6) throw UsageError("--eye-volume needs x0,y0,z0,x1,y1,z1");
     return EyeBox{{v[0], v[1], v[2]}, {v[3], v[4], v[5]}};
@@ -146,11 +147,9 @@ int run(int argc, char** argv) {
         const Args a(argc, argv, 2, {});
         a.only({"--screens", "--hfov", "--width", "--height", "--yaw", "--eye-volume", "--depths"});
         const Screens screens = loadScreens(a.required("--screens"));
-        EyeBox volume = eyeVolume(a);
-        if (isEmpty(volume)) {
-            if (!screens.hasObservationVolume) throw UsageError("the screens have no observation volume: give --eye-volume");
-            volume = screens.observationVolume;
-        }
+        const std::optional<EyeBox> given = eyeVolume(a);
+        if (!given && !screens.hasObservationVolume) throw UsageError("the screens have no observation volume: give --eye-volume");
+        const EyeBox volume = given ? *given : screens.observationVolume;
         const SourceCamera camera{int(a.integer("--width", 1920)), int(a.integer("--height", 1080)), a.number("--hfov", 65)};
         const auto plan = planCoverage(screens, volume, cameraAtReferenceEye(screens, a.number("--yaw", 0)), camera,
                                        a.has("--depths") ? numbers(a.values.at("--depths")) : std::vector<double>{});
@@ -160,7 +159,8 @@ int run(int argc, char** argv) {
     } else if (command == "reconstruct") {
         const Args a(argc, argv, 2, {"--equirect"});
         a.only({"--clip", "--image", "--output", "--id", "--title", "--version", "--screens", "--eye-volume", "--hfov", "--hfov-source", "--yaw", "--near", "--far",
-                "--layers", "--sample-fps", "--work-width", "--model", "--depth-input", "--audio", "--equirect", "--front-azimuth", "--provenance", "--duration-ns"});
+                "--layers", "--sample-fps", "--work-width", "--model", "--depth-input", "--audio", "--equirect", "--front-azimuth", "--provenance", "--duration-ns",
+                "--class-map", "--debug-dir"});
         ReconstructOptions o;
         o.clipPath = a.text("--clip");
         o.imagePath = a.text("--image");
@@ -185,6 +185,8 @@ int run(int argc, char** argv) {
         o.frontAzimuthDeg = a.number("--front-azimuth", 0);
         if (a.has("--provenance")) o.provenanceJson = readFile(a.values.at("--provenance"));
         o.durationNs = a.integer("--duration-ns", 0);
+        o.classMapPath = a.text("--class-map");
+        o.debugDir = a.text("--debug-dir");
         std::cout << reconstructJson(reconstructPack(o)) << '\n';
     } else throw UsageError("unknown command " + command);
     return 0;

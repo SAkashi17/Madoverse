@@ -25,7 +25,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.5.0-m5";
+constexpr const char* kVersion = "0.6.0-m6";
 constexpr const char* kRequiredOpenCv = "4.6.0";
 
 enum Exit { kOk = 0, kUsage = 1, kInvalidConfig = 2, kEnvironment = 3, kOutput = 4 };
@@ -69,7 +69,7 @@ void usage(std::ostream& out) {
            "                       --pack shows a scene pack (manifest v2), --scene a pack of the library; without\n"
            "                       either, runtime startup_scene (default: the last one used). /control switches scenes.\n"
            "  --render-preview --screens PATH (--pack DIR | --scene ID[@VERSION] [--library DIR]) --output DIR\n"
-           "        [--eye X,Y,Z | --points p7|p15] [--time-ms T] [--runtime PATH]\n"
+           "        [--eye X,Y,Z | --points p7|p15|sweep] [--time-ms T] [--runtime PATH]\n"
            "                       render the pack offline with the Window's renderer: DIR/<point>/<surface>.png\n"
            "  --validate-pack DIR [--screens PATH] [--runtime PATH] [--output DIR]\n"
            "                       check a pack (files, timing, colour, geometry, provenance; with --screens also\n"
@@ -334,7 +334,7 @@ int main(int argc, char** argv) {
                 else if (preview && key == "--library") o.libraryDir = v;
                 else if (preview && key == "--points") {
                     o.points = v;
-                    valid = v == "p7" || v == "p15";
+                    valid = v == "p7" || v == "p15" || v == "sweep";
                 } else if (preview && key == "--time-ms") {
                     const double ms = std::stod(v);
                     valid = std::isfinite(ms) && ms >= 0;

@@ -9,6 +9,7 @@
 #include "madoverse/audio.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/video.hpp"
+#include "import_fixture.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -36,6 +37,7 @@ extern "C" {
 #include <unistd.h>
 
 using namespace madoverse;
+using namespace madoverse::importfx;
 namespace fs = std::filesystem;
 
 namespace {
@@ -56,178 +58,6 @@ void check(int code, const char* what) {
         av_strerror(code, text, sizeof(text));
         throw std::runtime_error(std::string(what) + ": " + text);
     }
-}
-
-// ---- synthetic clips ---------------------------------------------------------------------------
-
-struct ClipSpec {
-    explicit ClipSpec(std::string p, int w = 640, int h = 360, int n = 192) : path(std::move(p)), width(w), height(h), frames(n) {}
-    std::string path;                // .mkv
-    int width, height, frames, fpsNum = 24, fpsDen = 1;
-    int rotationDegrees = 0;         // display matrix (clockwise)
-    bool audio = false;              // stereo s16 48 kHz: 440 Hz left, 660 Hz right, phase from t = 0
-    std::function<cv::Mat(int)> frame;
-};
-
-// libx264 at near-lossless quality in Matroska, BT.709 limited; PCM audio when asked.
-void writeClip(const ClipSpec& s) {
-    AVFormatContext* oc = nullptr;
-    check(avformat_alloc_output_context2(&oc, nullptr, nullptr, s.path.c_str()), "output context");
-    const AVCodec* codec = avcodec_find_encoder_by_name("libx264");
-    AVStream* vs = avformat_new_stream(oc, nullptr);
-    AVCodecContext* c = avcodec_alloc_context3(codec);
-    c->width = s.width;
-    c->height = s.height;
-    c->pix_fmt = AV_PIX_FMT_YUV420P;
-    c->time_base = {s.fpsDen, s.fpsNum};
-    c->framerate = {s.fpsNum, s.fpsDen};
-    c->color_range = AVCOL_RANGE_MPEG;
-    c->colorspace = AVCOL_SPC_BT709;
-    c->color_primaries = AVCOL_PRI_BT709;
-    c->color_trc = AVCOL_TRC_BT709;
-    if (oc->oformat->flags & AVFMT_GLOBALHEADER) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-    AVDictionary* opts = nullptr;
-    av_dict_set(&opts, "preset", "ultrafast", 0);
-    av_dict_set(&opts, "crf", "8", 0);
-    check(avcodec_open2(c, codec, &opts), "open libx264");
-    av_dict_free(&opts);
-    check(avcodec_parameters_from_context(vs->codecpar, c), "parameters");
-    vs->time_base = c->time_base;
-    if (s.rotationDegrees) {
-        AVPacketSideData* sd = av_packet_side_data_new(&vs->codecpar->coded_side_data, &vs->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX,
-                                                       sizeof(int32_t) * 9, 0);
-        av_display_rotation_set(reinterpret_cast<int32_t*>(sd->data), double(s.rotationDegrees));
-    }
-    AVStream* as = nullptr;
-    AVCodecContext* ac = nullptr;
-    if (s.audio) {
-        const AVCodec* pcm = avcodec_find_encoder(AV_CODEC_ID_PCM_S16LE);
-        as = avformat_new_stream(oc, nullptr);
-        ac = avcodec_alloc_context3(pcm);
-        ac->sample_rate = 48000;
-        ac->sample_fmt = AV_SAMPLE_FMT_S16;
-        av_channel_layout_default(&ac->ch_layout, 2);
-        ac->time_base = {1, 48000};
-        check(avcodec_open2(ac, pcm, nullptr), "open pcm");
-        check(avcodec_parameters_from_context(as->codecpar, ac), "audio parameters");
-        as->time_base = ac->time_base;
-    }
-    check(avio_open(&oc->pb, s.path.c_str(), AVIO_FLAG_WRITE), "open output");
-    check(avformat_write_header(oc, nullptr), "header");
-    AVFrame* f = av_frame_alloc();
-    f->format = AV_PIX_FMT_YUV420P;
-    f->width = s.width;
-    f->height = s.height;
-    check(av_frame_get_buffer(f, 0), "frame buffer");
-    AVPacket* p = av_packet_alloc();
-    SwsContext* sws = sws_getContext(s.width, s.height, AV_PIX_FMT_BGR24, s.width, s.height, AV_PIX_FMT_YUV420P, SWS_BICUBIC | SWS_ACCURATE_RND, nullptr,
-                                     nullptr, nullptr);
-    sws_setColorspaceDetails(sws, sws_getCoefficients(SWS_CS_ITU709), 1, sws_getCoefficients(SWS_CS_ITU709), 0, 0, 1 << 16, 1 << 16);
-    auto drain = [&](AVCodecContext* cc, AVStream* st) {
-        for (;;) {
-            const int r = avcodec_receive_packet(cc, p);
-            if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return;
-            check(r, "receive");
-            if (p->duration <= 0 && cc == c) p->duration = 1;
-            av_packet_rescale_ts(p, cc->time_base, st->time_base);
-            p->stream_index = st->index;
-            check(av_interleaved_write_frame(oc, p), "write");
-        }
-    };
-    int64_t audioWritten = 0;
-    for (int i = 0; i < s.frames; ++i) {
-        const cv::Mat bgr = s.frame(i);
-        check(av_frame_make_writable(f), "writable");
-        const uint8_t* src[4] = {bgr.data, nullptr, nullptr, nullptr};
-        const int stride[4] = {int(bgr.step), 0, 0, 0};
-        sws_scale(sws, src, stride, 0, s.height, f->data, f->linesize);
-        f->pts = i;
-        f->duration = 1;
-        check(avcodec_send_frame(c, f), "send");
-        drain(c, vs);
-        if (ac) {
-            // Audio up to the end of this frame, in 1024-sample packets.
-            const int64_t until = int64_t((i + 1) * 48000LL * s.fpsDen / s.fpsNum);
-            while (audioWritten < until) {
-                const int n = int(std::min<int64_t>(1024, until - audioWritten));
-                AVFrame* af = av_frame_alloc();
-                af->format = AV_SAMPLE_FMT_S16;
-                af->nb_samples = n;
-                av_channel_layout_copy(&af->ch_layout, &ac->ch_layout);
-                af->sample_rate = 48000;
-                check(av_frame_get_buffer(af, 0), "audio buffer");
-                auto* d = reinterpret_cast<int16_t*>(af->data[0]);
-                for (int k = 0; k < n; ++k) {
-                    const double t = double(audioWritten + k) / 48000;
-                    d[2 * k] = int16_t(std::lround(8000 * std::sin(2 * kPi * 440 * t)));
-                    d[2 * k + 1] = int16_t(std::lround(8000 * std::sin(2 * kPi * 660 * t)));
-                }
-                af->pts = audioWritten;
-                audioWritten += n;
-                check(avcodec_send_frame(ac, af), "send audio");
-                av_frame_free(&af);
-                drain(ac, as);
-            }
-        }
-    }
-    check(avcodec_send_frame(c, nullptr), "flush");
-    drain(c, vs);
-    if (ac) {
-        avcodec_send_frame(ac, nullptr);
-        drain(ac, as);
-    }
-    check(av_write_trailer(oc), "trailer");
-    sws_freeContext(sws);
-    av_packet_free(&p);
-    av_frame_free(&f);
-    avcodec_free_context(&c);
-    if (ac) avcodec_free_context(&ac);
-    avio_closep(&oc->pb);
-    avformat_free_context(oc);
-}
-
-// A textured landscape-like still: smooth noise, blocks and lines (trackable corners).
-cv::Mat texture(int w, int h, unsigned seed) {
-    cv::RNG rng(seed);
-    cv::Mat small(h / 8 + 2, w / 8 + 2, CV_8UC3);
-    rng.fill(small, cv::RNG::UNIFORM, 40, 220);
-    cv::Mat t;
-    cv::resize(small, t, {w, h}, 0, 0, cv::INTER_CUBIC);
-    for (int i = 0; i < 160; ++i) {
-        const cv::Point a(rng.uniform(0, w), rng.uniform(0, h));
-        const cv::Scalar colour(rng.uniform(0, 255), rng.uniform(0, 255), rng.uniform(0, 255));
-        if (i % 2) cv::rectangle(t, a, a + cv::Point(rng.uniform(6, 30), rng.uniform(6, 30)), colour, cv::FILLED);
-        else cv::line(t, a, a + cv::Point(rng.uniform(-40, 40), rng.uniform(-40, 40)), colour, 2);
-    }
-    return t;
-}
-
-cv::Mat noisy(const cv::Mat& m, unsigned seed, double sigma = 1.5) {
-    cv::Mat noise(m.size(), CV_16SC3);
-    cv::RNG(seed).fill(noise, cv::RNG::NORMAL, 0, sigma);
-    cv::Mat out;
-    m.convertTo(out, CV_16SC3);
-    out += noise;
-    out.convertTo(out, CV_8UC3);
-    return out;
-}
-
-// Moving water in rows [y0, h): a horizontally scrolling texture (period frames: wraps exactly).
-cv::Mat withWater(const cv::Mat& base, const cv::Mat& water, int y0, double offsetPx) {
-    cv::Mat out = base.clone();
-    const int w = base.cols, shift = int(std::lround(offsetPx)) % w;
-    for (int y = y0; y < base.rows; ++y)
-        for (int x = 0; x < w; ++x) out.at<cv::Vec3b>(y, x) = water.at<cv::Vec3b>(y, (x + shift + w) % w);
-    return out;
-}
-
-cv::Mat shifted(const cv::Mat& big, double dx, double dy, double scale, int w, int h) {
-    // A w x h view of big's centre, moved by (dx, dy) and zoomed by scale.
-    const double cx = big.cols / 2.0 + dx, cy = big.rows / 2.0 + dy;
-    cv::Mat m = (cv::Mat_<double>(2, 3) << scale, 0, w / 2.0 - scale * cx, 0, scale, h / 2.0 - scale * cy);
-    cv::Mat out;
-    cv::warpAffine(big, out, m, {w, h}, cv::INTER_CUBIC, cv::BORDER_REFLECT);
-    return out;
 }
 
 MotionOptions shortOptions() {
@@ -361,10 +191,14 @@ std::vector<cv::Mat> decodeAll(const std::string& path, int w = 0) {
     return frames;
 }
 
+// Mean absolute luma difference (chroma is subsampled 4:2:0 twice on the way, so busy colour
+// textures differ per pixel in R and B while the picture and its timing agree).
 double meanAbs(const cv::Mat& a, const cv::Mat& b) {
-    cv::Mat d;
-    cv::absdiff(a, b, d);
-    return cv::mean(d)[0] / 3 + cv::mean(d)[1] / 3 + cv::mean(d)[2] / 3;
+    cv::Mat ga, gb, d;
+    cv::cvtColor(a, ga, cv::COLOR_BGR2GRAY);
+    cv::cvtColor(b, gb, cv::COLOR_BGR2GRAY);
+    cv::absdiff(ga, gb, d);
+    return cv::mean(d)[0];
 }
 
 void normalisation() {
@@ -432,10 +266,6 @@ void normalisation() {
                 bestDiff = meanAbs(out[60], src[size_t(k)]);
                 best = k;
             }
-        if (std::getenv("MADOVERSE_IMPORT_TEST_DUMP")) {
-            cv::imwrite((work / "out60.png").string(), out[60]);
-            cv::imwrite((work / "src84.png").string(), src[84]);
-        }
         expect(best == 84 && bestDiff < 2.5, "normalise: frame 60 is source frame 84 (closest " + std::to_string(best) + ", " + std::to_string(bestDiff) + ")");
     }
     expect(meanAbs(out[60], src[24 + 61]) > meanAbs(out[60], src[24 + 60]), "normalise: aligned to the frame");
@@ -568,6 +398,7 @@ void coverage() {
             for (size_t l = 0; l < plan.layers.size(); ++l) {
                 const LayerNeed& layer = plan.layers[l];
                 double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+                bool unreachable = false;
                 for (const auto& s : screens.layout.surfaces) {
                     if (!s.enabled) continue;
                     for (int i = 0; i <= 4; ++i)
@@ -582,7 +413,10 @@ void coverage() {
                                         const Vec3 e{portal::dot(eye - Vec3{tws[3], tws[7], tws[11]}, Vec3{tws[0], tws[4], tws[8]}),
                                                      portal::dot(eye - Vec3{tws[3], tws[7], tws[11]}, Vec3{tws[1], tws[5], tws[9]}),
                                                      portal::dot(eye - Vec3{tws[3], tws[7], tws[11]}, Vec3{tws[2], tws[6], tws[10]})};
-                                        if (d.z >= -1e-9) continue;
+                                        if (d.z >= -1e-9 || e.z <= -layer.depthM) {
+                                            unreachable = true;
+                                            continue;
+                                        }
                                         const Vec3 hit = e + d * ((-layer.depthM - e.z) / d.z);
                                         const auto px = camera.pixelOf(hit);
                                         if (!px) continue;
@@ -594,6 +428,8 @@ void coverage() {
                             }
                 }
                 const std::string where = std::string(name) + " layer " + std::to_string(l);
+                expect(layer.reachable == !unreachable, where + ": rays that never meet the layer are reported");
+                if (!layer.reachable) continue; // the corners no longer bound the hits (rays near parallel)
                 expect(layer.rectPx[0] <= x0 + 1e-6 && layer.rectPx[1] <= y0 + 1e-6 && layer.rectPx[2] >= x1 - 1e-6 && layer.rectPx[3] >= y1 - 1e-6,
                        where + ": rectangle contains the sampled hits");
                 expect(std::abs(layer.rectPx[0] - x0) < 1e-6 && std::abs(layer.rectPx[3] - y1) < 1e-6, where + ": rectangle is attained at the corners");
@@ -674,20 +510,23 @@ void reconstruction() {
     o.hfovSource = "specified";
     o.layers = 3;
     o.workWidth = 960;
+    o.provenanceJson = R"({"schema_version":1,"sources":[{"origin":"own_recording","author":"test","rights_confirmed":true,)"
+                       R"("rights_confirmed_on":"2026-10-20","license":"own","sha256":")" + sha256File(o.imagePath) + R"("}]})";
     const ReconstructReport r = reconstructPack(o);
     expect(r.layerDepthsM.size() == 3 && std::abs(r.layerDepthsM[0] - 4) < 0.04 && std::abs(r.layerDepthsM[1] - 12) < 0.12 && std::abs(r.layerDepthsM[2] - 40) < 0.4,
            "reconstruct: layer depths 4, 12, 40 m");
     const PackManifest m = loadPackManifest(o.outputDir);
     expect(m.depthLevel == "D2" && m.nodes.size() == 4, "reconstruct: D2 with a background and three layers");
     {
-        const Screens l2 = loadScreens(screens);
-        const PackCheck c = checkPackContent(m, &l2);
+        const Screens l2s = loadScreens(screens);
+        const PackCheck c = checkPackContent(m, &l2s);
         std::string first;
         for (const auto& i : c.issues)
             if (i.severity == "error" && first.empty()) first = i.where + ": " + i.message;
         expect(c.ok(), "reconstruct: the pack passes the content check (" + first + ")");
     }
     // Layer boundaries: alpha inside the regions (unit uv, plates in C pixels plus margins).
+    const Screens l2 = loadScreens(screens);
     for (int k = 0; k < 3; ++k) {
         const cv::Mat plate = cv::imread((fs::path(o.outputDir) / ("layers/layer" + std::to_string(k) + "_plate.png")).string(), cv::IMREAD_UNCHANGED);
         const cv::Mat inpaint = cv::imread((fs::path(o.outputDir) / ("layers/layer" + std::to_string(k) + "_inpaint.png")).string(), cv::IMREAD_GRAYSCALE);
@@ -734,6 +573,10 @@ void reconstruction() {
             }
         }
         expect(offPlane == 0 && onPlane > 20, "reconstruct: layer " + std::to_string(k) + " vertices on the plane and on their pixel");
+        // The step rule: 3 source pixels of parallax from the farthest eye of the volume.
+        double baseline = 0;
+        for (const auto& [name, eye] : eyePointsP15(m.supportedEyeVolume)) baseline = std::max(baseline, portal::length(eye - l2.layout.referenceEye));
+        const double maxStep = 3.0 / (cam.focalPx() * baseline);
         int across = 0;
         for (size_t t = 0; t < mesh.indices.size(); t += 3) {
             double lo = 1e9, hi = 0;
@@ -742,7 +585,7 @@ void reconstruction() {
                 lo = std::min(lo, z);
                 hi = std::max(hi, z);
             }
-            if (hi > lo * 1.08 + 1e-6) ++across;
+            if (1 / lo - 1 / hi > maxStep * 1.0001) ++across;
         }
         expect(across == 0, "reconstruct: no triangle across a depth step (T41)");
     }
@@ -765,7 +608,6 @@ void reconstruction() {
         expect(std::abs(m.qualityNumbers.at("coverage_ratio") - r.coverage.capturedRatio) < 1e-6, "reconstruct: coverage ratio from the plan");
     }
     // T_W_S puts the camera at the reference eye facing -Z_W (the anchor's normal reversed).
-    const Screens l2 = loadScreens(screens);
     expect(std::abs(m.tws[3] - l2.layout.referenceEye.x) < 1e-9 && std::abs(m.tws[7] - l2.layout.referenceEye.y) < 1e-9 &&
                std::abs(m.tws[11] - l2.layout.referenceEye.z) < 1e-9,
            "reconstruct: S origin at the reference eye");
@@ -846,7 +688,8 @@ int main() {
         normalisation();
         coverage();
         reconstruction();
-        fs::remove_all(work);
+        if (!std::getenv("MADOVERSE_KEEP_TEST_WORK")) fs::remove_all(work);
+        else std::cerr << "work directory kept: " << work << "\n";
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         std::cerr << "(work directory kept: " << work << ")\n";

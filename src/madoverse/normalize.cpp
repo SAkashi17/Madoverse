@@ -297,7 +297,10 @@ NormalizeReport normalizeClip(const NormalizeOptions& o) {
     if (o.startNs < 0 || end - o.startNs <= 0) throw std::invalid_argument("empty segment");
     // Frame k of the output shows the source at start + k / fps.
     auto timeOf = [&](int64_t k) { return o.startNs + rescaleToNs(k, fps.den, fps.num); };
-    const int64_t segmentFrames = int64_t(std::floor(double(end - o.startNs) * fps.num / fps.den / 1e9 + 1e-6));
+    // Whole frames in the segment; a container's millisecond rounding (3.999 s for 96 frames at
+    // 24 fps) does not cost a frame.
+    const double frameCount = double(end - o.startNs) * fps.num / fps.den / 1e9;
+    const int64_t segmentFrames = int64_t(frameCount - std::floor(frameCount) > 0.9 ? std::ceil(frameCount) : std::floor(frameCount + 1e-6));
     report.crossfadeFrames = int(std::lround(double(o.crossfadeNs) * fps.num / fps.den / 1e9));
     report.frames = segmentFrames - report.crossfadeFrames;
     if (report.frames < 2 * std::max(1, report.crossfadeFrames)) throw std::invalid_argument("segment too short for the crossfade");

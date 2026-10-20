@@ -196,7 +196,9 @@ bool FrameReader::next(cv::Mat& bgr, int64_t& timeNs) {
             }
             const int fullIn = p.frame->color_range == AVCOL_RANGE_JPEG || p.frame->format == AV_PIX_FMT_YUVJ420P;
             sws_setColorspaceDetails(p.sws, sws_getCoefficients(matrix), fullIn, sws_getCoefficients(SWS_CS_ITU709), 1, 0, 1 << 16, 1 << 16);
-            cv::Mat coded(sh, sw, CV_8UC3);
+            // Tightly packed rows with a tail: swscale's SIMD paths may write past a row's end.
+            cv::Mat buffer(1, sh * sw * 3 + 256, CV_8U);
+            cv::Mat coded = buffer.colRange(0, sh * sw * 3).reshape(3, sh);
             uint8_t* dst[4] = {coded.data, nullptr, nullptr, nullptr};
             int stride[4] = {int(coded.step), 0, 0, 0};
             sws_scale(p.sws, p.frame->data, p.frame->linesize, 0, p.frame->height, dst, stride);
@@ -407,12 +409,13 @@ double gridRms(const cv::Mat& transform, int w, int h) {
     return std::sqrt(sum / n);
 }
 
-// The camera's motion between two grey frames from the static regions' features (SPEC 5.4):
-// when enough tracked features move less than stillPx, the transform is fitted to those alone, so
-// moving water, leaves or people never pass for camera motion; otherwise to the consensus of all
-// (RANSAC). A slow pan moves every feature and is still measured in full. Identity when too few
-// features are tracked.
-cv::Mat cameraMotion(const cv::Mat& from, const std::vector<cv::Point2f>& points, const cv::Mat& to, double stillPx) {
+// The camera's motion between two grey frames from the static regions' features (SPEC 5.4).
+// A still camera is tested first: when enough tracked features stay within 0.15 px, the transform
+// is fitted to those alone, so water or leaves drifting by less than a pixel never pass for camera
+// motion. Otherwise the consensus of all features with a 0.3 px tolerance (groups moving
+// differently are not blended); a pan moves every feature and is measured in full. Identity when
+// too few features are tracked.
+cv::Mat cameraMotion(const cv::Mat& from, const std::vector<cv::Point2f>& points, const cv::Mat& to) {
     cv::Mat step = cv::Mat::eye(2, 3, CV_64F);
     if (points.size() < 12) return step;
     std::vector<cv::Point2f> moved;
@@ -424,15 +427,15 @@ cv::Mat cameraMotion(const cv::Mat& from, const std::vector<cv::Point2f>& points
         if (status[i]) {
             a.push_back(points[i]);
             b.push_back(moved[i]);
-            if (cv::norm(moved[i] - points[i]) < stillPx) {
+            if (cv::norm(moved[i] - points[i]) < 0.15) {
                 sa.push_back(points[i]);
                 sb.push_back(moved[i]);
             }
         }
     if (a.size() < 12) return step;
-    const bool stillMajority = sa.size() >= std::max<size_t>(12, a.size() / 4);
-    const cv::Mat estimated = stillMajority ? cv::estimateAffinePartial2D(sa, sb, cv::noArray(), cv::RANSAC, 0.5)
-                                            : cv::estimateAffinePartial2D(a, b, cv::noArray(), cv::RANSAC, 1.0);
+    const bool still = sa.size() >= std::max<size_t>(12, a.size() / 5);
+    const cv::Mat estimated = still ? cv::estimateAffinePartial2D(sa, sb, cv::noArray(), cv::RANSAC, 0.15)
+                                    : cv::estimateAffinePartial2D(a, b, cv::noArray(), cv::RANSAC, 0.3);
     if (!estimated.empty()) step = estimated;
     return step;
 }
@@ -489,29 +492,31 @@ MotionReport analyzeMotion(const std::string& path, const MotionOptions& o) {
             if (recentDifferences.size() > 12) recentDifferences.erase(recentDifferences.begin());
             std::vector<cv::Point2f> from;
             cv::goodFeaturesToTrack(prevGray, from, 600, 0.01, 10);
-            step = cameraMotion(prevGray, from, gray, 1.0);
+            step = cameraMotion(prevGray, from, gray);
             sample.rmsPx = gridRms(step, gray.cols, gray.rows) * toPx1080;
         }
         if (sample.cut) ++report.cuts;
         // Drift: this frame against the segment's first one, measured directly (composing the
         // per-frame steps would add up their estimation noise).
         double drift = 0;
-        if (!referenceGray.empty()) drift = gridRms(cameraMotion(referenceGray, referencePoints, gray, 3.0), gray.cols, gray.rows) * toPx1080;
+        if (!referenceGray.empty()) drift = gridRms(cameraMotion(referenceGray, referencePoints, gray), gray.cols, gray.rows) * toPx1080;
         const bool still = !sample.cut && sample.rmsPx <= o.rmsLimit1080 && drift <= o.driftLimit1080;
         if (!still) {
             close(t);
             currentMax = 0;
             currentDrift = 0;
         }
+        bool opened = false;
         if (!open) {
             open = true;
+            opened = true; // this frame's step came from before the segment
             current = StaticSegment{};
             current.startNs = t;
             referenceGray = gray.clone();
             cv::goodFeaturesToTrack(referenceGray, referencePoints, 600, 0.01, 10);
             drift = 0;
         }
-        currentMax = std::max(currentMax, sample.rmsPx);
+        if (!opened) currentMax = std::max(currentMax, sample.rmsPx);
         currentDrift = std::max(currentDrift, still ? drift : 0.0);
         report.samples.push_back(sample);
         cv::Mat s;

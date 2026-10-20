@@ -129,7 +129,7 @@ class MadoverseWindowApp(unittest.TestCase):
         server = Server(small_screens("screens-flrf.json", self.directory))
         try:
             status = server.json("/api/v1/status")
-            self.assertEqual(status["studio"], "absent")
+            self.assertFalse(status["studio"]["available"], "no Studio in these checks")
             self.assertEqual(status["mode"], "trajectory")
             self.assertNotIn("camera", status)
             self.assertEqual(server.request("/view/A")[0], 200)

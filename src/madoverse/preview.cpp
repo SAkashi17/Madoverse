@@ -113,6 +113,14 @@ struct Offline {
         EyeBox box = pack.supportedEyeVolume;
         if (screens.hasObservationVolume) box = intersect(box, screens.observationVolume);
         if (isEmpty(box)) throw std::runtime_error("the pack's supported eye volume does not overlap the screens' observation range");
+        if (o.points == "sweep") {
+            // The short preview movie (SPEC 2.1 step 4): nine eyes left to right through the
+            // volume's centre, so the parallax of the layers shows.
+            std::vector<std::pair<std::string, Vec3>> sweep;
+            const Vec3 c = center(box);
+            for (int i = 0; i < 9; ++i) sweep.push_back({"sweep" + std::to_string(i), {box.min.x + (box.max.x - box.min.x) * i / 8.0, c.y, c.z}});
+            return sweep;
+        }
         return o.points == "p15" ? eyePointsP15(box) : eyePointsP7(box);
     }
 };

@@ -1,0 +1,280 @@
+'use strict';
+// Madoverse control page, import part (SPEC 2.1, 5.0, 7.2): candidates in the import folder, the
+// rights confirmation, job progress, decisions (loop length, the front of a 360 video), the
+// preview with its quality display, approval (install, then switch the Window), and the library's
+// trash and favourites. Everything goes through the Window's /studio/api/v1 relay with this page's
+// session token; while the Studio is down the section stays hidden and nothing else is affected.
+(() => {
+  const $ = (selector) => document.querySelector(selector);
+  const tokenMeta = $('meta[name="madoverse-token"]');
+  const token = tokenMeta ? tokenMeta.content : '';
+  const api = '/studio/api/v1';
+  let chosen = null;        // candidate being imported
+  let previewJob = null;    // job whose preview is open
+  let sweepTimer = null;
+  let available = false;
+
+  const stateLabels = {
+    queued: '待機中', running: '処理中', suspended: '再開待ち', needs_decision: '確認が必要', preview_ready: 'プレビュー確認待ち',
+    installed: '登録済み', failed: '失敗', cancelled: '取消', discarded: '破棄', rejected: '取り込めません', expired: '期限切れ',
+  };
+  const stageLabels = { I1: '調査', I2: '区間選択', I3: '正規化', I4: '画角と向き', I5: '奥行き化・補完', I7: '検査・プレビュー' };
+  const fieldLabels = { loop_length_s: 'ループの長さ（秒）', segment_start_s: '開始位置（秒）', front_azimuth_deg: '正面の方位（度、右が+）' };
+  const approximationLabels = {
+    relative_depth: '奥行きは推定', assumed_depth_range: '距離の範囲は仮定', given_depth: '奥行きは与えられた値',
+    inpainted_disocclusion: '隠れた所を補完', extrapolated_edges: '画面の外を外挿', static_depth: '奥行きは静止',
+    extrapolated_directions: '横の窓は外挿', unmeasured_hfov: '画角は推定', direction_background_without_parallax: '横は視差のない方向背景',
+    manual_layers: '層は手で修正',
+  };
+
+  function message(text) {
+    const box = $('#message');
+    box.textContent = text;
+    box.hidden = false;
+    setTimeout(() => { box.hidden = true; }, 5000);
+  }
+  const percent = (v) => (typeof v === 'number' ? `${Math.round(v * 100)}%` : '—');
+
+  async function get(path) {
+    const response = await fetch(path, { cache: 'no-store' });
+    if (response.status === 503) return null;
+    if (!response.ok) throw new Error(`${response.status}`);
+    return response.json();
+  }
+  async function post(path, body) {
+    const response = await fetch(path, {
+      method: 'POST', cache: 'no-store',
+      headers: { 'X-Madoverse-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    });
+    let data = null;
+    try { data = await response.json(); } catch (_) { /* no body */ }
+    if (!response.ok) {
+      message(`できませんでした: ${(data && data.error) || response.status}`);
+      return null;
+    }
+    return data || {};
+  }
+
+  function button(text, onClick, disabled = false) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.disabled = disabled;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  function item(...children) {
+    const li = document.createElement('li');
+    for (const c of children) li.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    return li;
+  }
+  function text(tag, value) {
+    const e = document.createElement(tag);
+    e.textContent = value;
+    return e;
+  }
+
+  // ---- candidates and the import form ----
+  function renderCandidates(data) {
+    $('#import-dir').textContent = data.import_dir;
+    const list = $('#candidates');
+    list.textContent = '';
+    if (!data.candidates.length) list.appendChild(item(text('span', '取込候補はありません')));
+    for (const c of data.candidates) {
+      const busy = c.jobs.some((j) => !['installed', 'failed', 'cancelled', 'discarded', 'rejected', 'expired'].includes(j.state));
+      const size = `${(c.size_bytes / 1e6).toFixed(1)} MB`;
+      list.appendChild(item(text('span', `${c.name}（${c.kind === 'photo' ? '写真' : '動画'}、${size}）`),
+        button(busy ? '取込中' : '取り込む', () => openForm(c), busy)));
+    }
+  }
+  function openForm(candidate) {
+    chosen = candidate;
+    $('#import-file').textContent = candidate.name;
+    $('#rights').checked = false;
+    $('#import-form').hidden = false;
+  }
+  async function submitImport(event) {
+    if (event && event.preventDefault) event.preventDefault();
+    if (!chosen) return;
+    if (!$('#rights').checked) { message('素材を使ってよいことを確認してください'); return; }
+    const author = $('#author').value.trim(), url = $('#url').value.trim(), license = $('#license').value.trim();
+    if (!author && !url) { message('撮影者・作者か出典URLを入れてください'); return; }
+    const params = {};
+    if ($('#title').value.trim()) params.title = $('#title').value.trim();
+    if (chosen.kind !== 'photo') params.loop_length_s = Number($('#loop-length').value || 30);
+    if ($('#hfov').value) params.hfov_deg = Number($('#hfov').value);
+    if ($('#no-audio').checked) params.audio = 'none';
+    const job = await post(`${api}/imports`, {
+      candidate: chosen.name, params,
+      rights: { confirmed: true, author, url, license, origin: license === '自分で撮影' ? 'own_recording' : 'licensed' },
+    });
+    if (job) {
+      message(`${chosen.name} の取込を始めました`);
+      $('#import-form').hidden = true;
+      chosen = null;
+      refresh();
+    }
+  }
+
+  // ---- jobs ----
+  function decisionFields(job) {
+    const box = document.createElement('div');
+    box.className = 'fields';
+    box.appendChild(text('span', job.decision.message || ''));
+    const inputs = {};
+    for (const field of job.decision.fields || []) {
+      const label = text('label', `${fieldLabels[field] || field} `);
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = '0.1';
+      const d = (job.decision.defaults || {})[field];
+      input.value = d === undefined ? '' : String(d);
+      label.appendChild(input);
+      inputs[field] = input;
+      box.appendChild(label);
+    }
+    box.appendChild(button('続ける', async () => {
+      const values = {};
+      for (const [field, input] of Object.entries(inputs)) if (input.value !== '') values[field] = Number(input.value);
+      if (await post(`${api}/jobs/${job.id}/decision`, values)) refresh();
+    }));
+    return box;
+  }
+
+  function renderJobs(data) {
+    const list = $('#jobs');
+    list.textContent = '';
+    if (!data.jobs.length) list.appendChild(item(text('span', 'ジョブはありません')));
+    for (const job of data.jobs) {
+      let line = `${job.source.name}：${stateLabels[job.state] || job.state}`;
+      if (['running', 'suspended'].includes(job.state)) line += `（${stageLabels[job.stage] || job.stage}）`;
+      if (job.reason && ['failed', 'cancelled', 'rejected', 'suspended'].includes(job.state)) line += ` ${job.reason}`;
+      const li = item(text('span', line));
+      if (['queued', 'running', 'suspended', 'needs_decision'].includes(job.state))
+        li.appendChild(button('取消', async () => { if (await post(`${api}/jobs/${job.id}/cancel`)) refresh(); }));
+      if (job.state === 'needs_decision') li.appendChild(decisionFields(job));
+      if (job.state === 'preview_ready') li.appendChild(button('プレビュー', () => openPreview(job)));
+      if (job.state === 'installed' && job.result && job.result.pack_id)
+        li.appendChild(button('表示', () => activate(job.result.pack_id, job.result.version)));
+      list.appendChild(li);
+    }
+    if (previewJob && !data.jobs.some((j) => j.id === previewJob.id && j.state === 'preview_ready')) closePreview();
+  }
+
+  // ---- preview and approval ----
+  function openPreview(job) {
+    previewJob = job;
+    const r = job.result;
+    $('#preview-title').textContent = `${r.title}（${r.depth_level}、ループ ${r.loop_s ? r.loop_s.toFixed(1) + ' 秒' : 'なし'}）`;
+    const quality = $('#quality');
+    quality.textContent = '';
+    const q = r.quality || {};
+    const lines = [
+      `被覆率 ${percent(q.coverage_ratio)}（視差あり ${percent(q.parallax_coverage_ratio)}）`,
+      `補完した画素 ${percent(q.inpainted_ratio)}、外挿した画素 ${percent(q.outpainted_ratio)}`,
+      `水平画角 ${Number(r.hfov_deg).toFixed(1)}°（${{ metadata: 'メタデータ', user: '入力', estimated: '推定', specified: '指定' }[r.hfov_source] || r.hfov_source}）`,
+      `近似: ${(r.approximations || []).map((a) => approximationLabels[a] || a).join('、') || 'なし'}`,
+    ];
+    if (r.seam_ssim) lines.push(`ループの継ぎ目 SSIM ${Number(r.seam_ssim).toFixed(3)}`);
+    for (const l of lines) quality.appendChild(text('li', l));
+    const grid = $('#preview-images');
+    grid.textContent = '';
+    for (const point of (r.previews && r.previews.p7) || []) {
+      for (const surface of point.surfaces) {
+        const figure = document.createElement('figure');
+        const img = document.createElement('img');
+        img.src = `${api}/jobs/${job.id}/preview/p7/${point.name}/${surface}.png`;
+        img.alt = `${point.name} ${surface}`;
+        figure.appendChild(img);
+        figure.appendChild(text('figcaption', `${point.name} / 面 ${surface}`));
+        grid.appendChild(figure);
+      }
+    }
+    const sweep = (r.previews && r.previews.sweep) || [];
+    let frame = 0;
+    clearInterval(sweepTimer);
+    if (sweep.length) {
+      const surface = sweep[0].surfaces[0];
+      const show = () => {
+        // There and back: a short movie of the eye moving left and right.
+        const n = sweep.length, k = frame % (2 * n - 2), i = k < n ? k : 2 * n - 2 - k;
+        $('#sweep').src = `${api}/jobs/${job.id}/preview/sweep/${sweep[i].name}/${surface}.png`;
+        frame += 1;
+      };
+      show();
+      sweepTimer = setInterval(show, 160);
+    }
+    $('#preview').hidden = false;
+  }
+  function closePreview() {
+    clearInterval(sweepTimer);
+    previewJob = null;
+    $('#preview').hidden = true;
+  }
+  async function activate(packId, version) {
+    const response = await fetch('/api/v1/scenes/activate', {
+      method: 'POST', cache: 'no-store',
+      headers: { 'X-Madoverse-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pack_id: packId, version: Number(version) }),
+    });
+    if (response.ok) message(`${packId} に切り替えています`);
+    else message(`切り替えられませんでした: ${response.status}`);
+  }
+  async function approve() {
+    if (!previewJob) return;
+    const job = await post(`${api}/jobs/${previewJob.id}/approve`);
+    if (job && job.result) {
+      closePreview();
+      await activate(job.result.pack_id, job.result.version);
+      refresh();
+    }
+  }
+  async function discard() {
+    if (!previewJob) return;
+    if (await post(`${api}/jobs/${previewJob.id}/discard`)) {
+      closePreview();
+      refresh();
+    }
+  }
+
+  // ---- library tidying (the Studio writes library.json; SPEC 7.2) ----
+  function renderLibrary(data) {
+    const list = $('#library-edit');
+    list.textContent = '';
+    for (const pack of data.packs) {
+      const label = `${pack.trashed_at ? '🗑 ' : ''}${pack.favorite ? '★ ' : ''}${pack.title}（版 ${pack.versions.join(', ')}）`;
+      const li = item(text('span', label));
+      li.appendChild(button(pack.favorite ? 'お気に入りを外す' : 'お気に入り', async () => {
+        if (await post(`${api}/library/${pack.pack_id}/meta`, { favorite: !pack.favorite })) refresh();
+      }));
+      li.appendChild(pack.trashed_at
+        ? button('元に戻す', async () => { if (await post(`${api}/library/${pack.pack_id}/restore`)) refresh(); })
+        : button('ゴミ箱へ', async () => { if (await post(`${api}/library/${pack.pack_id}/trash`)) refresh(); }));
+      list.appendChild(li);
+    }
+  }
+
+  async function refresh() {
+    try {
+      const candidates = await get(`${api}/candidates`);
+      available = candidates !== null;
+      $('#import-ui').hidden = !available;
+      if (!available) { closePreview(); return; }
+      renderCandidates(candidates);
+      const jobs = await get(`${api}/jobs`);
+      if (jobs) renderJobs(jobs);
+      const library = await get(`${api}/library`);
+      if (library) renderLibrary(library);
+    } catch (_) {
+      $('#import-ui').hidden = true; // the Window answers again soon; nothing else depends on this
+    }
+  }
+
+  $('#import-form').addEventListener('submit', submitImport);
+  $('#import-close').addEventListener('click', () => { $('#import-form').hidden = true; chosen = null; });
+  $('#approve').addEventListener('click', approve);
+  $('#discard').addEventListener('click', discard);
+  refresh();
+  setInterval(refresh, 2000);
+})();

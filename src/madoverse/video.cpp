@@ -292,6 +292,8 @@ VideoInfo probeVideo(const std::string& path, const VideoOptions& options) {
 
 namespace {
 
+constexpr size_t kSwsTailPadding = 256;
+
 class FramePool {
 public:
     std::vector<uint8_t> take(size_t bytes) {
@@ -537,7 +539,9 @@ struct VideoAsset::Impl {
         f->width = info.width;
         f->height = info.height;
         f->bestEffortTimestamp = bestEffort;
-        f->rgba = pool->take(size_t(frameBytes));
+        // swscale's SIMD paths may write up to a vector past the end of a row; on the last row
+        // that is past the buffer (widths that are not a multiple of 16, e.g. 1080 portrait).
+        f->rgba = pool->take(size_t(frameBytes) + kSwsTailPadding);
         uint8_t* dst[4] = {f->rgba.data(), nullptr, nullptr, nullptr};
         int stride[4] = {info.width * 4, 0, 0, 0};
         // sws_scale follows each plane's linesize, negative (bottom-up) ones included; the

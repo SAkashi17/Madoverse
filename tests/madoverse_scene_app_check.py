@@ -209,7 +209,7 @@ class SceneWindow(unittest.TestCase):
             self.assertEqual(server.request("/madoverse/control.js")[0], 200)
             status = server.json("/api/v1/status")
             self.assertEqual(status["scene"]["pack_id"], "window_lab")
-            self.assertEqual(status["studio"], "absent", "T31 works with Studio absent")
+            self.assertFalse(status["studio"]["available"], "T31 works with Studio absent")
             # Tracking off: every surface uses the reference eye; on again: the trajectory.
             self.assertEqual(server.request("/api/v1/tracking", "POST", body={"enabled": False})[0], 204)
             eyes = [m["eye"] for m in self.manifests(server, 0.6)[-5:]]

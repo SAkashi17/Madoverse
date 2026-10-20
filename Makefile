@@ -27,7 +27,7 @@ APP_SRC = src/main.cpp src/geometry/geometry.cpp src/geometry/config.cpp $(TRACK
 
 .PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native madoverse-test
 
-all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate
+all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import
 
 help:
 	@echo 'all              Build the C++17 EGL applications'
@@ -66,7 +66,7 @@ MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.
 MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
 	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp \
 	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
-	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
+	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
 build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) src/madoverse/scene_gl.hpp build/miniaudio.o build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(MINIAUDIO_LIBS) build/cgltf.o
 
@@ -111,8 +111,11 @@ MADOVERSE_IMPORT_SRC = src/madoverse/import_media.cpp src/madoverse/normalize.cp
 build/madoverse-import: src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
-build/madoverse-import-test: tests/madoverse_import_test.cpp $(MADOVERSE_IMPORT_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
-	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_import_test.cpp $(MADOVERSE_IMPORT_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+build/madoverse-import-test: tests/madoverse_import_test.cpp tests/import_fixture.cpp tests/import_fixture.hpp $(MADOVERSE_IMPORT_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_import_test.cpp tests/import_fixture.cpp $(MADOVERSE_IMPORT_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
+build/madoverse-make-import-media: tests/make_import_media_main.cpp tests/import_fixture.cpp tests/import_fixture.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/make_import_media_main.cpp tests/import_fixture.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 MADOVERSE_SCENE_TEST_ALL = tests/madoverse_scene_test.cpp tests/media_fixture.cpp $(MADOVERSE_RENDER_SRC) $(MADOVERSE_SCENE_SRC) src/madoverse/video.cpp src/madoverse/media_time.cpp
 build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp src/madoverse/scene_gl.hpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
@@ -122,7 +125,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library
 
-madoverse-test: build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-frameset-test
@@ -137,6 +140,17 @@ madoverse-test: build/madoverse-scene-test build/madoverse-pack-test build/madov
 	$(PYTHON) tests/madoverse_media_app_check.py
 	$(PYTHON) tests/madoverse_scene_app_check.py
 	$(PYTHON) tests/madoverse_window_check.py
+	./build/madoverse-import-test
+	node tests/madoverse_import_client_test.js
+	$(PYTHON) tests/madoverse_studio_check.py
+	$(PYTHON) tests/madoverse_studio_relay_check.py
+
+# Studio (M6): a Python 3.12 virtual environment of its own; the Studio needs the standard library
+# only, so no pip is required (python3-venv without ensurepip works).
+.PHONY: studio-venv
+studio-venv:
+	$(PYTHON) -m venv --without-pip local/studio-venv
+	local/studio-venv/bin/python -c "import sys; assert sys.version_info >= (3, 12), sys.version"
 
 CALIBRATION_SRC = src/calibration.cpp src/geometry/geometry.cpp src/tracking/pose.cpp src/tracking/tracking.cpp
 build/portal-calibrate: $(CALIBRATION_SRC) $(wildcard include/portal/*.hpp) src/tracking/latest_slot.hpp | build check-native

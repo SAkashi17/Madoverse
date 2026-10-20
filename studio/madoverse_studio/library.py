@@ -1,0 +1,185 @@
+"""The scene library as the Studio writes it (SPEC 7.2, pack-format.md, T48).
+
+<library>/<pack_id>/<version>/ are immutable once installed (moved in from .staging with one
+rename, then made read-only). <library>/<pack_id>/library.json holds favourite, tags, order and
+the trash mark; the Window only reads it. Trashed packs are deleted after trash_days, never the
+one on display.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import stat
+import threading
+from pathlib import Path
+
+VERSION_RE = re.compile(r"[1-9][0-9]{0,8}")
+PACK_ID_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+
+
+def slug(text: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    return (s or "scene")[:40]
+
+
+def tree_size(path: Path) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            try:
+                total += (Path(root) / name).stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _set_writable(path: Path, writable: bool):
+    for root, dirs, files in os.walk(path):
+        for name in files:
+            p = Path(root) / name
+            mode = p.stat().st_mode
+            p.chmod((mode | stat.S_IWUSR) if writable else (mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)))
+        for name in dirs:
+            p = Path(root) / name
+            mode = p.stat().st_mode
+            p.chmod((mode | stat.S_IWUSR) if writable else (mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)))
+    mode = path.stat().st_mode
+    path.chmod((mode | stat.S_IWUSR) if writable else (mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)))
+
+
+class Library:
+    def __init__(self, root: Path, trash_days: int = 30):
+        self.root = root
+        self.trash_days = trash_days
+        self._lock = threading.Lock()
+        root.mkdir(parents=True, exist_ok=True)
+
+    # ---- versions ----
+    def versions(self, pack_id: str) -> list[int]:
+        d = self.root / pack_id
+        if not d.is_dir():
+            return []
+        return sorted(int(v.name) for v in d.iterdir() if v.is_dir() and VERSION_RE.fullmatch(v.name))
+
+    def next_version(self, pack_id: str) -> int:
+        return (max(self.versions(pack_id)) if self.versions(pack_id) else 0) + 1
+
+    def install(self, staged: Path, pack_id: str, version: int) -> Path:
+        if not PACK_ID_RE.fullmatch(pack_id):
+            raise ValueError(f"invalid pack id {pack_id!r}")
+        with self._lock:
+            dest = self.root / pack_id / str(version)
+            if dest.exists():
+                raise FileExistsError(f"{pack_id} version {version} exists (versions never change)")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(staged, dest)  # same file system: .staging lives inside the library
+            _set_writable(dest, False)
+            if not (dest.parent / "library.json").exists():
+                self._write_meta(pack_id, {"favorite": False, "tags": [], "order": 0, "trashed_at": None})
+            return dest
+
+    # ---- metadata (written by the Studio only) ----
+    def meta(self, pack_id: str) -> dict:
+        try:
+            data = json.loads((self.root / pack_id / "library.json").read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _write_meta(self, pack_id: str, data: dict):
+        path = self.root / pack_id / "library.json"
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+
+    def set_meta(self, pack_id: str, **changes) -> dict:
+        if not self.versions(pack_id):
+            raise KeyError(pack_id)
+        with self._lock:
+            data = {"favorite": False, "tags": [], "order": 0, "trashed_at": None, **self.meta(pack_id)}
+            for key, value in changes.items():
+                if key == "favorite" and not isinstance(value, bool):
+                    raise ValueError("favorite must be true or false")
+                if key == "tags" and not (isinstance(value, list) and all(isinstance(t, str) and len(t) <= 40 for t in value) and len(value) <= 20):
+                    raise ValueError("tags must be up to 20 strings")
+                if key == "order" and not isinstance(value, int):
+                    raise ValueError("order must be an integer")
+                if key not in ("favorite", "tags", "order", "trashed_at"):
+                    raise ValueError(f"unknown metadata {key}")
+                data[key] = value
+            self._write_meta(pack_id, data)
+            return data
+
+    def trash(self, pack_id: str) -> dict:
+        return self.set_meta(pack_id, trashed_at=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+    def restore(self, pack_id: str) -> dict:
+        return self.set_meta(pack_id, trashed_at=None)
+
+    def purge(self, displayed: set[str], now: dt.datetime | None = None) -> list[str]:
+        """Deletes packs trashed longer than trash_days, except those on display."""
+        now = now or dt.datetime.now(dt.timezone.utc)
+        removed = []
+        for d in sorted(self.root.iterdir()) if self.root.is_dir() else []:
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            at = self.meta(d.name).get("trashed_at")
+            if not at or d.name in displayed:
+                continue
+            try:
+                when = dt.datetime.strptime(at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+            except ValueError:
+                continue
+            if now - when >= dt.timedelta(days=self.trash_days):
+                with self._lock:
+                    _set_writable(d, True)
+                    shutil.rmtree(d)
+                removed.append(d.name)
+        return removed
+
+    # ---- listing ----
+    def usage_bytes(self, include_staging: bool = True) -> int:
+        total = 0
+        if not self.root.is_dir():
+            return 0
+        for d in self.root.iterdir():
+            if d.is_dir() and (include_staging or not d.name.startswith(".")):
+                total += tree_size(d)
+        return total
+
+    def list(self) -> list[dict]:
+        out = []
+        for d in sorted(self.root.iterdir()) if self.root.is_dir() else []:
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            versions = self.versions(d.name)
+            if not versions:
+                continue
+            meta = self.meta(d.name)
+            title, depth, origin, quality = d.name, "", "", {}
+            try:
+                manifest = json.loads((d / str(versions[-1]) / "manifest.json").read_text(encoding="utf-8"))
+                title = manifest.get("title") or d.name
+                depth = manifest.get("depth_level", "")
+                origin = manifest.get("origin", "")
+                quality = manifest.get("quality", {})
+            except (OSError, json.JSONDecodeError):
+                pass
+            out.append({"pack_id": d.name, "versions": versions, "title": title, "depth_level": depth, "origin": origin,
+                        "quality": quality, "favorite": bool(meta.get("favorite")), "tags": meta.get("tags", []),
+                        "order": meta.get("order", 0), "trashed_at": meta.get("trashed_at"), "size_bytes": tree_size(d)})
+        return out
+
+    def provenance(self, pack_id: str, version: int) -> dict:
+        if not PACK_ID_RE.fullmatch(pack_id) or version not in self.versions(pack_id):
+            raise KeyError(f"{pack_id}@{version}")
+        d = self.root / pack_id / str(version)
+        manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        name = manifest.get("provenance_file")
+        if not name:
+            return {}
+        return json.loads((d / name).read_text(encoding="utf-8"))

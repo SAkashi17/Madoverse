@@ -29,3 +29,16 @@ input[type=range] { width: 100%; max-width: 420px; }
 #scenes li.active strong::after { content: '（表示中）'; color: var(--accent); font-weight: normal; }
 #message { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--text); color: var(--bg);
   padding: 8px 14px; border-radius: 6px; max-width: calc(100% - 32px); }
+h3 { font-size: 0.95rem; margin: 12px 0 6px; }
+.items { list-style: none; padding: 0; margin: 0; }
+.items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.items li:first-child { border-top: none; }
+.items li .fields { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+form label { display: block; margin: 6px 0; }
+form label.check { display: flex; gap: 6px; align-items: flex-start; }
+input:not([type=checkbox]):not([type=range]) { font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); max-width: 100%; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin: 8px 0; }
+.grid figure { margin: 0; }
+.grid img, #sweep { width: 100%; height: auto; border-radius: 4px; background: #000; }
+.grid figcaption { font-size: 0.75rem; color: var(--muted); }
+#sweep { max-width: 420px; display: block; margin: 8px 0; }

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs the Studio from this checkout: its virtual environment (make studio-venv) when present,
+# otherwise the system Python 3.12 (the Studio uses the standard library only).
+here=$(cd "$(dirname "$0")/.." && pwd)
+python="$here/local/studio-venv/bin/python"
+[ -x "$python" ] || python=python3
+PYTHONPATH="$here/studio${PYTHONPATH:+:$PYTHONPATH}" exec "$python" -m madoverse_studio "$@"

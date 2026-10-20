@@ -57,9 +57,38 @@
 
   <section aria-labelledby="studio-title">
     <h2 id="studio-title">取込</h2>
-    <p id="studio" class="note">Studioが起動していません。取込は使えません（再生・切替・追跡は使えます）。</p>
+    <p id="studio" class="note">Studioが起動していません。取込とライブラリの整理は使えません（再生・切替・追跡は使えます）。</p>
+    <div id="import-ui" hidden>
+      <p class="note">取込フォルダ <code id="import-dir"></code> に動画か写真を置くと、ここに出ます。</p>
+      <ul id="candidates" class="items"></ul>
+      <form id="import-form" hidden>
+        <p><strong id="import-file"></strong></p>
+        <label class="check"><input id="rights" type="checkbox">自分で撮影した、または利用が許諾されている素材です</label>
+        <label>撮影者・作者 <input id="author" autocomplete="off"></label>
+        <label>出典URL（任意） <input id="url" autocomplete="off"></label>
+        <label>利用条件 <input id="license" value="自分で撮影"></label>
+        <label>題名（任意） <input id="title" autocomplete="off"></label>
+        <label>ループの長さ（秒） <input id="loop-length" type="number" min="10" max="120" step="0.5" value="30"></label>
+        <label>水平画角（度、分かれば） <input id="hfov" type="number" min="10" max="150" step="0.1"></label>
+        <label class="check"><input id="no-audio" type="checkbox">素材の音を使わない（話し声や風の音が目立つとき）</label>
+        <div class="row"><button id="import-start" type="submit">取り込む</button><button id="import-close" type="button">やめる</button></div>
+      </form>
+      <h3>ジョブ</h3>
+      <ul id="jobs" class="items"></ul>
+      <div id="preview" hidden>
+        <h3 id="preview-title"></h3>
+        <p class="note">普通の動画からの奥行きは推定です。物の裏側や画面の外は撮影されたものではなく、補った絵です。</p>
+        <ul id="quality"></ul>
+        <img id="sweep" alt="視点を左右に動かしたプレビュー">
+        <div id="preview-images" class="grid"></div>
+        <div class="row"><button id="approve" type="button">承認して表示</button><button id="discard" type="button">破棄</button></div>
+      </div>
+      <h3>ライブラリの整理</h3>
+      <ul id="library-edit" class="items"></ul>
+    </div>
   </section>
   <div id="message" role="status" hidden></div>
 </main>
 <script src="/madoverse/control.js" defer></script>
+<script src="/madoverse/import.js" defer></script>
 </html>
