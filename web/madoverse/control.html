@@ -48,6 +48,14 @@
     <h2 id="tracking-title">頭の追跡</h2>
     <label><input id="tracking" type="checkbox" checked>頭の位置に合わせる</label>
     <p class="note">オフにすると、全部の画面が基準の眼の位置で表示されます。</p>
+    <label for="eye-z-mode">前後（奥行き）の動き</label>
+    <select id="eye-z-mode">
+      <option value="auto">風景に合わせる（自動）</option>
+      <option value="fixed">固定する（遠くの風景向き）</option>
+      <option value="smoothed">弱めに追う（中くらいの距離に物がある風景）</option>
+      <option value="tracked">そのまま追う（手前の物を覗き込む・実物との一致の測定）</option>
+    </select>
+    <p id="eye-z-note" class="note"></p>
   </section>
 
   <section aria-labelledby="screens-title">

@@ -168,6 +168,12 @@ class SceneWindow(unittest.TestCase):
             self.assertTrue(all(set(p) == {"timecode", "timecode_matte"} for p in pts), "the PTS vector holds every video of the pack")
             self.assertTrue(all(p["timecode"]["frame_index"] == p["timecode_matte"]["frame_index"] for p in pts), "T19 RGB and matte show one frame")
             status = self.wait_scene(server, "window_lab")
+            vp = status["viewpoint"]
+            distance = vp["scene_window_distance_m"]
+            expected = "tracked" if distance < 0.5 else "smoothed" if distance < 1.5 else "fixed"
+            self.assertEqual((vp["scene_z_mode_source"], vp["scene_z_mode"]), ("geometry", expected),
+                             f"T53 the pack's depth-axis mode follows its geometry ({distance} m behind the window)")
+            self.assertEqual(status["eye"]["z_mode"], expected, "T53 the mode is switched at the change (during the fade)")
             self.assertEqual(status["scene"]["depth_level"], "D2")
             self.assertTrue(status["scene"]["depth_window"])
             self.assertEqual(status["scene"]["transition"]["commits"], 1)
@@ -192,7 +198,8 @@ class SceneWindow(unittest.TestCase):
             self.assertNotIn("playback", status)
             self.assertEqual(server.request("/api/v1/playback?action=pause", "POST")[0], 409)
             self.assertEqual(self.activate(server, "foundation_lab")[0], 202)
-            self.wait_scene(server, "foundation_lab")
+            status = self.wait_scene(server, "foundation_lab")
+            self.assertEqual((status["viewpoint"]["scene_z_mode"], status["viewpoint"]["scene_z_mode_source"]), ("tracked", "builtin"))
             self.assertEqual(self.activate(server, "nothing")[0], 404)
             self.assertEqual(server.request("/api/v1/scenes/activate", "POST", body="{\"pack_id\":1}")[0], 400)
             self.assertEqual(server.request("/api/v1/scenes/activate", "POST", body={"pack_id": "still_lab", "extra": 1})[0], 400)

@@ -20,14 +20,14 @@ FFMPEG_LIBS = $(shell pkg-config --libs libavformat libavcodec libavutil libswsc
 
 MINIAUDIO_LIBS = build/miniaudio.o -ldl -lm
 LOCAL_RPATH = -Wl,-rpath,$(LOCAL)/sysroot/usr/lib/x86_64-linux-gnu -Wl,-rpath,$(LOCAL)/sysroot/usr/lib
-TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp
-TRACKING_HEADERS = include/portal/tracking.hpp src/tracking/latest_slot.hpp src/tracking/detector_input.hpp
+TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp src/tracking/landmark_flow.cpp
+TRACKING_HEADERS = include/portal/tracking.hpp include/portal/landmark_flow.hpp src/tracking/latest_slot.hpp src/tracking/detector_input.hpp
 STREAM_SRC = src/stream/publisher.cpp src/stream/http.cpp
 APP_SRC = src/main.cpp src/geometry/geometry.cpp src/geometry/config.cpp $(TRACKING_SRC) src/render/renderer.cpp $(STREAM_SRC)
 
 .PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native madoverse-test
 
-all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import
+all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import build/madoverse-eye-tune
 
 help:
 	@echo 'all              Build the C++17 EGL applications'
@@ -60,7 +60,7 @@ build/cgltf.o: src/madoverse/cgltf_impl.c third_party/cgltf/cgltf.h | build
 build/miniaudio.o: src/madoverse/miniaudio_impl.c third_party/miniaudio/miniaudio.h | build
 	$(CC) -O2 -std=c99 -D_GNU_SOURCE -w -Ithird_party/miniaudio -c src/madoverse/miniaudio_impl.c -o $@
 
-MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/pack.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp
+MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/pack.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/viewpoint.cpp
 MADOVERSE_GEOMETRY_SRC = src/madoverse/geometry.cpp src/madoverse/screens.cpp src/madoverse/diagnostics.cpp src/geometry/geometry.cpp src/geometry/config.cpp
 MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.hpp
 MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
@@ -73,9 +73,12 @@ build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_
 build/madoverse-geometry-test: tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-MADOVERSE_TRACKING_SRC = src/madoverse/tracking.cpp src/madoverse/stereo.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) src/calibration.cpp
+MADOVERSE_TRACKING_SRC = src/madoverse/tracking.cpp src/madoverse/stereo.cpp src/madoverse/viewpoint.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) src/calibration.cpp
 build/madoverse-calibrate: src/madoverse/calibrate_main.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN src/madoverse/calibrate_main.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+build/madoverse-eye-tune: src/madoverse/eye_tune_main.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN src/madoverse/eye_tune_main.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 build/madoverse-tracking-test: tests/madoverse_tracking_test.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN tests/madoverse_tracking_test.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -125,7 +128,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-frameset-test
@@ -140,6 +143,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_media_app_check.py
 	$(PYTHON) tests/madoverse_scene_app_check.py
 	$(PYTHON) tests/madoverse_window_check.py
+	$(PYTHON) tests/madoverse_viewpoint_check.py
 	./build/madoverse-import-test
 	node tests/madoverse_import_client_test.js
 	$(PYTHON) tests/madoverse_studio_check.py

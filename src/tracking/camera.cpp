@@ -2,6 +2,7 @@
 #include "portal/capture.hpp"
 #include "latest_slot.hpp"
 #include "detector_input.hpp"
+#include "portal/landmark_flow.hpp"
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -95,13 +96,51 @@ std::string verifyModel(const CameraTrackerOptions& options) {
     return actual;
 }
 
+void validateCaptureConditions(const CameraTrackerOptions& o) {
+    if(o.pixelFormat!="auto"&&o.pixelFormat!="MJPG"&&o.pixelFormat!="YUYV")throw std::runtime_error("pixel format must be auto, MJPG or YUYV");
+    if(o.exposureMode!="unchanged"&&o.exposureMode!="auto"&&o.exposureMode!="manual")throw std::runtime_error("exposure must be unchanged, auto or manual");
+    if(o.exposureMode=="manual"&&(o.exposureAbsolute<1||o.exposureAbsolute>100000))throw std::runtime_error("manual exposure requires exposure_absolute 1..100000 (100 us units)");
+    if(o.detectInterval<1||o.detectInterval>30)throw std::runtime_error("detect interval must be 1..30");
+}
+
 #ifdef __linux__
 int v4l2Ioctl(int fd,unsigned long request,void* data) {int result;do {result=ioctl(fd,request,data);}while(result<0&&errno==EINTR);return result;}
 class CameraCapture {
     struct Buffer {void* data=MAP_FAILED;size_t length=0;};
     int fd_=-1;bool streaming_=false;std::vector<Buffer> buffers_;
     uint32_t format_=0,bytesPerLine_=0;int width_=0,height_=0;
+    std::string controls_;
     void check(int result,const char* operation) {if(result<0)throw std::runtime_error(std::string("V4L2 ")+operation+": "+std::strerror(errno));}
+    // Sets a control and reads it back. A camera without the control is reported, not an error:
+    // the measured capture rate and the jitter tell whether the conditions were met.
+    bool setControl(uint32_t id,int32_t value,int32_t& actual) {
+        v4l2_control control{};control.id=id;control.value=value;
+        if(v4l2Ioctl(fd_,VIDIOC_S_CTRL,&control)<0)return false;
+        control=v4l2_control{};control.id=id;
+        if(v4l2Ioctl(fd_,VIDIOC_G_CTRL,&control)<0)return false;
+        actual=control.value;return true;
+    }
+    void applyExposure(const CameraTrackerOptions& options) {
+        std::ostringstream out;int32_t actual=0;
+        if(options.exposureMode=="manual") {
+            const bool mode=setControl(V4L2_CID_EXPOSURE_AUTO,V4L2_EXPOSURE_MANUAL,actual)&&actual==V4L2_EXPOSURE_MANUAL;
+            out<<"exposure=manual:"<<(mode?"accepted":"rejected");
+            if(mode) {
+                if(setControl(V4L2_CID_EXPOSURE_ABSOLUTE,options.exposureAbsolute,actual))out<<",absolute="<<actual;
+                else out<<",absolute=rejected";
+            }
+        } else if(options.exposureMode=="auto") {
+            // UVC cameras offer aperture priority as their automatic mode; others offer AUTO.
+            const bool mode=(setControl(V4L2_CID_EXPOSURE_AUTO,V4L2_EXPOSURE_APERTURE_PRIORITY,actual)&&actual==V4L2_EXPOSURE_APERTURE_PRIORITY)||
+                            (setControl(V4L2_CID_EXPOSURE_AUTO,V4L2_EXPOSURE_AUTO,actual)&&actual==V4L2_EXPOSURE_AUTO);
+            out<<"exposure=auto:"<<(mode?"accepted":"rejected");
+        } else out<<"exposure=unchanged";
+        if(options.keepFrameRate) {
+            const bool kept=setControl(V4L2_CID_EXPOSURE_AUTO_PRIORITY,0,actual)&&actual==0;
+            out<<"; exposure_auto_priority=0:"<<(kept?"accepted":"rejected");
+        }
+        controls_=out.str();
+    }
 public:
     ~CameraCapture() {close();}
     void close() {
@@ -118,11 +157,15 @@ public:
         if(!(flags&V4L2_CAP_VIDEO_CAPTURE)||!(flags&V4L2_CAP_STREAMING))throw std::runtime_error("camera requires V4L2 streaming video-capture support");
         v4l2_format fmt{};fmt.type=V4L2_BUF_TYPE_VIDEO_CAPTURE;
         bool supported=false;
-        for(uint32_t pixel:{V4L2_PIX_FMT_MJPEG,V4L2_PIX_FMT_YUYV}) {
+        std::vector<uint32_t> formats{V4L2_PIX_FMT_MJPEG,V4L2_PIX_FMT_YUYV};
+        if(options.pixelFormat=="MJPG")formats={V4L2_PIX_FMT_MJPEG};
+        else if(options.pixelFormat=="YUYV")formats={V4L2_PIX_FMT_YUYV};
+        for(uint32_t pixel:formats) {
             fmt.fmt.pix.width=uint32_t(options.width);fmt.fmt.pix.height=uint32_t(options.height);fmt.fmt.pix.pixelformat=pixel;fmt.fmt.pix.field=V4L2_FIELD_ANY;
-            if(v4l2Ioctl(fd_,VIDIOC_S_FMT,&fmt)>=0&&(fmt.fmt.pix.pixelformat==V4L2_PIX_FMT_MJPEG||fmt.fmt.pix.pixelformat==V4L2_PIX_FMT_YUYV)) {supported=true;break;}
+            if(v4l2Ioctl(fd_,VIDIOC_S_FMT,&fmt)>=0&&fmt.fmt.pix.pixelformat==pixel) {supported=true;break;}
         }
-        if(!supported)throw std::runtime_error("camera supports neither requested MJPEG nor YUYV capture");
+        if(!supported)throw std::runtime_error(options.pixelFormat=="auto"?"camera supports neither requested MJPEG nor YUYV capture":
+                                               "camera does not offer the requested pixel format "+options.pixelFormat);
         width_=int(fmt.fmt.pix.width);height_=int(fmt.fmt.pix.height);format_=fmt.fmt.pix.pixelformat;bytesPerLine_=fmt.fmt.pix.bytesperline;
         if(width_!=options.width||height_!=options.height)throw std::runtime_error("camera negotiated a different resolution; recalibrate that exact capture mode");
         if(format_==V4L2_PIX_FMT_YUYV&&(width_%2!=0||bytesPerLine_<uint32_t(width_*2)))throw std::runtime_error("invalid YUYV stride or width");
@@ -130,6 +173,7 @@ public:
         parm.parm.capture.timeperframe.denominator=uint32_t(std::llround(options.requestedFps*1000));
         // A rejected request is permitted: measured captureHz reports actual delivery, never this request.
         v4l2Ioctl(fd_,VIDIOC_S_PARM,&parm);
+        applyExposure(options);
         v4l2_requestbuffers request{};request.count=4;request.type=V4L2_BUF_TYPE_VIDEO_CAPTURE;request.memory=V4L2_MEMORY_MMAP;
         check(v4l2Ioctl(fd_,VIDIOC_REQBUFS,&request),"REQBUFS");
         if(request.count<2||request.count>16)throw std::runtime_error("camera returned unsupported V4L2 buffer count");
@@ -144,6 +188,7 @@ public:
         v4l2_buf_type type=V4L2_BUF_TYPE_VIDEO_CAPTURE;check(v4l2Ioctl(fd_,VIDIOC_STREAMON,&type),"STREAMON");streaming_=true;
     }
     std::string pixelFormat() const {return format_==V4L2_PIX_FMT_MJPEG?"MJPEG":"YUYV";}
+    std::string controls() const {return controls_;}
     bool next(cv::Mat& frame,int64_t& received,uint64_t& drained) {
         pollfd p{fd_,POLLIN,0};const int polled=poll(&p,1,100);
         if(polled==0||(polled<0&&errno==EINTR))return false;
@@ -178,6 +223,7 @@ public:
     void open(const CameraTrackerOptions&) {throw std::runtime_error("camera capture currently requires Linux V4L2; replay is portable");}
     void close() {}
     std::string pixelFormat()const{return "unsupported";}
+    std::string controls()const{return "";}
     bool next(cv::Mat&,int64_t&,uint64_t&){return false;}
 };
 #endif
@@ -186,6 +232,7 @@ public:
 struct CameraTracker::Impl {
     CameraTrackerOptions options;TrackingCalibration calibration;TrackingEngine engine;
     cv::Ptr<cv::FaceDetectorYN> detector;CameraCapture capture;
+    std::unique_ptr<LandmarkFlow> flow;std::unique_ptr<FacePoseSolver> solver;
     std::unique_ptr<EyeLog> observationLog;
     std::atomic<bool> stopping{true};std::thread captureThread,inferenceThread;
     mutable std::mutex resultMutex;
@@ -213,21 +260,47 @@ struct CameraTracker::Impl {
             }
         } catch(const std::exception& e) {failure(e.what());}
     }
+    // Candidates for one frame: detected on detector frames, followed by optical flow in between
+    // (a lost face sends the same frame to the detector). Landmarks stay in capture pixels.
+    std::vector<FlowFace> landmarks(const Frame& frame,bool& detected) {
+        cv::Mat gray;cv::cvtColor(frame.pixels,gray,cv::COLOR_BGR2GRAY);
+        if(!flow->detectNext()) {
+            auto followed=flow->track(gray);
+            if(!followed.empty()) {detected=false;return followed;}
+        }
+        detected=true;
+        const tracking_detail::DetectorInput input(options.width,options.height,options.detectorWidth);
+        cv::Mat faces;detector->detect(input.prepare(frame.pixels),faces);
+        std::vector<FlowFace> found;
+        for(int row=0;row<faces.rows;row++) {
+            const float* values=faces.ptr<float>(row);EyeCandidate candidate;
+            for(int i=0;i<4;i++)candidate.rectanglePx[i]=values[i];
+            for(int i=0;i<5;i++)candidate.landmarksPx[i]={values[4+i*2],values[5+i*2]};
+            input.restore(candidate); // PnP and association retain original capture pixel coordinates/K.
+            FlowFace face;face.confidence=values[14];face.rectanglePx=candidate.rectanglePx;face.landmarksPx=candidate.landmarksPx;
+            found.push_back(face);
+        }
+        flow->seed(gray,found);
+        return found;
+    }
     void inferenceLoop() {
         try {
+            const Vec3 rayOrigin{calibration.worldFromCamera.m[12],calibration.worldFromCamera.m[13],calibration.worldFromCamera.m[14]};
             while(!stopping) {
                 auto taken=pending.waitTake();if(!taken||stopping)break;Frame frame=std::move(*taken);
-                const tracking_detail::DetectorInput input(options.width,options.height,options.detectorWidth);
-                cv::Mat faces;detector->detect(input.prepare(frame.pixels),faces);
+                bool detected=true;
+                const auto faces=landmarks(frame,detected);
+                std::vector<std::array<std::array<double,2>,5>> points;
+                for(const auto& f:faces)points.push_back(f.landmarksPx);
+                const auto poses=solver->solve(points,frame.receivedNs);
                 std::vector<EyeCandidate> candidates;
                 uint64_t poseCandidates=0;double minRms=0,maxRms=0;
-                for(int row=0;row<faces.rows;row++) {
-                    const float* values=faces.ptr<float>(row);EyeCandidate candidate;
-                    candidate.confidence=values[14];candidate.hasImageGeometry=true;
-                    for(int i=0;i<4;i++)candidate.rectanglePx[i]=values[i];
-                    for(int i=0;i<5;i++)candidate.landmarksPx[i]={values[4+i*2],values[5+i*2]};
-                    input.restore(candidate); // PnP and association retain original capture pixel coordinates/K.
-                    const auto pose=estimateFacePose(calibration,candidate.landmarksPx);
+                for(size_t i=0;i<faces.size();i++) {
+                    EyeCandidate candidate;
+                    candidate.confidence=faces[i].confidence;candidate.hasImageGeometry=true;
+                    candidate.rectanglePx=faces[i].rectanglePx;candidate.landmarksPx=faces[i].landmarksPx;
+                    candidate.rayOriginWorldM=rayOrigin;candidate.hasRayOrigin=true;
+                    const auto& pose=poses[i];
                     if(!pose.valid) {candidate.rejectionReason=pose.reason;candidates.push_back(candidate);continue;}
                     if(!poseCandidates++) minRms=maxRms=pose.reprojectionRmsPx;
                     else {minRms=std::min(minRms,pose.reprojectionRmsPx);maxRms=std::max(maxRms,pose.reprojectionRmsPx);}
@@ -243,6 +316,8 @@ struct CameraTracker::Impl {
                     counters.lastObservation=sample;counters.faceCandidates=candidates.size();counters.poseCandidates=poseCandidates;
                     counters.minPoseReprojectionRmsPx=minRms;counters.maxPoseReprojectionRmsPx=maxRms;
                     counters.inferred++;if(sample.accepted)counters.accepted++;
+                    if(detected)counters.detectedFrames++;else counters.flowFrames++;
+                    counters.flowLost=flow->lostFaces();counters.warmStarts=solver->warmStarts();
                 }
                 if(observationLog)observationLog->write(sample);
             }
@@ -257,6 +332,7 @@ void CameraTracker::start() {
         throw std::runtime_error("camera dimensions require 1..8192 per side and at most 16777216 pixels");
     if(!std::isfinite(p.options.requestedFps)||p.options.requestedFps<=0||p.options.requestedFps>1000)
         throw std::runtime_error("invalid requested camera frame rate");
+    validateCaptureConditions(p.options);
     const tracking_detail::DetectorInput input(p.options.width,p.options.height,p.options.detectorWidth);
     const std::string actualHash=verifyModel(p.options);
     if(p.options.calibrationPath.empty())throw std::runtime_error("camera mode requires measured or explicitly approximate tracking calibration");
@@ -268,7 +344,10 @@ void CameraTracker::start() {
     catch(const cv::Exception& e) {throw std::runtime_error(std::string("verified local YuNet model cannot be loaded with OpenCV 4.6: ")+e.what());}
     if(!p.options.observationLogPath.empty())p.observationLog=std::make_unique<EyeLog>(p.options.observationLogPath);
     try {p.capture.open(p.options);}catch(...) {p.capture.close();throw;}
-    p.startedNs=monotonicNowNs();p.counters={};p.counters.pixelFormat=p.capture.pixelFormat();
+    p.flow=std::make_unique<LandmarkFlow>(p.options.detectInterval);
+    FacePoseSolverConfig solverConfig;solverConfig.warmStart=p.options.warmStartPose;
+    p.solver=std::make_unique<FacePoseSolver>(p.calibration,solverConfig);
+    p.startedNs=monotonicNowNs();p.counters={};p.counters.pixelFormat=p.capture.pixelFormat();p.counters.captureControls=p.capture.controls();
     p.counters.detectorWidth=input.size.width;p.counters.detectorHeight=input.size.height;
     p.counters.diagnostic="model_sha256="+actualHash+"; source_commit=7e062e54cf5410c09b795ff71b4a255e58498c79; calibration="+(p.calibration.approximate?std::string("approximate"):std::string("measured"));
     p.engine=TrackingEngine(p.options.referenceEye,p.options.tracking);p.pending.reset(size_t(p.options.width)*p.options.height*3);p.stopping=false;
@@ -303,8 +382,11 @@ CameraCaptureSummary captureCameraFrames(const CameraCaptureSettings& settings,
         throw std::runtime_error("invalid explicit camera capture dimensions, rate, timeout, or consumer");
     CameraTrackerOptions options;options.device=settings.device;options.width=settings.width;
     options.height=settings.height;options.requestedFps=settings.requestedFps;
+    options.pixelFormat=settings.pixelFormat;options.exposureMode=settings.exposureMode;
+    options.exposureAbsolute=settings.exposureAbsolute;options.keepFrameRate=settings.keepFrameRate;
+    validateCaptureConditions(options);
     CameraCapture capture;capture.open(options);
-    CameraCaptureSummary summary;summary.pixelFormat=capture.pixelFormat();
+    CameraCaptureSummary summary;summary.pixelFormat=capture.pixelFormat();summary.controls=capture.controls();
     const int64_t started=monotonicNowNs();
     while(double(monotonicNowNs()-started)*1e-9<settings.timeoutSeconds) {
         if(cancelled&&cancelled())break;

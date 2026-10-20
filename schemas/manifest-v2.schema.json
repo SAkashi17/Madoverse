@@ -30,6 +30,10 @@
       "type": "object", "additionalProperties": false, "required": ["min_m", "max_m"],
       "properties": {"min_m": {"$ref": "#/$defs/vec3"}, "max_m": {"$ref": "#/$defs/vec3"}}
     },
+    "eye_z_mode": {
+      "enum": ["fixed", "smoothed", "tracked"],
+      "description": "SPEC 10.6. Omitted: the Window decides from the nearest geometry seen through a required surface (>= 1.5 m fixed, 0.5-1.5 m smoothed, < 0.5 m tracked)."
+    },
     "timeline": {
       "type": "object", "additionalProperties": false, "required": ["duration_ns", "loop"],
       "properties": {

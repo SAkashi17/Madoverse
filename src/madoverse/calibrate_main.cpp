@@ -1,12 +1,15 @@
 // madoverse-calibrate: offline calibration steps for Madoverse (SPEC 9.2). Reads image files only;
 // it never opens a camera. Single-camera intrinsics/extrinsics stay in portal-calibrate.
 #include "madoverse/stereo.hpp"
+#include "madoverse/tracking.hpp"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <cmath>
+#include <iomanip>
+#include <sstream>
 #include <iostream>
 #include <map>
 #include <set>
@@ -21,7 +24,41 @@ void usage(std::ostream& out) {
            "    --cols N --rows N --square-m S --output stereo.json [--max-rms-px 1.0] [--generation N]\n"
            "  Fixed intrinsics (from each camera's tracking calibration) and at least 6 pairs in which both\n"
            "  cameras see the whole static board. Writes p_Cright = R p_Cleft + t atomically.\n"
+           "madoverse-calibrate viewer --output viewer.json [--eye-z-ref-m 0.8]\n"
+           "  The viewer's usual viewing distance (W z of the eyes, SPEC 10.6): the depth the fixed and smoothed\n"
+           "  eye modes hold. Measure it from the anchor surface to the eyes in the usual seat (default 0.8 m).\n"
            "Exit codes: 0 ok, 1 usage, 2 calibration failed (previous output preserved).\n";
+}
+
+int viewer(const std::vector<std::string>& args) {
+    std::string output;
+    double eyeZ = 0.8;
+    for (size_t i = 0; i < args.size(); ++i) {
+        if (i + 1 >= args.size()) {
+            usage(std::cerr);
+            return 1;
+        }
+        if (args[i] == "--output") output = args[++i];
+        else if (args[i] == "--eye-z-ref-m") eyeZ = std::stod(args[++i]);
+        else {
+            usage(std::cerr);
+            return 1;
+        }
+    }
+    if (output.empty()) {
+        usage(std::cerr);
+        return 1;
+    }
+    if (!(eyeZ >= 0.2 && eyeZ <= 5)) {
+        std::cerr << "eye_z_ref_m must be 0.2..5 m\n";
+        return 1;
+    }
+    std::ostringstream out;
+    out << std::setprecision(10) << "{\n  \"schema_version\": 1,\n  \"eye_z_ref_m\": " << eyeZ << "\n}\n";
+    portal::writeFileAtomically(output, out.str());
+    madoverse::loadViewerConfig(output); // read back with the Window's reader
+    std::cout << "wrote " << output << " (eye_z_ref_m " << eyeZ << ")\n";
+    return 0;
 }
 
 std::vector<cv::Point2f> corners(const std::string& path, const portal::ChessboardSpec& board) {
@@ -103,6 +140,12 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (!args.empty() && args[0] == "stereo") return stereo({args.begin() + 1, args.end()});
+    try {
+        if (!args.empty() && args[0] == "viewer") return viewer({args.begin() + 1, args.end()});
+    } catch (const std::exception& e) {
+        std::cerr << "madoverse-calibrate viewer: " << e.what() << "\n";
+        return 2;
+    }
     usage(std::cerr);
     return 1;
 }

@@ -97,11 +97,12 @@ void OneEuroFilter::reset() { initialized_=false; }
 Vec3 OneEuroFilter::filter(Vec3 sample,int64_t observedNs) {
     if(!finite(sample)) throw std::invalid_argument("One Euro requires finite world metres");
     if(!initialized_||observedNs<=time_) {
-        initialized_=true; time_=observedNs; raw_=filtered_=sample; derivative_={}; return sample;
+        initialized_=true; time_=observedNs; raw_=filtered_=sample; derivative_={}; cutoff_=config_.minCutoffHz; return sample;
     }
     const double dt=seconds(observedNs,time_),da=alpha(config_.derivativeCutoffHz,dt);
     derivative_=derivative_*(1-da)+(sample-raw_)*(da/dt);
-    const double a=alpha(config_.minCutoffHz+config_.beta*length(derivative_),dt);
+    cutoff_=config_.minCutoffHz+config_.beta*length(derivative_);
+    const double a=alpha(cutoff_,dt);
     filtered_=filtered_*(1-a)+sample*a; raw_=sample; time_=observedNs;
     return filtered_;
 }
@@ -210,6 +211,7 @@ EyeSample TrackingEngine::process(uint64_t sequence,int64_t captureNs,int64_t co
     }
     sample_.eyeRawWorldM=c.eyeWorldM;
     const Vec3 filtered=filter_.filter(c.eyeWorldM,captureNs);
+    sample_.filterCutoffHz=filter_.cutoffHz();
     if(sample_.state==TrackingState::recovering) {
         const double blend=recoveryStartNs_<0?0:std::min(1.0,std::max(0.0,seconds(captureNs,recoveryStartNs_)/config_.recoverSeconds));
         sample_.eyeFilteredWorldM=recoveryStartEye_*(1-blend)+filtered*blend;

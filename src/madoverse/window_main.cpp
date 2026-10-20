@@ -55,7 +55,8 @@ void usage(std::ostream& out) {
            "                       through every renderable surface: DIR/<id>.png and DIR/diagnostics.json.\n"
            "                       The default eye is the reference eye.\n"
            "  --run --screens PATH [--runtime PATH] [--mode fixed|mouse|trajectory|replay|camera]\n"
-           "        [--eye X,Y,Z] [--replay RENDER_EYE_LOG] [--cameras PATH --model PATH --model-manifest PATH]\n"
+           "        [--eye X,Y,Z] [--replay RENDER_EYE_LOG] [--cameras PATH --model PATH --model-manifest PATH] [--viewer PATH]\n"
+           "        [--tracking-config PATH]\n"
            "        [--serve] [--port N] [--frames N] [--output DIR] [--record DIR] [--web-root DIR]\n"
            "        [--pack DIR | --scene ID[@VERSION] | --video PATH [--audio PATH]] [--library DIR] [--output-png]\n"
            "        [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
@@ -257,6 +258,8 @@ int main(int argc, char** argv) {
                     o.fixedEye = eye;
                 } else if (key == "--replay") o.replayPath = value();
                 else if (key == "--cameras") o.camerasPath = value();
+                else if (key == "--viewer") o.viewerPath = value();
+                else if (key == "--tracking-config") o.trackingConfigPath = value();
                 else if (key == "--model") o.modelPath = value();
                 else if (key == "--model-manifest") o.modelManifestPath = value();
                 else if (key == "--serve") o.serve = true;

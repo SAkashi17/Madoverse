@@ -51,6 +51,7 @@ struct PackManifest {
     std::optional<double> hfovDeg;
     std::string hfovSource;
     EyeBox supportedEyeVolume{};
+    std::optional<std::string> eyeZMode; // fixed | smoothed | tracked (SPEC 6.4, 10.6); unset: from the geometry
     bool hasTimeline = false;
     int64_t durationNs = 0;
     bool loop = true, loopTrimLastFrame = false;

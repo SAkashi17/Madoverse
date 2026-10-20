@@ -61,6 +61,12 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
             "startup_scene must be last_used, none or a pack id");
     require(c.sceneTransition == "fade_black_500ms" || c.sceneTransition == "none", "scene_transition must be fade_black_500ms or none");
     require(c.studioPort >= 0 && c.studioPort <= 65535 && (c.studioPort == 0 || c.studioPort != c.port), "studio_port must be 0..65535 and not the Window's port");
+    require(c.eyeZMode == "auto" || c.eyeZMode == "fixed" || c.eyeZMode == "smoothed" || c.eyeZMode == "tracked",
+            "viewpoint.eye_z_mode must be auto, fixed, smoothed or tracked");
+    require(std::isfinite(c.renderTimeExtrapolationMs) && c.renderTimeExtrapolationMs >= 0 && c.renderTimeExtrapolationMs <= 200,
+            "viewpoint.render_time_extrapolation_ms must be 0..200");
+    for (double g : c.viewpointGain) require(std::isfinite(g) && g >= 0.5 && g <= 3, "viewpoint.gain must be 0.5..3 per axis");
+    require(std::isfinite(c.edgeDim) && c.edgeDim >= 0 && c.edgeDim <= 1, "viewpoint.edge_dim must be 0..1");
 }
 
 RuntimeConfig loadRuntimeConfig(const std::string& path) {
@@ -79,7 +85,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
                                           "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
-                                          "studio_port"};
+                                          "studio_port", "viewpoint"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -134,6 +140,24 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
         textKey("library_dir", c.libraryDir);
         textKey("startup_scene", c.startupScene);
         textKey("scene_transition", c.sceneTransition);
+        if (!root["viewpoint"].empty()) {
+            const auto v = root["viewpoint"];
+            require(v.isMap(), "runtime viewpoint must be an object");
+            const std::set<std::string> keys{"eye_z_mode", "render_time_extrapolation_ms", "gain", "edge_dim"};
+            for (const auto& n : v) require(keys.count(n.name()) > 0, "unknown runtime key: viewpoint." + n.name());
+            if (!v["eye_z_mode"].empty()) {
+                require(v["eye_z_mode"].isString(), "runtime: viewpoint.eye_z_mode must be a string");
+                c.eyeZMode = static_cast<std::string>(v["eye_z_mode"]);
+            }
+            if (!v["render_time_extrapolation_ms"].empty())
+                c.renderTimeExtrapolationMs = number(v["render_time_extrapolation_ms"], "viewpoint.render_time_extrapolation_ms");
+            if (!v["gain"].empty()) {
+                const auto g = v["gain"];
+                require(g.isSeq() && g.size() == 3, "runtime: viewpoint.gain must be three numbers");
+                for (int i = 0; i < 3; ++i) c.viewpointGain[size_t(i)] = number(g[i], "viewpoint.gain");
+            }
+            if (!v["edge_dim"].empty()) c.edgeDim = number(v["edge_dim"], "viewpoint.edge_dim");
+        }
         if (!root["audio"].empty()) {
             const auto audio = root["audio"];
             require(audio.isMap(), "runtime audio must be an object");
@@ -179,7 +203,10 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ",\n  \"audio\": {\"enabled\": " << (c.audioEnabled ? "true" : "false") << ", \"volume_db\": " << c.audioVolumeDb
         << ", \"muted\": " << (c.audioMuted ? "true" : "false") << ", \"backend\": " << q(c.audioBackend)
         << ", \"duck_during_voice_db\": " << c.duckDuringVoiceDb << ", \"duck_auto_release_s\": " << c.duckAutoReleaseS << "},\n  \"library_dir\": "
-        << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << ",\n  \"studio_port\": " << c.studioPort << "\n}\n";
+        << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << ",\n  \"studio_port\": " << c.studioPort
+        << ",\n  \"viewpoint\": {\"eye_z_mode\": " << q(c.eyeZMode) << ", \"render_time_extrapolation_ms\": " << c.renderTimeExtrapolationMs
+        << ", \"gain\": [" << c.viewpointGain[0] << ", " << c.viewpointGain[1] << ", " << c.viewpointGain[2] << "], \"edge_dim\": " << c.edgeDim
+        << "}\n}\n";
     return out.str();
 }
 

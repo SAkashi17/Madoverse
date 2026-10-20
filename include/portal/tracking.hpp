@@ -26,6 +26,9 @@ struct EyeSample {
     uint64_t resetGeneration=0;
     bool accepted=false;
     std::string rejectionReason="unacquired";
+    // One Euro cutoff of the last accepted sample. 1/(2*pi*cutoff)
+    // is the filter's time constant, the lag a render-time extrapolation may make up.
+    double filterCutoffHz=0;
 };
 
 // Render-only interpolation toward observed eyes. Never predicts a future eye,
@@ -47,11 +50,13 @@ public:
     explicit OneEuroFilter(OneEuroConfig config={});
     Vec3 filter(Vec3 sample,int64_t observedNs);
     void reset();
+    double cutoffHz() const { return cutoff_; } // of the last step (min cutoff before the second sample)
 private:
     OneEuroConfig config_;
     bool initialized_=false;
     int64_t time_=0;
     Vec3 raw_{},filtered_{},derivative_{};
+    double cutoff_=0;
 };
 
 struct TrackingConfig {
@@ -71,6 +76,10 @@ struct EyeCandidate {
     std::array<std::array<double,2>,5> landmarksPx{};
     bool hasImageGeometry=false;
     std::string rejectionReason; // detector/PnP failure retained in observation logs
+    // Centre of the camera that observed this eye (W). The z-axis modes (Madoverse SPEC 10.6)
+    // move the eye along the ray from here; without it the eye moves along W z.
+    Vec3 rayOriginWorldM{};
+    bool hasRayOrigin=false;
 };
 class TrackingEngine {
 public:
@@ -114,10 +123,41 @@ struct PoseEstimate {
     Vec3 eyeWorldM;
     double reprojectionRmsPx=0,cameraDepthM=0,yawDegrees=0;
     std::array<double,3> rotationVector{},translationM{};
+    bool warmStarted=false; // the kept solution came from the previous pose
     std::string reason;
 };
+// initial: a previous pose of the same face used as the starting point of the iterative solve
+// (Madoverse SPEC 10.4). The cold solution (EPNP, then ITERATIVE) is computed as well and the
+// warm one is kept unless it reprojects worse by more than 0.05 px, so a warm start can only
+// choose between near-equal solutions (continuity), never accept a worse fit.
 PoseEstimate estimateFacePose(const TrackingCalibration&,
-                             const std::array<std::array<double,2>,5>& landmarksPx);
+                             const std::array<std::array<double,2>,5>& landmarksPx,
+                             const PoseEstimate* initial=nullptr);
+
+// PnP over a sequence of frames with the previous frame's pose as the initial guess. Stateful:
+// a replay must feed the same frames in the same order to get the same poses.
+struct FacePoseSolverConfig {
+    bool warmStart=true;
+    int64_t maxAgeNs=200'000'000;          // older poses are not used as a start
+    double maxLandmarkShiftFraction=0.25;  // of the face width; larger jumps start cold
+};
+class FacePoseSolver {
+public:
+    explicit FacePoseSolver(TrackingCalibration calibration,FacePoseSolverConfig config={});
+    // All faces of one frame. Only the face nearest to the previous one may start warm.
+    std::vector<PoseEstimate> solve(const std::vector<std::array<std::array<double,2>,5>>& faces,int64_t captureNs);
+    void reset();
+    uint64_t warmStarts() const { return warm_; }
+    const TrackingCalibration& calibration() const { return calibration_; }
+private:
+    TrackingCalibration calibration_;
+    FacePoseSolverConfig config_;
+    bool have_=false;
+    PoseEstimate last_;
+    std::array<std::array<double,2>,5> lastLandmarks_{};
+    int64_t lastNs_=0;
+    uint64_t warm_=0;
+};
 
 // Schema 1 CSV; all timestamps are monotonic nanoseconds, coordinates world metres.
 // Logs contain no camera image. Replay consumes the logged filtered sample without re-filtering.
@@ -150,6 +190,15 @@ struct CameraTrackerOptions {
     int width=1280,height=720;
     int detectorWidth=640; // 0: full capture; resizing does not alter calibration K
     double requestedFps=30;
+    // Capture conditions (Madoverse SPEC 10.4). pixelFormat: auto (MJPEG, then YUYV) | MJPG | YUYV.
+    std::string pixelFormat="auto";
+    std::string exposureMode="unchanged";  // unchanged | auto | manual
+    int exposureAbsolute=0;                // manual: V4L2 exposure_time_absolute (100 us units)
+    bool keepFrameRate=false;              // auto exposure may not lower the frame rate (exposure_auto_priority 0)
+    // Landmarks: the detector runs on every detectInterval-th frame; frames in between follow the
+    // landmarks with optical flow (1: detect every frame). The pose solver starts from the last pose.
+    int detectInterval=1;
+    bool warmStartPose=false;
     Vec3 referenceEye{0,0,0.8};
     TrackingConfig tracking;
 };
@@ -161,6 +210,8 @@ struct TrackingMetrics {
     // Preserve the actual inference decision: render-time aging may change engine.latest().
     EyeSample lastObservation;
     uint64_t faceCandidates=0,poseCandidates=0;
+    uint64_t detectedFrames=0,flowFrames=0,flowLost=0,warmStarts=0;
+    std::string captureControls;           // what the camera accepted (exposure, priority)
     double minPoseReprojectionRmsPx=0,maxPoseReprojectionRmsPx=0;
     int detectorWidth=0,detectorHeight=0;
 };

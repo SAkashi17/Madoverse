@@ -31,6 +31,18 @@ Wは画面設定（[screen-measurement.md](screen-measurement.md)）と同じ、
 }
 ```
 
+各カメラには取得条件も書ける（M7、SPEC 10.4。省略時の既定：`pixel_format` auto、`exposure` unchanged、`keep_frame_rate` true、
+`detect_interval` 3、`warm_start_pose` true）。意味と調整の手順は [viewpoint-tuning.md](viewpoint-tuning.md) の3・4章。
+
+```json
+    {"id": "cam_primary", "device": "/dev/video0", "tracking_calibration": "tracking.yml",
+     "width_px": 1280, "height_px": 720, "fps": 30, "enabled": true,
+     "pixel_format": "MJPG", "exposure": "manual", "exposure_absolute": 156, "keep_frame_rate": true, "detect_interval": 3}
+```
+
+普段の視聴距離 `eye_z_ref_m`（SPEC 10.6、奥行き軸のモードで使う）は `./build/madoverse-calibrate viewer --output local/viewer.json --eye-z-ref-m 0.8`
+で書き、Windowに `--viewer local/viewer.json` で渡す（面Aの平面から普段の席の両眼の中点までの距離をメジャーで測る）。
+
 相対パスは `cameras.json` の置き場所から解決する。`cameras.json` を作らずに `local/tracking.yml` だけを渡しても、
 `cam_primary` の `mono_pnp` として同じ意味で読む（旧1台設定の移行、T28）。単眼では2台目やステレオ校正のファイルを要求しない。
 

@@ -18,6 +18,8 @@ struct WindowOptions {
     std::optional<Vec3> fixedEye;           // mode fixed
     std::string replayPath;                 // mode replay: a render-eye log
     std::string camerasPath, modelPath, modelManifestPath; // mode camera
+    std::string viewerPath;                 // viewer.json: eye_z_ref_m (SPEC 10.6); default: reference eye z
+    std::string trackingConfigPath;         // tracking states and One Euro (config/sample/tracking-runtime.json format)
     bool serve = false;
     int port = -1;                          // -1: runtime setting, 0: any free port
     std::string webRoot;                    // default: <resource root>/web

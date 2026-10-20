@@ -526,6 +526,9 @@ std::optional<portal::EyeCandidate> StereoTracker::mono(const CameraFrame& frame
     const portal::PoseEstimate pose = portal::estimateFacePose(leftCamera ? left_ : right_, *frame.landmarks);
     portal::EyeCandidate c;
     c.confidence = frame.confidence;
+    const portal::Mat4& m = (leftCamera ? left_ : right_).worldFromCamera;
+    c.rayOriginWorldM = {m.m[12], m.m[13], m.m[14]}; // SPEC 10.6: z modes move along this camera's ray
+    c.hasRayOrigin = true;
     if (!pose.valid) {
         c.rejectionReason = pose.reason;
         return c;
@@ -556,6 +559,10 @@ std::vector<Observation> StereoTracker::poll(int64_t nowNs) {
                 c.reprojectionRmsPx = s.reprojectionRmsPx;
                 c.cameraDepthM = s.cameraDepthM;
                 c.yawDegrees = s.yawDegrees;
+                // SPEC 10.6: the ray from the reference (left) camera to the triangulated point.
+                const portal::Mat4& m = left_.worldFromCamera;
+                c.rayOriginWorldM = {m.m[12], m.m[13], m.m[14]};
+                c.hasRayOrigin = true;
                 stereoCandidate = c;
             } else status_.lastStereoReason = s.reason;
         } else {

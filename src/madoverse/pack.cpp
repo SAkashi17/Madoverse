@@ -144,7 +144,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (!root.isObject()) bad("manifest", "expected an object");
     allowKeys(root, "manifest",
               {"schema_version", "id", "version", "title", "representation", "depth_level", "origin", "world_units", "T_W_S", "source_camera",
-               "supported_eye_volume", "timeline", "assets", "nodes", "quality", "provenance_file"});
+               "supported_eye_volume", "eye_z_mode", "timeline", "assets", "nodes", "quality", "provenance_file"});
     PackManifest p;
     p.directory = directory;
     if (integer(need(root, "schema_version", "manifest"), "schema_version") != 2) bad("schema_version", "must be 2");
@@ -156,6 +156,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     p.representation = oneOf(need(root, "representation", "manifest"), "representation",
                              {"planar_video", "panorama_video", "layered_scene_video", "world_scene"});
     p.depthLevel = oneOf(need(root, "depth_level", "manifest"), "depth_level", {"D0", "D1", "D2", "D3"});
+    if (const Json* z = root.find("eye_z_mode")) p.eyeZMode = oneOf(*z, "eye_z_mode", {"fixed", "smoothed", "tracked"});
     const std::map<std::string, std::string> level{
         {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"world_scene", "D3"}};
     if (level.at(p.representation) != p.depthLevel)

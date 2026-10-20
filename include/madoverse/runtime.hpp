@@ -2,6 +2,7 @@
 
 // runtime.json (SPEC 9.1, 16.2): the Window's rendering, streaming and logging limits.
 // Only the keys implemented so far are accepted; unknown keys are rejected rather than ignored.
+#include <array>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -43,6 +44,11 @@ struct RuntimeConfig {
     std::string sceneTransition = "fade_black_500ms"; // fade_black_500ms | none
     // Studio (SPEC 7.2): the loopback port the /studio/api/v1 relay forwards to; 0: no Studio.
     int studioPort = 8766;
+    // Viewpoint (SPEC 10.4-10.6, 16.2). eye_z_mode auto follows the scene pack (or its geometry).
+    std::string eyeZMode = "auto";              // auto | fixed | smoothed | tracked
+    double renderTimeExtrapolationMs = 100;     // cap of the render-time extrapolation; 0: off
+    std::array<double, 3> viewpointGain{1, 1, 1}; // M8 (kept, not used yet)
+    double edgeDim = 0.15;                      // M8 (kept, not used yet)
     int64_t renderPeriodNs() const;
     int64_t frameSetDeadlineNs() const;
 };

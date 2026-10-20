@@ -10,6 +10,7 @@
 #include "madoverse/scene.hpp"
 #include "madoverse/studio_relay.hpp"
 #include "madoverse/tracking.hpp"
+#include "madoverse/viewpoint.hpp"
 #include "portal/geometry.hpp"
 #include "portal/tracking.hpp"
 
@@ -125,6 +126,7 @@ struct Incoming {
     std::shared_ptr<const PreparedScene> scene;        // null: foundation_lab
     std::shared_ptr<PlaybackSession> playback;         // may be null
     std::vector<PackIssue> warnings;
+    ZModeChoice zChoice{ZAxisMode::tracked, "builtin"}; // SPEC 10.6, decided while preparing
 };
 
 } // namespace
@@ -135,6 +137,8 @@ void requestWindowReload() { gReload.store(true); }
 struct WindowApp::Impl {
     WindowOptions options;
     RuntimeConfig runtime;
+    std::optional<double> viewerZRef;                  // viewer.json eye_z_ref_m (SPEC 10.6)
+    portal::TrackingConfig trackingConfig;             // states and One Euro (--tracking-config; SPEC 10.4 tuning)
     Screens screens;
     uint64_t surfaceSetGeneration = 1, layoutGeneration = 1, calibrationGeneration = 1;
     EyeBox manualVolume{};
@@ -173,6 +177,8 @@ struct WindowApp::Impl {
     // ---- the active scene (render thread writes; HTTP threads read under sceneMutex) ----------
     mutable std::mutex sceneMutex;
     std::shared_ptr<const PackManifest> activePack;    // null: foundation_lab
+    std::shared_ptr<const PreparedScene> activeScene;  // null: foundation_lab
+    ZModeChoice sceneZ{ZAxisMode::tracked, "builtin"}; // the active scene's depth-axis mode (render thread)
     std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
     SceneRequest activeRequest;
     uint64_t sceneCommits = 0, contentEpochBase = 0, lastContentEpoch = 1;
@@ -210,6 +216,7 @@ struct WindowApp::Impl {
     std::set<std::string> knownSurfaces;
     Screens screensForChecks;
     std::optional<std::pair<double, double>> mouse;
+    std::optional<std::string> pendingZSetting;        // POST /api/v1/viewpoint, applied by the render thread
     std::atomic<bool> trackingReset{false}, trackingEnabled{true};
     struct Viewport {
         double width = 0, height = 0, dpr = 0;
@@ -262,6 +269,8 @@ struct WindowApp::Impl {
                                          std::to_string(replay.size()) + " cycles)");
         }
         libraryDir = expandHome(!options.libraryDir.empty() ? options.libraryDir : runtime.libraryDir);
+        if (!options.viewerPath.empty()) viewerZRef = loadViewerConfig(options.viewerPath).eyeZRefM;
+        if (!options.trackingConfigPath.empty()) trackingConfig = portal::loadTrackingConfig(options.trackingConfigPath);
         if (options.webRoot.empty()) options.webRoot = std::string(PORTAL_RESOURCE_ROOT) + "/web";
         rememberSurfaces();
     }
@@ -273,8 +282,15 @@ struct WindowApp::Impl {
         screensForChecks = screens;
     }
 
+    // SPEC 10.6: the runtime setting wins over the scene; auto follows the scene.
+    ZAxisMode effectiveZMode() const { return runtime.eyeZMode == "auto" ? sceneZ.mode : zAxisModeFromString(runtime.eyeZMode); }
+
     void makeProvider() {
         EyeProviderConfig config;
+        config.tracking = trackingConfig;
+        config.zMode = effectiveZMode();
+        config.eyeZRefM = viewerZRef;
+        config.extrapolationCapNs = int64_t(std::llround(runtime.renderTimeExtrapolationMs * 1e6));
         provider = std::make_unique<EyeProvider>(screens, config);
         if (activePack) provider->setMaterialVolumes({activePack->supportedEyeVolume});
     }
@@ -293,10 +309,17 @@ struct WindowApp::Impl {
         o.width = primary->width;
         o.height = primary->height;
         o.requestedFps = primary->fps;
+        o.pixelFormat = primary->pixelFormat;
+        o.exposureMode = primary->exposure;
+        o.exposureAbsolute = primary->exposureAbsolute;
+        o.keepFrameRate = primary->keepFrameRate;
+        o.detectInterval = primary->detectInterval;
+        o.warmStartPose = primary->warmStartPose;
         o.modelPath = options.modelPath;
         o.modelManifestPath = options.modelManifestPath;
         o.calibrationPath = primary->trackingCalibration;
         o.referenceEye = screens.layout.referenceEye;
+        o.tracking = trackingConfig;
         const std::string cameraId = primary->id;
         o.onObservation = [this, cameraId, generation = calibration.generation](uint64_t sequence, int64_t received, int64_t completed,
                                                                                  const std::vector<portal::EyeCandidate>& candidates) {
@@ -428,6 +451,12 @@ struct WindowApp::Impl {
                 std::string failure;
                 try {
                     result = prepareIncoming(request);
+                    Screens checkScreens;
+                    {
+                        std::lock_guard<std::mutex> lock(shared);
+                        checkScreens = screensForChecks;
+                    }
+                    result->zChoice = chooseZMode(result->pack.get(), result->scene.get(), checkScreens);
                 } catch (const std::exception& e) {
                     failure = e.what();
                 }
@@ -525,6 +554,7 @@ struct WindowApp::Impl {
             old = std::move(playback);
             playback = incoming->playback;
             activePack = incoming->pack;
+            activeScene = incoming->scene;
             activeRequest = incoming->request;
             activeWarnings = incoming->warnings;
             ++sceneCommits;
@@ -535,6 +565,9 @@ struct WindowApp::Impl {
         contentEpochBase = lastContentEpoch; // the next scene's epochs continue after the last one used
         prepared.reset();
         provider->setMaterialVolumes(activePack ? std::vector<EyeBox>{activePack->supportedEyeVolume} : std::vector<EyeBox>{});
+        // The new scene's depth-axis mode: at once while the picture is black, else over 0.5 s.
+        sceneZ = incoming->zChoice;
+        provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
         if (playback) playback->setAudioTransition(0, 0);
         if (playback) playback->setAudioTransition(1, fadeNs() / 1e6);
         if (incoming->request.kind == SceneRequest::library) saveLastScene(incoming->request);
@@ -728,6 +761,15 @@ struct WindowApp::Impl {
 
     // ---- eye --------------------------------------------------------------------------------
     RenderEye eyeFor(int64_t now) {
+        std::optional<std::string> zSetting;
+        {
+            std::lock_guard<std::mutex> lock(shared);
+            zSetting.swap(pendingZSetting);
+        }
+        if (zSetting) {
+            runtime.eyeZMode = *zSetting;
+            if (provider) provider->setZMode(effectiveZMode(), now, false); // the user's change: z moves over 0.5 s
+        }
         if (options.mode == "replay") {
             const int64_t elapsed = now - startedNs;
             while (replayIndex + 1 < replay.size() && replay[replayIndex + 1].renderNs - replay.front().renderNs <= elapsed) ++replayIndex;
@@ -739,10 +781,11 @@ struct WindowApp::Impl {
                 std::lock_guard<std::mutex> lock(cameraMutex);
                 cameraQueue.clear();
             }
-            provider->setManualEye(screens.layout.referenceEye, EyeSource::reference, now);
+            provider->setManualEye(screens.layout.referenceEye, EyeSource::reference, now, true);
             return provider->frame(now);
         }
-        if (options.mode == "fixed") provider->setManualEye(*options.fixedEye, EyeSource::mouse, now);
+        // --eye is the exact diagnostic eye (geometry checks): no depth-axis rule.
+        if (options.mode == "fixed") provider->setManualEye(*options.fixedEye, EyeSource::mouse, now, true);
         else if (options.mode == "trajectory") provider->setManualEye(trajectoryEye(manualVolume, double(now - startedNs) * 1e-9), EyeSource::trajectory, now);
         else if (options.mode == "mouse") {
             std::optional<std::pair<double, double>> m;
@@ -865,6 +908,7 @@ struct WindowApp::Impl {
             surfaceSetGeneration = generation;
             ++layoutGeneration;
             if (screens.hasObservationVolume) manualVolume = screens.observationVolume;
+            if (sceneZ.source == "geometry") sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens);
             makeProvider();
             rememberSurfaces();
             ++reloadsOk;
@@ -949,11 +993,20 @@ struct WindowApp::Impl {
         const int64_t now = nowNs();
         const std::string scene = sceneJson();
         const auto session = activePlayback();
-        out << "{\"app\":\"madoverse-window\",\"version\":\"0.6.0-m6\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
+        out << "{\"app\":\"madoverse-window\",\"version\":\"0.7.0-m7\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
             << ",\"server_epoch\":" << jsonQuote(publisher->epoch()) << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
             << ",\"eye\":{\"state\":" << jsonQuote(lastEye.state) << ",\"source\":" << jsonQuote(toString(lastEye.source))
             << ",\"selection\":" << jsonQuote(lastEye.selection) << ",\"render_eye_world_m\":" << vec(lastEye.renderEyeWorldM)
-            << ",\"rejection_reason\":" << jsonQuote(lastEye.rejectionReason) << "}"
+            << ",\"rejection_reason\":" << jsonQuote(lastEye.rejectionReason) << ",\"measured_world_m\":" << vec(lastEye.measuredWorldM)
+            << ",\"z_mode\":" << jsonQuote(toString(lastEye.zMode)) << ",\"z_blend\":" << lastEye.zBlend
+            << ",\"velocity_mps\":" << vec(lastEye.velocityWorldMps) << ",\"extrapolation_ms\":" << double(lastEye.extrapolationNs) / 1e6
+            << ",\"extrapolation_weight\":" << lastEye.extrapolationWeight
+            << ",\"observation_age_ms\":" << (lastEye.observedNs > 0 ? double(lastEye.renderNs - lastEye.observedNs) / 1e6 : -1.0) << "}"
+            << ",\"viewpoint\":{\"eye_z_mode_setting\":" << jsonQuote(runtime.eyeZMode) << ",\"scene_z_mode\":" << jsonQuote(toString(sceneZ.mode))
+            << ",\"scene_z_mode_source\":" << jsonQuote(sceneZ.source) << ",\"scene_window_distance_m\":"
+            << (std::isfinite(sceneZ.distanceM) ? std::to_string(sceneZ.distanceM) : std::string("null"))
+            << ",\"eye_z_ref_m\":" << (provider ? provider->eyeZRefM() : screens.layout.referenceEye.z)
+            << ",\"render_time_extrapolation_ms\":" << runtime.renderTimeExtrapolationMs << "}"
             << ",\"tracking\":{\"enabled\":" << (trackingEnabled.load() ? "true" : "false") << '}'
             << ",\"screens\":{\"path\":" << jsonQuote(options.screensPath) << ",\"calibration_status\":" << jsonQuote(screens.layout.calibrationStatus)
             << ",\"layout_generation\":" << big(layoutGeneration) << ",\"surface_set_generation\":" << big(surfaceSetGeneration)
@@ -1000,6 +1053,8 @@ struct WindowApp::Impl {
             const auto m = camera->metrics();
             out << ",\"camera\":{\"capture_hz\":" << m.captureHz << ",\"inference_hz\":" << m.inferenceHz << ",\"accepted_hz\":" << m.acceptedHz
                 << ",\"pixel_format\":" << jsonQuote(m.pixelFormat) << ",\"diagnostic\":" << jsonQuote(m.diagnostic)
+                << ",\"capture_controls\":" << jsonQuote(m.captureControls) << ",\"detected_frames\":" << m.detectedFrames
+                << ",\"flow_frames\":" << m.flowFrames << ",\"flow_lost\":" << m.flowLost << ",\"warm_starts\":" << m.warmStarts
                 << ",\"queue_dropped\":" << cameraQueueDropped << "}";
         }
         out << '}';
@@ -1113,6 +1168,41 @@ struct WindowApp::Impl {
         } catch (const std::exception& e) {
             return error(400, e.what());
         }
+        return {204, "application/json", "", {}};
+    }
+
+    // SPEC 10.6, 16.2: the user's depth-axis mode (auto: follow the scene), kept in runtime.json.
+    HttpResponse handleViewpoint(const HttpRequest& r) {
+        if (options.mode == "replay") return error(409, "the eye follows the recording during a replay");
+        std::string mode;
+        try {
+            const Json body = Json::parse(r.body);
+            const Json* m = body.isObject() ? body.find("eye_z_mode") : nullptr;
+            if (!m || !m->isString() || body.members().size() != 1) return error(400, "{\"eye_z_mode\": \"auto|fixed|smoothed|tracked\"} required");
+            mode = m->string();
+            if (mode != "auto" && mode != "fixed" && mode != "smoothed" && mode != "tracked")
+                return error(400, "eye_z_mode must be auto, fixed, smoothed or tracked");
+        } catch (const std::exception& e) {
+            return error(400, e.what());
+        }
+        if (!options.runtimePath.empty()) {
+            std::lock_guard<std::mutex> lock(runtimeSaveMutex);
+            try {
+                RuntimeConfig saved = loadRuntimeConfig(options.runtimePath);
+                saved.eyeZMode = mode;
+                saveRuntimeConfig(saved, options.runtimePath);
+                ++runtimeSaves;
+                runtimeSaveError.clear();
+            } catch (const std::exception& e) {
+                runtimeSaveError = e.what();
+                return error(500, std::string("cannot save the runtime settings: ") + e.what());
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(shared);
+            pendingZSetting = mode;
+        }
+        lastSnapshotNs = 0;
         return {204, "application/json", "", {}};
     }
 
@@ -1253,6 +1343,7 @@ struct WindowApp::Impl {
             return {204, "application/json", "", {}};
         }
         if (path == "/api/v1/playback" && r.method == "POST") return handlePlayback(r);
+        if (path == "/api/v1/viewpoint" && r.method == "POST") return handleViewpoint(r);
         if (path == "/api/v1/tracking" && r.method == "POST") {
             if (options.mode == "replay") return error(409, "the eye follows the recording during a replay");
             try {

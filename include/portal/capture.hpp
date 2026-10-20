@@ -11,11 +11,15 @@ struct CameraCaptureSettings {
     std::string device="/dev/video0";
     int width=1280,height=720;
     double requestedFps=30,timeoutSeconds=120;
+    std::string pixelFormat="auto",exposureMode="unchanged"; // as CameraTrackerOptions
+    int exposureAbsolute=0;
+    bool keepFrameRate=false;
 };
 struct CameraCaptureSummary {
     uint64_t decoded=0,dequeued=0;
     double elapsedSeconds=0;
     std::string pixelFormat;
+    std::string controls; // exposure controls the camera accepted
 };
 // Uses the same nonblocking V4L2 acquisition as CameraTracker. Return false from
 // the consumer to stop. Driver ioctl/decode blocking is not forcibly cancelled.

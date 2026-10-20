@@ -47,6 +47,7 @@
     return { text: '基準シーン', depth: false };
   }
 
+  const zModes = { fixed: '固定', smoothed: '弱めに追う', tracked: 'そのまま追う' };
   const eyeStates = {
     tracking: '追跡中', holding: '直前の視点を保持', outside_eyebox: '観察範囲の外', unacquired: '顔を探しています',
     waiting: '追跡を待っています', recovering: '復帰中',
@@ -66,6 +67,14 @@
     const eye = eyeStates[s.eye.state] || s.eye.state;
     $('#eye-state').textContent = s.tracking.enabled ? eye : '追跡オフ（基準の眼の位置）';
     $('#tracking').checked = s.tracking.enabled;
+    if (s.viewpoint) {
+      // SPEC 10.6: the user's setting; auto follows the scene (its pack, or its geometry).
+      const v = s.viewpoint;
+      $('#eye-z-mode').value = v.eye_z_mode_setting;
+      const source = { pack: '風景パックの指定', geometry: '窓から一番近い物までの距離', builtin: '基本画面' }[v.scene_z_mode_source] || v.scene_z_mode_source;
+      const distance = typeof v.scene_window_distance_m === 'number' ? `、${v.scene_window_distance_m.toFixed(2)} m` : '';
+      $('#eye-z-note').textContent = `この風景の自動設定: ${zModes[v.scene_z_mode] || v.scene_z_mode}（${source}${distance}）`;
+    }
     const p = s.playback;
     $('#playback').hidden = !p;
     $('#playback-off').hidden = Boolean(p);
@@ -162,6 +171,7 @@
   $('#volume').addEventListener('input', (e) => { $('#volume-db').textContent = `${e.target.value} dB`; });
   $('#mute').addEventListener('change', (e) => playback({ mute: e.target.checked ? '1' : '0' }));
   $('#tracking').addEventListener('change', (e) => send('/api/v1/tracking', { enabled: e.target.checked }).then(refresh));
+  $('#eye-z-mode').addEventListener('change', (e) => send('/api/v1/viewpoint', { eye_z_mode: e.target.value }).then(refresh));
 
   refresh();
   refreshScenes();

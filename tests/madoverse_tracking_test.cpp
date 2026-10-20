@@ -1,8 +1,11 @@
-// M2 tracking tests (SPEC 18.1): T09, T10, T11, T12, T28, T29 (eye/landmark/render-eye part).
+// M2 tracking tests (SPEC 18.1): T09, T10, T11, T12, T28, T29 (eye/landmark/render-eye part);
+// M7: T53 (depth-axis modes) and T54 (smoothness), and T29 again with the M7 settings.
 // Synthetic, noise-free input: the five face-model points are placed at a known world eye and
 // projected into known cameras with distortion; expected values come from that construction.
 #include "madoverse/stereo.hpp"
 #include "madoverse/tracking.hpp"
+#include "madoverse/viewpoint.hpp"
+#include "portal/landmark_flow.hpp"
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -13,6 +16,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <random>
@@ -824,6 +828,564 @@ void t29Replay() {
     expect(replay.frame(renderTimes.back() + kFrameNs).timeBaseGeneration == 2, "T29 time base generation advances on seek");
 }
 
+// ---------------------------------------------------------------------------------------------
+// M7 (SPEC 10.4, 10.6): depth-axis modes, render-time extrapolation, optical flow, warm-started PnP.
+
+// The intersection of the ray from origin through p with the plane z, written independently of
+// the provider.
+Vec3 rayPlane(const Vec3& origin, const Vec3& p, double z) {
+    const double t = (z - origin.z) / (p.z - origin.z);
+    return {origin.x + t * (p.x - origin.x), origin.y + t * (p.y - origin.y), z};
+}
+
+LandmarkObservation noFace(uint64_t sequence, int64_t receivedNs) {
+    LandmarkObservation none;
+    none.cameraId = "cam_primary";
+    none.frameSequence = sequence;
+    none.receivedNs = receivedNs;
+    none.completedNs = receivedNs + 15 * kMs;
+    none.candidateIndex = -1;
+    return none;
+}
+
+void t53ZModes() {
+    const auto L = leftCamera();
+    const Vec3 origin{0, 0.22, 0}; // the left camera's centre in W
+    auto eyeAt = [](int i) {
+        const double s = i * 0.05;
+        return Vec3{0.06 * std::sin(s), 0.02 + 0.02 * std::cos(1.3 * s), 0.85 + 0.15 * std::sin(0.7 * s)};
+    };
+    for (ZAxisMode mode : {ZAxisMode::fixed, ZAxisMode::smoothed, ZAxisMode::tracked}) {
+        EyeProviderConfig config;
+        config.zMode = mode;
+        config.eyeZRefM = 0.8;
+        EyeProvider provider(l2(), config);
+        portal::OneEuroFilter zFilter({0.3, 0.0, 1.0});
+        int64_t t = 1'000'000'000;
+        int trackingFrames = 0;
+        for (int i = 0; i < 150; ++i) {
+            t += kFrameNs;
+            const Observation o = monoObservation(L, i + 1, {face("cam_primary", i + 1, t, project(L, facePoints(L, eyeAt(i), 0)))}, t, t + 15 * kMs);
+            expect(o.candidates.size() == 1 && o.candidates[0].hasRayOrigin && portal::length(o.candidates[0].rayOriginWorldM - origin) == 0,
+                   "T53 mono candidates carry the camera centre as ray origin");
+            const Vec3 measured = o.candidates[0].eyeWorldM;
+            const double zs = zFilter.filter({0, 0, measured.z}, t).z;
+            provider.observe(o);
+            const RenderEye r = provider.frame(t + 25 * kMs);
+            expect(r.zMode == mode && r.zBlend == 1, "T53 mode and blend recorded");
+            expect(portal::length(r.measuredWorldM - measured) == 0, "T53 the estimate before the z mode is kept (measured)");
+            const Vec3 expected = mode == ZAxisMode::fixed      ? rayPlane(origin, measured, 0.8)
+                                  : mode == ZAxisMode::smoothed ? rayPlane(origin, measured, 0.8 + 0.5 * (zs - 0.8))
+                                                                : measured;
+            nearly(portal::length(r.rawWorldM - expected), 0, 1e-9, std::string("T53 ") + toString(mode) + " input = ray/plane intersection");
+            if (r.state != "tracking") continue;
+            ++trackingFrames;
+            if (mode == ZAxisMode::fixed) nearly(r.renderEyeWorldM.z, 0.8, 1e-12, "T53 fixed: render z = eye_z_ref_m");
+            if (mode == ZAxisMode::smoothed) nearly(r.renderEyeWorldM.z, 0.8 + 0.5 * (zs - 0.8), 1e-12, "T53 smoothed: z = ref + 0.5 (z_smoothed - ref)");
+            if (mode == ZAxisMode::tracked)
+                expect(portal::length(r.renderEyeWorldM - r.filteredWorldM) == 0, "T53 tracked: the filtered eye unchanged");
+            // Fixed and smoothed keep the render eye on the ray from the camera through the filtered eye.
+            if (mode != ZAxisMode::tracked)
+                nearly(portal::length(r.renderEyeWorldM - rayPlane(origin, r.filteredWorldM, r.renderEyeWorldM.z)), 0, 1e-9,
+                       "T53 render eye on the camera ray");
+            // One eye for every surface.
+            const ViewPlan plan = planViews(l2(), r.renderEyeWorldM);
+            expect(portal::length(plan.eye - r.renderEyeWorldM) == 0 && plan.targets.size() == 2, "T53 all surfaces use the one render eye");
+        }
+        expect(trackingFrames > 100, "T53 the trajectory is tracked");
+    }
+    // Without a ray origin (manual input) x and y stay; exact eyes bypass the rule.
+    {
+        EyeProviderConfig config;
+        config.zMode = ZAxisMode::fixed;
+        config.eyeZRefM = 0.8;
+        EyeProvider provider(l2(), config);
+        provider.setManualEye({0.05, 0.02, 0.65}, EyeSource::mouse, 0);
+        RenderEye r = provider.frame(kMs);
+        expect(portal::length(r.renderEyeWorldM - Vec3{0.05, 0.02, 0.8}) == 0 && r.selection == "manual_input" &&
+                   portal::length(r.measuredWorldM - Vec3{0.05, 0.02, 0.65}) == 0,
+               "T53 mouse: x, y kept, z fixed");
+        provider.setManualEye({0.05, 0.02, 0.65}, EyeSource::mouse, 0, true);
+        r = provider.frame(2 * kMs);
+        expect(portal::length(r.renderEyeWorldM - Vec3{0.05, 0.02, 0.65}) == 0 && r.selection == "manual_exact", "T53 exact eye bypasses the mode");
+        provider.setManualEye({0.0, 0.0, 0.8}, EyeSource::reference, 0, true);
+        expect(portal::length(provider.frame(3 * kMs).renderEyeWorldM - Vec3{0, 0, 0.8}) == 0, "T53 tracking off: the reference eye");
+        // eye_z_ref_m defaults to the reference eye's z.
+        EyeProvider defaults(l2(), EyeProviderConfig{});
+        nearly(defaults.eyeZRefM(), 0.8, 0, "T53 eye_z_ref_m defaults to the reference eye z");
+        // Smoothed manual z: the input moves, a repeated render time does not restart the smoothing.
+        EyeProviderConfig smoothed;
+        smoothed.zMode = ZAxisMode::smoothed;
+        smoothed.eyeZRefM = 0.8;
+        EyeProvider s(l2(), smoothed);
+        portal::OneEuroFilter reference({0.3, 0.0, 1.0});
+        double z = 0;
+        for (int i = 1; i <= 40; ++i) {
+            const double input = i < 20 ? 0.7 : 1.0;
+            s.setManualEye({0.0, 0.0, input}, EyeSource::mouse, 0);
+            z = s.frame(i * kFrameNs).renderEyeWorldM.z;
+            nearly(z, 0.8 + 0.5 * (reference.filter({0, 0, input}, i * kFrameNs).z - 0.8), 1e-12, "T53 smoothed mouse z");
+        }
+        nearly(s.frame(40 * kFrameNs).renderEyeWorldM.z, z, 0, "T53 a repeated render time keeps the smoothed z");
+    }
+    // Switching: immediate during a fade, otherwise z moves over 0.5 s; a switch during a switch is continuous.
+    {
+        EyeProviderConfig config;
+        config.eyeZRefM = 0.8;
+        EyeProvider provider(l2(), config);
+        const int64_t t = 10'000'000'000;
+        provider.setManualEye({0.05, 0.02, 0.65}, EyeSource::mouse, t);
+        nearly(provider.frame(t).renderEyeWorldM.z, 0.65, 0, "T53 tracked mouse z");
+        provider.setZMode(ZAxisMode::fixed, t, false);
+        RenderEye r = provider.frame(t + 250 * kMs);
+        nearly(r.renderEyeWorldM.z, 0.725, 1e-12, "T53 halfway after 0.25 s");
+        nearly(r.zBlend, 0.5, 1e-12, "T53 blend recorded");
+        nearly(provider.frame(t + 500 * kMs).renderEyeWorldM.z, 0.8, 0, "T53 the new mode after 0.5 s");
+        provider.setZMode(ZAxisMode::tracked, t + 600 * kMs, true);
+        nearly(provider.frame(t + 600 * kMs).renderEyeWorldM.z, 0.65, 0, "T53 immediate switch (scene fade)");
+        provider.setManualEye({0.05, 0.02, 1.0}, EyeSource::mouse, t);
+        nearly(provider.frame(t + 700 * kMs).renderEyeWorldM.z, 1.0, 0, "T53 tracked follows the input");
+        provider.setZMode(ZAxisMode::fixed, t + 700 * kMs, false);
+        const double before = provider.frame(t + 950 * kMs).renderEyeWorldM.z;
+        provider.setZMode(ZAxisMode::smoothed, t + 950 * kMs, false);
+        const double after = provider.frame(t + 950 * kMs).renderEyeWorldM.z;
+        nearly(after, before, 1e-12, "T53 a switch during a switch starts from the blend");
+        r = provider.frame(t + 1450 * kMs);
+        expect(r.zMode == ZAxisMode::smoothed && r.zBlend == 1, "T53 second switch completes after 0.5 s");
+    }
+    // Mode from the content: pack value, else the distance of the nearest visible geometry.
+    {
+        const Screens screens = l2();
+        auto quad = [](double xMin, double xMax, double y0, double y1, double z0, double z1) {
+            PreparedNode n;
+            n.id = "quad";
+            const std::array<Vec3, 4> c{Vec3{xMin, y0, z0}, Vec3{xMax, y0, z0}, Vec3{xMin, y1, z1}, Vec3{xMax, y1, z1}};
+            for (const auto& p : c) n.vertices.insert(n.vertices.end(), {float(p.x), float(p.y), float(p.z), 0, 0, 1, 1, 1, 1});
+            n.indices = {0, 1, 3, 0, 3, 2};
+            return n;
+        };
+        auto wall = [&](double depth) {
+            PreparedScene s;
+            s.nodes.push_back(quad(-0.3, 0.3, -0.4, 0.4, -depth, -depth)); // behind A only (B is the plane x = 0.31)
+            return s;
+        };
+        PackManifest pack;
+        pack.supportedEyeVolume = screens.observationVolume;
+        const std::vector<std::pair<double, ZAxisMode>> cases{
+            {0.49, ZAxisMode::tracked}, {0.51, ZAxisMode::smoothed}, {1.49, ZAxisMode::smoothed}, {1.51, ZAxisMode::fixed}};
+        for (const auto& [depth, expected] : cases) {
+            const PreparedScene s = wall(depth);
+            const ZModeChoice c = chooseZMode(&pack, &s, screens);
+            expect(c.mode == expected && c.source == "geometry", "T53 a wall " + std::to_string(depth) + " m behind the window");
+            nearly(c.distanceM, depth, 1e-6, "T53 window distance of the wall");
+        }
+        // A floor seen through the bottom edge: the nearest visible point decides, not the nearest point.
+        PreparedScene floor;
+        floor.nodes.push_back(quad(-0.3, 0.3, -0.5, -0.5, -0.3, -3.0)); // starts 0.3 m behind, below the window
+        const ZModeChoice f = chooseZMode(&pack, &floor, screens);
+        // From the highest, nearest eye (y 0.15, z 0.6) over the window's lower edge (y -0.2, z 0):
+        // the line reaches y = -0.5 at 0.3 / (0.35 / 0.6) = 0.514 m behind the window.
+        nearly(f.distanceM, 0.3 / (0.35 / 0.6) + 0.0125, 0.0125, "T53 floor: nearest point seen through the window (2 cm sampling)");
+        expect(f.mode == ZAxisMode::smoothed, "T53 floor mode");
+        // Geometry nobody sees through a required surface does not count; a panorama alone is fixed.
+        PreparedScene hidden = wall(2.0);
+        hidden.nodes.push_back(quad(3, 4, -0.2, 0.2, -0.2, -0.2));
+        nearly(chooseZMode(&pack, &hidden, screens).distanceM, 2.0, 1e-6, "T53 geometry outside every view is ignored");
+        PreparedScene panorama;
+        PreparedNode background;
+        background.background = true;
+        panorama.nodes.push_back(background);
+        const ZModeChoice p = chooseZMode(&pack, &panorama, screens);
+        expect(p.mode == ZAxisMode::fixed && !std::isfinite(p.distanceM), "T53 a panorama alone: fixed");
+        pack.eyeZMode = "tracked";
+        const PreparedScene far = wall(5);
+        expect(chooseZMode(&pack, &far, screens).mode == ZAxisMode::tracked && chooseZMode(&pack, &far, screens).source == "pack",
+               "T53 the pack's eye_z_mode wins");
+        const ZModeChoice builtin = chooseZMode(nullptr, nullptr, screens);
+        expect(builtin.mode == ZAxisMode::tracked && builtin.source == "builtin", "T53 foundation_lab: tracked");
+        expect(zModeForDistance(1.5) == ZAxisMode::fixed && zModeForDistance(0.5) == ZAxisMode::smoothed, "T53 thresholds inclusive");
+    }
+    // Logs: schema 2 keeps both z values and the extrapolation; schema 1 still reads.
+    {
+        const auto dir = tempDir("t53");
+        EyeProviderConfig config;
+        config.zMode = ZAxisMode::smoothed;
+        config.extrapolationCapNs = 100 * kMs;
+        EyeProvider provider(l2(), config);
+        std::vector<RenderEye> live;
+        {
+            RenderEyeLog log((dir / "render.csv").string());
+            int64_t t = 1'000'000'000;
+            for (int i = 0; i < 60; ++i) {
+                t += kFrameNs;
+                const Vec3 eye{-0.15 + 0.01 * i, 0.02, 0.9};
+                provider.observe(monoObservation(L, i + 1, {face("cam_primary", i + 1, t, project(L, facePoints(L, eye, 0)))}, t, t + 15 * kMs));
+                for (int64_t at : {t + 20 * kMs, t + 30 * kMs}) {
+                    live.push_back(provider.frame(at));
+                    log.write(live.back());
+                }
+            }
+        }
+        const auto logged = readRenderEyeLog((dir / "render.csv").string());
+        expect(logged.size() == live.size(), "T53 log length");
+        bool extrapolated = false;
+        for (size_t i = 0; i < live.size(); ++i) {
+            const auto& a = live[i];
+            const auto& b = logged[i];
+            expect(a.zMode == b.zMode && a.zBlend == b.zBlend && portal::length(a.measuredWorldM - b.measuredWorldM) == 0 &&
+                       portal::length(a.velocityWorldMps - b.velocityWorldMps) == 0 && a.extrapolationNs == b.extrapolationNs &&
+                       a.extrapolationWeight == b.extrapolationWeight && portal::length(a.renderEyeWorldM - b.renderEyeWorldM) == 0,
+                   "T53 schema 2 round trip");
+            extrapolated = extrapolated || (b.extrapolationNs > 0 && b.extrapolationWeight > 0);
+            expect(a.measuredWorldM.z != a.renderEyeWorldM.z || a.state != "tracking" || i < 4, "T53 estimated and rendered z both kept");
+        }
+        expect(extrapolated, "T53 the recording contains extrapolated cycles");
+        std::ofstream v1(dir / "v1.csv");
+        v1 << "schema_version,cycle,render_ns,observation_sequence,observed_ns,completed_ns,source,state,"
+              "raw_x_m,raw_y_m,raw_z_m,filtered_x_m,filtered_y_m,filtered_z_m,render_x_m,render_y_m,render_z_m,"
+              "selection,accepted,rejection_reason,target_generation,calibration_generation,reset_generation,time_base_generation\n"
+           << "1,1,5,0,0,0,mouse,tracking,0.1,0,0.8,0.1,0,0.8,0.1,0,0.8,manual_input,1,,0,1,0,1\n";
+        v1.close();
+        const auto old = readRenderEyeLog((dir / "v1.csv").string());
+        expect(old.size() == 1 && old[0].zMode == ZAxisMode::tracked && portal::length(old[0].measuredWorldM - Vec3{0.1, 0, 0.8}) == 0,
+               "T53 schema 1 logs still read (no z mode: tracked)");
+        std::filesystem::remove_all(dir);
+    }
+    // Configuration files: viewer.json and the camera conditions in cameras.json.
+    {
+        const auto dir = tempDir("t53-config");
+        std::ofstream(dir / "viewer.json") << "{\"schema_version\": 1, \"eye_z_ref_m\": 0.75}\n";
+        nearly(loadViewerConfig((dir / "viewer.json").string()).eyeZRefM, 0.75, 0, "T53 viewer eye_z_ref_m");
+        std::ofstream(dir / "bad-viewer.json") << "{\"schema_version\": 1, \"eye_z_ref_m\": 0.05}\n";
+        expectThrows([&] { loadViewerConfig((dir / "bad-viewer.json").string()); }, "eye_z_ref_m", "T53 implausible viewing distance rejected");
+        auto cameras = [&](const std::string& extra) {
+            std::ofstream(dir / "cameras.json")
+                << "{\"schema_version\": 1, \"mode\": \"mono_pnp\", \"primary\": \"cam_primary\", \"cameras\": [{\"id\": \"cam_primary\", "
+                   "\"device\": \"/dev/video0\", \"tracking_calibration\": \"cal.yml\", \"width_px\": 640, \"height_px\": 480, \"fps\": 30, "
+                   "\"enabled\": true"
+                << extra << "}]}\n";
+            return loadCamerasConfig((dir / "cameras.json").string());
+        };
+        const auto plain = cameras("");
+        expect(plain.cameras[0].detectInterval == 3 && plain.cameras[0].warmStartPose && plain.cameras[0].keepFrameRate &&
+                   plain.cameras[0].pixelFormat == "auto" && plain.cameras[0].exposure == "unchanged",
+               "T54 capture defaults (detect every 3rd frame, warm start, keep the frame rate)");
+        const auto set = cameras(", \"pixel_format\": \"MJPG\", \"exposure\": \"manual\", \"exposure_absolute\": 156, \"detect_interval\": 1, "
+                                 "\"keep_frame_rate\": false, \"warm_start_pose\": false");
+        expect(set.cameras[0].pixelFormat == "MJPG" && set.cameras[0].exposure == "manual" && set.cameras[0].exposureAbsolute == 156 &&
+                   set.cameras[0].detectInterval == 1 && !set.cameras[0].keepFrameRate && !set.cameras[0].warmStartPose,
+               "T54 capture conditions read from cameras.json");
+        expectThrows([&] { cameras(", \"exposure\": \"manual\""); }, "exposure_absolute", "T54 manual exposure needs a value");
+        expectThrows([&] { cameras(", \"pixel_format\": \"H264\""); }, "pixel_format", "T54 unknown pixel format");
+        expectThrows([&] { cameras(", \"detect_interval\": 0"); }, "detect_interval", "T54 detect interval range");
+        std::filesystem::remove_all(dir);
+    }
+}
+
+// Synthetic observations of a moving eye: the camera delivers at `hz`, the estimate completes
+// 15 ms after receipt, rendering runs at 60 Hz. Returns the render eyes and the true x at each.
+struct Run {
+    std::vector<RenderEye> eyes;
+    std::vector<double> truthX;
+};
+Run runMotion(const EyeProviderConfig& config, double hz, const std::function<double(double)>& x, double seconds, double noisePx = 0,
+              unsigned seed = 7) {
+    const auto L = leftCamera();
+    EyeProvider provider(l2(), config);
+    std::mt19937 rng(seed);
+    std::normal_distribution<double> noise(0, noisePx);
+    const int64_t start = 1'000'000'000, framePeriod = int64_t(1e9 / hz), renderPeriod = 16'666'667;
+    std::vector<Observation> pending;
+    Run run;
+    int64_t nextCapture = start;
+    uint64_t sequence = 0;
+    for (int64_t now = start; now < start + int64_t(seconds * 1e9); now += renderPeriod) {
+        while (nextCapture <= now) {
+            const double s = double(nextCapture - start) * 1e-9;
+            Landmarks l = project(L, facePoints(L, {x(s), 0.02, 0.85}, 0));
+            if (noisePx > 0)
+                for (auto& p : l) p = {p[0] + noise(rng), p[1] + noise(rng)};
+            ++sequence;
+            pending.push_back(monoObservation(L, sequence, {face("cam_primary", sequence, nextCapture, l)}, nextCapture, nextCapture + 15 * kMs));
+            nextCapture += framePeriod;
+        }
+        while (!pending.empty() && pending.front().completedNs <= now) {
+            provider.observe(pending.front());
+            pending.erase(pending.begin());
+        }
+        run.eyes.push_back(provider.frame(now));
+        run.truthX.push_back(x(double(now - start) * 1e-9));
+    }
+    return run;
+}
+
+double stddev(const std::vector<double>& v) {
+    double mean = 0, sq = 0;
+    for (double x : v) mean += x;
+    mean /= double(v.size());
+    for (double x : v) sq += (x - mean) * (x - mean);
+    return std::sqrt(sq / double(v.size()));
+}
+
+void t54Smoothness() {
+    // Constant speed (0.3 m/s), then a stop: the extrapolation shortens the lag, never passes
+    // the stop and never extends past the cap or the latest observation.
+    auto motion = [](double s) { return s < 0.5 ? -0.15 : s < 1.5 ? -0.15 + 0.3 * (s - 0.5) : 0.15; };
+    for (double hz : {15.0, 30.0}) {
+        EyeProviderConfig off, on;
+        on.extrapolationCapNs = 100 * kMs;
+        const Run a = runMotion(off, hz, motion, 2.5), b = runMotion(on, hz, motion, 2.5);
+        double lagA = 0, lagB = 0, applied = 0;
+        int moving = 0, extrapolated = 0;
+        double overshoot = 0;
+        for (size_t i = 0; i < b.eyes.size(); ++i) {
+            const RenderEye& r = b.eyes[i];
+            const double s = double(r.renderNs - 1'000'000'000) * 1e-9;
+            expect(r.extrapolationNs <= 100 * kMs && (r.extrapolationNs == 0 || r.extrapolationNs <= r.renderNs - r.observedNs),
+                   "T54 extrapolation within the cap and from the latest observation");
+            if (r.extrapolationNs > 0 && r.extrapolationWeight > 0) ++extrapolated;
+            if (s > 0.9 && s < 1.45) {
+                lagA += (a.truthX[i] - a.eyes[i].renderEyeWorldM.x) / 0.3;
+                lagB += (b.truthX[i] - r.renderEyeWorldM.x) / 0.3;
+                applied += double(r.extrapolationNs) * 1e-9 * r.extrapolationWeight;
+                ++moving;
+            }
+            if (s >= 1.5) overshoot = std::max(overshoot, r.renderEyeWorldM.x - 0.15);
+            if (s >= 1.5) expect(a.eyes[i].renderEyeWorldM.x <= 0.15 + 1e-6, "T54 no overshoot without extrapolation");
+        }
+        lagA /= moving;
+        lagB /= moving;
+        applied /= moving;
+        std::cout << "T54 " << hz << " Hz, 0.3 m/s: lag without extrapolation " << lagA * 1e3 << " ms, with " << lagB * 1e3
+                  << " ms (mean extrapolation " << applied * 1e3 << " ms; the rest is the One Euro lag); largest overshoot after the stop "
+                  << overshoot * 1e3 << " mm (synthetic, noise-free)\n";
+        expect(extrapolated > 20 && applied > 0.015, "T54 extrapolation active while moving");
+        nearly(lagA - lagB, applied, 0.005, "T54 the lag shrinks by the extrapolated time (observation age)");
+        expect(overshoot <= 1e-6, "T54 no overshoot past the stop");
+    }
+    // A pause in the observations: the extrapolation stays capped, then the held eye returns to the filtered one.
+    {
+        EyeProviderConfig on;
+        on.extrapolationCapNs = 100 * kMs;
+        const auto L = leftCamera();
+        EyeProvider provider(l2(), on);
+        int64_t t = 1'000'000'000;
+        uint64_t seq = 0;
+        RenderEye r;
+        for (int i = 0; i < 30; ++i) {
+            t += kFrameNs;
+            provider.observe(monoObservation(L, ++seq, {face("cam_primary", seq, t, project(L, facePoints(L, {-0.15 + 0.01 * i, 0.02, 0.85}, 0)))}, t,
+                                             t + 15 * kMs));
+            r = provider.frame(t + 20 * kMs);
+        }
+        expect(r.state == "tracking" && r.extrapolationNs > 0, "T54 moving and extrapolating");
+        const int64_t last = t;
+        r = provider.frame(last + 150 * kMs);
+        expect(r.state == "tracking" && r.extrapolationNs <= 100 * kMs, "T54 no observation for 150 ms: still at most 100 ms");
+        r = provider.frame(last + 300 * kMs);
+        expect((r.state == "holding" || r.state == "waiting") && r.extrapolationNs == 0, "T54 lost (" + r.state + "): no extrapolation");
+        r = provider.frame(last + 900 * kMs);
+        nearly(portal::length(r.renderEyeWorldM - r.filteredWorldM), 0, 1e-4, "T54 the held eye returns to the filtered eye");
+    }
+    // At rest with landmark noise the extrapolation adds (almost) no jitter; jitter and lag are both reported.
+    {
+        EyeProviderConfig off, on;
+        on.extrapolationCapNs = 100 * kMs;
+        on.zMode = off.zMode = ZAxisMode::fixed;
+        auto still = [](double) { return 0.02; };
+        const Run a = runMotion(off, 30, still, 10, 0.3), b = runMotion(on, 30, still, 10, 0.3);
+        std::vector<double> ax, bx, ay, by;
+        for (size_t i = 60; i < a.eyes.size(); ++i) {
+            ax.push_back(a.eyes[i].renderEyeWorldM.x);
+            bx.push_back(b.eyes[i].renderEyeWorldM.x);
+            ay.push_back(a.eyes[i].renderEyeWorldM.y);
+            by.push_back(b.eyes[i].renderEyeWorldM.y);
+        }
+        std::cout << "T54 at rest, 0.3 px landmark noise, fixed z: jitter x " << stddev(ax) * 1e3 << " -> " << stddev(bx) * 1e3
+                  << " mm, y " << stddev(ay) * 1e3 << " -> " << stddev(by) * 1e3 << " mm (without -> with extrapolation)\n";
+        expect(stddev(bx) <= 1.1 * stddev(ax) && stddev(by) <= 1.1 * stddev(ay), "T54 extrapolation adds at most 10% jitter at rest");
+        // The depth-axis mode against the same noise: tracked z carries the depth noise of the
+        // monocular estimate into the render eye, fixed removes it (SPEC 10.6).
+        EyeProviderConfig tracked;
+        tracked.extrapolationCapNs = 100 * kMs;
+        const Run c = runMotion(tracked, 30, still, 10, 0.3);
+        std::vector<double> cx, cy, cz, bz;
+        for (size_t i = 60; i < c.eyes.size(); ++i) {
+            cx.push_back(c.eyes[i].renderEyeWorldM.x);
+            cy.push_back(c.eyes[i].renderEyeWorldM.y);
+            cz.push_back(c.eyes[i].renderEyeWorldM.z);
+            bz.push_back(b.eyes[i].renderEyeWorldM.z);
+        }
+        std::cout << "T54 at rest, same noise, tracked z: jitter x " << stddev(cx) * 1e3 << " y " << stddev(cy) * 1e3 << " z " << stddev(cz) * 1e3
+                  << " mm; fixed z: x " << stddev(bx) * 1e3 << " y " << stddev(by) * 1e3 << " z " << stddev(bz) * 1e3 << " mm\n";
+        expect(stddev(bz) < 1e-12 && stddev(cz) > stddev(bz), "T54 fixed z removes the depth jitter");
+    }
+    // Optical flow between detections: a textured image moving 1.5 px per frame.
+    {
+        cv::Mat texture(600, 800, CV_8UC1);
+        cv::RNG rng(5);
+        rng.fill(texture, cv::RNG::UNIFORM, 0, 255);
+        cv::GaussianBlur(texture, texture, cv::Size(0, 0), 2.0);
+        auto frameAt = [&](double dx, double dy) {
+            cv::Mat out;
+            const cv::Matx23d shift(1, 0, dx - 80, 0, 1, dy - 60);
+            cv::warpAffine(texture, out, shift, cv::Size(640, 480), cv::INTER_CUBIC);
+            return out;
+        };
+        portal::FlowFace f;
+        f.landmarksPx = {{{280, 200}, {360, 200}, {320, 240}, {290, 280}, {350, 280}}};
+        f.rectanglePx = {250, 150, 140, 170};
+        f.confidence = 0.9;
+        portal::LandmarkFlow flow(3);
+        expect(flow.detectNext(), "T54 the first frame is a detection");
+        flow.seed(frameAt(0, 0), {f});
+        std::string cadence = "D";
+        double worst = 0;
+        for (int k = 1; k <= 7; ++k) {
+            const cv::Mat frame = frameAt(1.5 * k, 0.75 * k);
+            if (flow.detectNext()) {
+                cadence += "D";
+                portal::FlowFace moved = f;
+                for (auto& p : moved.landmarksPx) p = {p[0] + 1.5 * k, p[1] + 0.75 * k};
+                flow.seed(frame, {moved});
+                continue;
+            }
+            cadence += "F";
+            const auto followed = flow.track(frame);
+            expect(followed.size() == 1 && followed[0].tracked, "T54 flow follows the face");
+            for (int i = 0; i < 5; ++i)
+                worst = std::max(worst, std::hypot(followed[0].landmarksPx[i][0] - (f.landmarksPx[i][0] + 1.5 * k),
+                                                   followed[0].landmarksPx[i][1] - (f.landmarksPx[i][1] + 0.75 * k)));
+        }
+        expect(cadence == "DFFDFFDF", "T54 detection every third frame, flow in between (" + cadence + ")");
+        expect(worst < 0.1, "T54 flow landmarks within 0.1 px (" + std::to_string(worst) + ")");
+        cv::Mat other(480, 640, CV_8UC1);
+        rng.fill(other, cv::RNG::UNIFORM, 0, 255);
+        flow.seed(frameAt(0, 0), {f});
+        expect(flow.track(other).empty() && flow.detectNext() && flow.lostFaces() == 1, "T54 a lost face goes back to the detector");
+        expectThrows([] { portal::LandmarkFlow bad(0); }, "detect interval", "T54 detect interval validated");
+    }
+    // Warm-started PnP: same fit quality, continuous over a sequence, deterministic for replay.
+    {
+        const auto L = leftCamera();
+        std::mt19937 rng(11);
+        std::normal_distribution<double> noise(0, 0.5);
+        std::vector<Landmarks> frames;
+        for (int i = 0; i < 120; ++i) {
+            const double s = i * 0.04;
+            Landmarks l = project(L, facePoints(L, {0.08 * std::sin(s), 0.02, 0.9 + 0.1 * std::sin(0.5 * s)}, 20 * std::sin(0.8 * s)));
+            for (auto& p : l) p = {p[0] + noise(rng), p[1] + noise(rng)};
+            frames.push_back(l);
+        }
+        auto run = [&](bool warm) {
+            portal::FacePoseSolver solver(L, portal::FacePoseSolverConfig{warm});
+            std::vector<portal::PoseEstimate> poses;
+            for (size_t i = 0; i < frames.size(); ++i) poses.push_back(solver.solve({frames[i]}, int64_t(i) * kFrameNs)[0]);
+            return std::make_pair(poses, solver.warmStarts());
+        };
+        const auto [warm, warmCount] = run(true);
+        const auto [cold, coldCount] = run(false);
+        expect(coldCount == 0 && warmCount > 100, "T54 warm starts used from the second frame");
+        double jumpWarm = 0, jumpCold = 0;
+        for (size_t i = 0; i < frames.size(); ++i) {
+            expect(warm[i].valid && cold[i].valid, "T54 poses valid");
+            expect(warm[i].reprojectionRmsPx <= cold[i].reprojectionRmsPx + 0.05 + 1e-12, "T54 a warm pose never fits worse than 0.05 px");
+            if (i) {
+                jumpWarm = std::max(jumpWarm, std::abs(warm[i].yawDegrees - warm[i - 1].yawDegrees));
+                jumpCold = std::max(jumpCold, std::abs(cold[i].yawDegrees - cold[i - 1].yawDegrees));
+            }
+        }
+        std::cout << "T54 PnP, 0.5 px noise: largest yaw step between frames " << jumpCold << " deg cold, " << jumpWarm << " deg warm\n";
+        expect(jumpWarm <= jumpCold + 1e-9, "T54 the warm start does not make the pose less continuous");
+        const auto [again, againCount] = run(true);
+        for (size_t i = 0; i < frames.size(); ++i)
+            expect(again[i].eyeWorldM.x == warm[i].eyeWorldM.x && again[i].eyeWorldM.z == warm[i].eyeWorldM.z && again[i].warmStarted == warm[i].warmStarted,
+                   "T54 the warm-started sequence repeats exactly (replay)");
+        expect(againCount == warmCount, "T54 same warm starts");
+        // Old or jumping faces start cold.
+        portal::FacePoseSolver solver(L);
+        solver.solve({frames[0]}, 0);
+        expect(!solver.solve({frames[1]}, 300 * kMs)[0].warmStarted, "T54 a pose older than 200 ms is not a start");
+        solver.solve({frames[2]}, 330 * kMs);
+        Landmarks far = frames[3];
+        for (auto& p : far) p[0] += 200;
+        expect(!solver.solve({far}, 360 * kMs)[0].warmStarted, "T54 a face that jumped starts cold");
+        // The builder (landmark replay) equals the solver used by the live camera path.
+        MonoObservationBuilder builder(L, true);
+        portal::FacePoseSolver live(L);
+        for (size_t i = 0; i < 20; ++i) {
+            const int64_t t = int64_t(i) * kFrameNs;
+            const Observation o = builder.build(i + 1, {face("cam_primary", i + 1, t, frames[i])}, t, t + 15 * kMs);
+            const portal::PoseEstimate p = live.solve({frames[i]}, t)[0];
+            expect(o.candidates.size() == 1 && o.candidates[0].eyeWorldM.x == p.eyeWorldM.x && o.candidates[0].eyeWorldM.y == p.eyeWorldM.y &&
+                       o.candidates[0].eyeWorldM.z == p.eyeWorldM.z && o.candidates[0].hasRayOrigin,
+                   "T54 landmark replay builds the live observation");
+        }
+    }
+}
+
+// T29 again with the M7 settings: fixed z, extrapolation, warm-started PnP; replaying the
+// landmark log reproduces every render eye exactly.
+void t29ReplayWithModes() {
+    const auto L = leftCamera();
+    const auto dir = tempDir("t29-m7");
+    EyeProviderConfig config;
+    config.zMode = ZAxisMode::fixed;
+    config.eyeZRefM = 0.85;
+    config.extrapolationCapNs = 100 * kMs;
+    std::vector<RenderEye> live;
+    std::vector<int64_t> renderTimes;
+    std::vector<LandmarkObservation> faces;
+    {
+        EyeProvider provider(l2(), config);
+        MonoObservationBuilder builder(L, true);
+        LandmarkLog landmarks((dir / "landmarks.csv").string());
+        std::mt19937 rng(3);
+        std::normal_distribution<double> noise(0, 0.3);
+        int64_t t = 1'000'000'000;
+        for (int i = 0; i < 150; ++i) {
+            t += kFrameNs;
+            const double s = i * 0.06;
+            const bool present = !(i >= 70 && i < 80);
+            std::vector<LandmarkObservation> frameFaces;
+            if (present) {
+                Landmarks l = project(L, facePoints(L, {0.1 * std::sin(s), 0.02, 0.85 + 0.1 * std::sin(0.4 * s)}, 8 * std::sin(s)));
+                for (auto& p : l) p = {p[0] + noise(rng), p[1] + noise(rng)};
+                frameFaces.push_back(face("cam_primary", i + 1, t, l));
+            } else frameFaces.push_back(noFace(i + 1, t));
+            for (const auto& f : frameFaces) {
+                landmarks.write(f);
+                faces.push_back(f);
+            }
+            provider.observe(builder.build(i + 1, frameFaces, t, t + 15 * kMs));
+            for (int64_t at : {t + 18 * kMs, t + 34 * kMs}) {
+                live.push_back(provider.frame(at));
+                renderTimes.push_back(at);
+            }
+        }
+    }
+    const auto logged = readLandmarkLog((dir / "landmarks.csv").string());
+    EyeProvider replay(l2(), config);
+    MonoObservationBuilder builder(L, true);
+    size_t k = 0, extrapolated = 0;
+    for (size_t frame = 0; frame < live.size() / 2; ++frame) {
+        std::vector<LandmarkObservation> frameFaces;
+        while (k < logged.size() && logged[k].frameSequence == frame + 1) frameFaces.push_back(logged[k++]);
+        replay.observe(builder.build(frame + 1, frameFaces, frameFaces.front().receivedNs, frameFaces.front().completedNs));
+        for (size_t j = 0; j < 2; ++j) {
+            const RenderEye r = replay.frame(renderTimes[2 * frame + j]);
+            const RenderEye& a = live[2 * frame + j];
+            expect(portal::length(r.renderEyeWorldM - a.renderEyeWorldM) == 0 && r.state == a.state && r.extrapolationNs == a.extrapolationNs &&
+                       portal::length(r.measuredWorldM - a.measuredWorldM) == 0,
+                   "T29 (M7 settings) landmark replay reproduces render eye " + std::to_string(2 * frame + j));
+            if (r.extrapolationNs > 0 && r.extrapolationWeight > 0) ++extrapolated;
+            if (r.state == "tracking") nearly(r.renderEyeWorldM.z, 0.85, 1e-12, "T29 (M7 settings) fixed z");
+        }
+    }
+    expect(extrapolated > 10, "T29 (M7 settings) the replay covers extrapolated cycles");
+    std::filesystem::remove_all(dir);
+}
+
 } // namespace
 
 int main() {
@@ -838,10 +1400,13 @@ int main() {
         t09States();
         t28LegacyConfig();
         t29Replay();
+        t53ZModes();
+        t54Smoothness();
+        t29ReplayWithModes();
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         return 1;
     }
-    std::cout << "madoverse tracking: " << checks << " checks passed (T09 T10 T11 T12 T28 T29-eye)\n";
+    std::cout << "madoverse tracking: " << checks << " checks passed (T09 T10 T11 T12 T28 T29-eye T53 T54)\n";
     return 0;
 }
