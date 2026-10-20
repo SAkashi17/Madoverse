@@ -4,6 +4,7 @@
 #include "madoverse/diagnostics.hpp"
 #include "madoverse/geometry.hpp"
 #include "madoverse/gl_probe.hpp"
+#include "madoverse/preview.hpp"
 #include "madoverse/window_app.hpp"
 
 #include <opencv2/core/utility.hpp>
@@ -24,7 +25,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.4.0-m4";
+constexpr const char* kVersion = "0.5.0-m5";
 constexpr const char* kRequiredOpenCv = "4.6.0";
 
 enum Exit { kOk = 0, kUsage = 1, kInvalidConfig = 2, kEnvironment = 3, kOutput = 4 };
@@ -56,7 +57,8 @@ void usage(std::ostream& out) {
            "  --run --screens PATH [--runtime PATH] [--mode fixed|mouse|trajectory|replay|camera]\n"
            "        [--eye X,Y,Z] [--replay RENDER_EYE_LOG] [--cameras PATH --model PATH --model-manifest PATH]\n"
            "        [--serve] [--port N] [--frames N] [--output DIR] [--record DIR] [--web-root DIR]\n"
-           "        [--video PATH] [--audio PATH] [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
+           "        [--pack DIR | --scene ID[@VERSION] | --video PATH [--audio PATH]] [--library DIR] [--output-png]\n"
+           "        [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
            "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks]\n"
            "                       run the display core: render foundation_lab through every surface and publish\n"
            "                       complete frame sets; --serve opens the loopback HTTP API and /view/<id> pages.\n"
@@ -64,6 +66,14 @@ void usage(std::ostream& out) {
            "                       surfaces), --audio plays ambient sound on this host, both on one playback clock;\n"
            "                       POST /api/v1/playback controls them. --record also writes media.csv, which\n"
            "                       --mode replay --media-replay reproduces with the same --video.\n"
+           "                       --pack shows a scene pack (manifest v2), --scene a pack of the library; without\n"
+           "                       either, runtime startup_scene (default: the last one used). /control switches scenes.\n"
+           "  --render-preview --screens PATH (--pack DIR | --scene ID[@VERSION] [--library DIR]) --output DIR\n"
+           "        [--eye X,Y,Z | --points p7|p15] [--time-ms T] [--runtime PATH]\n"
+           "                       render the pack offline with the Window's renderer: DIR/<point>/<surface>.png\n"
+           "  --validate-pack DIR [--screens PATH] [--runtime PATH] [--output DIR]\n"
+           "                       check a pack (files, timing, colour, geometry, provenance; with --screens also\n"
+           "                       holes, layer edges and back faces from P15). JSON on stdout; exit 0 pass, 2 fail.\n"
            "                       SIGHUP reloads the screens file at a cycle boundary; SIGINT/SIGTERM stop.\n"
            "  --help               show this help\n"
            "Exit codes: 0 ok, 1 usage, 2 invalid screens, 3 environment check failed, 4 output failed, 5 run failed.\n"
@@ -255,6 +265,10 @@ int main(int argc, char** argv) {
                 else if (key == "--output") o.outputDir = value();
                 else if (key == "--record") o.recordDir = value();
                 else if (key == "--web-root") o.webRoot = value();
+                else if (key == "--pack") o.packDir = value();
+                else if (key == "--scene") o.scene = value();
+                else if (key == "--library") o.libraryDir = value();
+                else if (key == "--output-png") o.outputPng = true;
                 else if (key == "--video") o.videoPath = value();
                 else if (key == "--audio") o.audioPath = value();
                 else if (key == "--no-loop") o.loop = false;
@@ -294,6 +308,52 @@ int main(int argc, char** argv) {
             std::cerr << "madoverse-window: " << e.what() << "\n";
             return 5;
         }
+    }
+    if (!args.empty() && (args[0] == "--render-preview" || args[0] == "--validate-pack")) {
+        madoverse::OfflineOptions o;
+        const bool preview = args[0] == "--render-preview";
+        bool valid = true;
+        size_t i = 1;
+        if (!preview) {
+            if (args.size() < 2) valid = false;
+            else o.packDir = args[i++];
+        }
+        for (; valid && i < args.size(); ++i) {
+            const std::string& key = args[i];
+            if (i + 1 >= args.size()) {
+                valid = false;
+                break;
+            }
+            const std::string& v = args[++i];
+            try {
+                if (key == "--screens") o.screensPath = v;
+                else if (key == "--runtime") o.runtimePath = v;
+                else if (key == "--output") o.outputDir = v;
+                else if (preview && key == "--pack") o.packDir = v;
+                else if (preview && key == "--scene") o.scene = v;
+                else if (preview && key == "--library") o.libraryDir = v;
+                else if (preview && key == "--points") {
+                    o.points = v;
+                    valid = v == "p7" || v == "p15";
+                } else if (preview && key == "--time-ms") {
+                    const double ms = std::stod(v);
+                    valid = std::isfinite(ms) && ms >= 0;
+                    o.timeNs = int64_t(std::llround(ms * 1e6));
+                } else if (preview && key == "--eye") {
+                    madoverse::Vec3 eye;
+                    valid = parseEye(v, eye);
+                    o.eyes.push_back({"eye" + std::to_string(o.eyes.size()), eye});
+                } else valid = false;
+            } catch (...) {
+                valid = false;
+            }
+        }
+        if (preview) valid = valid && !o.screensPath.empty() && !o.outputDir.empty() && (o.packDir.empty() != o.scene.empty());
+        if (!valid) {
+            usage(std::cerr);
+            return kUsage;
+        }
+        return preview ? madoverse::renderPreview(o) : madoverse::validatePack(o);
     }
     if (!args.empty() && args[0] == "--diagnose-geometry") {
         std::string path, output;

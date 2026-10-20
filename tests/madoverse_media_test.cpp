@@ -309,7 +309,7 @@ void session() {
     std::condition_variable cv;
     bool stalled = false;
     PlaybackOptions o;
-    o.videoPath = spec.path;
+    o.videos = {{"video", spec.path}};
     o.audioBackend = "none";
     o.beforeDecode = [&] {
         std::unique_lock<std::mutex> lock(m);
@@ -322,7 +322,8 @@ void session() {
     // The synthetic clock runs faster than the decoder thread, so each cycle waits (in wall time,
     // with the synthetic clock stopped) until the decoder has the frame, unless stalled on purpose.
     auto current = [](const MediaSample& x) {
-        return x.frame && !x.buffering && x.frame->loopIndex == x.loopIndex && x.frame->startNs <= x.contentTimeNs && x.contentTimeNs < x.frame->endNs;
+        const auto f = x.firstFrame();
+        return f && !x.buffering && f->loopIndex == x.loopIndex && f->startNs <= x.contentTimeNs && x.contentTimeNs < f->endNs;
     };
     auto cycle = [&](int64_t step = 33'333'333) {
         now += step;
@@ -334,15 +335,15 @@ void session() {
         return x;
     };
     auto first = cycle(0);
-    for (int i = 0; i < 100 && (first.buffering || !first.frame); ++i) {
+    for (int i = 0; i < 100 && (first.buffering || !first.firstFrame()); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         first = session.sample(now);
     }
-    expect(first.frame && first.frame->index == 0 && first.playing && first.assets.size() == 1, "first cycle shows frame 0, playing");
+    expect(first.firstFrame() && first.firstFrame()->index == 0 && first.playing && first.assets.size() == 1, "first cycle shows frame 0, playing");
     MediaSample s;
     for (int i = 0; i < 6; ++i) s = cycle();
-    expect(!s.buffering && s.frame && fixture::readFrameCode(s.frame->rgba.data(), 320, 240) == int(s.frame->index) &&
-               s.frame->startNs <= s.contentTimeNs && s.contentTimeNs < s.frame->endNs,
+    expect(!s.buffering && s.firstFrame() && fixture::readFrameCode(s.firstFrame()->rgba.data(), 320, 240) == int(s.firstFrame()->index) &&
+               s.firstFrame()->startNs <= s.contentTimeNs && s.contentTimeNs < s.firstFrame()->endNs,
            "the frame valid at the clock is shown");
     // T16: stall the decoder; the clock holds once the queued frames run out.
     const uint64_t eventsBefore = session.counters().bufferingEvents;
@@ -354,7 +355,7 @@ void session() {
     for (int i = 0; i < 20; ++i) held = cycle();
     const int64_t heldTime = held.contentTimeNs;
     for (int i = 0; i < 10; ++i) s = cycle();
-    expect(held.buffering && s.buffering && s.contentTimeNs == heldTime && s.frame == held.frame,
+    expect(held.buffering && s.buffering && s.contentTimeNs == heldTime && s.firstFrame() == held.firstFrame(),
            "T16 a decode stall holds content time and the last picture (" + std::to_string(heldTime) + " ns)");
     expect(session.counters().bufferingEvents == eventsBefore + 1, "the stall is one buffering event");
     {
@@ -375,7 +376,7 @@ void session() {
     session.pause();
     const auto paused = session.sample(resumedAt + 30 * ms);
     const auto stillPaused = session.sample(resumedAt + 900 * ms);
-    expect(!paused.playing && stillPaused.contentTimeNs == paused.contentTimeNs && stillPaused.frame == paused.frame, "pause holds time and picture");
+    expect(!paused.playing && stillPaused.contentTimeNs == paused.contentTimeNs && stillPaused.firstFrame() == paused.firstFrame(), "pause holds time and picture");
     session.play();
     const auto resumed = session.sample(resumedAt + 1000 * ms);
     const auto later = session.sample(resumedAt + 1010 * ms);
@@ -389,7 +390,7 @@ void session() {
     }
     session.seek(w.startsNs[3] + 1);
     const auto pending = cycle();
-    expect(pending.frame == later.frame || (pending.frame && pending.frame->seekGeneration == later.frame->seekGeneration),
+    expect(pending.firstFrame() == later.firstFrame() || (pending.firstFrame() && pending.firstFrame()->seekGeneration == later.firstFrame()->seekGeneration),
            "T17 the old picture is kept while the seek is pending");
     expect(pending.contentEpoch == epoch && pending.buffering, "T17 the epoch does not change before the seek commits");
     {
@@ -402,7 +403,7 @@ void session() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         s = session.sample(now);
     }
-    expect(s.frame && s.frame->index == 3 && s.contentEpoch == epoch + 1 && s.seekGeneration == 1,
+    expect(s.firstFrame() && s.firstFrame()->index == 3 && s.contentEpoch == epoch + 1 && s.seekGeneration == 1,
            "T17 the seek commits with frame 3 and content epoch +1");
     // Loop: play past the end; loop index 1 starts at frame 0.
     MediaSample wrap;
@@ -414,7 +415,7 @@ void session() {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         wrap = session.sample(now);
     }
-    expect(wrap.loopIndex == 1 && wrap.frame && wrap.frame->loopIndex == 1 && wrap.contentEpoch == epoch + 1,
+    expect(wrap.loopIndex == 1 && wrap.firstFrame() && wrap.firstFrame()->loopIndex == 1 && wrap.contentEpoch == epoch + 1,
            "T17 the loop continues into loopIndex 1 with the same content epoch");
     expect(session.counters().seekCommits == 1, "one seek commit");
 }

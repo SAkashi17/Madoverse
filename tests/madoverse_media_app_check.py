@@ -86,7 +86,7 @@ class MediaWindow(unittest.TestCase):
             self.assertGreater(len(set(frames)), 10, "the picture advances")
             self.assertEqual(frames, sorted(frames), "PTS never goes backwards within the run")
             status = self.playback(server)
-            self.assertEqual(status["video"]["decoder"]["live_decoders"], 1)
+            self.assertEqual(status["live_decoders"], 1)
             # Surface count 2 -> 4 -> 1 by reload: still one decoder, every set one PTS vector.
             for layout in ("screens-flrf.json", "screens-one.json"):
                 small_screens(layout, self.directory)
@@ -94,7 +94,7 @@ class MediaWindow(unittest.TestCase):
                 time.sleep(1.0)
                 sets = self.manifests(server, 1.0)
                 self.assertTrue(sets and all(video_pts(m) for m in sets[-5:]))
-                self.assertEqual(self.playback(server)["video"]["decoder"]["live_decoders"], 1, layout)
+                self.assertEqual(self.playback(server)["live_decoders"], 1, layout)
             metrics = server.json("/api/v1/metrics")
             new_frames = metrics["media"]["video_new_frames"]
             self.assertLessEqual(metrics["render"]["video_uploads"], new_frames + 3, "one upload per new picture, not per surface")
@@ -171,7 +171,7 @@ class MediaWindow(unittest.TestCase):
             self.assertEqual(server.request("/api/v1/debug/decode-stall?on=1", method="POST")[0], 404, "test hooks are off")
             status = self.playback(server)
             self.assertEqual(status["seek_commits"], 1)
-            self.assertEqual(status["video"]["decoder"]["seeks"], 1)
+            self.assertEqual(status["videos"]["video"]["decoder"]["seeks"], 1)
         finally:
             self.assertEqual(server.stop()[0], 0)
 
@@ -270,7 +270,7 @@ class MediaWindow(unittest.TestCase):
         try:
             self.assertEqual(server.request("/api/v1/playback?action=pause", method="POST")[0], 409)
             status = server.json("/api/v1/status")
-            self.assertEqual(status["content"]["media"], "none")
+            self.assertEqual(status["scene"]["pack_id"], "foundation_lab")
             self.assertNotIn("playback", status)
         finally:
             server.stop()

@@ -14,6 +14,8 @@
 - Do not download models or assets on normal startup. Use the pinned YuNet 2022mar model for OpenCV 4.6 (`docs/model-manifest.md`).
 - Never log or commit credentials, personal calibration data, face images or recordings. Private data lives in the git-ignored `local/`.
 - Automated tests must not open `/dev/video0`, display windows, SSH or browsers. Open the camera only for an explicit hardware measurement on this Ubuntu host, and save no images unless the procedure requires it.
-- Disk space is tight (about 12 GB free on 2026-10-19). Check free space before large builds, model downloads or video imports.
-- Main commands: `make`, `make test`, `make native-test`, `make madoverse-test`, `make verify` (everything), `make model-test`. Record exact commands and results.
+- Check free space before large builds, model downloads or video imports (about 12 GB free on 2026-10-19; 169 GB on 2026-10-20).
+- Main commands: `make`, `make test`, `make native-test`, `make madoverse-test`, `make verify` (everything), `make model-test`, `make window-lab` (the synthetic reference pack). Record exact commands and results.
+- Scene packs follow docs/madoverse/pack-format.md (manifest v2); keep schemas/manifest-v2.schema.json and the parser in src/madoverse/pack.cpp in step.
+- Tests must not use the user's library or remembered scene: pass `--library` and a private `XDG_STATE_HOME`.
 - Report results as pass / fail / not_run / blocked. Never count unmeasured, synthetic, software-rendered or mock results as hardware or real-provider passes (SPEC 0.5).

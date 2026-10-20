@@ -1,6 +1,7 @@
 #include "madoverse/raster.hpp"
 
 #include "madoverse/diagnostics.hpp"
+#include "scene_gl.hpp"
 
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -56,45 +57,6 @@ in vec3 vColour;
 out vec4 fragColour;
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 void main() { fragColour = vec4(toLinear(vColour), 1.0); })";
-// The video plane: display coordinates (0,0 top-left) mapped to the coded picture by the stream's
-// clockwise rotation; the texture is linear light with row 0 at the top of the coded picture.
-const char* kVideoVertex = R"(#version 330 core
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec2 display;
-uniform mat4 viewProjection;
-uniform int quarterTurns;
-out vec2 coded;
-void main() {
-    vec2 d = display;
-    if (quarterTurns == 1) coded = vec2(d.y, 1.0 - d.x);
-    else if (quarterTurns == 2) coded = vec2(1.0 - d.x, 1.0 - d.y);
-    else if (quarterTurns == 3) coded = vec2(1.0 - d.y, d.x);
-    else coded = d;
-    gl_Position = viewProjection * vec4(position, 1.0);
-})";
-const char* kVideoFragment = R"(#version 330 core
-in vec2 coded;
-uniform sampler2D picture;
-out vec4 fragColour;
-void main() { fragColour = vec4(texture(picture, coded).rgb, 1.0); })";
-// Once per new picture: R'G'B' to linear light with the stream's transfer (SPEC 12.3), into a
-// float texture whose mipmaps are then built in linear light.
-const char* kFullscreenVertex = R"(#version 330 core
-void main() {
-    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-})";
-const char* kLinearizeFragment = R"(#version 330 core
-uniform sampler2D raw;
-uniform int transfer;
-out vec4 fragColour;
-void main() {
-    vec3 c = texelFetch(raw, ivec2(gl_FragCoord.xy), 0).rgb;
-    vec3 srgb = mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
-    vec3 bt1886 = pow(c, vec3(2.4));
-    fragColour = vec4(transfer == 0 ? srgb : bt1886, 1.0);
-})";
-
 GLuint compile(GLenum type, const char* source) {
     const GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -197,13 +159,13 @@ struct RasterSceneRenderer::Impl {
     std::string vendor, renderer, version;
     GLuint sceneProgram = 0, overlayProgram = 0, sceneVao = 0, sceneVbo = 0, overlayVao = 0, overlayVbo = 0;
     GLint viewProjectionLocation = -1;
-    // Video layer.
-    GLuint videoProgram = 0, linearizeProgram = 0, videoVao = 0, videoVbo = 0, emptyVao = 0;
-    GLuint rawTexture = 0, linearTexture = 0, linearFbo = 0;
-    GLint videoViewProjection = -1, videoQuarterTurns = -1, videoPicture = -1, linearizeRaw = -1, linearizeTransfer = -1;
-    std::optional<VideoLayer> video;
-    std::shared_ptr<const VideoFrame> uploaded;
-    uint64_t surfaceBytes = 0, videoBytes = 0;
+    // Scene packs (M5): the committed scene and one being built for a change.
+    ScenePrograms scenePrograms;
+    std::unique_ptr<SceneGpu> scene, pendingScene;
+    bool pendingFoundation = false;    // a change back to foundation_lab is pending
+    std::map<std::string, Surface> surfaces;
+    uint64_t surfaceBytes = 0;
+    uint64_t sceneBytes() const { return (scene ? scene->bytes() : 0) + (pendingScene ? pendingScene->bytes() : 0); }
     GLsizei triangleCount = 0, sharedLineFirst = 0, sharedLineCount = 0;
     std::map<std::string, std::pair<GLsizei, GLsizei>> rulers; // per surface: first, count
 
@@ -259,22 +221,7 @@ struct RasterSceneRenderer::Impl {
         sceneProgram = link(kSceneVertex, kFragment);
         overlayProgram = link(kOverlayVertex, kFragment);
         viewProjectionLocation = glGetUniformLocation(sceneProgram, "viewProjection");
-        videoProgram = link(kVideoVertex, kVideoFragment);
-        linearizeProgram = link(kFullscreenVertex, kLinearizeFragment);
-        videoViewProjection = glGetUniformLocation(videoProgram, "viewProjection");
-        videoQuarterTurns = glGetUniformLocation(videoProgram, "quarterTurns");
-        videoPicture = glGetUniformLocation(videoProgram, "picture");
-        linearizeRaw = glGetUniformLocation(linearizeProgram, "raw");
-        linearizeTransfer = glGetUniformLocation(linearizeProgram, "transfer");
-        glGenVertexArrays(1, &videoVao);
-        glGenVertexArrays(1, &emptyVao);
-        glGenBuffers(1, &videoVbo);
-        glBindVertexArray(videoVao);
-        glBindBuffer(GL_ARRAY_BUFFER, videoVbo);
-        glEnableVertexAttribArray(0);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), reinterpret_cast<void*>(0));
-        glEnableVertexAttribArray(1);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+        scenePrograms.create();
         for (GLuint* vao : {&sceneVao, &overlayVao}) glGenVertexArrays(1, vao);
         for (GLuint* vbo : {&sceneVbo, &overlayVbo}) glGenBuffers(1, vbo);
         for (auto [vao, vbo] : {std::pair{sceneVao, sceneVbo}, std::pair{overlayVao, overlayVbo}}) {
@@ -294,12 +241,9 @@ struct RasterSceneRenderer::Impl {
         eglMakeCurrent(display, surface, surface, context);
         drain();
         for (auto& [id, t] : targets) destroy(t);
-        destroyVideo();
-        glDeleteProgram(videoProgram);
-        glDeleteProgram(linearizeProgram);
-        glDeleteVertexArrays(1, &videoVao);
-        glDeleteVertexArrays(1, &emptyVao);
-        glDeleteBuffers(1, &videoVbo);
+        scene.reset();
+        pendingScene.reset();
+        scenePrograms.destroy();
         glDeleteProgram(sceneProgram);
         glDeleteProgram(overlayProgram);
         glDeleteVertexArrays(1, &sceneVao);
@@ -318,104 +262,6 @@ struct RasterSceneRenderer::Impl {
     // Several renderers may share a thread (tests); each public call uses its own context.
     void makeCurrent() {
         if (eglGetCurrentContext() != context) require(eglMakeCurrent(display, surface, surface, context), "cannot make the EGL context current");
-    }
-
-    void destroyVideo() {
-        if (rawTexture) glDeleteTextures(1, &rawTexture);
-        if (linearTexture) glDeleteTextures(1, &linearTexture);
-        if (linearFbo) glDeleteFramebuffers(1, &linearFbo);
-        rawTexture = linearTexture = linearFbo = 0;
-        uploaded.reset();
-        video.reset();
-        videoBytes = 0;
-    }
-
-    static uint64_t videoBytesFor(const VideoLayer& l) {
-        const uint64_t pixels = uint64_t(l.width) * l.height;
-        return pixels * 4 + pixels * 8 * 4 / 3; // R'G'B'A8 upload + RGBA16F linear with mipmaps
-    }
-
-    void createVideo(const VideoLayer& l) {
-        glGenTextures(1, &rawTexture);
-        glBindTexture(GL_TEXTURE_2D, rawTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, l.width, l.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-        glGenTextures(1, &linearTexture);
-        glBindTexture(GL_TEXTURE_2D, linearTexture);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, l.width, l.height, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glGenerateMipmap(GL_TEXTURE_2D);
-        glGenFramebuffers(1, &linearFbo);
-        glBindFramebuffer(GL_FRAMEBUFFER, linearFbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, linearTexture, 0);
-        const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        const GLenum error = glGetError();
-        if (status != GL_FRAMEBUFFER_COMPLETE || error != GL_NO_ERROR) {
-            destroyVideo();
-            throw std::runtime_error("cannot create the video textures (framebuffer status " + std::to_string(status) + ", GL error " +
-                                     std::to_string(error) + ")");
-        }
-        // The plane: display (0,0) is the top-left corner.
-        const VideoPlane& q = l.plane;
-        auto corner = [&](double dx, double dy) {
-            const Vec3 p = q.center + q.right * ((dx - 0.5) * q.width) + q.up * ((0.5 - dy) * q.height);
-            return std::array<float, 5>{float(p.x), float(p.y), float(p.z), float(dx), float(dy)};
-        };
-        std::vector<float> v;
-        for (const auto& c : {corner(0, 1), corner(1, 1), corner(0, 0), corner(1, 0)}) v.insert(v.end(), c.begin(), c.end());
-        glBindBuffer(GL_ARRAY_BUFFER, videoVbo);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(float)), v.data(), GL_STATIC_DRAW);
-        video = l;
-        videoBytes = videoBytesFor(l);
-    }
-
-    // Uploads a new picture once and linearises it; every surface then samples the same texture.
-    void upload(const std::shared_ptr<const VideoFrame>& frame) {
-        if (!video || !frame || frame == uploaded) return;
-        if (frame->width != video->width || frame->height != video->height) return; // size change: keep the last picture
-        const int64_t start = nowNs();
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, rawTexture);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, frame->width, frame->height, GL_RGBA, GL_UNSIGNED_BYTE, frame->rgba.data());
-        glBindFramebuffer(GL_FRAMEBUFFER, linearFbo);
-        glViewport(0, 0, frame->width, frame->height);
-        glDisable(GL_DEPTH_TEST);
-        glDisable(GL_FRAMEBUFFER_SRGB);
-        glUseProgram(linearizeProgram);
-        glUniform1i(linearizeRaw, 0);
-        glUniform1i(linearizeTransfer, video->transfer == "srgb" ? 0 : 1);
-        glBindVertexArray(emptyVao);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
-        glBindTexture(GL_TEXTURE_2D, linearTexture);
-        glGenerateMipmap(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        uploaded = frame;
-        ++counters.videoUploads;
-        counters.lastUploadMs = double(nowNs() - start) / 1e6;
-    }
-
-    void drawVideo(const Mat4& vp) {
-        if (!video || !uploaded) return;
-        glUseProgram(videoProgram);
-        const auto m = toFloat(vp);
-        glUniformMatrix4fv(videoViewProjection, 1, GL_FALSE, m.data());
-        glUniform1i(videoQuarterTurns, (video->rotationDegrees / 90) % 4);
-        glUniform1i(videoPicture, 0);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, linearTexture);
-        glBindVertexArray(videoVao);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-        glBindTexture(GL_TEXTURE_2D, 0);
     }
 
     void destroy(Target& t) {
@@ -472,7 +318,7 @@ struct RasterSceneRenderer::Impl {
         return t;
     }
 
-    void buildScene(const Screens& screens) {
+    void buildFoundation(const Screens& screens) {
         const auto scene = diagnosticScene(screens);
         std::vector<Vertex> triangles, shared;
         std::map<std::string, std::vector<Vertex>> perSurface;
@@ -527,31 +373,6 @@ struct RasterSceneRenderer::Impl {
     }
 };
 
-VideoPlane defaultVideoPlane(const Screens& screens, double displayAspect, double distanceM, double fill) {
-    require(displayAspect > 0 && distanceM > 0 && fill > 0, "invalid video plane parameters");
-    const Surface* anchor = findSurface(screens, screens.anchorSurfaceId);
-    if (!anchor)
-        for (const auto& s : screens.layout.surfaces)
-            if (s.enabled) {
-                anchor = &s;
-                break;
-            }
-    require(anchor != nullptr, "no surface for the video plane");
-    const SurfaceFrame f = surfaceFrame(*anchor);
-    const Vec3 middle = f.origin + f.axisR * (f.widthM / 2) + f.axisU * (f.heightM / 2);
-    const Vec3 eye = screens.layout.referenceEye;
-    const double eyeDistance = portal::dot(eye - middle, f.normal);
-    require(eyeDistance > 0, "the reference eye is behind the anchor surface");
-    const double k = (eyeDistance + distanceM) / eyeDistance;
-    VideoPlane plane;
-    plane.center = eye + (middle - eye) * k;
-    plane.right = f.axisR;
-    plane.up = f.axisU;
-    plane.width = f.widthM * k * fill;
-    plane.height = plane.width / displayAspect;
-    return plane;
-}
-
 RasterSceneRenderer::RasterSceneRenderer(const RuntimeConfig& runtime) : impl_(std::make_unique<Impl>(runtime)) {}
 RasterSceneRenderer::~RasterSceneRenderer() = default;
 
@@ -561,8 +382,8 @@ void RasterSceneRenderer::configure(const Screens& screens, uint64_t surfaceSetG
     uint64_t bytes = 0;
     for (const auto& s : screens.layout.surfaces)
         if (s.enabled) bytes += uint64_t(s.outputWidth) * s.outputHeight * (8 + 4ull * p.runtime.pboSlotsPerSurface);
-    require(bytes + p.videoBytes <= p.runtime.maxOwnedGpuBytes, "estimated owned GPU memory " + std::to_string(bytes + p.videoBytes) +
-                                                                     " bytes exceeds max_owned_gpu_bytes; configuration kept");
+    require(bytes + p.sceneBytes() <= p.runtime.maxOwnedGpuBytes, "estimated owned GPU memory " + std::to_string(bytes + p.sceneBytes()) +
+                                                                       " bytes exceeds max_owned_gpu_bytes; configuration kept");
     p.drain();
     std::map<std::string, Impl::Target> next;
     for (const auto& s : screens.layout.surfaces) {
@@ -575,35 +396,77 @@ void RasterSceneRenderer::configure(const Screens& screens, uint64_t surfaceSetG
     }
     for (auto& [id, t] : p.targets) p.destroy(t);
     p.targets.swap(next);
-    p.buildScene(screens);
+    p.buildFoundation(screens);
+    p.surfaces.clear();
+    for (const auto& sf : screens.layout.surfaces) p.surfaces[sf.id] = sf;
     p.generation = surfaceSetGeneration;
     p.surfaceBytes = bytes;
-    p.counters.ownedGpuBytes = bytes + p.videoBytes;
+    p.counters.ownedGpuBytes = bytes + p.sceneBytes();
     require(glGetError() == GL_NO_ERROR, "OpenGL error while configuring surfaces");
 }
 
-void RasterSceneRenderer::setVideo(const std::optional<VideoLayer>& layer) {
+void RasterSceneRenderer::beginScene(std::shared_ptr<const PreparedScene> scene) {
     auto& p = *impl_;
     p.makeCurrent();
-    if (layer) {
-        require(layer->width > 0 && layer->height > 0 && layer->rotationDegrees % 90 == 0 && layer->plane.width > 0 && layer->plane.height > 0,
-                "invalid video layer");
-        require(layer->transfer == "bt1886" || layer->transfer == "srgb", "video transfer must be bt1886 or srgb");
-        const uint64_t bytes = Impl::videoBytesFor(*layer);
-        require(p.surfaceBytes + bytes <= p.runtime.maxOwnedGpuBytes,
-                "video textures (" + std::to_string(bytes) + " bytes) exceed max_owned_gpu_bytes with the surfaces; video not shown");
+    p.pendingScene.reset();
+    p.pendingFoundation = false;
+    if (!scene) {
+        p.pendingFoundation = true;
+        return;
     }
-    p.drain(); // no in-flight cycle may still read the old textures
-    p.destroyVideo();
-    if (layer) p.createVideo(*layer);
-    p.counters.ownedGpuBytes = p.surfaceBytes + p.videoBytes;
-    p.counters.videoTextureBytes = p.videoBytes;
-    require(glGetError() == GL_NO_ERROR, "OpenGL error while setting the video layer");
+    const uint64_t current = p.scene ? p.scene->bytes() : 0;
+    require(p.surfaceBytes + current + scene->gpuBytes() <= p.runtime.maxOwnedGpuBytes,
+            "scene " + scene->packId + " needs " + std::to_string(scene->gpuBytes()) +
+                " GPU bytes; with the surfaces and the current scene that exceeds max_owned_gpu_bytes");
+    p.pendingScene = std::make_unique<SceneGpu>(std::move(scene), p.scenePrograms);
+    p.counters.ownedGpuBytes = p.surfaceBytes + p.sceneBytes();
 }
 
-void RasterSceneRenderer::uploadVideo(const std::shared_ptr<const VideoFrame>& frame) {
+bool RasterSceneRenderer::buildScene(int64_t budgetNs) {
+    auto& p = *impl_;
+    if (p.pendingFoundation) return true;
+    if (!p.pendingScene) return true;
+    p.makeCurrent();
+    try {
+        return p.pendingScene->build(budgetNs);
+    } catch (...) {
+        p.pendingScene.reset();
+        p.counters.ownedGpuBytes = p.surfaceBytes + p.sceneBytes();
+        throw;
+    }
+}
+
+bool RasterSceneRenderer::scenePending() const { return impl_->pendingFoundation || impl_->pendingScene != nullptr; }
+
+void RasterSceneRenderer::commitScene() {
+    auto& p = *impl_;
+    p.makeCurrent();
+    require(scenePending(), "no scene change pending");
+    require(p.pendingFoundation || p.pendingScene->ready(), "the pending scene is not built yet");
+    p.drain(); // cycles in flight may still read the old scene's textures
+    p.scene = std::move(p.pendingScene);
+    p.pendingFoundation = false;
+    p.counters.ownedGpuBytes = p.surfaceBytes + p.sceneBytes();
+    p.counters.sceneGpuBytes = p.scene ? p.scene->bytes() : 0;
+}
+
+void RasterSceneRenderer::abortScene() {
     impl_->makeCurrent();
-    impl_->upload(frame);
+    impl_->pendingScene.reset();
+    impl_->pendingFoundation = false;
+    impl_->counters.ownedGpuBytes = impl_->surfaceBytes + impl_->sceneBytes();
+}
+
+std::string RasterSceneRenderer::sceneId() const { return impl_->scene ? impl_->scene->scene().packId : "foundation_lab"; }
+
+void RasterSceneRenderer::uploadVideos(const std::vector<std::pair<std::string, std::shared_ptr<const VideoFrame>>>& frames) {
+    auto& p = *impl_;
+    if (!p.scene || frames.empty()) return;
+    p.makeCurrent();
+    const int64_t start = nowNs();
+    const uint64_t before = p.counters.videoUploads;
+    p.scene->uploadVideos(frames, p.counters.videoUploads);
+    if (p.counters.videoUploads != before) p.counters.lastUploadMs = double(nowNs() - start) / 1e6;
 }
 
 void RasterSceneRenderer::setBufferPool(std::shared_ptr<PixelBufferPool> pool) { impl_->pool = std::move(pool); }
@@ -619,10 +482,12 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
     cycle.frameSetNumber = family.frameSetNumber;
     cycle.generation = family.surfaceSetGeneration;
     cycle.submittedNs = nowNs();
-    p.upload(family.videoFrame);
+    require(family.packId == sceneId(), "view family scene " + family.packId + " is not the committed scene " + sceneId());
+    uploadVideos(family.videoFrames);
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
-    const float clear = 0.0070f; // linear for sRGB 0.08, the M3 background
+    const bool coverage = family.mode == RenderMode::coverage;
+    const float clear = coverage ? 0.0f : 0.0070f; // linear for sRGB 0.08, the M3 background
     for (const auto& view : family.targets) {
         auto found = p.targets.find(view.id);
         require(found != p.targets.end(), "no render target for surface " + view.id);
@@ -637,21 +502,33 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
         glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
         glViewport(0, 0, t.width, t.height);
         glEnable(GL_FRAMEBUFFER_SRGB);
-        glClearColor(clear, clear, clear, 1.0f);
+        glClearColor(clear, clear, clear, coverage ? 0.0f : 1.0f);
         glClearDepth(1.0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
-        p.drawVideo(view.projection.vp);
-        glUseProgram(p.sceneProgram);
         const auto vp = toFloat(view.projection.vp);
-        glUniformMatrix4fv(p.viewProjectionLocation, 1, GL_FALSE, vp.data());
-        glBindVertexArray(p.sceneVao);
-        glDrawArrays(GL_TRIANGLES, 0, p.triangleCount);
-        glDrawArrays(GL_LINES, p.sharedLineFirst, p.sharedLineCount);
-        const auto ruler = p.rulers.find(view.id);
-        if (ruler != p.rulers.end()) glDrawArrays(GL_LINES, ruler->second.first, ruler->second.second);
+        if (p.scene) {
+            const Surface& sf = p.surfaces.at(view.id);
+            SurfaceDraw draw;
+            draw.viewProjection = vp.data();
+            draw.eye = family.eye.renderEyeWorldM;
+            draw.corner = sf.a;
+            draw.right = sf.b - sf.a;
+            draw.up = sf.c - sf.a;
+            draw.width = t.width;
+            draw.height = t.height;
+            p.scene->draw(draw, float(family.fade), coverage);
+        } else if (!coverage) {
+            glUseProgram(p.sceneProgram);
+            glUniformMatrix4fv(p.viewProjectionLocation, 1, GL_FALSE, vp.data());
+            glBindVertexArray(p.sceneVao);
+            glDrawArrays(GL_TRIANGLES, 0, p.triangleCount);
+            glDrawArrays(GL_LINES, p.sharedLineFirst, p.sharedLineCount);
+            const auto ruler = p.rulers.find(view.id);
+            if (ruler != p.rulers.end()) glDrawArrays(GL_LINES, ruler->second.first, ruler->second.second);
+        }
         glDisable(GL_DEPTH_TEST);
-        p.drawSetCode(t, family.frameSetNumber);
+        if (!coverage && family.drawSetCode) p.drawSetCode(t, family.frameSetNumber);
         glDisable(GL_FRAMEBUFFER_SRGB); // read the stored sRGB-coded bytes as they are
         glBindBuffer(GL_PIXEL_PACK_BUFFER, t.pbos[size_t(slot)]);
         glReadPixels(0, 0, t.width, t.height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);

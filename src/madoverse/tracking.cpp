@@ -143,13 +143,14 @@ const char* toString(EyeSource s) {
     case EyeSource::mouse: return "mouse";
     case EyeSource::trajectory: return "trajectory";
     case EyeSource::replay: return "replay";
+    case EyeSource::reference: return "reference"; // tracking off: the common reference eye (SPEC 14.1)
     }
     throw std::invalid_argument("unknown eye source");
 }
 
 EyeSource eyeSourceFromString(const std::string& s) {
     for (EyeSource k : {EyeSource::none, EyeSource::monoPrimary, EyeSource::monoSecondary, EyeSource::stereo,
-                        EyeSource::mouse, EyeSource::trajectory, EyeSource::replay})
+                        EyeSource::mouse, EyeSource::trajectory, EyeSource::replay, EyeSource::reference})
         if (s == toString(k)) return k;
     throw std::runtime_error("unknown eye source: " + s);
 }
@@ -176,13 +177,20 @@ void EyeProvider::observe(const Observation& o) {
 }
 
 void EyeProvider::setManualEye(const Vec3& eye, EyeSource source, int64_t) {
-    if (source != EyeSource::mouse && source != EyeSource::trajectory && source != EyeSource::replay)
-        throw std::invalid_argument("manual eyes come from mouse, trajectory or replay");
+    if (source != EyeSource::mouse && source != EyeSource::trajectory && source != EyeSource::replay && source != EyeSource::reference)
+        throw std::invalid_argument("manual eyes come from mouse, trajectory, replay or the reference eye");
     if (!portal::finite(eye)) throw std::invalid_argument("manual eye must be finite");
     manual_ = std::make_pair(eye, source);
 }
 
 void EyeProvider::clearManualEye() { manual_.reset(); }
+
+void EyeProvider::setMaterialVolumes(std::vector<EyeBox> volumes) {
+    for (const auto& v : volumes)
+        if (isEmpty(v)) throw std::invalid_argument("empty eye volume");
+    if (screens_.hasObservationVolume) volumes.push_back(screens_.observationVolume);
+    config_.volumes = std::move(volumes);
+}
 
 void EyeProvider::resetTarget(int64_t notBeforeCaptureNs) {
     engine_.resetTarget(notBeforeCaptureNs);

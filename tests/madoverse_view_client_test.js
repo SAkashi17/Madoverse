@@ -27,9 +27,9 @@ function headers(map) {
   return { get: (name) => (name.toLowerCase() in lower ? lower[name.toLowerCase()] : null) };
 }
 
-function manifest(epoch, id, { generation = '1', surfaces = ['A', 'B'], excluded = [], state = 'tracking' } = {}) {
+function manifest(epoch, id, { generation = '1', surfaces = ['A', 'B'], excluded = [], state = 'tracking', buffering = false } = {}) {
   return {
-    server_epoch: epoch, frame_set_id: id, surface_set_generation: generation, eye: { state },
+    server_epoch: epoch, frame_set_id: id, surface_set_generation: generation, eye: { state }, content: { buffering },
     surfaces: surfaces.map((s) => ({ id: s, width: 960, height: 640, url: `/api/v1/frame-sets/${epoch}/${id}/${s}.jpg` })),
     excluded,
   };
@@ -48,6 +48,7 @@ function imageResponse(m, id, overrides = {}) {
 
 const elements = {};
 for (const id of ['image', 'state', 'notice', 'mouse-label', 'mouse', 'surface', 'start']) elements[`#${id}`] = element();
+elements['meta[name="madoverse-token"]'] = { content: 'token-123' };
 const draws = [];
 elements['#image'].getContext = () => ({ drawImage(bitmap) { draws.push(bitmap); } });
 const pending = [];
@@ -69,7 +70,10 @@ const context = {
   },
   createImageBitmap: (blob) => new Promise((resolve) => decodes.push({ blob, resolve })),
   fetch: (url, options = {}) => {
-    if (options.method === 'POST') { posts.push(url); return Promise.resolve({ ok: true }); }
+    if (options.method === 'POST') {
+      posts.push({ url, token: (options.headers || {})['X-Madoverse-Token'] });
+      return Promise.resolve({ ok: true });
+    }
     if (url === '/api/v1/status') return Promise.resolve({ ok: true, json: async () => ({ mode: 'trajectory' }) });
     inflight += 1;
     maxInflight = Math.max(maxInflight, inflight);
@@ -193,7 +197,8 @@ const params = (url) => new URLSearchParams(url.split('?')[1]);
   assert.ok(request.url.startsWith('/api/v1/frame-sets/latest?'));
 
   // The viewport was reported after layout, and at most one request was ever in flight.
-  assert.ok(posts.some((url) => url.startsWith('/api/v1/viewport/A?')), 'viewport reported');
+  assert.ok(posts.some((p) => p.url.startsWith('/api/v1/viewport/A?')), 'viewport reported');
+  assert.ok(posts.every((p) => p.token === 'token-123'), 'every POST carries the session token of the page');
   assert.equal(maxInflight, 1);
   console.log('madoverse view client: mocked DOM checks passed (manifest/image order, header check, 410, epoch, resize, excluded, stale, reconnect)');
   process.exit(0);

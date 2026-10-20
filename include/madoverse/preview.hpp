@@ -1,0 +1,34 @@
+#pragma once
+
+// Offline rendering with the Window's own projection and renderer (SPEC F50, 6.3, 6.5):
+// previews of a pack from given eyes (madoverse-window --render-preview), and the pack check
+// with the P15 coverage pass (madoverse-window --validate-pack).
+#include "madoverse/geometry.hpp"
+
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace madoverse {
+
+struct OfflineOptions {
+    std::string screensPath, runtimePath;
+    std::string packDir;                 // a pack directory, or
+    std::string libraryDir, scene;       // a library pack (id or id@version)
+    std::string outputDir;
+    std::vector<std::pair<std::string, Vec3>> eyes; // named eyes; empty: the point set below
+    std::string points = "p7";           // p7 | p15 (inside the pack's supported eye volume and the screens' range)
+    int64_t timeNs = 0;                  // content time of the pictures
+};
+
+// Writes <output>/<point>/<surface>.png (top row first, sRGB as published before JPEG) and
+// <output>/preview.json. Returns a process exit code (0 ok, 2 invalid pack, 4 output failed).
+int renderPreview(const OfflineOptions& options);
+
+// Static checks (checkPackContent) plus, with screens, the coverage pass from P15 through every
+// renderable surface: undefined pixels (holes), visible hard layer edges and back faces.
+// JSON report on stdout (and <output>/validation.json). Exit 0 pass, 2 fail.
+int validatePack(const OfflineOptions& options);
+
+} // namespace madoverse

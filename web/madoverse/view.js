@@ -12,6 +12,10 @@
   const mouseBox = document.querySelector('#mouse');
   document.querySelector('#surface').textContent = surfaceId;
 
+  // State-changing requests carry the session token of this page (SPEC 7.2).
+  const tokenMeta = document.querySelector('meta[name="madoverse-token"]');
+  const token = tokenMeta ? tokenMeta.content : '';
+  const post = (url) => fetch(url, { method: 'POST', cache: 'no-store', headers: { 'X-Madoverse-Token': token } });
   const STALE_MS = 1500;
   let epoch = '';
   let after = '0';
@@ -36,8 +40,7 @@
   function reportViewport(width, height, dpr) {
     clearTimeout(reportTimer);
     reportTimer = setTimeout(() => {
-      fetch(`/api/v1/viewport/${encodeURIComponent(surfaceId)}?${new URLSearchParams({ width, height, dpr })}`,
-        { method: 'POST', cache: 'no-store' }).catch(() => {});
+      post(`/api/v1/viewport/${encodeURIComponent(surfaceId)}?${new URLSearchParams({ width, height, dpr })}`).catch(() => {});
     }, 100);
   }
 
@@ -118,7 +121,9 @@
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       if (bitmap.close) bitmap.close();
       state.textContent = `組 ${manifest.frame_set_id}`;
-      show(eyeMessages[manifest.eye.state] || '');
+      // Short notices only (SPEC 14.1): the eye first, then the material waiting for its pictures.
+      const buffering = manifest.content && manifest.content.buffering;
+      show(eyeMessages[manifest.eye.state] || (buffering ? '映像を読み込んでいます' : ''));
       return 'drawn';
     } finally {
       clearTimeout(timer);
@@ -145,7 +150,7 @@
     const u = (event.clientX - rect.left) / rect.width;
     const v = 1 - (event.clientY - rect.top) / rect.height;
     mouseBusy = true;
-    fetch(`/api/v1/eye?${new URLSearchParams({ u, v })}`, { method: 'POST', cache: 'no-store' })
+    post(`/api/v1/eye?${new URLSearchParams({ u, v })}`)
       .catch(() => {}).finally(() => { mouseBusy = false; });
   });
   fetch('/api/v1/status', { cache: 'no-store' }).then((r) => r.json()).then((status) => {

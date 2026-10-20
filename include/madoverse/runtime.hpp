@@ -37,6 +37,10 @@ struct RuntimeConfig {
     std::string audioBackend = "default";       // default | null
     double duckDuringVoiceDb = -18;             // phase 2 (kept, not used yet)
     double duckAutoReleaseS = 30;               // phase 2 (kept, not used yet)
+    // Scenes (SPEC 7.2, 11.4, 16.2).
+    std::string libraryDir = "~/.local/share/madoverse/library";
+    std::string startupScene = "last_used";     // last_used | none | <pack id>
+    std::string sceneTransition = "fade_black_500ms"; // fade_black_500ms | none
     int64_t renderPeriodNs() const;
     int64_t frameSetDeadlineNs() const;
 };
@@ -48,6 +52,8 @@ void validateRuntimeConfig(const RuntimeConfig&);
 // normal operations saved here (SPEC 11.3).
 void saveRuntimeConfig(const RuntimeConfig&, const std::string& path);
 std::string runtimeConfigJson(const RuntimeConfig&);
+// "~/" at the start becomes $HOME.
+std::string expandHome(const std::string& path);
 // Parses "0-3,6" style lists; throws on malformed input.
 std::vector<int> parseCpuList(const std::string& text);
 // The CPUs chosen for the encoders and a short reason; empty means no affinity is set.

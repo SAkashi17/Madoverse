@@ -1,0 +1,203 @@
+#include "madoverse/scene.hpp"
+
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <set>
+#include <stdexcept>
+
+namespace madoverse {
+namespace fs = std::filesystem;
+
+uint16_t toHalf(float value) {
+    uint32_t f;
+    std::memcpy(&f, &value, 4);
+    const uint32_t sign = (f >> 16) & 0x8000u;
+    int32_t exponent = int32_t((f >> 23) & 0xFF) - 127 + 15;
+    uint32_t mantissa = f & 0x7FFFFFu;
+    if (((f >> 23) & 0xFF) == 0xFF) return uint16_t(sign | 0x7C00u | (mantissa ? 0x200u : 0)); // inf / nan
+    if (exponent >= 31) return uint16_t(sign | 0x7C00u);                                        // overflow
+    if (exponent <= 0) {                                                                          // subnormal or zero
+        if (exponent < -10) return uint16_t(sign);
+        mantissa |= 0x800000u;
+        const uint32_t shift = uint32_t(14 - exponent);
+        uint32_t half = mantissa >> shift;
+        const uint32_t rest = mantissa & ((1u << shift) - 1), midpoint = 1u << (shift - 1);
+        if (rest > midpoint || (rest == midpoint && (half & 1))) ++half;
+        return uint16_t(sign | half);
+    }
+    uint32_t half = sign | (uint32_t(exponent) << 10) | (mantissa >> 13);
+    const uint32_t rest = mantissa & 0x1FFFu;
+    if (rest > 0x1000u || (rest == 0x1000u && (half & 1))) ++half; // round to nearest even (may carry into the exponent)
+    return uint16_t(half);
+}
+
+namespace {
+
+// Level 0 and every smaller level down to 1x1. Each texel of a level is the mean of the 2x2 (or
+// 2x1 / 1x2 at an odd edge, the last row or column repeated) texels above it, in linear
+// premultiplied light (or coverage), which is what SPEC 12.3 asks of mipmaps.
+PreparedTexture textureFrom(const std::string& id, const LinearImage& image, bool wrapU) {
+    PreparedTexture t;
+    t.id = id;
+    t.width = image.width;
+    t.height = image.height;
+    t.coverage = image.channels == 1;
+    t.wrapU = wrapU;
+    const int c = image.channels;
+    std::vector<float> level = image.pixels;
+    int w = image.width, h = image.height;
+    for (;;) {
+        PreparedTexture::Level out;
+        out.width = w;
+        out.height = h;
+        out.halfs.resize(level.size());
+        for (size_t i = 0; i < level.size(); ++i) out.halfs[i] = toHalf(level[i]);
+        t.levels.push_back(std::move(out));
+        if (w == 1 && h == 1) break;
+        const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
+        std::vector<float> next(size_t(nw) * nh * c);
+        for (int y = 0; y < nh; ++y)
+            for (int x = 0; x < nw; ++x) {
+                const int x0 = std::min(2 * x, w - 1), x1 = std::min(2 * x + 1, w - 1), y0 = std::min(2 * y, h - 1), y1 = std::min(2 * y + 1, h - 1);
+                for (int k = 0; k < c; ++k)
+                    next[(size_t(y) * nw + x) * c + k] = 0.25f * (level[(size_t(y0) * w + x0) * c + k] + level[(size_t(y0) * w + x1) * c + k] +
+                                                                   level[(size_t(y1) * w + x0) * c + k] + level[(size_t(y1) * w + x1) * c + k]);
+            }
+        level = std::move(next);
+        w = nw;
+        h = nh;
+    }
+    return t;
+}
+
+std::pair<double, double> displaySize(const VideoInfo& v) {
+    return v.rotationDegrees % 180 ? std::pair<double, double>{v.height, v.width} : std::pair<double, double>{v.width, v.height};
+}
+
+} // namespace
+
+uint64_t PreparedScene::gpuBytes() const {
+    uint64_t bytes = 0;
+    for (const auto& t : textures) bytes += uint64_t(t.width) * t.height * (t.coverage ? 2 : 8) * 4 / 3;
+    for (const auto& [id, size] : videoSizes) bytes += uint64_t(size.first) * size.second * 4;
+    for (const auto& b : bindings) bytes += uint64_t(b.width) * b.height * 8 * 4 / 3;
+    for (const auto& n : nodes) bytes += n.vertices.size() * 4 + n.indices.size() * 4;
+    return bytes;
+}
+
+PreparedScene prepareScene(const PackManifest& p, const std::map<std::string, VideoInfo>& videos) {
+    PreparedScene s;
+    s.packId = p.id;
+    s.version = p.version;
+    s.depthLevel = p.depthLevel;
+    s.representation = p.representation;
+    auto file = [&](const std::string& rel) { return p.directory.empty() ? rel : (fs::path(p.directory) / rel).string(); };
+    auto videoInfo = [&](const std::string& id) -> const VideoInfo& {
+        const auto v = videos.find(id);
+        if (v == videos.end()) throw std::runtime_error("no decoder information for video " + id);
+        return v->second;
+    };
+    std::set<std::string> textureIds;
+    auto imageTexture = [&](const PackAsset& a) {
+        const std::string id = "image:" + a.id;
+        if (textureIds.insert(id).second)
+            s.textures.push_back(textureFrom(id, loadColourImage(file(a.path), a.transfer, a.alpha), a.projection == "equirectangular_360x180"));
+        return id;
+    };
+    auto maskTexture = [&](const std::string& path) {
+        const std::string id = "mask:" + path;
+        if (textureIds.insert(id).second) s.textures.push_back(textureFrom(id, loadMaskImage(file(path)), false));
+        return id;
+    };
+    auto binding = [&](const std::string& video, const std::string& matte, bool wrapU) {
+        const std::string id = video + "|" + matte;
+        for (const auto& b : s.bindings)
+            if (b.id == id) return id;
+        const VideoInfo& v = videoInfo(video);
+        s.videoSizes[video] = {v.width, v.height};
+        if (!matte.empty()) s.videoSizes[matte] = {videoInfo(matte).width, videoInfo(matte).height};
+        s.bindings.push_back({id, video, matte, v.width, v.height, (v.rotationDegrees / 90) % 4, v.transferUsed, wrapU});
+        return id;
+    };
+    // W -> S rotation for direction lookups (scale removed).
+    std::array<float, 9> worldToSource{};
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c) worldToSource[size_t(r * 3 + c)] = float(p.tws[size_t(c * 4 + r)] / p.scale);
+
+    for (const auto& n : p.nodes) {
+        PreparedNode out;
+        out.id = n.id;
+        out.opaque = n.opaque;
+        if (n.geometry == "infinite_direction_background") {
+            out.background = true;
+            out.worldToSource = worldToSource;
+            const PackAsset& a = *p.asset(n.assetId);
+            if (a.kind == "image") out.mainTexture = imageTexture(a);
+            else out.mainBinding = binding(a.id, "", true);
+            s.nodes.push_back(std::move(out));
+            continue;
+        }
+        auto push = [&](const Vec3& sPos, float u, float v, const std::array<float, 4>& rgba) {
+            const Vec3 w = p.toWorld(sPos);
+            out.vertices.insert(out.vertices.end(), {float(w.x), float(w.y), float(w.z), u, v, rgba[0], rgba[1], rgba[2], rgba[3]});
+        };
+        const std::array<float, 4> white{1, 1, 1, 1};
+        if (n.geometry == "plane") {
+            const Vec3 bl = n.corners[0], br = n.corners[1], tl = n.corners[2], tr = n.corners[1] + (n.corners[2] - n.corners[0]);
+            const auto& r = n.uvRect;
+            push(bl, float(r[0]), float(r[3]), white);
+            push(br, float(r[2]), float(r[3]), white);
+            push(tl, float(r[0]), float(r[1]), white);
+            push(tr, float(r[2]), float(r[1]), white);
+            out.indices = {0, 1, 3, 0, 3, 2}; // counter-clockwise seen from the front (normal = right x up)
+        } else {
+            const bool glb = fs::path(n.mesh).extension() == ".glb";
+            const MeshData m = glb ? loadGlb(file(n.mesh)) : loadMeshFile(file(n.mesh));
+            const size_t count = m.positions.size() / 3;
+            for (size_t v = 0; v < count; ++v) {
+                std::array<float, 4> c = white;
+                if (!m.colours.empty()) c = {m.colours[4 * v], m.colours[4 * v + 1], m.colours[4 * v + 2], m.colours[4 * v + 3]};
+                push({m.positions[3 * v], m.positions[3 * v + 1], m.positions[3 * v + 2]}, m.uvs[2 * v], m.uvs[2 * v + 1], c);
+            }
+            out.indices = m.indices;
+            if (glb && !m.baseColourImage.empty()) {
+                const std::string id = "glb:" + n.id;
+                textureIds.insert(id);
+                s.textures.push_back(textureFrom(id, decodeColourImage(std::vector<uint8_t>(m.baseColourImage.begin(), m.baseColourImage.end()), "srgb"), false));
+                out.mainTexture = id;
+            }
+        }
+        if (!n.assetId.empty()) {
+            const PackAsset& main = *p.asset(n.assetId);
+            // The video whose display pixels the uv space refers to (uv_space "video").
+            const std::string uvVideo = main.kind == "video" ? main.id : n.dynamicAssetId;
+            double vw = 1, vh = 1;
+            if (n.uvSpace == "video") std::tie(vw, vh) = displaySize(videoInfo(uvVideo));
+            if (main.kind == "image") {
+                out.mainTexture = imageTexture(main);
+                if (n.uvSpace == "video") {
+                    const auto rect = n.plateRectPx ? *n.plateRectPx : std::array<double, 4>{0, 0, vw, vh};
+                    out.mainTransform = {float(rect[0]), float(rect[1]), float(1 / (rect[2] - rect[0])), float(1 / (rect[3] - rect[1]))};
+                }
+                out.maskTransform = out.mainTransform;
+            } else {
+                out.mainBinding = binding(main.id, n.matteAssetId, false);
+                if (n.uvSpace == "video") out.mainTransform = {0, 0, float(1 / vw), float(1 / vh)};
+            }
+            if (!n.dynamicAssetId.empty()) {
+                out.dynamicBinding = binding(n.dynamicAssetId, "", false);
+                out.dynamicTransform = {0, 0, float(1 / vw), float(1 / vh)};
+                out.maskTexture = maskTexture(n.dynamicMask);
+            }
+        }
+        Vec3 sum{};
+        const size_t count = out.vertices.size() / 9;
+        for (size_t v = 0; v < count; ++v) sum = sum + Vec3{out.vertices[9 * v], out.vertices[9 * v + 1], out.vertices[9 * v + 2]};
+        out.centroid = sum / double(std::max<size_t>(1, count));
+        s.nodes.push_back(std::move(out));
+    }
+    return s;
+}
+
+} // namespace madoverse

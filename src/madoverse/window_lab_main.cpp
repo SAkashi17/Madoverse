@@ -1,0 +1,376 @@
+// madoverse-make-window-lab: writes the synthetic reference pack window_lab (SPEC 12.5, F20) into
+// <library>/window_lab/1/. Everything is generated here with known geometry and timing, so the
+// tests can predict what each surface must show:
+//   sky        infinite_direction_background, 2048x1024 equirectangular: gradient, horizon line,
+//              azimuth bars every 30 degrees (red at 0 = straight ahead along -Z, blue at +90 = right)
+//   far        plane at z = -6 m, the time-code video with a matte video (soft border)
+//   mid        plane at z = -2 m, image plate with soft silhouettes and water; a dynamic region of
+//              the water shows the video
+//   near       plane at z = -0.3 m, a frame of two posts and a beam with colour patches
+//   marker     GLB pyramid with vertex colours at (-0.12, -0.1, -0.9)
+//   ambience   48 kHz stereo: 221.3 Hz tone and a 2 kHz beep at every n + 0.5 s
+// The video (640x360, 24 fps, 4 s) carries its frame index as 12 blocks and the frame number.
+#include "madoverse/pack.hpp"
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+}
+
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+using madoverse::MeshData;
+
+namespace {
+
+constexpr int kWidth = 640, kHeight = 360, kFps = 24, kFrames = 96;
+constexpr double kPi = 3.14159265358979323846;
+
+void check(int code, const char* what) {
+    if (code < 0) {
+        char text[256];
+        av_strerror(code, text, sizeof(text));
+        throw std::runtime_error(std::string(what) + ": " + text);
+    }
+}
+
+// Encodes frames (BGR, BT.709 limited range, 24 fps, PTS = index / 24 s) with mpeg4 into Matroska.
+void writeVideo(const std::string& path, const std::function<cv::Mat(int)>& frameAt) {
+    AVFormatContext* oc = nullptr;
+    check(avformat_alloc_output_context2(&oc, nullptr, nullptr, path.c_str()), "output context");
+    const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+    AVStream* stream = avformat_new_stream(oc, nullptr);
+    AVCodecContext* c = avcodec_alloc_context3(codec);
+    c->width = kWidth;
+    c->height = kHeight;
+    c->pix_fmt = AV_PIX_FMT_YUV420P;
+    c->time_base = {1, kFps};
+    c->framerate = {kFps, 1};
+    c->gop_size = kFps;
+    c->max_b_frames = 2;
+    c->flags |= AV_CODEC_FLAG_QSCALE;
+    c->global_quality = FF_QP2LAMBDA * 2;
+    c->color_range = AVCOL_RANGE_MPEG;
+    c->colorspace = AVCOL_SPC_BT709;
+    c->color_primaries = AVCOL_PRI_BT709;
+    c->color_trc = AVCOL_TRC_BT709;
+    if (oc->oformat->flags & AVFMT_GLOBALHEADER) c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+    check(avcodec_open2(c, codec, nullptr), "open encoder");
+    check(avcodec_parameters_from_context(stream->codecpar, c), "parameters");
+    stream->time_base = c->time_base;
+    check(avio_open(&oc->pb, path.c_str(), AVIO_FLAG_WRITE), "open output");
+    check(avformat_write_header(oc, nullptr), "header");
+    AVFrame* frame = av_frame_alloc();
+    frame->format = c->pix_fmt;
+    frame->width = kWidth;
+    frame->height = kHeight;
+    check(av_frame_get_buffer(frame, 0), "frame buffer");
+    AVPacket* packet = av_packet_alloc();
+    auto drain = [&] {
+        while (avcodec_receive_packet(c, packet) >= 0) {
+            if (packet->duration <= 0) packet->duration = 1;
+            av_packet_rescale_ts(packet, c->time_base, stream->time_base);
+            packet->stream_index = 0;
+            check(av_interleaved_write_frame(oc, packet), "write packet");
+        }
+    };
+    auto code = [](double v) { return uint8_t(std::lround(std::clamp(v, 0.0, 255.0))); };
+    for (int i = 0; i < kFrames; ++i) {
+        const cv::Mat bgr = frameAt(i);
+        check(av_frame_make_writable(frame), "writable");
+        for (int y = 0; y < kHeight; ++y)
+            for (int x = 0; x < kWidth; ++x) {
+                const auto p = bgr.at<cv::Vec3b>(y, x);
+                const double r = p[2] / 255.0, g = p[1] / 255.0, b = p[0] / 255.0;
+                const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                frame->data[0][y * frame->linesize[0] + x] = code(16 + 219 * luma);
+            }
+        for (int y = 0; y < kHeight / 2; ++y)
+            for (int x = 0; x < kWidth / 2; ++x) {
+                double r = 0, g = 0, b = 0;
+                for (int k = 0; k < 4; ++k) {
+                    const auto p = bgr.at<cv::Vec3b>(2 * y + k / 2, 2 * x + k % 2);
+                    r += p[2] / 1020.0;
+                    g += p[1] / 1020.0;
+                    b += p[0] / 1020.0;
+                }
+                const double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                frame->data[1][y * frame->linesize[1] + x] = code(128 + 224 * (b - luma) / 1.8556);
+                frame->data[2][y * frame->linesize[2] + x] = code(128 + 224 * (r - luma) / 1.5748);
+            }
+        frame->pts = i;
+        frame->duration = 1;
+        check(avcodec_send_frame(c, frame), "send frame");
+        drain();
+    }
+    check(avcodec_send_frame(c, nullptr), "flush");
+    drain();
+    check(av_write_trailer(oc), "trailer");
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&c);
+    avio_closep(&oc->pb);
+    avformat_free_context(oc);
+}
+
+// The time-code video: a sunset sky gradient, a sun moving left to right, waves in the lower
+// third, and the frame index as 12 white/black blocks (bit 0 left) on a black band above them.
+cv::Mat videoFrame(int index) {
+    cv::Mat m(kHeight, kWidth, CV_8UC3);
+    for (int y = 0; y < kHeight; ++y) {
+        const double t = double(y) / kHeight;
+        const cv::Vec3b sky(uint8_t(180 - 120 * t), uint8_t(120 + 60 * t), uint8_t(60 + 180 * t)); // BGR
+        for (int x = 0; x < kWidth; ++x) m.at<cv::Vec3b>(y, x) = sky;
+    }
+    const double phase = double(index) / kFrames;
+    cv::circle(m, {int(80 + 480 * phase), 120}, 28, cv::Scalar(120, 230, 255), cv::FILLED, cv::LINE_AA);
+    for (int y = 240; y < kHeight; ++y)
+        for (int x = 0; x < kWidth; ++x) {
+            const double w = 0.5 + 0.5 * std::sin(x * 0.06 + y * 0.25 - 2 * kPi * phase * 3);
+            m.at<cv::Vec3b>(y, x) = cv::Vec3b(uint8_t(120 + 80 * w), uint8_t(70 + 50 * w), uint8_t(30 + 20 * w));
+        }
+    // The code band sits at rows 200..223, which the reference eye sees through surface A.
+    cv::rectangle(m, {0, 200}, {kWidth - 1, 223}, cv::Scalar(0, 0, 0), cv::FILLED);
+    for (int bit = 0; bit < 12; ++bit)
+        if ((index >> bit) & 1) cv::rectangle(m, {8 + bit * 24, 204}, {8 + bit * 24 + 15, 219}, cv::Scalar(255, 255, 255), cv::FILLED);
+    cv::putText(m, "window_lab " + std::to_string(index), {320, 218}, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+    return m;
+}
+
+// Coverage of the far layer: 1 inside, falling smoothly to 0 over the outer 12 % of each side.
+cv::Mat matteFrame(int) {
+    cv::Mat m(kHeight, kWidth, CV_8UC3);
+    for (int y = 0; y < kHeight; ++y)
+        for (int x = 0; x < kWidth; ++x) {
+            auto ramp = [](double d) { return std::clamp(d / 0.12, 0.0, 1.0); };
+            const double u = double(x) / (kWidth - 1), v = double(y) / (kHeight - 1);
+            const double a = ramp(u) * ramp(1 - u) * ramp(v) * ramp(1 - v);
+            const uint8_t c = uint8_t(std::lround(255 * a * a * (3 - 2 * a)));
+            m.at<cv::Vec3b>(y, x) = cv::Vec3b(c, c, c);
+        }
+    return m;
+}
+
+void writePng(const fs::path& path, const cv::Mat& image) {
+    if (!cv::imwrite(path.string(), image)) throw std::runtime_error("cannot write " + path.string());
+}
+
+// The sky: azimuth 0 (u = 0.5) straight ahead along -Z, +90 degrees to the right (+X).
+cv::Mat skyImage() {
+    const int w = 2048, h = 1024;
+    cv::Mat m(h, w, CV_8UC3);
+    for (int y = 0; y < h; ++y) {
+        const double lat = 90.0 - 180.0 * (y + 0.5) / h;
+        cv::Vec3b c;
+        if (lat >= 0) {
+            const double t = std::pow(lat / 90.0, 0.6);
+            c = cv::Vec3b(uint8_t(230 - 60 * t), uint8_t(200 - 110 * t), uint8_t(170 - 140 * t));
+        } else {
+            const double t = std::min(1.0, -lat / 30.0);
+            c = cv::Vec3b(uint8_t(70 - 30 * t), uint8_t(90 - 40 * t), uint8_t(80 - 30 * t));
+        }
+        for (int x = 0; x < w; ++x) m.at<cv::Vec3b>(y, x) = c;
+    }
+    cv::line(m, {0, h / 2}, {w - 1, h / 2}, cv::Scalar(255, 255, 255), 2);
+    for (int deg = -180; deg < 180; deg += 30) {
+        const int x = int(std::lround((0.5 + deg / 360.0) * w)) % w;
+        const cv::Scalar colour = deg == 0 ? cv::Scalar(40, 40, 230) : deg == 90 ? cv::Scalar(230, 80, 40) : cv::Scalar(240, 240, 240);
+        cv::rectangle(m, {x - 6, h / 2 - 120}, {x + 6, h / 2 - 10}, colour, cv::FILLED);
+    }
+    return m;
+}
+
+// Straight-alpha BGRA from a colour and a shape mask: soft shape edges, and a fade to zero over
+// the outer `fadePx` of the image, so no layer ends in a hard edge (T20 flags those).
+cv::Mat withSoftAlpha(const cv::Mat& bgr, const cv::Mat& shape, double blurPx, int fadePx = 24) {
+    cv::Mat alpha;
+    cv::GaussianBlur(shape, alpha, cv::Size(0, 0), blurPx);
+    for (int y = 0; y < alpha.rows; ++y)
+        for (int x = 0; x < alpha.cols; ++x) {
+            const int d = std::min({x, y, alpha.cols - 1 - x, alpha.rows - 1 - y});
+            const double k = std::clamp((d - 2.0) / fadePx, 0.0, 1.0);
+            alpha.at<uint8_t>(y, x) = uint8_t(std::lround(alpha.at<uint8_t>(y, x) * k * k * (3 - 2 * k)));
+        }
+    std::vector<cv::Mat> channels;
+    cv::split(bgr, channels);
+    channels.push_back(alpha);
+    cv::Mat out;
+    cv::merge(channels, out);
+    return out;
+}
+
+void writeGlbPyramid(const fs::path& path) {
+    // Base square 0.08 m, apex 0.1 m up, vertex colours; counter-clockwise seen from outside.
+    MeshData m;
+    const float s = 0.04f, h = 0.10f;
+    m.positions = {-s, 0, -s, s, 0, -s, s, 0, s, -s, 0, s, 0, h, 0};
+    m.colours = {1, 0.2f, 0.2f, 1, 0.2f, 1, 0.2f, 1, 0.2f, 0.4f, 1, 1, 1, 1, 0.2f, 1, 1, 1, 1, 1};
+    m.indices = {0, 1, 2, 0, 2, 3, 3, 2, 4, 2, 1, 4, 1, 0, 4, 0, 3, 4};
+    madoverse::writeGlb(path.string(), m, {-0.12, -0.1, -0.9});
+}
+
+void writeAudio(const fs::path& path, double seconds) {
+    AVFormatContext* oc = nullptr;
+    check(avformat_alloc_output_context2(&oc, nullptr, nullptr, path.string().c_str()), "audio context");
+    const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_PCM_S16LE);
+    AVStream* stream = avformat_new_stream(oc, nullptr);
+    AVCodecContext* c = avcodec_alloc_context3(codec);
+    c->sample_rate = 48000;
+    c->sample_fmt = AV_SAMPLE_FMT_S16;
+    av_channel_layout_default(&c->ch_layout, 2);
+    c->time_base = {1, 48000};
+    check(avcodec_open2(c, codec, nullptr), "audio encoder");
+    check(avcodec_parameters_from_context(stream->codecpar, c), "audio parameters");
+    stream->time_base = c->time_base;
+    check(avio_open(&oc->pb, path.string().c_str(), AVIO_FLAG_WRITE), "audio output");
+    check(avformat_write_header(oc, nullptr), "audio header");
+    AVFrame* frame = av_frame_alloc();
+    frame->format = c->sample_fmt;
+    frame->nb_samples = 1024;
+    av_channel_layout_copy(&frame->ch_layout, &c->ch_layout);
+    frame->sample_rate = 48000;
+    check(av_frame_get_buffer(frame, 0), "audio buffer");
+    AVPacket* packet = av_packet_alloc();
+    auto drain = [&] {
+        while (avcodec_receive_packet(c, packet) >= 0) {
+            av_packet_rescale_ts(packet, c->time_base, stream->time_base);
+            packet->stream_index = 0;
+            check(av_interleaved_write_frame(oc, packet), "audio packet");
+        }
+    };
+    const int64_t total = int64_t(seconds * 48000);
+    for (int64_t start = 0; start < total; start += 1024) {
+        check(av_frame_make_writable(frame), "audio writable");
+        const int n = int(std::min<int64_t>(1024, total - start));
+        frame->nb_samples = n;
+        for (int i = 0; i < n; ++i) {
+            const double t = double(start + i) / 48000;
+            double v = 0.1 * std::sin(2 * kPi * 221.3 * t);
+            const double since = t - (std::floor(t - 0.5) + 0.5);
+            if (t >= 0.5 && since < 0.03) v += 0.4 * (0.5 - 0.5 * std::cos(2 * kPi * since / 0.03)) * std::sin(2 * kPi * 2000 * since);
+            const int16_t s = int16_t(std::lround(v * 32767));
+            reinterpret_cast<int16_t*>(frame->data[0])[2 * i] = s;
+            reinterpret_cast<int16_t*>(frame->data[0])[2 * i + 1] = s;
+        }
+        frame->pts = start;
+        check(avcodec_send_frame(c, frame), "send audio");
+        drain();
+    }
+    check(avcodec_send_frame(c, nullptr), "flush audio");
+    drain();
+    check(av_write_trailer(oc), "audio trailer");
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+    avcodec_free_context(&c);
+    avio_closep(&oc->pb);
+    avformat_free_context(oc);
+}
+
+std::string plane(const char* id, const char* asset, double x0, double x1, double y0, double y1, double z, const std::string& extra) {
+    std::ostringstream o;
+    o << "{\"id\":\"" << id << "\",\"geometry\":\"plane\",\"asset_id\":\"" << asset << "\",\"corners_m\":{\"bottom_left\":[" << x0 << ',' << y0 << ','
+      << z << "],\"bottom_right\":[" << x1 << ',' << y0 << ',' << z << "],\"top_left\":[" << x0 << ',' << y1 << ',' << z << "]}" << extra << '}';
+    return o.str();
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc != 2) {
+        std::cerr << "usage: madoverse-make-window-lab LIBRARY_DIR   (writes LIBRARY_DIR/window_lab/1/)\n";
+        return 1;
+    }
+    try {
+        const fs::path root = fs::path(argv[1]) / "window_lab" / "1";
+        const fs::path staging = fs::path(argv[1]) / ".staging" / "window_lab";
+        fs::remove_all(staging);
+        fs::create_directories(staging / "media");
+        fs::create_directories(staging / "layers");
+        writeVideo((staging / "media/timecode.mkv").string(), videoFrame);
+        writeVideo((staging / "media/timecode_matte.mkv").string(), matteFrame);
+        writeAudio(staging / "media/ambience.wav", 4.0);
+        writePng(staging / "media/sky.png", skyImage());
+        // Mid plate: 1280x480 covering video pixels [-320, -120] .. [960, 360]; silhouettes of
+        // posts and round crowns in front of the sky; a water band whose centre shows the video.
+        {
+            cv::Mat bgr(640, 1280, CV_8UC3, cv::Scalar(60, 110, 70)), shape(640, 1280, CV_8U, cv::Scalar(0)), mask(640, 1280, CV_8U, cv::Scalar(0));
+            for (int k = 0; k < 6; ++k) {
+                const int x = 120 + k * 210;
+                cv::rectangle(shape, {x - 10, 200}, {x + 10, 470}, cv::Scalar(255), cv::FILLED);
+                cv::circle(shape, {x, 200}, 70, cv::Scalar(255), cv::FILLED);
+                cv::circle(bgr, {x, 200}, 70, cv::Scalar(50 + 15 * k, 140, 60), cv::FILLED);
+            }
+            cv::rectangle(shape, {0, 360}, {1279, 639}, cv::Scalar(255), cv::FILLED); // the water (fades out at the plate border)
+            cv::rectangle(bgr, {0, 360}, {1279, 639}, cv::Scalar(110, 80, 40), cv::FILLED);
+            // Dynamic region: where the plate lies over video rows 250..350 (the waves).
+            cv::Mat dyn(640, 1280, CV_8U, cv::Scalar(0));
+            cv::rectangle(dyn, {360, 370}, {900, 470}, cv::Scalar(255), cv::FILLED);
+            cv::GaussianBlur(dyn, mask, cv::Size(0, 0), 8);
+            writePng(staging / "layers/mid_plate.png", withSoftAlpha(bgr, shape, 4, 48));
+            writePng(staging / "layers/mid_dynamic.png", mask);
+        }
+        // Near frame: 1200x600 for a 1.2 m x 0.6 m plane; two posts, a beam, colour patches.
+        {
+            cv::Mat bgr(600, 1200, CV_8UC3, cv::Scalar(40, 60, 90)), shape(600, 1200, CV_8U, cv::Scalar(0));
+            cv::rectangle(shape, {40, 40}, {130, 560}, cv::Scalar(255), cv::FILLED);
+            cv::rectangle(shape, {1070, 40}, {1160, 560}, cv::Scalar(255), cv::FILLED);
+            cv::rectangle(shape, {40, 40}, {1160, 110}, cv::Scalar(255), cv::FILLED);
+            const std::vector<cv::Scalar> patches{cv::Scalar(64, 64, 64),    cv::Scalar(128, 128, 128), cv::Scalar(191, 191, 191),
+                                                  cv::Scalar(0, 0, 255),     cv::Scalar(0, 255, 0),     cv::Scalar(255, 0, 0)};
+            for (size_t i = 0; i < patches.size(); ++i) {
+                const int y = 140 + int(i) * 64;
+                cv::rectangle(bgr, {55, y}, {115, y + 50}, patches[i], cv::FILLED);
+            }
+            writePng(staging / "layers/near_frame.png", withSoftAlpha(bgr, shape, 2));
+        }
+        writeGlbPyramid(staging / "layers/marker.glb");
+        std::ofstream(staging / "provenance.json") << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\","
+                                                      "\"tool\":\"madoverse-make-window-lab\",\"license\":\"same as the repository\"}]}\n";
+        std::ostringstream m;
+        m << "{\n\"schema_version\":2,\"id\":\"window_lab\",\"version\":1,\"title\":\"window_lab (synthetic reference)\","
+             "\"representation\":\"layered_scene_video\",\"depth_level\":\"D2\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
+             "\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
+             "\"supported_eye_volume\":{\"min_m\":[-0.2,-0.15,0.6],\"max_m\":[0.2,0.15,1.2]},\n"
+             "\"timeline\":{\"duration_ns\":\"4000000000\",\"loop\":true,\"loop_trim_last_frame\":false,\"loop_crossfade_ns\":\"0\"},\n"
+             "\"assets\":[\n"
+             " {\"id\":\"timecode\",\"kind\":\"video\",\"path\":\"media/timecode.mkv\",\"timeline_offset_ns\":\"0\",\"matrix\":\"bt709\",\"range\":\"limited\",\"color_primaries\":\"bt709\",\"transfer\":\"bt709\"},\n"
+             " {\"id\":\"timecode_matte\",\"kind\":\"video\",\"path\":\"media/timecode_matte.mkv\",\"timeline_offset_ns\":\"0\"},\n"
+             " {\"id\":\"ambience\",\"kind\":\"audio\",\"path\":\"media/ambience.wav\"},\n"
+             " {\"id\":\"sky\",\"kind\":\"image\",\"path\":\"media/sky.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"},\n"
+             " {\"id\":\"mid_plate\",\"kind\":\"image\",\"path\":\"layers/mid_plate.png\",\"alpha\":\"straight\",\"transfer\":\"srgb\"},\n"
+             " {\"id\":\"near_frame\",\"kind\":\"image\",\"path\":\"layers/near_frame.png\",\"alpha\":\"straight\",\"transfer\":\"srgb\"}\n"
+             "],\n\"nodes\":[\n"
+             " {\"id\":\"sky\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"sky\"},\n "
+          << plane("far", "timecode", -6.4, 6.4, -1.8, 5.4, -6.0, ",\"matte_asset_id\":\"timecode_matte\",\"opaque\":false") << ",\n "
+          << plane("mid", "mid_plate", -2.4, 2.4, -1.8, 0.6, -2.0,
+                   ",\"uv_space\":\"video\",\"uv_rect\":[-320,-120,960,520],\"plate_rect_px\":[-320,-120,960,520],"
+                   "\"dynamic_mask\":\"layers/mid_dynamic.png\",\"dynamic_asset_id\":\"timecode\",\"opaque\":false")
+          << ",\n "
+          << plane("near", "near_frame", -0.6, 0.6, -0.3, 0.3, -0.3, ",\"opaque\":false") << ",\n"
+          << " {\"id\":\"marker\",\"geometry\":\"mesh\",\"mesh\":\"layers/marker.glb\"}\n],\n"
+             "\"quality\":{\"coverage_ratio\":1.0,\"scale_source\":\"authored\",\"approximations\":[]},\n"
+             "\"provenance_file\":\"provenance.json\"\n}\n";
+        std::ofstream(staging / "manifest.json") << m.str();
+        madoverse::loadPackManifest(staging.string()); // refuse to publish a manifest this code cannot read
+        fs::remove_all(root);
+        fs::create_directories(root.parent_path());
+        fs::rename(staging, root); // the library only ever sees complete versions (SPEC 7.2)
+        std::cout << root.string() << "\n";
+    } catch (const std::exception& e) {
+        std::cerr << "madoverse-make-window-lab: " << e.what() << "\n";
+        return 1;
+    }
+    return 0;
+}

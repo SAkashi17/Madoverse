@@ -29,7 +29,7 @@ struct HttpResponse {
 };
 
 struct HttpStats {
-    uint64_t accepted = 0, served = 0, overLimit = 0, badRequests = 0, hostRejected = 0, originRejected = 0, writeFailures = 0;
+    uint64_t accepted = 0, served = 0, overLimit = 0, badRequests = 0, hostRejected = 0, originRejected = 0, tokenRejected = 0, writeFailures = 0;
     int active = 0;
 };
 
@@ -40,6 +40,9 @@ public:
     ~HttpServer();
     HttpServer(const HttpServer&) = delete;
     HttpServer& operator=(const HttpServer&) = delete;
+    // State-changing requests (anything but GET/HEAD) must carry this X-Madoverse-Token
+    // (SPEC 7.2); empty: no token check. Set before start().
+    void setSessionToken(std::string token);
     // Binds 127.0.0.1:port (0 picks a free port) and starts accepting.
     void start(uint16_t port);
     void stop();

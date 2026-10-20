@@ -5,6 +5,7 @@
 #include <opencv2/core.hpp>
 
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -54,6 +55,11 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     require(c.audioBackend == "default" || c.audioBackend == "null", "audio.backend must be default or null");
     require(std::isfinite(c.duckDuringVoiceDb) && c.duckDuringVoiceDb <= 0 && c.duckDuringVoiceDb >= -60, "audio.duck_during_voice_db must be -60..0");
     require(std::isfinite(c.duckAutoReleaseS) && c.duckAutoReleaseS > 0 && c.duckAutoReleaseS <= 600, "audio.duck_auto_release_s must be 0..600");
+    require(!c.libraryDir.empty(), "library_dir must not be empty");
+    require(c.startupScene == "last_used" || c.startupScene == "none" ||
+                (!c.startupScene.empty() && c.startupScene.find('/') == std::string::npos && c.startupScene[0] != '.'),
+            "startup_scene must be last_used, none or a pack id");
+    require(c.sceneTransition == "fade_black_500ms" || c.sceneTransition == "none", "scene_transition must be fade_black_500ms or none");
 }
 
 RuntimeConfig loadRuntimeConfig(const std::string& path) {
@@ -71,7 +77,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "frame_set_deadline_render_periods", "max_retained_frame_sets", "encoder_workers",
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
-                                          "video_transfer_policy", "audio"};
+                                          "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -117,6 +123,14 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             require(root["video_transfer_policy"].isString(), "runtime: video_transfer_policy must be a string");
             c.videoTransferPolicy = static_cast<std::string>(root["video_transfer_policy"]);
         }
+        auto textKey = [&](const char* key, std::string& out) {
+            if (root[key].empty()) return;
+            require(root[key].isString(), std::string("runtime: ") + key + " must be a string");
+            out = static_cast<std::string>(root[key]);
+        };
+        textKey("library_dir", c.libraryDir);
+        textKey("startup_scene", c.startupScene);
+        textKey("scene_transition", c.sceneTransition);
         if (!root["audio"].empty()) {
             const auto audio = root["audio"];
             require(audio.isMap(), "runtime audio must be an object");
@@ -161,11 +175,19 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ",\n  \"http_send_timeout_ms\": " << c.httpSendTimeoutMs << ",\n  \"video_transfer_policy\": " << q(c.videoTransferPolicy)
         << ",\n  \"audio\": {\"enabled\": " << (c.audioEnabled ? "true" : "false") << ", \"volume_db\": " << c.audioVolumeDb
         << ", \"muted\": " << (c.audioMuted ? "true" : "false") << ", \"backend\": " << q(c.audioBackend)
-        << ", \"duck_during_voice_db\": " << c.duckDuringVoiceDb << ", \"duck_auto_release_s\": " << c.duckAutoReleaseS << "}\n}\n";
+        << ", \"duck_during_voice_db\": " << c.duckDuringVoiceDb << ", \"duck_auto_release_s\": " << c.duckAutoReleaseS << "},\n  \"library_dir\": "
+        << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << "\n}\n";
     return out.str();
 }
 
 void saveRuntimeConfig(const RuntimeConfig& c, const std::string& path) { portal::writeFileAtomically(path, runtimeConfigJson(c)); }
+
+std::string expandHome(const std::string& path) {
+    if (path.rfind("~/", 0) != 0) return path;
+    const char* home = std::getenv("HOME");
+    require(home && *home, "HOME is not set; cannot expand " + path);
+    return std::string(home) + path.substr(1);
+}
 
 std::vector<int> parseCpuList(const std::string& text) {
     std::vector<int> cpus;

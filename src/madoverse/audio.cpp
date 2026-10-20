@@ -130,6 +130,13 @@ void AudioRenderer::setGain(double db, bool muted) {
     haveGain_ = true;
 }
 
+void AudioRenderer::setTransition(double target, double rampMs) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    transitionTarget_ = std::clamp(target, 0.0, 1.0);
+    if (rampMs <= 0) transition_ = transitionTarget_;
+    transitionStep_ = rampMs <= 0 ? 1.0 : 1000.0 / (rampMs * outputRate_);
+}
+
 AudioStats AudioRenderer::stats() const {
     std::lock_guard<std::mutex> lock(mutex_);
     AudioStats s = stats_;
@@ -314,7 +321,9 @@ void AudioRenderer::render(float* out, uint32_t frames, int64_t callbackNs) {
         else if (envelope_ > envelopeTarget_) envelope_ = std::max(envelopeTarget_, envelope_ - envelopeStep);
         if (gain_ < gainTarget_) gain_ = std::min(gainTarget_, gain_ + gainStep);
         else if (gain_ > gainTarget_) gain_ = std::max(gainTarget_, gain_ - gainStep);
-        const double g = envelope_ * gain_;
+        if (transition_ < transitionTarget_) transition_ = std::min(transitionTarget_, transition_ + transitionStep_);
+        else if (transition_ > transitionTarget_) transition_ = std::max(transitionTarget_, transition_ - transitionStep_);
+        const double g = envelope_ * gain_ * transition_;
         out[2 * i] = float(l * g);
         out[2 * i + 1] = float(r * g);
         position_ += step;

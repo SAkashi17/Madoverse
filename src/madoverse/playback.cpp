@@ -2,11 +2,14 @@
 
 #include "madoverse/http.hpp"
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 namespace madoverse {
 namespace {
@@ -18,7 +21,7 @@ std::string bigSigned(int64_t v) { return '"' + std::to_string(v) + '"'; }
 
 struct PlaybackSession::Impl {
     PlaybackOptions options;
-    std::unique_ptr<VideoAsset> video;
+    std::vector<std::pair<std::string, std::unique_ptr<VideoAsset>>> videos;
     std::shared_ptr<const AudioClip> clip;
     std::shared_ptr<AudioRenderer> renderer;
     std::unique_ptr<AudioOutput> output;
@@ -38,7 +41,7 @@ struct PlaybackSession::Impl {
     bool userPlaying = false, buffering = false;
     int64_t bufferingSince = 0;
     uint64_t contentEpoch = 1;
-    std::shared_ptr<const VideoFrame> shown;
+    std::vector<std::shared_ptr<const VideoFrame>> shown; // parallel to videos; all set or all empty
     uint64_t replayGeneration = 0;
     PlaybackCounters counters;
     MediaSample last; // for status
@@ -67,7 +70,7 @@ struct PlaybackSession::Impl {
             case Command::seek: seekTo(c.value, now); break;
             case Command::loop:
                 clock->setLoop(c.value != 0, now);
-                seekTo(clock->at(now).contentTimeNs, now); // re-aligns the decoder's loop count
+                seekTo(clock->at(now).contentTimeNs, now); // re-aligns the decoders' loop count
                 break;
             }
             followAudio();
@@ -76,12 +79,23 @@ struct PlaybackSession::Impl {
 
     void seekTo(int64_t t, int64_t now) {
         const uint64_t generation = clock->seek(std::clamp<int64_t>(t, 0, clock->durationNs() - 1), now);
-        if (video) video->seek(clock->at(now).loopIndex, clock->at(now).contentTimeNs, generation);
+        const auto pos = clock->at(now);
+        for (auto& [id, v] : videos) v->seek(pos.loopIndex, pos.contentTimeNs, generation);
     }
 
     void endBuffering(int64_t now) {
         buffering = false;
         counters.bufferingNs += now - bufferingSince;
+    }
+
+    void fill(MediaSample& out) const {
+        for (size_t i = 0; i < videos.size(); ++i) {
+            out.frames.emplace_back(videos[i].first, shown.empty() ? nullptr : shown[i]);
+            if (shown.empty() || !shown[i]) continue;
+            const auto& info = videos[i].second->info();
+            const auto& f = shown[i];
+            out.assets.push_back({videos[i].first, f->pts, info.timeBaseNum, info.timeBaseDen, f->index, f->loopIndex, f->startNs, f->endNs});
+        }
     }
 };
 
@@ -91,23 +105,24 @@ PlaybackSession::PlaybackSession(PlaybackOptions options) : impl_(std::make_uniq
     p.volumeDb = p.options.volumeDb;
     p.muted = p.options.muted;
     p.loop = p.options.loop;
-    if (p.options.videoPath.empty() && p.options.audioPath.empty()) throw std::invalid_argument("playback needs a video or an audio file");
+    if (p.options.videos.empty() && p.options.audioPath.empty()) throw std::invalid_argument("playback needs a video or an audio file");
     uint64_t audioBytes = 0;
     if (!p.options.audioPath.empty()) {
         p.clip = std::make_shared<AudioClip>(loadAudioClip(p.options.audioPath, 48000, p.options.maxMediaBytes / 2));
         audioBytes = p.clip->samples.size() * sizeof(float);
     }
-    if (!p.options.videoPath.empty()) {
+    for (const auto& [id, path] : p.options.videos) {
         VideoOptions v;
         v.loop = true; // decoding always prefetches the next pass; the clock decides whether it is shown
         v.loopTrimLastFrame = p.options.loopTrimLastFrame;
         v.transferPolicy = p.options.transferPolicy;
         v.maxCandidates = p.options.maxCandidates;
-        v.maxCandidateBytes = p.options.maxMediaBytes - audioBytes;
+        v.maxCandidateBytes = (p.options.maxMediaBytes - audioBytes) / p.options.videos.size();
         v.beforeDecode = p.options.beforeDecode;
-        p.video = std::make_unique<VideoAsset>(p.options.videoPath, v);
+        p.videos.emplace_back(id, std::make_unique<VideoAsset>(path, v));
     }
-    const int64_t duration = p.video ? p.video->info().loopLengthNs : p.clip->durationNs();
+    int64_t duration = p.options.durationNs;
+    if (duration <= 0) duration = !p.videos.empty() ? p.videos.front().second->info().loopLengthNs : p.clip->durationNs();
     p.clock.emplace(duration, p.loop);
     if (p.clip) {
         if (p.options.audioBackend == "none") p.audioState = "disabled";
@@ -141,10 +156,15 @@ MediaSample PlaybackSession::sample(int64_t now) {
     p.apply(now);
     MediaSample out;
     out.active = true;
-    if (p.video) {
-        auto pos = p.clock->at(now);
-        auto f = p.video->frameAt(pos.loopIndex, pos.contentTimeNs, p.clock->seekGeneration());
-        if (f) {
+    if (!p.videos.empty()) {
+        const auto pos = p.clock->at(now);
+        std::vector<std::shared_ptr<const VideoFrame>> fresh;
+        for (auto& [id, v] : p.videos) {
+            auto f = v->frameAt(pos.loopIndex, pos.contentTimeNs, p.clock->seekGeneration());
+            if (!f) break;
+            fresh.push_back(std::move(f));
+        }
+        if (fresh.size() == p.videos.size()) {
             if (p.buffering) {
                 p.endBuffering(now);
                 if (p.userPlaying) {
@@ -152,19 +172,20 @@ MediaSample PlaybackSession::sample(int64_t now) {
                     p.followAudio();
                 }
             }
-            if (f != p.shown) {
-                if (p.shown && f->seekGeneration != p.shown->seekGeneration) {
+            if (p.shown != fresh) {
+                if (!p.shown.empty() && fresh.front()->seekGeneration != p.shown.front()->seekGeneration) {
                     ++p.contentEpoch; // the seek commits on this cycle, on every surface
                     ++p.counters.seekCommits;
                 }
-                p.shown = f;
+                p.shown = std::move(fresh);
                 out.newFrame = true;
                 ++p.counters.newFrames;
             }
         } else {
-            const auto& s = p.shown;
-            const bool stale = !s || s->seekGeneration != p.clock->seekGeneration() || s->loopIndex != pos.loopIndex ||
-                               s->endNs + p.options.bufferingGraceNs <= pos.contentTimeNs;
+            bool stale = p.shown.empty();
+            for (const auto& s : p.shown)
+                stale = stale || s->seekGeneration != p.clock->seekGeneration() || s->loopIndex != pos.loopIndex ||
+                        s->endNs + p.options.bufferingGraceNs <= pos.contentTimeNs;
             if (stale) {
                 out.buffering = true;
                 if (!p.buffering && p.clock->playing()) {
@@ -176,7 +197,6 @@ MediaSample PlaybackSession::sample(int64_t now) {
                 }
             } else ++p.counters.lateSamples;
         }
-        out.frame = p.shown;
     }
     const auto pos = p.clock->at(now);
     out.contentTimeNs = pos.contentTimeNs;
@@ -186,13 +206,9 @@ MediaSample PlaybackSession::sample(int64_t now) {
     out.buffering = out.buffering || p.buffering;
     out.contentEpoch = p.contentEpoch;
     out.seekGeneration = p.clock->seekGeneration();
-    if (out.frame) {
-        const auto& info = p.video->info();
-        out.assets.push_back({"video", out.frame->pts, info.timeBaseNum, info.timeBaseDen, out.frame->index, out.frame->loopIndex,
-                              out.frame->startNs, out.frame->endNs});
-    }
+    p.fill(out);
     p.last = out;
-    p.last.frame.reset();
+    p.last.frames.clear();
     return out;
 }
 
@@ -204,32 +220,48 @@ MediaSample PlaybackSession::replay(uint64_t loopIndex, int64_t contentTimeNs, i
     out.contentTimeNs = contentTimeNs;
     out.loopIndex = loopIndex;
     out.contentEpoch = p.contentEpoch;
-    if (p.video) {
+    if (!p.videos.empty()) {
         // Recorded times only move forward within a loop; anything else needs a seek.
-        const auto& s = p.shown;
-        if (s && (loopIndex < s->loopIndex || (loopIndex == s->loopIndex && contentTimeNs < s->startNs)))
-            p.video->seek(loopIndex, contentTimeNs, ++p.replayGeneration);
-        auto f = p.video->waitFrameAt(loopIndex, contentTimeNs, p.replayGeneration, timeoutMs);
-        if (!f && (!s || s->loopIndex != loopIndex)) {
-            p.video->seek(loopIndex, contentTimeNs, ++p.replayGeneration);
-            f = p.video->waitFrameAt(loopIndex, contentTimeNs, p.replayGeneration, timeoutMs);
+        const bool backwards = !p.shown.empty() && (loopIndex < p.shown.front()->loopIndex ||
+                                                    (loopIndex == p.shown.front()->loopIndex && contentTimeNs < p.shown.front()->startNs));
+        const bool otherLoop = p.shown.empty() || p.shown.front()->loopIndex != loopIndex;
+        auto fetch = [&] {
+            std::vector<std::shared_ptr<const VideoFrame>> fresh;
+            for (auto& [id, v] : p.videos) {
+                auto f = v->waitFrameAt(loopIndex, contentTimeNs, p.replayGeneration, timeoutMs);
+                if (!f) return std::vector<std::shared_ptr<const VideoFrame>>{};
+                fresh.push_back(std::move(f));
+            }
+            return fresh;
+        };
+        auto seekAll = [&] {
+            ++p.replayGeneration;
+            for (auto& [id, v] : p.videos) v->seek(loopIndex, contentTimeNs, p.replayGeneration);
+        };
+        if (backwards) seekAll();
+        auto fresh = fetch();
+        if (fresh.empty() && otherLoop && !backwards) {
+            seekAll();
+            fresh = fetch();
         }
-        if (f && f != p.shown) {
-            p.shown = f;
+        const bool got = !fresh.empty();
+        if (got && fresh != p.shown) {
+            p.shown = std::move(fresh);
             out.newFrame = true;
             ++p.counters.newFrames;
         }
-        out.buffering = !f;
-        out.frame = p.shown;
-        if (out.frame) {
-            const auto& info = p.video->info();
-            out.assets.push_back({"video", out.frame->pts, info.timeBaseNum, info.timeBaseDen, out.frame->index, out.frame->loopIndex,
-                                  out.frame->startNs, out.frame->endNs});
-        }
+        out.buffering = !got;
     }
+    p.fill(out);
     p.last = out;
-    p.last.frame.reset();
+    p.last.frames.clear();
     return out;
+}
+
+bool PlaybackSession::waitFirstFrames(int timeoutMs) {
+    for (auto& [id, v] : impl_->videos)
+        if (!v->waitFrameAt(0, 0, 0, timeoutMs)) return false;
+    return true;
 }
 
 void PlaybackSession::play() {
@@ -262,10 +294,18 @@ void PlaybackSession::setMuted(bool muted) {
     impl_->muted = muted;
     if (impl_->renderer) impl_->renderer->setGain(impl_->volumeDb, muted);
 }
+void PlaybackSession::setAudioTransition(double target, double rampMs) {
+    if (impl_->renderer) impl_->renderer->setTransition(target, rampMs);
+}
 
-bool PlaybackSession::hasVideo() const { return impl_->video != nullptr; }
+bool PlaybackSession::hasVideo() const { return !impl_->videos.empty(); }
 bool PlaybackSession::hasAudio() const { return impl_->clip != nullptr; }
-const VideoInfo* PlaybackSession::videoInfo() const { return impl_->video ? &impl_->video->info() : nullptr; }
+std::map<std::string, VideoInfo> PlaybackSession::videoInfos() const {
+    std::map<std::string, VideoInfo> out;
+    for (const auto& [id, v] : impl_->videos) out[id] = v->info();
+    return out;
+}
+const VideoInfo* PlaybackSession::firstVideo() const { return impl_->videos.empty() ? nullptr : &impl_->videos.front().second->info(); }
 int64_t PlaybackSession::durationNs() const { return impl_->clock->durationNs(); }
 double PlaybackSession::volumeDb() const {
     std::lock_guard<std::mutex> lock(impl_->mutex);
@@ -294,27 +334,31 @@ std::string PlaybackSession::statusJson(int64_t) const {
         << ",\"loop_index\":" << big(s.loopIndex) << ",\"content_epoch\":" << big(s.contentEpoch) << ",\"seek_generation\":" << big(s.seekGeneration)
         << ",\"samples\":" << p.counters.samples << ",\"new_frames\":" << p.counters.newFrames << ",\"buffering_events\":" << p.counters.bufferingEvents
         << ",\"buffering_ms\":" << p.counters.bufferingNs / 1'000'000 << ",\"late_samples\":" << p.counters.lateSamples
-        << ",\"seek_commits\":" << p.counters.seekCommits;
-    if (p.video) {
-        const auto& i = p.video->info();
-        const auto c = p.video->counters();
-        out << ",\"video\":{\"path\":" << jsonQuote(i.path) << ",\"container\":" << jsonQuote(i.container) << ",\"codec\":" << jsonQuote(i.codec)
-            << ",\"pixel_format\":" << jsonQuote(i.pixelFormat) << ",\"size\":[" << i.width << ',' << i.height << "],\"sar\":\"" << i.sarNum << ':'
-            << i.sarDen << "\",\"rotation_degrees\":" << i.rotationDegrees << ",\"display_aspect\":" << i.displayAspect << ",\"time_base\":\""
-            << i.timeBaseNum << '/' << i.timeBaseDen << "\",\"frames\":" << i.framePts.size() << ",\"average_fps\":" << i.averageFps
+        << ",\"seek_commits\":" << p.counters.seekCommits << ",\"live_decoders\":" << VideoAsset::liveDecoders() << ",\"videos\":{";
+    bool first = true;
+    for (const auto& [id, v] : p.videos) {
+        const auto& i = v->info();
+        const auto c = v->counters();
+        out << (first ? "" : ",") << jsonQuote(id) << ":{\"path\":" << jsonQuote(i.path) << ",\"container\":" << jsonQuote(i.container)
+            << ",\"codec\":" << jsonQuote(i.codec) << ",\"pixel_format\":" << jsonQuote(i.pixelFormat) << ",\"size\":[" << i.width << ','
+            << i.height << "],\"sar\":\"" << i.sarNum << ':' << i.sarDen << "\",\"rotation_degrees\":" << i.rotationDegrees
+            << ",\"display_aspect\":" << i.displayAspect << ",\"time_base\":\"" << i.timeBaseNum << '/' << i.timeBaseDen
+            << "\",\"frames\":" << i.framePts.size() << ",\"average_fps\":" << i.averageFps
             << ",\"variable_frame_rate\":" << (i.variableFrameRate ? "true" : "false") << ",\"timestamp_rule\":" << jsonQuote(i.timestampRule)
             << ",\"last_frame_duration\":" << jsonQuote(i.lastFrameDuration) << ",\"loop_length_ns\":" << bigSigned(i.loopLengthNs)
             << ",\"matrix\":" << jsonQuote(i.matrix) << ",\"range\":" << jsonQuote(i.range) << ",\"primaries\":" << jsonQuote(i.primaries)
             << ",\"transfer\":" << jsonQuote(i.transfer) << ",\"matrix_used\":" << jsonQuote(i.matrixUsed) << ",\"range_used\":" << jsonQuote(i.rangeUsed)
             << ",\"transfer_used\":" << jsonQuote(i.transferUsed) << ",\"warnings\":[";
         for (size_t k = 0; k < i.warnings.size(); ++k) out << (k ? "," : "") << jsonQuote(i.warnings[k]);
-        out << "],\"decoder\":{\"live_decoders\":" << VideoAsset::liveDecoders() << ",\"decoded\":" << c.decodedFrames << ",\"queued\":" << c.queuedFrames
-            << ",\"discarded\":" << c.discardedFrames << ",\"preroll\":" << c.prerollFrames << ",\"missing\":" << c.missingFrames
-            << ",\"early\":" << c.earlyFrames << ",\"unknown_pts\":" << c.unknownPtsFrames << ",\"best_effort\":" << c.bestEffortFrames
-            << ",\"seeks\":" << c.seeks << ",\"loop_restarts\":" << c.loopRestarts << ",\"errors\":" << c.decodeErrors
-            << ",\"candidates\":" << c.candidates << ",\"max_candidates\":" << p.options.maxCandidates << ",\"candidate_bytes\":" << c.candidateBytes
-            << ",\"last_error\":" << jsonQuote(c.lastError) << "}}";
+        out << "],\"decoder\":{\"decoded\":" << c.decodedFrames << ",\"queued\":" << c.queuedFrames << ",\"discarded\":" << c.discardedFrames
+            << ",\"preroll\":" << c.prerollFrames << ",\"missing\":" << c.missingFrames << ",\"early\":" << c.earlyFrames
+            << ",\"unknown_pts\":" << c.unknownPtsFrames << ",\"best_effort\":" << c.bestEffortFrames << ",\"seeks\":" << c.seeks
+            << ",\"loop_restarts\":" << c.loopRestarts << ",\"errors\":" << c.decodeErrors << ",\"candidates\":" << c.candidates
+            << ",\"max_candidates\":" << p.options.maxCandidates << ",\"candidate_bytes\":" << c.candidateBytes << ",\"last_error\":" << jsonQuote(c.lastError)
+            << "}}";
+        first = false;
     }
+    out << '}';
     if (p.clip) {
         out << ",\"audio\":{\"path\":" << jsonQuote(p.clip->path) << ",\"codec\":" << jsonQuote(p.clip->codec) << ",\"source_rate\":" << p.clip->sourceRate
             << ",\"source_channels\":" << p.clip->sourceChannels << ",\"duration_ns\":" << bigSigned(p.clip->durationNs())

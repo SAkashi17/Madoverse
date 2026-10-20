@@ -6,6 +6,7 @@ T07 manifest/image identity, T08 reload 2->3->4->2 and back-facing exclusion, T2
 epoch and viewport, T24 stalled clients, T26 bounds, T27 restart/shutdown/memory, T28 legacy
 layout, T32 running alone, mouse input and render-eye replay. No camera, display or browser.
 """
+import atexit
 import json
 import os
 import shutil
@@ -23,7 +24,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = ROOT / "build" / "madoverse-window"
 SAMPLES = ROOT / "config" / "sample" / "madoverse"
-ENV = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true")
+# Tests never read or write the user's remembered scene: a private state directory.
+STATE = tempfile.mkdtemp(prefix="madoverse-test-state-")
+atexit.register(shutil.rmtree, STATE, True)
+ENV = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true", XDG_STATE_HOME=STATE)
 
 
 def small_screens(name, directory, target="screens.json"):
@@ -49,9 +53,9 @@ def jpeg_size(data):
 
 
 class Server:
-    def __init__(self, screens, *extra, port=0):
+    def __init__(self, screens, *extra, port=0, env=None):
         self.process = subprocess.Popen([str(BINARY), "--run", "--screens", str(screens), "--serve", "--port", str(port), *extra],
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=ENV)
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env or ENV)
         line = self.process.stdout.readline()
         if "listening on" not in line:
             self.process.kill()
@@ -59,8 +63,22 @@ class Server:
         self.port = int(line.split("127.0.0.1:")[1].split("/")[0])
         self.base = f"http://127.0.0.1:{self.port}"
 
-    def request(self, path, method="GET", headers=None):
-        request = urllib.request.Request(self.base + path, method=method, headers=headers or {})
+    def token(self):
+        """The session token, read from a page this server serves (as the browser page does)."""
+        if not getattr(self, "_token", None):
+            page = urllib.request.urlopen(self.base + "/control", timeout=5).read().decode()
+            self._token = page.split('name="madoverse-token" content="')[1].split('"')[0]
+        return self._token
+
+    def request(self, path, method="GET", headers=None, body=None, token=True):
+        headers = dict(headers or {})
+        if method not in ("GET", "HEAD") and token and "X-Madoverse-Token" not in headers:
+            headers["X-Madoverse-Token"] = self.token()
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode() if not isinstance(body, (bytes, str)) else (body.encode() if isinstance(body, str) else body)
+            headers.setdefault("Content-Type", "application/json")
+        request = urllib.request.Request(self.base + path, method=method, headers=headers, data=data)
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
                 return response.status, dict(response.headers), response.read()

@@ -203,6 +203,16 @@ struct HttpServer::Impl {
         return true;
     }
 
+    std::string sessionToken;
+
+    // Constant time in the token length: no early exit on the first differing byte.
+    static bool sameToken(const std::string& a, const std::string& b) {
+        if (a.size() != b.size()) return false;
+        unsigned char diff = 0;
+        for (size_t i = 0; i < a.size(); ++i) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+        return diff == 0;
+    }
+
     bool allowedHost(const std::string& host) const {
         const std::string port = std::to_string(boundPort);
         return host == "127.0.0.1:" + port || host == "localhost:" + port;
@@ -229,6 +239,8 @@ struct HttpServer::Impl {
             return;
         }
         if (request.method != "GET" && request.method != "HEAD") {
+            // A browser always sends Origin with these; it must be this server's own origin.
+            // Clients that are not browsers send none and are held to the token alone.
             const auto origin = request.headers.find("origin");
             const std::string port = std::to_string(boundPort);
             if (origin != request.headers.end() && origin->second != "http://127.0.0.1:" + port &&
@@ -238,6 +250,16 @@ struct HttpServer::Impl {
                     ++stats.originRejected;
                 }
                 respond(fd, {403, "application/json", "{\"error\":\"origin not allowed\"}", {}});
+                return;
+            }
+            // The session token is only in pages this server served; another site cannot read it.
+            const auto token = request.headers.find("x-madoverse-token");
+            if (!sessionToken.empty() && (token == request.headers.end() || !sameToken(token->second, sessionToken))) {
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    ++stats.tokenRejected;
+                }
+                respond(fd, {403, "application/json", "{\"error\":\"session token required\"}", {}});
                 return;
             }
         }
@@ -298,6 +320,8 @@ HttpServer::HttpServer(Handler handler, int maxConnections, int sendTimeoutMs)
     : impl_(std::make_unique<Impl>(std::move(handler), maxConnections, sendTimeoutMs)) {}
 
 HttpServer::~HttpServer() { stop(); }
+
+void HttpServer::setSessionToken(std::string token) { impl_->sessionToken = std::move(token); }
 
 void HttpServer::start(uint16_t port) {
     auto& p = *impl_;

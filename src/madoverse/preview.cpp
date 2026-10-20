@@ -1,0 +1,249 @@
+#include "madoverse/preview.hpp"
+
+#include "madoverse/frame.hpp"
+#include "madoverse/http.hpp"
+#include "madoverse/pack.hpp"
+#include "madoverse/playback.hpp"
+#include "madoverse/raster.hpp"
+#include "madoverse/runtime.hpp"
+#include "madoverse/scene.hpp"
+
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+
+namespace madoverse {
+namespace fs = std::filesystem;
+namespace {
+
+std::string vec(const Vec3& v) {
+    std::ostringstream out;
+    out << std::setprecision(10) << '[' << v.x << ',' << v.y << ',' << v.z << ']';
+    return out.str();
+}
+
+std::string packDirectory(const OfflineOptions& o) {
+    if (!o.packDir.empty()) return o.packDir;
+    if (o.scene.empty()) throw std::runtime_error("give --pack DIR or --scene ID[@VERSION] with a library");
+    std::string id = o.scene;
+    uint64_t version = 0;
+    if (const auto at = id.find('@'); at != std::string::npos) {
+        version = std::stoull(id.substr(at + 1));
+        id = id.substr(0, at);
+    }
+    const auto entry = findLibraryPack(expandHome(o.libraryDir.empty() ? RuntimeConfig{}.libraryDir : o.libraryDir), id, version);
+    if (!entry) throw std::runtime_error("pack " + o.scene + " is not in the library");
+    if (!entry->problem.empty()) throw std::runtime_error(entry->problem);
+    return entry->directory;
+}
+
+// One pack loaded for offline rendering: the same session, scene preparation and renderer as
+// the Window, with the media held at one content time.
+struct Offline {
+    RuntimeConfig runtime;
+    Screens screens;
+    PackManifest pack;
+    std::unique_ptr<PlaybackSession> playback;
+    std::unique_ptr<RasterSceneRenderer> renderer;
+    MediaSample media;
+
+    explicit Offline(const OfflineOptions& o) {
+        runtime = loadRuntimeConfig(o.runtimePath);
+        screens = loadScreens(o.screensPath);
+        pack = loadPackManifest(packDirectory(o));
+        PlaybackOptions po;
+        po.audioBackend = "none";
+        po.startPlaying = false;
+        po.transferPolicy = runtime.videoTransferPolicy;
+        po.maxCandidates = runtime.maxDecodedCandidateFramesPerAsset;
+        po.maxMediaBytes = runtime.maxMediaCpuBytes;
+        po.durationNs = pack.durationNs;
+        po.loop = pack.loop;
+        po.loopTrimLastFrame = pack.loopTrimLastFrame;
+        for (const auto& a : pack.assets)
+            if (a.kind == "video") po.videos.push_back({a.id, (fs::path(pack.directory) / a.path).string()});
+        if (!po.videos.empty()) {
+            if (o.timeNs < 0 || o.timeNs >= pack.durationNs) throw std::runtime_error("--time-ms outside the timeline");
+            playback = std::make_unique<PlaybackSession>(po);
+            media = playback->replay(0, o.timeNs, 5000);
+            if (media.buffering) throw std::runtime_error("pictures at the requested time were not decoded");
+        }
+        renderer = std::make_unique<RasterSceneRenderer>(runtime);
+        renderer->configure(screens, 1);
+        renderer->beginScene(std::make_shared<PreparedScene>(prepareScene(pack, playback ? playback->videoInfos() : std::map<std::string, VideoInfo>{})));
+        while (!renderer->buildScene(1'000'000'000)) {
+        }
+        renderer->commitScene();
+    }
+
+    RenderedSet render(const Vec3& eye, RenderMode mode, uint64_t number) {
+        ViewFamily f;
+        f.frameSetNumber = number;
+        f.eye.renderEyeWorldM = eye;
+        f.packId = pack.id;
+        f.packVersion = pack.version;
+        f.mode = mode;
+        f.drawSetCode = false; // previews compare with published images outside the set code
+        f.surfaceSetGeneration = 1;
+        if (media.active) {
+            f.mediaActive = true;
+            f.contentTimeNs = media.contentTimeNs;
+            f.assets = media.assets;
+            f.videoFrames = media.frames;
+        }
+        const ViewPlan plan = planViews(screens, eye);
+        f.targets = plan.targets;
+        f.excluded = plan.excluded;
+        renderer->submit(f);
+        auto sets = renderer->poll(true);
+        if (sets.size() != 1) throw std::runtime_error("offline render did not complete");
+        return std::move(sets.front());
+    }
+
+    std::vector<std::pair<std::string, Vec3>> points(const OfflineOptions& o) const {
+        if (!o.eyes.empty()) return o.eyes;
+        EyeBox box = pack.supportedEyeVolume;
+        if (screens.hasObservationVolume) box = intersect(box, screens.observationVolume);
+        if (isEmpty(box)) throw std::runtime_error("the pack's supported eye volume does not overlap the screens' observation range");
+        return o.points == "p15" ? eyePointsP15(box) : eyePointsP7(box);
+    }
+};
+
+cv::Mat topRowFirst(const RenderedSurface& s) {
+    const cv::Mat bottomUp(s.height, s.width, CV_8UC4, const_cast<uint8_t*>(s.rgba.data()));
+    cv::Mat flipped, bgra;
+    cv::flip(bottomUp, flipped, 0);
+    cv::cvtColor(flipped, bgra, cv::COLOR_RGBA2BGRA);
+    return bgra;
+}
+
+} // namespace
+
+int renderPreview(const OfflineOptions& o) {
+    std::unique_ptr<Offline> scene;
+    try {
+        scene = std::make_unique<Offline>(o);
+    } catch (const std::exception& e) {
+        std::cerr << "madoverse-window: preview: " << e.what() << "\n";
+        return 2;
+    }
+    try {
+        fs::create_directories(o.outputDir);
+        std::ostringstream report;
+        report << std::setprecision(10) << "{\"pack_id\":" << jsonQuote(scene->pack.id) << ",\"version\":\"" << scene->pack.version
+               << "\",\"depth_level\":" << jsonQuote(scene->pack.depthLevel) << ",\"content_time_ns\":\"" << o.timeNs << "\",\"asset_pts\":{";
+        for (size_t i = 0; i < scene->media.assets.size(); ++i) {
+            const auto& a = scene->media.assets[i];
+            report << (i ? "," : "") << jsonQuote(a.id) << ":{\"pts\":\"" << a.pts << "\",\"frame_index\":\"" << a.frameIndex << "\"}";
+        }
+        report << "},\"points\":[";
+        uint64_t number = 1;
+        bool first = true;
+        for (const auto& [name, eye] : scene->points(o)) {
+            const RenderedSet set = scene->render(eye, RenderMode::colour, number++);
+            fs::create_directories(fs::path(o.outputDir) / name);
+            report << (first ? "" : ",") << "{\"name\":" << jsonQuote(name) << ",\"eye_world_m\":" << vec(eye) << ",\"surfaces\":[";
+            for (size_t i = 0; i < set.surfaces.size(); ++i) {
+                const auto& s = set.surfaces[i];
+                const std::string file = (fs::path(o.outputDir) / name / (s.id + ".png")).string();
+                if (!cv::imwrite(file, topRowFirst(s))) throw std::runtime_error("cannot write " + file);
+                report << (i ? "," : "") << "{\"id\":" << jsonQuote(s.id) << ",\"file\":" << jsonQuote(name + "/" + s.id + ".png") << '}';
+            }
+            report << "]}";
+            first = false;
+        }
+        report << "]}";
+        std::ofstream(fs::path(o.outputDir) / "preview.json") << report.str() << '\n';
+        std::cout << report.str() << "\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "madoverse-window: preview: " << e.what() << "\n";
+        return 4;
+    }
+}
+
+int validatePack(const OfflineOptions& o) {
+    std::ostringstream out;
+    bool pass = true;
+    try {
+        const std::string dir = packDirectory(o);
+        const PackManifest pack = loadPackManifest(dir);
+        std::unique_ptr<Screens> screens;
+        if (!o.screensPath.empty()) screens = std::make_unique<Screens>(loadScreens(o.screensPath));
+        const PackCheck check = checkPackContent(pack, screens.get());
+        pass = check.ok();
+        out << std::setprecision(6) << "{\"pack_id\":" << jsonQuote(pack.id) << ",\"version\":\"" << pack.version
+            << "\",\"representation\":" << jsonQuote(pack.representation) << ",\"depth_level\":" << jsonQuote(pack.depthLevel)
+            << ",\"depth_window\":" << (pack.depthWindow() ? "true" : "false") << ",\"issues\":[";
+        for (size_t i = 0; i < check.issues.size(); ++i) {
+            const auto& is = check.issues[i];
+            out << (i ? "," : "") << "{\"severity\":" << jsonQuote(is.severity) << ",\"where\":" << jsonQuote(is.where) << ",\"message\":" << jsonQuote(is.message)
+                << '}';
+        }
+        out << "],\"measured\":{";
+        bool first = true;
+        for (const auto& [k, v] : check.measured) {
+            out << (first ? "" : ",") << jsonQuote(k) << ':' << v;
+            first = false;
+        }
+        out << '}';
+        if (screens && pass) {
+            // Coverage from P15 (SPEC 6.3, 6.5, T20): flags rendered by the same renderer; a
+            // black pixel of the material is covered, only undefined pixels count as holes.
+            OfflineOptions p15 = o;
+            p15.packDir = dir;
+            p15.points = "p15";
+            p15.eyes.clear();
+            Offline scene(p15);
+            out << ",\"coverage\":[";
+            uint64_t holes = 0, edges = 0, backs = 0, number = 1;
+            first = true;
+            for (const auto& [name, eye] : scene.points(p15)) {
+                const RenderedSet set = scene.render(eye, RenderMode::coverage, number++);
+                for (const auto& s : set.surfaces) {
+                    uint64_t h = 0, e = 0, b = 0;
+                    for (size_t k = 0; k + 3 < s.rgba.size(); k += 4) {
+                        if (s.rgba[k] < 128) ++h;
+                        if (s.rgba[k + 1] >= 128) ++e;
+                        if (s.rgba[k + 2] >= 128) ++b;
+                    }
+                    holes += h;
+                    edges += e;
+                    backs += b;
+                    if ((h || e || b) && !o.outputDir.empty()) {
+                        // Where the problems are: red = covered, green = hard layer edge, blue = back face.
+                        fs::create_directories(fs::path(o.outputDir) / "coverage");
+                        cv::imwrite((fs::path(o.outputDir) / "coverage" / (name + "_" + s.id + ".png")).string(), topRowFirst(s));
+                    }
+                    out << (first ? "" : ",") << "{\"point\":" << jsonQuote(name) << ",\"eye_world_m\":" << vec(eye) << ",\"surface\":" << jsonQuote(s.id)
+                        << ",\"holes_px\":" << h << ",\"layer_edge_px\":" << e << ",\"back_face_px\":" << b << '}';
+                    first = false;
+                }
+            }
+            out << "],\"coverage_totals\":{\"holes_px\":" << holes << ",\"layer_edge_px\":" << edges << ",\"back_face_px\":" << backs << '}';
+            pass = pass && holes == 0 && edges == 0 && backs == 0;
+        } else if (!screens)
+            out << ",\"coverage\":\"not_run (needs --screens)\"";
+        out << ",\"pass\":" << (pass ? "true" : "false") << '}';
+    } catch (const std::exception& e) {
+        out.str("");
+        out << "{\"pass\":false,\"error\":" << jsonQuote(e.what()) << '}';
+        pass = false;
+    }
+    std::cout << out.str() << "\n";
+    if (!o.outputDir.empty()) {
+        fs::create_directories(o.outputDir);
+        std::ofstream(fs::path(o.outputDir) / "validation.json") << out.str() << '\n';
+    }
+    return pass ? 0 : 2;
+}
+
+} // namespace madoverse

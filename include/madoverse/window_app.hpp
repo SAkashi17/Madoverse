@@ -1,8 +1,9 @@
 #pragma once
 
 // The Window process (SPEC 7.1): render loop, eye input, frame-set publication and the local
-// HTTP API. It shows the foundation_lab pack and, from M4, an optional video on a W-fixed
-// diagnostic plane with ambient audio, both driven by one playback clock.
+// HTTP API with the control page. It shows one scene at a time: the built-in foundation_lab, a
+// pack from the library or a directory (manifest v2), or a single video as a planar (D0) pack;
+// scene changes are prepared in the background and committed at a cycle boundary.
 #include "madoverse/geometry.hpp"
 
 #include <memory>
@@ -22,8 +23,13 @@ struct WindowOptions {
     std::string webRoot;                    // default: <resource root>/web
     int frames = 0;                         // stop after this many render cycles (0: until stopped)
     std::string outputDir;                  // manifests.jsonl and the last set's JPEGs
+    bool outputPng = false;                 // also the last set's images before JPEG, as PNG (preview comparison)
     std::string recordDir;                  // render-eye log, media log (and landmark log in camera mode)
-    // M4 media.
+    // Scenes (M5). At most one of: videoPath/audioPath, packDir, scene; else runtime startup_scene.
+    std::string packDir;                    // a pack directory outside the library
+    std::string scene;                      // library pack: id or id@version
+    std::string libraryDir;                 // overrides runtime library_dir
+    // M4 media: a single video as a planar_video (D0) pack, and/or ambient audio.
     std::string videoPath, audioPath;
     bool loop = true, startPaused = false;
     double videoPlaneDistanceM = 0.6, videoPlaneFill = 1.3;

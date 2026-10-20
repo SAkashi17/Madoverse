@@ -16,7 +16,7 @@
 namespace madoverse {
 
 // Where the eye came from. Kept separate from the tracking state (SPEC 10.3).
-enum class EyeSource { none, monoPrimary, monoSecondary, stereo, mouse, trajectory, replay };
+enum class EyeSource { none, monoPrimary, monoSecondary, stereo, mouse, trajectory, replay, reference };
 const char* toString(EyeSource);
 EyeSource eyeSourceFromString(const std::string&);
 
@@ -64,6 +64,9 @@ public:
     // Explicit discontinuities: target change by the user, or a new time base (e.g. log seek).
     void resetTarget(int64_t notBeforeCaptureNs);
     void changeTimeBase();
+    // The material's supported eye volume changes with the scene (SPEC 6.3); the screens' volume
+    // stays. The tracking state is kept: a scene change does not restart tracking (SPEC 14.4).
+    void setMaterialVolumes(std::vector<EyeBox> volumes);
     // Once per render cycle: ages the tracking state and chooses the render eye.
     RenderEye frame(int64_t nowNs);
     const RenderEye& last() const { return last_; }

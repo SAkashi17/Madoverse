@@ -12,14 +12,17 @@
 - M3（FrameSetと基盤ゲート）の記録：[docs/madoverse/M3-report.md](docs/madoverse/M3-report.md)
 - 実機での基盤の確認手順：[docs/madoverse/foundation-installation.md](docs/madoverse/foundation-installation.md)
 - M4（動画時計と環境音）の記録：[docs/madoverse/M4-report.md](docs/madoverse/M4-report.md)
+- M5（奥行き付きパック）の記録：[docs/madoverse/M5-report.md](docs/madoverse/M5-report.md)
+- 風景パックの形式：[docs/madoverse/pack-format.md](docs/madoverse/pack-format.md)
 - カメラの校正と cameras.json（1台・2台）：[docs/madoverse/camera-calibration.md](docs/madoverse/camera-calibration.md)
 - 依存の一覧：[docs/dependencies.md](docs/dependencies.md)
 - 仕様v2.0からの修正理由：[docs/spec-review-v2.md](docs/spec-review-v2.md)
 
 `build/madoverse-window` はMadoverseの表示コア。基準シーン foundation_lab を全面に描き、
 全面の画像がそろった組（FrameSet）だけを公開し、面別の表示ページへ配信する（待受は127.0.0.1のみ）。
-M4から、手持ちの動画を基準面の奥の平面に映し（全面で1つのデコーダと同じ画像）、環境音をこのPCのスピーカーから出せる。
-動画と音は1つの再生時計に従う（奥行き付きのパックはM5）。
+表示するのは1つの風景（パック、manifest v2）：組み込みの foundation_lab、ライブラリのパック（遠景・奥行きの違うレイヤー・
+動画・マット・動的マスク・GLB・環境音）、または `--video` の動画1本（平面に貼るD0のパック）。動画と音は1つの再生時計に従い、
+コントロールページ（`/control`）から風景の切替（0.5秒の暗転）・再生・音量・頭の追跡のOn／Offができる。
 
 ```bash
 make build/madoverse-window
@@ -27,11 +30,18 @@ make build/madoverse-window
 ./build/madoverse-window --check-config config/sample/madoverse/screens-l2.json
 ./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve   # 自動軌跡の眼
 ./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve --video 風景.mp4 --audio 環境音.m4a
+make window-lab        # 合成の基準パックを build/library/window_lab/1/ に作る
+./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve --library build/library --scene window_lab
+./build/madoverse-window --validate-pack build/library/window_lab/1 --screens config/sample/madoverse/screens-l2.json
+./build/madoverse-window --render-preview --screens config/sample/madoverse/screens-l2.json --pack build/library/window_lab/1 --output /tmp/preview
 make madoverse-test
 ```
 
-再生の操作（127.0.0.1から）：`curl -X POST 'http://127.0.0.1:8765/api/v1/playback?action=pause'`（`action=play`、
-`seek_ms=1500`、`loop=0|1`、`volume_db=-12`、`mute=1`）。音量と消音は `--runtime` の `runtime.json` に保存される。
+コントロールページは `http://127.0.0.1:8765/control`。状態を変える要求には、Windowが配信したページに入っている
+セッショントークン（`X-Madoverse-Token`）が要る（別のサイトのページからは操作できない）。
+
+再生の操作はコントロールページから（APIは `POST /api/v1/playback?action=play|pause`、`seek_ms=1500`、`loop=0|1`、
+`volume_db=-12`、`mute=1`、トークンが必要）。音量と消音は `--runtime` の `runtime.json` に保存される。
 状態は `/api/v1/status` の `playback`（PTSの採用規則、色の扱い、デコーダの数値、音のずれ）に出る。
 
 起動したら、各画面のブラウザで `http://127.0.0.1:8765/view/A`、`/view/B` を開いて「全画面で開始」を押す。

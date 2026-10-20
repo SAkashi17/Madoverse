@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="madoverse-token" content="{{MADOVERSE_TOKEN}}">
+<title>Madoverse コントロール</title>
+<link rel="stylesheet" href="/madoverse/control.css">
+<main>
+  <header>
+    <h1>Madoverse</h1>
+    <span id="connection">接続中</span>
+  </header>
+
+  <section aria-labelledby="now-title">
+    <h2 id="now-title">いまの風景</h2>
+    <p><strong id="scene-title">—</strong> <span id="scene-depth" class="badge"></span></p>
+    <p id="scene-note" class="note"></p>
+    <p id="transition" class="note"></p>
+    <p>視点：<span id="eye-state">—</span></p>
+  </section>
+
+  <section aria-labelledby="play-title">
+    <h2 id="play-title">再生</h2>
+    <div id="playback-off" class="note">この風景には動画・音がありません</div>
+    <div id="playback">
+      <div class="row">
+        <button id="play" type="button">一時停止</button>
+        <span id="time">0:00 / 0:00</span>
+        <label><input id="loop" type="checkbox">ループ</label>
+      </div>
+      <input id="seek" type="range" min="0" max="1000" value="0" aria-label="再生位置">
+      <div class="row">
+        <label>音量 <input id="volume" type="range" min="-60" max="0" step="1" value="-6"></label>
+        <span id="volume-db">-6 dB</span>
+        <label><input id="mute" type="checkbox">消音</label>
+      </div>
+      <p id="audio-note" class="note"></p>
+    </div>
+  </section>
+
+  <section aria-labelledby="library-title">
+    <h2 id="library-title">ライブラリ</h2>
+    <ul id="scenes"></ul>
+    <p id="library-note" class="note"></p>
+  </section>
+
+  <section aria-labelledby="tracking-title">
+    <h2 id="tracking-title">頭の追跡</h2>
+    <label><input id="tracking" type="checkbox" checked>頭の位置に合わせる</label>
+    <p class="note">オフにすると、全部の画面が基準の眼の位置で表示されます。</p>
+  </section>
+
+  <section aria-labelledby="screens-title">
+    <h2 id="screens-title">画面</h2>
+    <ul id="surfaces"></ul>
+  </section>
+
+  <section aria-labelledby="studio-title">
+    <h2 id="studio-title">取込</h2>
+    <p id="studio" class="note">Studioが起動していません。取込は使えません（再生・切替・追跡は使えます）。</p>
+  </section>
+  <div id="message" role="status" hidden></div>
+</main>
+<script src="/madoverse/control.js" defer></script>
+</html>

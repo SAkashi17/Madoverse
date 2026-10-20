@@ -1,10 +1,12 @@
 #pragma once
 
-// PlaybackSession (SPEC 11.2, 11.4, 11.5): the Window's one content clock with its video asset
-// and ambient audio. The render thread calls sample() once per cycle; commands from other threads
-// are applied there, at a cycle boundary. When the frame for the clock is not decoded in time the
-// clock holds (buffering) and the last consistent picture stays; on recovery playback continues
-// from the held time instead of running through past frames to catch up.
+// PlaybackSession (SPEC 11.2, 11.4, 11.5): the Window's one content clock with the video assets
+// and the ambient audio of the active scene. The render thread calls sample() once per cycle;
+// commands from other threads are applied there, at a cycle boundary. The pictures of all
+// videos change together: a cycle shows either a new picture of every video (frames valid at
+// the same content time, so an RGB video and its matte always match) or the previous set. When
+// the new set is not decoded in time the clock holds (buffering) and the last consistent set
+// stays; on recovery playback continues from the held time instead of catching up.
 #include "madoverse/audio.hpp"
 #include "madoverse/media_time.hpp"
 #include "madoverse/video.hpp"
@@ -13,15 +15,19 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace madoverse {
 
 struct PlaybackOptions {
-    std::string videoPath, audioPath;
+    std::vector<std::pair<std::string, std::string>> videos; // asset id, path
+    std::string audioPath;
+    int64_t durationNs = 0;                   // timeline length; 0: the first video's loop length
     bool loop = true;
     bool loopTrimLastFrame = false;
     bool startPlaying = true;
@@ -31,8 +37,8 @@ struct PlaybackOptions {
     bool muted = false;
     int maxCandidates = 3;                    // max_decoded_candidate_frames_per_asset
     uint64_t maxMediaBytes = 512ull << 20;    // max_media_cpu_bytes: decoded candidates + audio clip
-    int64_t bufferingGraceNs = 33'333'333;    // a frame this late is shown late rather than waited for
-    std::function<void()> beforeDecode;       // test hook on the decoder thread
+    int64_t bufferingGraceNs = 33'333'333;    // a set this late is shown late rather than waited for
+    std::function<void()> beforeDecode;       // test hook on the decoder threads
 };
 
 struct MediaSample {
@@ -40,9 +46,11 @@ struct MediaSample {
     int64_t contentTimeNs = 0;                // the clock at this cycle (the requested time)
     uint64_t loopIndex = 0, contentEpoch = 1, seekGeneration = 0;
     bool playing = false, buffering = false, ended = false;
-    std::shared_ptr<const VideoFrame> frame;  // the picture shown (older than the clock while buffering)
-    bool newFrame = false;                    // differs from the previous cycle's: upload once
+    // The pictures shown, by video asset id (older than the clock while buffering).
+    std::vector<std::pair<std::string, std::shared_ptr<const VideoFrame>>> frames;
+    bool newFrame = false;                    // the set differs from the previous cycle's
     std::vector<AssetSample> assets;          // the PTS vector of this cycle
+    std::shared_ptr<const VideoFrame> firstFrame() const { return frames.empty() ? nullptr : frames.front().second; }
 };
 
 struct PlaybackCounters {
@@ -58,9 +66,11 @@ public:
     PlaybackSession& operator=(const PlaybackSession&) = delete;
 
     MediaSample sample(int64_t nowNs);
-    // Replay of a recorded cycle: the frame valid at (loopIndex, contentTimeNs), waiting for the
-    // decoder so the replay shows the recorded pictures regardless of decode speed.
+    // Replay of a recorded cycle: the pictures valid at (loopIndex, contentTimeNs), waiting for
+    // the decoders so the replay shows the recorded pictures regardless of decode speed.
     MediaSample replay(uint64_t loopIndex, int64_t contentTimeNs, int timeoutMs);
+    // Waits until every video has its first picture (scene preparation, previews).
+    bool waitFirstFrames(int timeoutMs);
 
     void play();
     void pause();
@@ -68,10 +78,13 @@ public:
     void setLoop(bool loop);
     void setVolume(double db);
     void setMuted(bool muted);
+    // Scene changes: the ambient sound follows the picture's fade (0..1 over rampMs).
+    void setAudioTransition(double target, double rampMs);
 
     bool hasVideo() const;
     bool hasAudio() const;
-    const VideoInfo* videoInfo() const;
+    std::map<std::string, VideoInfo> videoInfos() const;
+    const VideoInfo* firstVideo() const;
     int64_t durationNs() const;
     double volumeDb() const;
     bool muted() const;
@@ -85,8 +98,9 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// media.csv (SPEC 17.1, 17.3): per render cycle, the clock and the picture actually shown, so a
-// replay reproduces the material time of every frame set together with the render-eye log.
+// media.csv (SPEC 17.1, 17.3): per render cycle, the clock and the picture actually shown (of
+// the first video; all videos share the frame intervals), so a replay reproduces the material
+// time of every frame set together with the render-eye log.
 struct MediaRecord {
     uint64_t cycle = 0, frameSetId = 0;     // frame_set_id 0: the cycle was not submitted
     int64_t renderNs = 0;

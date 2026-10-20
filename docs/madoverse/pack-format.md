@@ -1,0 +1,178 @@
+# 風景パック形式（manifest v2）
+
+WindowとStudioの唯一のデータ契約（SPEC 第6章）。手作り・取込・生成のどのパックも同じ規則で読み、検査し、表示する。
+この文書は表示コア（`madoverse-window`）が実装している規則そのもので、JSON Schemaは [schemas/manifest-v2.schema.json](../../schemas/manifest-v2.schema.json)。
+読込の実装は `src/madoverse/pack.cpp`（`parsePackManifest`、`checkPackContent`）、描画は `src/madoverse/scene.cpp`・`scene_gl.cpp`。
+
+## 1. ライブラリの配置（SPEC 7.2）
+
+```text
+<library_dir>/                       既定 ~/.local/share/madoverse/library（runtime.json の library_dir）
+  .staging/<jobId>/                  書きかけ。Windowは読まない
+  <packId>/
+    library.json                     タグ・お気に入り・ゴミ箱・表示順（書き手はStudioだけ。任意）
+    <version>/                       1以上の整数。検査・承認後に .staging から rename で置く
+      manifest.json
+      provenance.json
+      media/…  layers/…
+```
+
+- Windowは各パックの最新版を一覧し（`GET /api/v1/scenes`）、古い版も版を指定すれば切り替えられる。
+- `library.json`：`{"favorite": true, "tags": ["海"], "order": 2, "trashed_at": "2026-10-01T00:00:00Z"}`。`trashed_at` が `null` 以外の
+  パックは一覧から外す（実ファイルの削除はStudioが30日後に行う）。読めない `library.json` は無視する（何も隠さない）。
+- manifestの `id`・`version` はディレクトリ名と一致しなければならない（違えば一覧に理由付きで出し、切り替えない）。
+
+## 2. manifest.json
+
+JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキーは拒否する。64ビット整数になり得るns値は数字の文字列で書く
+（`"duration_ns": "7958333333"`）。4 MiBまで。
+
+| キー | 型 | 必須 | 内容 |
+|---|---|---|---|
+| `schema_version` | 整数 | ○ | `2` |
+| `id` | 文字列 | ○ | `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}` |
+| `version` | 整数 | ○ | 1以上 |
+| `title` | 文字列 | | 表示名 |
+| `representation` / `depth_level` | 文字列 | ○ | `planar_video`/`D0`、`panorama_video`/`D1`、`layered_scene_video`/`D2`、`world_scene`/`D3`（組は固定） |
+| `origin` | 文字列 | ○ | `authored`、`imported`、`generated` |
+| `world_units` | 文字列 | ○ | `meters` |
+| `T_W_S` | 4×4数値 | | 行優先。素材座標SからWへ。回転×一様な縮尺＋平行移動、最終行 `[0,0,0,1]`、鏡像不可。既定は単位行列 |
+| `source_camera` | オブジェクト | | `hfov_deg`（0〜180）、`hfov_source`（`metadata`・`user`・`specified`・`estimated`・`measured`） |
+| `supported_eye_volume` | オブジェクト | ○ | `min_m`・`max_m`（Wの直方体、各軸 min < max） |
+| `timeline` | オブジェクト | 動画・音があれば○ | `duration_ns`（正）、`loop`（真偽）、`loop_trim_last_frame`（真偽、既定false）、`loop_crossfade_ns`（`"0"` のみ。継ぎ目はパック作成時に作る） |
+| `assets` | 配列 | ○ | 2.1節 |
+| `nodes` | 配列（1件以上） | ○ | 2.2節 |
+| `quality` | オブジェクト | | `coverage_ratio`・`inpainted_ratio`・`outpainted_ratio`（0〜1）、`scale_source`（`measured`・`estimated`・`authored`・`unknown`）、`approximations`（文字列の配列） |
+| `provenance_file` | 文字列 | 取込・生成は○ | パック内の相対パス（第4章） |
+
+パスはすべてパック内の相対パス（絶対パス・`..` は拒否）。
+
+### 2.1 assets
+
+| キー | 内容 |
+|---|---|
+| `id` | 識別子（assets内で重複不可） |
+| `kind` | `video`、`audio`（パックに1件まで、環境音）、`image` |
+| `path` | ファイル |
+| `sha256` | 任意。64桁の小文字16進。あれば検査で照合 |
+| `timeline_offset_ns` | 動画・音声のみ。この版では `"0"` のみ |
+| `alpha` | 画像：`none`（既定）、`straight`、`premultiplied`。動画は `none` のみ（透過はマット動画で表す） |
+| `transfer` | 画像：`srgb`（既定）、`linear`。動画：書けばストリームのタグと照合 |
+| `projection` | `planar`（既定）、`equirectangular_360x180`（方向背景。2:1でなければ拒否。2:1でも宣言しない限り360度とみなさない） |
+| `matrix`・`range`・`color_primaries` | 動画のみ。書けばストリームのタグと照合（`range` は `limited`・`full`） |
+
+画像はOpenCVで読める8・16bitのPNG等。読込時にlinear lightへ変換し、straightは乗算済みにする。premultipliedは、
+符号化空間で乗算済みとして、除算→linear化→乗算する（SPEC 12.3）。マスクは1チャンネルで、値をそのまま被覆率とする（伝達関数なし）。
+
+### 2.2 nodes
+
+| `geometry` | 必須キー | 内容 |
+|---|---|---|
+| `infinite_direction_background` | `asset_id`（`equirectangular_360x180` の画像か動画） | 無限遠の方向背景。パックに1件まで |
+| `plane` | `asset_id`、`corners_m` | 長方形。`corners_m` は `bottom_left`・`bottom_right`・`top_left`（S、m）。表は `right × up` の向き |
+| `mesh` | `mesh` | `.mesh`（3章）なら `asset_id` 必須。`.glb` なら色はGLBのもの（`asset_id` 等は書かない） |
+
+共通の任意キー：
+
+| キー | 内容 |
+|---|---|
+| `opaque` | 既定true。falseは透過レイヤー（奥から手前の順、深度書込なし） |
+| `uv_space` | `unit`（既定。主素材の0〜1、左上原点）か `video`（基準動画の表示画素。`asset_id` か `dynamic_asset_id` が動画であること） |
+| `uv_rect` | 平面のみ。`[u0, v0, u1, v1]`。左上が (u0, v0)、右下が (u1, v1)。既定 `[0,0,1,1]` |
+| `plate_rect_px` | `uv_space: video` で主素材が画像のとき、その画像が動画画素空間のどの長方形を覆うか（外挿で動画より広くてよい）。既定は動画全体 |
+| `dynamic_mask`、`dynamic_asset_id` | 対で使う。画像プレートの上で、マスク（被覆率）の分だけ動画を混ぜる（linear lightで `mix(plate, video, mask)`）。マスクはプレートと同じ長方形 |
+| `matte_asset_id` | 主素材が動画のとき、その被覆率（マット動画の輝度、伝達関数なし）。同じフレーム時刻でなければ拒否 |
+| `inpaint_mask`、`outpaint_mask` | 補完・外挿した画素（プレートと同じ長方形・大きさ）。品質値の照合に使う |
+
+代表と内容の対応（SPEC 6.1）：D0は有限の平面に動画（メッシュなし）、D1は方向背景だけ、D2は有限のレイヤー2件以上、D3はGLBのメッシュを含む。
+D0・D1は表示できるが、状態とコントロールページで「奥行きなし」と示し、奥行き付きの窓の根拠にしない（F14）。
+
+### 2.3 座標と向きの約束
+
+- S・Wとも右手系、+Yが上、m。`T_W_S` を一度だけ適用してWに固定する。形状は、通して見る画面の画面面より奥に置く（手前は投影のnear面で切れる）。
+- 方向背景：方位0（u = 0.5）が −Z_S（正面）、方位が増えると右（+X_S、u = 0.75）。v = 0 が天頂、v = 1 が天底。
+- 画像・動画の行0は上。動画の回転・SARはデコード時の表示の向き・縦横比で扱い、`uv_space: video` は表示画素（回転後）。
+
+### 2.4 タイムライン
+
+- 動画のフレーム表はPTSから作る（SPEC 11.1の規則）。全動画のループ長（`loop_trim_last_frame` を反映）は `duration_ns` と1ms以内で一致すること。
+- RGBとマットなど対で使う動画は、フレームの開始・終了時刻（共通の時刻）が全フレームで一致すること。生のPTSが同じだけでは一致とみなさない。
+- 1つの巡回では、全動画が同じ時刻の新しい画像にそろって変わるか、そろって前の画像のまま（SPEC 11.2）。
+- 音声は48kHzステレオへ変換して再生する。`duration_ns` より短ければループの終わりまで無音（警告）。
+
+## 3. `.mesh`（簡単なメッシュ）
+
+リトルエンディアンの二進形式。Studioがnumpy等で直接書ける。
+
+```text
+char[8]  "MDVMESH1"
+uint32   頂点数 V（1〜4,194,304）
+uint32   添字数 I（3の倍数、1〜25,165,824）
+float32  位置 [V][3]（S、m）
+float32  UV   [V][2]（ノードの uv_space）
+uint32   添字 [I]（三角形。表は反時計回り）
+```
+
+ファイルの大きさが数と合わない、非有限値、範囲外の添字は拒否する。深度の不連続をまたぐ三角形を張らない（SPEC 5.5）のは作る側の規則。
+
+## 4. GLB（最小）
+
+- 二進glTF 2.0（`.glb`）。三角形のプリミティブだけ。`POSITION`、任意で `TEXCOORD_0`、`COLOR_0`、`baseColorFactor` と、GLBに埋め込んだ基本色テクスチャ。
+- ノードの変換は合成して頂点に適用し、その後 `T_W_S`。色は照明なしの自発光（SPEC 12.4）。供給元の衝突用メッシュは表示に使わない。
+- 読込は cgltf 1.15（[third_party/cgltf](../../third_party/cgltf/SOURCE.md)）。
+
+## 5. provenance.json（SPEC 15.5、F47）
+
+```json
+{
+  "schema_version": 1,
+  "origin": "imported",
+  "sources": [
+    {"origin": "imported", "author": "撮影者名", "url": "（あれば）", "license": "own / 許諾条件",
+     "rights_confirmed": true, "rights_confirmed_on": "2026-10-20", "sha256": "元ファイルのSHA-256",
+     "segment_ns": ["12000000000", "42000000000"]}
+  ]
+}
+```
+
+- `imported`：各ソースに `origin`・`rights_confirmed`（true）・`rights_confirmed_on`・`license`・`sha256` と、`author` か `url`。
+- `generated`（フェーズ2）：各ソースに `origin`・`provider`・`model_id`・`created_at`（プロンプト・seed・透かし・規約版は生成段で追加する）。
+- `authored`：任意。
+
+## 6. 検査（validate-content、SPEC 6.5）
+
+```bash
+./build/madoverse-window --validate-pack <pack-dir> --screens config/sample/madoverse/screens-l2.json --output <dir>
+```
+
+- 静的な検査：manifestの規則（2章）、ファイルの有無とハッシュ、画像の寸法と2:1、premultipliedで色がalphaを超える画素（縁の白・黒）、
+  不透明なレイヤーの透過画素（警告）、動画のフレーム表とループ長、タグの照合、RGBとマットの時刻の一致、メッシュとUVの範囲、
+  縮退三角形（警告）、画面面より手前の形状、品質値とマスクの画素数、来歴の必須項目。
+- 描画による検査（`--screens` があるとき）：パックの観察範囲と画面の観察範囲の共通部分のP15から、全描画可能面を同じ描画器の被覆モードで描き、
+  何も定義されていない画素（穴）、見えている硬いレイヤー端（不透明部分が素材の縁で切れている）、見えている裏面を数える。
+  黒い素材は穴に数えない（形の被覆で判定するため）。問題のある視点・面は `<dir>/coverage/` に画像で残す（赤＝被覆、緑＝端、青＝裏面）。
+- JSONを標準出力に出し、合格なら終了0、不合格なら2。
+
+## 7. プレビュー（F50）
+
+```bash
+./build/madoverse-window --render-preview --screens S --pack DIR --output OUT [--points p7|p15 | --eye X,Y,Z ...] [--time-ms T]
+```
+
+Windowと同じ投影・描画器で、P7（既定）か指定した眼から全面をPNGで書く（JPEG化の前と同じ値。組番号の表示は描かない）。
+同じGPU・設定で、実表示の画像と画素ごとに1/255以内で一致することを試験している（`tests/madoverse_scene_app_check.py`）。
+
+## 8. 基準パック window_lab
+
+`make window-lab` で `build/library/window_lab/1/` を作る（`build/madoverse-make-window-lab LIB`）。すべて合成で、配置と時刻が既知：
+
+| ノード | 内容 |
+|---|---|
+| `sky` | 2048×1024の正距円筒。水平線と30度ごとの方位の印（正面0度は赤、右90度は青） |
+| `far` | z = −6 m、12.8×7.2 m。時刻コード動画（640×360、24fps、4秒、フレーム番号の白黒ブロック）とマット動画（縁で0へ） |
+| `mid` | z = −2 m。木の形と水面の画像プレート（straight alpha、縁で0へ）。水面の一部に動的マスクで動画を混ぜる |
+| `near` | z = −0.3 m。柱と梁の枠と色パッチ（straight alpha） |
+| `marker` | GLBの四角錐（頂点色）、(−0.12, −0.1, −0.9) |
+| `ambience` | 221.3 Hzの連続音と各秒＋0.5秒の2 kHzの時刻コード音（48 kHz） |
+
+L字2面・正面左右の3面・床を含む4面のサンプル配置で、P15からの穴・端・裏面が0件。

@@ -60,6 +60,8 @@ public:
     // The clock after any play, pause, seek, buffering or loop change (control thread).
     void follow(const PlaybackClock& clock);
     void setGain(double db, bool muted);
+    // An extra gain for scene changes (SPEC 11.4): ramps linearly to `target` (0..1) over rampMs.
+    void setTransition(double target, double rampMs);
     // Device thread: writes frames stereo floats. callbackNs is steady_clock when called.
     void render(float* out, uint32_t frames, int64_t callbackNs);
     AudioStats stats() const;
@@ -77,6 +79,7 @@ private:
     std::optional<PlaybackClock> pending_, clock_;
     int64_t latencyNs_ = 0;
     double gainTarget_ = 1, gain_ = 0, envelope_ = 0, envelopeTarget_ = 0;
+    double transition_ = 1, transitionTarget_ = 1, transitionStep_ = 1;
     double gainDb_ = 0;
     bool muted_ = false, haveGain_ = false;
     double position_ = 0;           // absolute content position in clip frames (loops included)

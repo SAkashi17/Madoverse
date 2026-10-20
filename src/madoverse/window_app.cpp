@@ -2,17 +2,26 @@
 
 #include "madoverse/frameset.hpp"
 #include "madoverse/http.hpp"
+#include "madoverse/json.hpp"
+#include "madoverse/pack.hpp"
 #include "madoverse/playback.hpp"
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
+#include "madoverse/scene.hpp"
 #include "madoverse/tracking.hpp"
+#include "portal/geometry.hpp"
 #include "portal/tracking.hpp"
+
+#include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cmath>
+#include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -20,6 +29,7 @@
 #include <iostream>
 #include <map>
 #include <mutex>
+#include <random>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -56,6 +66,22 @@ std::string readFile(const std::string& path) {
 HttpResponse json(int status, const std::string& body) { return {status, "application/json", body, {}}; }
 HttpResponse error(int status, const std::string& message) { return json(status, "{\"error\":" + jsonQuote(message) + "}"); }
 
+// 128 random bits from the OS for the session token (SPEC 7.2).
+std::string randomToken() {
+    std::ifstream urandom("/dev/urandom", std::ios::binary);
+    unsigned char bytes[16];
+    if (!urandom.read(reinterpret_cast<char*>(bytes), sizeof(bytes))) throw std::runtime_error("cannot read /dev/urandom for the session token");
+    std::ostringstream out;
+    for (unsigned char b : bytes) out << std::hex << std::setw(2) << std::setfill('0') << int(b);
+    return out.str();
+}
+
+std::string stateFilePath() {
+    const char* state = std::getenv("XDG_STATE_HOME");
+    const std::string base = state && *state ? std::string(state) : expandHome("~/.local/state");
+    return (std::filesystem::path(base) / "madoverse" / "window-state.json").string();
+}
+
 // A rate over a sliding window of event times.
 struct RateWindow {
     std::deque<int64_t> times;
@@ -84,6 +110,22 @@ struct RateWindow {
     }
 };
 
+// What to show next: the built-in scene, a library pack, a pack directory, or a single video.
+struct SceneRequest {
+    enum Kind { builtin, library, path, video } kind = builtin;
+    std::string packId, directory, videoPath, audioPath;
+    uint64_t version = 0, id = 0;
+};
+
+// A scene ready to commit: everything loaded, checked and decoded up to its first pictures.
+struct Incoming {
+    SceneRequest request;
+    std::shared_ptr<const PackManifest> pack;          // null: foundation_lab
+    std::shared_ptr<const PreparedScene> scene;        // null: foundation_lab
+    std::shared_ptr<PlaybackSession> playback;         // may be null
+    std::vector<PackIssue> warnings;
+};
+
 } // namespace
 
 void requestWindowStop() { gStop.store(true); }
@@ -105,7 +147,7 @@ struct WindowApp::Impl {
     std::unique_ptr<portal::CameraTracker> camera;
     std::unique_ptr<LandmarkLog> landmarkLog;
     int64_t startedNs = 0, lastSnapshotNs = 0;
-    std::string encoderCpusText;
+    std::string encoderCpusText, sessionToken, libraryDir;
     static std::string cpuText(const std::vector<int>& cpus) {
         std::string out;
         for (size_t i = 0; i < cpus.size(); ++i) out += (i ? "," : "") + std::to_string(cpus[i]);
@@ -120,8 +162,30 @@ struct WindowApp::Impl {
     std::string rendererVendor, rendererName, rendererVersion;
     bool rendererSoftware = false;
     std::ofstream manifests;
-    // Media (M4).
-    std::unique_ptr<PlaybackSession> playback;
+    std::vector<RenderedSurface> lastRaw;
+
+    // ---- the active scene (render thread writes; HTTP threads read under sceneMutex) ----------
+    mutable std::mutex sceneMutex;
+    std::shared_ptr<const PackManifest> activePack;    // null: foundation_lab
+    std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
+    SceneRequest activeRequest;
+    uint64_t sceneCommits = 0, contentEpochBase = 0, lastContentEpoch = 1;
+    std::vector<PackIssue> activeWarnings;
+    // Transition state (render thread).
+    enum class Phase { idle, fadingOut, fadingIn } phase = Phase::idle;
+    int64_t phaseStartNs = 0;
+    std::unique_ptr<Incoming> incoming;
+    // Preparation in the background (one at a time; the latest request wins).
+    std::thread preparer;
+    std::condition_variable prepareCv;
+    std::optional<SceneRequest> requested;
+    std::unique_ptr<Incoming> ready;
+    bool preparing = false, stopPreparer = false;
+    uint64_t nextRequestId = 1;
+    std::string lastActivationError, pendingDescription;
+    std::vector<std::thread> cleanup;                  // retired sessions are closed off the render thread
+
+    // Media.
     std::unique_ptr<MediaLog> mediaLog;
     std::vector<MediaRecord> mediaReplay;
     MediaSample lastMedia;
@@ -138,8 +202,9 @@ struct WindowApp::Impl {
     mutable std::mutex shared;
     std::string statusJson = "{}", rendererJson = "{}";
     std::set<std::string> knownSurfaces;
+    Screens screensForChecks;
     std::optional<std::pair<double, double>> mouse;
-    std::atomic<bool> trackingReset{false};
+    std::atomic<bool> trackingReset{false}, trackingEnabled{true};
     struct Viewport {
         double width = 0, height = 0, dpr = 0;
         uint64_t generation = 0;
@@ -152,11 +217,16 @@ struct WindowApp::Impl {
 
     explicit Impl(WindowOptions o) : options(std::move(o)) {}
     ~Impl() {
-        // Also on an exception from run(): the decoder thread may be held by the stall hook,
-        // whose mutex and condition variable are destroyed before `playback` otherwise.
+        // Also on an exception from run(): decoder threads may be held by the stall hook, whose
+        // mutex and condition variable would otherwise be destroyed before the sessions.
         if (http) http->stop();
+        stopBackground();
         releaseStall();
         playback.reset();
+        incoming.reset();
+        ready.reset();
+        for (auto& t : cleanup)
+            if (t.joinable()) t.join();
     }
 
     // ---- setup -------------------------------------------------------------------------------
@@ -174,14 +244,18 @@ struct WindowApp::Impl {
             replay = readRenderEyeLog(options.replayPath);
             if (replay.empty()) throw std::runtime_error("replay log has no render eyes: " + options.replayPath);
         }
+        const int sources = int(!options.videoPath.empty() || !options.audioPath.empty()) + int(!options.packDir.empty()) + int(!options.scene.empty());
+        if (sources > 1) throw std::runtime_error("choose one of --video/--audio, --pack and --scene");
         if (!options.mediaReplayPath.empty()) {
             if (options.mode != "replay") throw std::runtime_error("--media-replay needs --mode replay");
-            if (options.videoPath.empty()) throw std::runtime_error("--media-replay needs the recorded --video");
+            if (options.videoPath.empty() && options.packDir.empty() && options.scene.empty())
+                throw std::runtime_error("--media-replay needs the recorded --video, --pack or --scene");
             mediaReplay = readMediaLog(options.mediaReplayPath);
             if (mediaReplay.size() != replay.size())
                 throw std::runtime_error("media log and render-eye log differ in length (" + std::to_string(mediaReplay.size()) + " vs " +
                                          std::to_string(replay.size()) + " cycles)");
         }
+        libraryDir = expandHome(!options.libraryDir.empty() ? options.libraryDir : runtime.libraryDir);
         if (options.webRoot.empty()) options.webRoot = std::string(PORTAL_RESOURCE_ROOT) + "/web";
         rememberSurfaces();
     }
@@ -190,11 +264,13 @@ struct WindowApp::Impl {
         std::lock_guard<std::mutex> lock(shared);
         knownSurfaces.clear();
         for (const auto& s : screens.layout.surfaces) knownSurfaces.insert(s.id);
+        screensForChecks = screens;
     }
 
     void makeProvider() {
         EyeProviderConfig config;
         provider = std::make_unique<EyeProvider>(screens, config);
+        if (activePack) provider->setMaterialVolumes({activePack->supportedEyeVolume});
     }
 
     void startCamera() {
@@ -253,19 +329,9 @@ struct WindowApp::Impl {
         camera->start();
     }
 
-    // ---- media ------------------------------------------------------------------------------
-    std::optional<VideoLayer> videoLayer() const {
-        if (!playback || !playback->hasVideo()) return std::nullopt;
-        const VideoInfo& i = *playback->videoInfo();
-        return VideoLayer{i.width, i.height, i.rotationDegrees, i.transferUsed,
-                          defaultVideoPlane(screens, i.displayAspect, options.videoPlaneDistanceM, options.videoPlaneFill)};
-    }
-
-    void startPlayback() {
-        if (options.videoPath.empty() && options.audioPath.empty()) return;
+    // ---- scenes: preparation ------------------------------------------------------------------
+    PlaybackOptions mediaOptions() {
         PlaybackOptions o;
-        o.videoPath = options.videoPath;
-        o.audioPath = options.audioPath;
         o.loop = options.loop;
         o.startPlaying = !options.startPaused;
         o.transferPolicy = runtime.videoTransferPolicy;
@@ -281,10 +347,304 @@ struct WindowApp::Impl {
                 std::unique_lock<std::mutex> lock(stallMutex);
                 stallCv.wait(lock, [this] { return !stallDecode || gStop.load(); });
             };
-        playback = std::make_unique<PlaybackSession>(o);
-        renderer->setVideo(videoLayer());
+        return o;
     }
 
+    // Loads, checks and decodes a scene up to its first pictures. Runs off the render thread
+    // (except at startup); throws with the reason when the scene cannot be shown.
+    std::unique_ptr<Incoming> prepareIncoming(const SceneRequest& request) {
+        auto in = std::make_unique<Incoming>();
+        in->request = request;
+        if (request.kind == SceneRequest::builtin) return in;
+        Screens checkScreens;
+        {
+            std::lock_guard<std::mutex> lock(shared);
+            checkScreens = screensForChecks;
+        }
+        if (request.kind == SceneRequest::video) {
+            PlaybackOptions o = mediaOptions();
+            if (!request.videoPath.empty()) o.videos.push_back({"video", request.videoPath});
+            o.audioPath = request.audioPath;
+            in->playback = std::make_shared<PlaybackSession>(o);
+            if (in->playback->hasVideo()) {
+                if (!in->playback->waitFirstFrames(5000)) throw std::runtime_error("the first picture of " + request.videoPath + " was not decoded");
+                const VideoInfo& v = *in->playback->firstVideo();
+                auto pack = std::make_shared<PackManifest>(planarVideoPack(checkScreens, request.videoPath, v.displayAspect, request.audioPath,
+                                                                           in->playback->durationNs(), options.loop, options.videoPlaneDistanceM,
+                                                                           options.videoPlaneFill));
+                in->scene = std::make_shared<PreparedScene>(prepareScene(*pack, in->playback->videoInfos()));
+                in->pack = pack;
+            }
+            return in;
+        }
+        const std::string dir = request.directory;
+        auto pack = std::make_shared<PackManifest>(loadPackManifest(dir));
+        if (request.kind == SceneRequest::library && (pack->id != request.packId || pack->version != request.version))
+            throw std::runtime_error("manifest id/version differ from the library entry");
+        const PackCheck check = checkPackContent(*pack, &checkScreens);
+        std::string errors;
+        for (const auto& i : check.issues) {
+            if (i.severity == "error") errors += (errors.empty() ? "" : "; ") + i.where + ": " + i.message;
+            else in->warnings.push_back(i);
+        }
+        if (!errors.empty()) throw std::runtime_error("pack " + pack->id + " failed its checks: " + errors);
+        PlaybackOptions o = mediaOptions();
+        for (const auto& a : pack->assets) {
+            const std::string file = (std::filesystem::path(pack->directory) / a.path).string();
+            if (a.kind == "video") o.videos.push_back({a.id, file});
+            if (a.kind == "audio") o.audioPath = file;
+        }
+        o.durationNs = pack->durationNs;
+        o.loop = pack->loop && options.loop;
+        o.loopTrimLastFrame = pack->loopTrimLastFrame;
+        if (!o.videos.empty() || !o.audioPath.empty()) {
+            in->playback = std::make_shared<PlaybackSession>(o);
+            if (!in->playback->waitFirstFrames(5000)) throw std::runtime_error("the first pictures of " + pack->id + " were not decoded");
+        }
+        in->scene = std::make_shared<PreparedScene>(prepareScene(*pack, in->playback ? in->playback->videoInfos() : std::map<std::string, VideoInfo>{}));
+        in->pack = pack;
+        return in;
+    }
+
+    void startBackground() {
+        preparer = std::thread([this] {
+            for (;;) {
+                SceneRequest request;
+                {
+                    std::unique_lock<std::mutex> lock(sceneMutex);
+                    prepareCv.wait(lock, [this] { return stopPreparer || requested; });
+                    if (stopPreparer) return;
+                    request = *requested;
+                    requested.reset();
+                    preparing = true;
+                }
+                std::unique_ptr<Incoming> result;
+                std::string failure;
+                try {
+                    result = prepareIncoming(request);
+                } catch (const std::exception& e) {
+                    failure = e.what();
+                }
+                std::unique_ptr<Incoming> dropped;
+                {
+                    std::lock_guard<std::mutex> lock(sceneMutex);
+                    preparing = false;
+                    if (!failure.empty()) {
+                        lastActivationError = failure; // the current scene stays (SPEC 11.4, 14.5)
+                        pendingDescription.clear();
+                    } else if (requested) {
+                        dropped = std::move(result); // a newer request arrived meanwhile: prepare that one
+                    } else {
+                        dropped = std::move(ready);
+                        ready = std::move(result);
+                    }
+                }
+                retire(std::move(dropped));
+            }
+        });
+    }
+
+    void stopBackground() {
+        {
+            std::lock_guard<std::mutex> lock(sceneMutex);
+            stopPreparer = true;
+        }
+        prepareCv.notify_all();
+        if (preparer.joinable()) preparer.join();
+    }
+
+    void retire(std::unique_ptr<Incoming> in) {
+        if (in) retire(std::move(in->playback));
+    }
+    void retire(std::shared_ptr<PlaybackSession> session) {
+        if (!session) return;
+        // Closing decoders and the audio device can take tens of ms: not on the render thread.
+        cleanup.emplace_back([s = std::move(session)]() mutable { s.reset(); });
+        if (cleanup.size() > 8) {
+            for (auto& t : cleanup)
+                if (t.joinable()) t.join();
+            cleanup.clear();
+        }
+    }
+
+    uint64_t request(SceneRequest r) {
+        std::lock_guard<std::mutex> lock(sceneMutex);
+        r.id = nextRequestId++;
+        pendingDescription = r.kind == SceneRequest::builtin ? "foundation_lab" : r.packId + "@" + std::to_string(r.version);
+        requested = r;
+        prepareCv.notify_all();
+        return r.id;
+    }
+
+    std::shared_ptr<PlaybackSession> activePlayback() const {
+        std::lock_guard<std::mutex> lock(sceneMutex);
+        return playback;
+    }
+
+    // ---- scenes: transition on the render thread ------------------------------------------------
+    double fadeNs() const { return runtime.sceneTransition == "none" ? 0.0 : 250'000'000.0; }
+
+    double fadeAt(int64_t now) const {
+        if (phase == Phase::idle || fadeNs() == 0) return 1;
+        const double t = std::clamp(double(now - phaseStartNs) / fadeNs(), 0.0, 1.0);
+        return phase == Phase::fadingOut ? 1 - t : t;
+    }
+
+    void commit(int64_t now) {
+        collect(true); // publish what is in flight before the old scene's resources go
+        renderer->commitScene();
+        std::shared_ptr<PlaybackSession> old;
+        {
+            std::lock_guard<std::mutex> lock(sceneMutex);
+            old = std::move(playback);
+            playback = incoming->playback;
+            activePack = incoming->pack;
+            activeRequest = incoming->request;
+            activeWarnings = incoming->warnings;
+            ++sceneCommits;
+            pendingDescription.clear();
+            lastActivationError.clear();
+        }
+        retire(std::move(old));
+        contentEpochBase = lastContentEpoch; // the next scene's epochs continue after the last one used
+        prepared.reset();
+        provider->setMaterialVolumes(activePack ? std::vector<EyeBox>{activePack->supportedEyeVolume} : std::vector<EyeBox>{});
+        if (playback) playback->setAudioTransition(0, 0);
+        if (playback) playback->setAudioTransition(1, fadeNs() / 1e6);
+        if (incoming->request.kind == SceneRequest::library) saveLastScene(incoming->request);
+        incoming.reset();
+        phase = fadeNs() > 0 ? Phase::fadingIn : Phase::idle;
+        phaseStartNs = now;
+        lastSnapshotNs = 0;
+    }
+
+    // Starts, builds and finishes scene changes. Building runs only in the idle part of a period.
+    void advanceScene(int64_t now, int64_t next) {
+        if (phase == Phase::idle && !incoming) {
+            std::unique_ptr<Incoming> take;
+            {
+                std::lock_guard<std::mutex> lock(sceneMutex);
+                take = std::move(ready);
+            }
+            if (take) {
+                try {
+                    renderer->beginScene(take->scene);
+                    incoming = std::move(take);
+                    phase = Phase::fadingOut;
+                    phaseStartNs = now;
+                    if (auto p = activePlayback()) p->setAudioTransition(0, fadeNs() / 1e6);
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lock(sceneMutex);
+                    lastActivationError = e.what();
+                    pendingDescription.clear();
+                    take->playback.reset();
+                }
+                if (take) retire(std::move(take));
+            }
+        }
+        if (phase == Phase::fadingOut && incoming) {
+            bool built = !renderer->scenePending();
+            const int64_t room = next - now - 3'000'000;
+            if (!built && room > 500'000) {
+                try {
+                    built = renderer->buildScene(std::min<int64_t>(room, 4'000'000));
+                } catch (const std::exception& e) {
+                    // GPU upload failed: keep the old scene and fade back in.
+                    {
+                        std::lock_guard<std::mutex> lock(sceneMutex);
+                        lastActivationError = e.what();
+                        pendingDescription.clear();
+                    }
+                    renderer->abortScene();
+                    retire(std::move(incoming));
+                    if (auto p = activePlayback()) p->setAudioTransition(1, fadeNs() / 1e6);
+                    const double level = fadeAt(now); // fade back in from the level reached
+                    phase = Phase::fadingIn;
+                    phaseStartNs = now - int64_t(level * fadeNs());
+                    return;
+                }
+            }
+            if (built && double(now - phaseStartNs) >= fadeNs()) commit(now);
+        } else if (phase == Phase::fadingIn && double(now - phaseStartNs) >= fadeNs()) phase = Phase::idle;
+    }
+
+    // Startup: prepare, build and commit at once (no fade).
+    void activateNow(const SceneRequest& r) {
+        incoming = prepareIncoming(r);
+        renderer->beginScene(incoming->scene);
+        while (!renderer->buildScene(1'000'000'000)) {
+        }
+        const auto saveFade = runtime.sceneTransition;
+        runtime.sceneTransition = "none";
+        commit(nowNs());
+        runtime.sceneTransition = saveFade;
+    }
+
+    void saveLastScene(const SceneRequest& r) {
+        try {
+            const std::filesystem::path path = stateFilePath();
+            std::filesystem::create_directories(path.parent_path());
+            portal::writeFileAtomically(path.string(), "{\"schema_version\":1,\"last_scene\":{\"pack_id\":" + jsonQuote(r.packId) +
+                                                           ",\"version\":" + std::to_string(r.version) + "}}\n");
+        } catch (const std::exception&) {
+            // Remembering the last scene is a convenience; failing to write it changes nothing shown.
+        }
+    }
+
+    std::optional<SceneRequest> startupRequest(std::string& note) {
+        SceneRequest r;
+        if (!options.videoPath.empty() || !options.audioPath.empty()) {
+            r.kind = SceneRequest::video;
+            r.videoPath = options.videoPath;
+            r.audioPath = options.audioPath;
+            r.packId = options.videoPath.empty() ? "foundation_lab" : "video_plane";
+            return r;
+        }
+        if (!options.packDir.empty()) {
+            r.kind = SceneRequest::path;
+            r.directory = options.packDir;
+            r.packId = std::filesystem::path(options.packDir).filename().string();
+            return r;
+        }
+        std::string id = options.scene;
+        uint64_t version = 0;
+        bool explicitScene = !id.empty();
+        if (!explicitScene) {
+            if (runtime.startupScene == "none") return std::nullopt;
+            if (runtime.startupScene == "last_used") {
+                try {
+                    const Json state = Json::parse(readFile(stateFilePath()));
+                    const Json* last = state.find("last_scene");
+                    if (last && last->isObject()) {
+                        id = last->find("pack_id")->string();
+                        version = uint64_t(last->find("version")->number());
+                    }
+                } catch (const std::exception&) {
+                    return std::nullopt; // nothing remembered yet
+                }
+            } else id = runtime.startupScene;
+        }
+        if (id.empty()) return std::nullopt;
+        if (const auto at = id.find('@'); at != std::string::npos) {
+            version = std::stoull(id.substr(at + 1));
+            id = id.substr(0, at);
+        }
+        if (id == "foundation_lab") return std::nullopt;
+        const auto entry = findLibraryPack(libraryDir, id, version);
+        if (!entry || !entry->problem.empty()) {
+            const std::string why = !entry ? "not in the library " + libraryDir : entry->problem;
+            if (explicitScene) throw std::runtime_error("scene " + id + ": " + why);
+            note = "startup scene " + id + " skipped: " + why;
+            return std::nullopt;
+        }
+        r.kind = SceneRequest::library;
+        r.packId = entry->packId;
+        r.version = entry->version;
+        r.directory = entry->directory;
+        return r;
+    }
+
+    // ---- media --------------------------------------------------------------------------------
     void releaseStall() {
         {
             std::lock_guard<std::mutex> lock(stallMutex);
@@ -294,14 +654,16 @@ struct WindowApp::Impl {
     }
 
     // Volume and mute are normal operations kept in runtime.json (SPEC 11.3).
-    void saveAudioSettings() {
-        if (options.runtimePath.empty() || !playback) return;
+    void saveAudioSettings(const PlaybackSession& p) {
+        if (options.runtimePath.empty()) return;
         std::lock_guard<std::mutex> lock(runtimeSaveMutex);
         try {
             RuntimeConfig saved = loadRuntimeConfig(options.runtimePath);
-            saved.audioVolumeDb = playback->volumeDb();
-            saved.audioMuted = playback->muted();
+            saved.audioVolumeDb = p.volumeDb();
+            saved.audioMuted = p.muted();
             saveRuntimeConfig(saved, options.runtimePath);
+            runtime.audioVolumeDb = saved.audioVolumeDb; // the next scene starts at the same level
+            runtime.audioMuted = saved.audioMuted;
             ++runtimeSaves;
             runtimeSaveError.clear();
         } catch (const std::exception& e) {
@@ -310,11 +672,11 @@ struct WindowApp::Impl {
     }
 
     // Half a period before a cycle the render thread is idle: sample the media for that cycle's
-    // slot and upload a new picture then, keeping the upload out of the cycle-to-publish path.
+    // slot and upload new pictures then, keeping uploads out of the cycle-to-publish path.
     void prepareMedia(int64_t slot) {
         if (!playback || !mediaReplay.empty() || (prepared && prepared->first == slot)) return;
         MediaSample m = mediaFor(slot);
-        renderer->uploadVideo(m.frame);
+        renderer->uploadVideos(m.frames);
         prepared.emplace(slot, std::move(m));
     }
 
@@ -332,7 +694,7 @@ struct WindowApp::Impl {
         m.playing = r.playing;
         m.buffering = r.buffering;
         if (r.frameIndex < 0) {
-            m.frame.reset();
+            m.frames.clear();
             m.assets.clear();
         }
         return m;
@@ -345,6 +707,15 @@ struct WindowApp::Impl {
             while (replayIndex + 1 < replay.size() && replay[replayIndex + 1].renderNs - replay.front().renderNs <= elapsed) ++replayIndex;
             return replay[replayIndex]; // exactly the logged render eye (SPEC 17.3)
         }
+        if (!trackingEnabled.load()) {
+            // Tracking off: everyone sees the common reference eye; inputs are dropped (SPEC 14.1).
+            if (options.mode == "camera") {
+                std::lock_guard<std::mutex> lock(cameraMutex);
+                cameraQueue.clear();
+            }
+            provider->setManualEye(screens.layout.referenceEye, EyeSource::reference, now);
+            return provider->frame(now);
+        }
         if (options.mode == "fixed") provider->setManualEye(*options.fixedEye, EyeSource::mouse, now);
         else if (options.mode == "trajectory") provider->setManualEye(trajectoryEye(manualVolume, double(now - startedNs) * 1e-9), EyeSource::trajectory, now);
         else if (options.mode == "mouse") {
@@ -355,6 +726,7 @@ struct WindowApp::Impl {
             }
             if (m) provider->setManualEye(mouseEye(manualVolume, m->first, m->second), EyeSource::mouse, now);
         } else if (options.mode == "camera") {
+            provider->clearManualEye();
             if (trackingReset.exchange(false)) provider->resetTarget(now);
             std::deque<Observation> pending;
             {
@@ -395,17 +767,17 @@ struct WindowApp::Impl {
             r.loopIndex = media.loopIndex;
             r.contentEpoch = media.contentEpoch;
             r.seekGeneration = media.seekGeneration;
-            if (media.frame) {
-                r.frameIndex = int64_t(media.frame->index);
-                r.pts = media.frame->pts;
-                r.frameLoopIndex = media.frame->loopIndex;
-                r.frameStartNs = media.frame->startNs;
-                r.frameEndNs = media.frame->endNs;
+            if (const auto f = media.firstFrame()) {
+                r.frameIndex = int64_t(f->index);
+                r.pts = f->pts;
+                r.frameLoopIndex = f->loopIndex;
+                r.frameStartNs = f->startNs;
+                r.frameEndNs = f->endNs;
             }
             mediaLog->write(r);
         };
         lastMedia = media;
-        lastMedia.frame.reset();
+        lastMedia.frames.clear();
         if (!renderer->canSubmit()) {
             ++skippedBusy; // GPU back-pressure: skip this cycle rather than queue more work
             logMedia();
@@ -415,15 +787,19 @@ struct WindowApp::Impl {
         family.frameSetNumber = ++setNumber;
         family.startedNs = now;
         family.eye = eye;
+        family.packId = activePack ? activePack->id : "foundation_lab";
+        family.packVersion = activePack ? activePack->version : 1;
+        family.contentEpoch = contentEpochBase + (media.active ? media.contentEpoch : 1);
+        lastContentEpoch = family.contentEpoch;
+        family.fade = fadeAt(now);
         if (media.active) {
             family.mediaActive = true;
             family.contentTimeNs = media.contentTimeNs;
             family.loopIndex = media.loopIndex;
-            family.contentEpoch = media.contentEpoch;
             family.playing = media.playing;
             family.buffering = media.buffering;
             family.assets = media.assets;
-            family.videoFrame = media.frame;
+            family.videoFrames = media.frames;
         }
         family.layoutGeneration = layoutGeneration;
         family.calibrationGeneration = calibrationGeneration;
@@ -448,6 +824,7 @@ struct WindowApp::Impl {
                 publisher->abandon(set.frameSetNumber);
                 continue;
             }
+            if (options.outputPng) lastRaw = set.surfaces; // a copy: the publisher takes the buffers
             for (auto& s : set.surfaces) publisher->submit(set.frameSetNumber, std::move(s));
         }
     }
@@ -459,7 +836,6 @@ struct WindowApp::Impl {
             renderer->configure(next, generation);
             publisher->setCurrentGeneration(generation);
             screens = std::move(next);
-            renderer->setVideo(videoLayer()); // the plane follows the anchor surface
             surfaceSetGeneration = generation;
             ++layoutGeneration;
             if (screens.hasObservationVolume) manualVolume = screens.observationVolume;
@@ -485,6 +861,13 @@ struct WindowApp::Impl {
 
     void writeOutput() {
         if (options.outputDir.empty()) return;
+        for (const auto& surface : lastRaw) {
+            const cv::Mat bottomUp(surface.height, surface.width, CV_8UC4, const_cast<uint8_t*>(surface.rgba.data()));
+            cv::Mat flipped, bgra;
+            cv::flip(bottomUp, flipped, 0);
+            cv::cvtColor(flipped, bgra, cv::COLOR_RGBA2BGRA);
+            cv::imwrite((std::filesystem::path(options.outputDir) / (surface.id + ".png")).string(), bgra);
+        }
         const auto latest = publisher->latest();
         if (!latest) return;
         for (const auto& [id, image] : latest->images) {
@@ -496,6 +879,41 @@ struct WindowApp::Impl {
     }
 
     // ---- status -----------------------------------------------------------------------------
+    std::string sceneJson() {
+        std::ostringstream out;
+        std::lock_guard<std::mutex> lock(sceneMutex);
+        const auto* p = activePack.get();
+        const char* source = activeRequest.kind == SceneRequest::library ? "library"
+                             : activeRequest.kind == SceneRequest::path  ? "path"
+                             : activeRequest.kind == SceneRequest::video ? "video"
+                                                                         : "builtin";
+        out << "{\"pack_id\":" << jsonQuote(p ? p->id : "foundation_lab") << ",\"version\":" << big(p ? p->version : 1)
+            << ",\"title\":" << jsonQuote(p ? (p->title.empty() ? p->id : p->title) : "foundation_lab") << ",\"source\":" << jsonQuote(source)
+            << ",\"representation\":" << jsonQuote(p ? p->representation : "foundation") << ",\"depth_level\":" << jsonQuote(p ? p->depthLevel : "")
+            // F14: a planar video or a panorama is shown, but never counted as a depth window.
+            << ",\"depth_window\":" << (p && p->depthWindow() ? "true" : "false") << ",\"origin\":" << jsonQuote(p ? p->origin : "authored");
+        if (p) {
+            out << ",\"supported_eye_volume\":{\"min_m\":" << vec(p->supportedEyeVolume.min) << ",\"max_m\":" << vec(p->supportedEyeVolume.max)
+                << "},\"quality\":{";
+            bool first = true;
+            for (const auto& [k, v] : p->qualityNumbers) {
+                out << (first ? "" : ",") << jsonQuote(k) << ':' << v;
+                first = false;
+            }
+            out << (first ? "" : ",") << "\"scale_source\":" << jsonQuote(p->scaleSource) << ",\"approximations\":[";
+            for (size_t i = 0; i < p->approximations.size(); ++i) out << (i ? "," : "") << jsonQuote(p->approximations[i]);
+            out << "]}";
+        }
+        out << ",\"warnings\":[";
+        for (size_t i = 0; i < activeWarnings.size(); ++i)
+            out << (i ? "," : "") << jsonQuote(activeWarnings[i].where + ": " + activeWarnings[i].message);
+        const char* phaseName = phase == Phase::fadingOut ? "fading_out" : phase == Phase::fadingIn ? "fading_in" : (preparing || requested || ready) ? "preparing" : "idle";
+        out << "],\"transition\":{\"phase\":" << jsonQuote(phaseName) << ",\"pending\":" << jsonQuote(pendingDescription)
+            << ",\"last_error\":" << jsonQuote(lastActivationError) << ",\"commits\":" << sceneCommits << ",\"mode\":" << jsonQuote(runtime.sceneTransition)
+            << "}}";
+        return out.str();
+    }
+
     std::string statusSnapshot() {
         std::ostringstream out;
         const auto latest = publisher->latest();
@@ -503,47 +921,50 @@ struct WindowApp::Impl {
         std::map<std::string, std::string> excluded(plan.excluded.begin(), plan.excluded.end());
         std::set<std::string> required(screens.requiredSurfaceIds.begin(), screens.requiredSurfaceIds.end());
         const int64_t now = nowNs();
-        out << "{\"app\":\"madoverse-window\",\"version\":\"0.4.0-m4\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
-            << ",\"server_epoch\":" << jsonQuote(publisher->epoch())
-            << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
+        const std::string scene = sceneJson();
+        const auto session = activePlayback();
+        out << "{\"app\":\"madoverse-window\",\"version\":\"0.5.0-m5\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
+            << ",\"server_epoch\":" << jsonQuote(publisher->epoch()) << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
             << ",\"eye\":{\"state\":" << jsonQuote(lastEye.state) << ",\"source\":" << jsonQuote(toString(lastEye.source))
             << ",\"selection\":" << jsonQuote(lastEye.selection) << ",\"render_eye_world_m\":" << vec(lastEye.renderEyeWorldM)
             << ",\"rejection_reason\":" << jsonQuote(lastEye.rejectionReason) << "}"
+            << ",\"tracking\":{\"enabled\":" << (trackingEnabled.load() ? "true" : "false") << '}'
             << ",\"screens\":{\"path\":" << jsonQuote(options.screensPath) << ",\"calibration_status\":" << jsonQuote(screens.layout.calibrationStatus)
             << ",\"layout_generation\":" << big(layoutGeneration) << ",\"surface_set_generation\":" << big(surfaceSetGeneration)
             << ",\"migrated_from_legacy\":" << (screens.migratedFromLegacy ? "true" : "false") << "}"
             << ",\"required_surface_missing\":" << (plan.requiredMissing ? "true" : "false") << ",\"surfaces\":[";
         bool first = true;
-        std::lock_guard<std::mutex> lock(shared);
-        for (const auto& s : screens.layout.surfaces) {
-            const auto reason = excluded.find(s.id);
-            const auto viewport = viewports.find(s.id);
-            out << (first ? "" : ",") << "{\"id\":" << jsonQuote(s.id) << ",\"enabled\":" << (s.enabled ? "true" : "false")
-                << ",\"required\":" << (required.count(s.id) ? "true" : "false")
-                << ",\"renderable\":" << (reason == excluded.end() ? "true" : "false")
-                << ",\"reason\":" << jsonQuote(reason == excluded.end() ? "" : reason->second) << ",\"output_px\":[" << s.outputWidth << ','
-                << s.outputHeight << "],\"view_url\":" << jsonQuote("/view/" + s.id);
-            if (viewport != viewports.end()) {
-                const auto& v = viewport->second;
-                out << ",\"viewport\":{\"css_width\":" << v.width << ",\"css_height\":" << v.height << ",\"dpr\":" << v.dpr
-                    << ",\"display_generation\":" << big(v.generation) << ",\"needs_size_check\":" << (v.generation > 1 ? "true" : "false")
-                    << "},\"viewer_seen_ms_ago\":" << (v.lastImageNs ? (now - v.lastImageNs) / 1'000'000 : -1);
+        {
+            std::lock_guard<std::mutex> lock(shared);
+            for (const auto& s : screens.layout.surfaces) {
+                const auto reason = excluded.find(s.id);
+                const auto viewport = viewports.find(s.id);
+                out << (first ? "" : ",") << "{\"id\":" << jsonQuote(s.id) << ",\"enabled\":" << (s.enabled ? "true" : "false")
+                    << ",\"required\":" << (required.count(s.id) ? "true" : "false")
+                    << ",\"renderable\":" << (reason == excluded.end() ? "true" : "false")
+                    << ",\"reason\":" << jsonQuote(reason == excluded.end() ? "" : reason->second) << ",\"output_px\":[" << s.outputWidth << ','
+                    << s.outputHeight << "],\"view_url\":" << jsonQuote("/view/" + s.id);
+                if (viewport != viewports.end()) {
+                    const auto& v = viewport->second;
+                    out << ",\"viewport\":{\"css_width\":" << v.width << ",\"css_height\":" << v.height << ",\"dpr\":" << v.dpr
+                        << ",\"display_generation\":" << big(v.generation) << ",\"needs_size_check\":" << (v.generation > 1 ? "true" : "false")
+                        << "},\"viewer_seen_ms_ago\":" << (v.lastImageNs ? (now - v.lastImageNs) / 1'000'000 : -1);
+                }
+                out << '}';
+                first = false;
             }
-            out << '}';
-            first = false;
         }
-        out << "],\"content\":{\"pack_id\":\"foundation_lab\",\"media\":" << (playback ? "\"video_plane\"" : "\"none\"") << '}';
-        if (playback) {
-            out << ",\"playback\":" << playback->statusJson(now);
+        out << "],\"scene\":" << scene << ",\"library\":{\"dir\":" << jsonQuote(libraryDir) << '}';
+        if (session) {
+            out << ",\"playback\":" << session->statusJson(now);
             std::lock_guard<std::mutex> saveLock(runtimeSaveMutex);
             out << ",\"audio_settings\":{\"saved_to\":" << jsonQuote(options.runtimePath) << ",\"saves\":" << runtimeSaves
                 << ",\"last_error\":" << jsonQuote(runtimeSaveError) << '}';
         }
-        out
-            << ",\"renderer\":{\"vendor\":" << jsonQuote(rendererVendor) << ",\"renderer\":" << jsonQuote(rendererName)
+        out << ",\"renderer\":{\"vendor\":" << jsonQuote(rendererVendor) << ",\"renderer\":" << jsonQuote(rendererName)
             << ",\"version\":" << jsonQuote(rendererVersion) << ",\"software_renderer\":" << (rendererSoftware ? "true" : "false") << "}"
             << ",\"reload\":{\"ok\":" << reloadsOk << ",\"failed\":" << reloadsFailed << ",\"last_error\":" << jsonQuote(lastReloadError) << "}"
-            << ",\"studio\":\"absent\"";
+            << ",\"control_url\":\"/control\",\"studio\":\"absent\"";
         if (camera) {
             const auto m = camera->metrics();
             out << ",\"camera\":{\"capture_hz\":" << m.captureHz << ",\"inference_hz\":" << m.inferenceHz << ",\"accepted_hz\":" << m.acceptedHz
@@ -573,47 +994,153 @@ struct WindowApp::Impl {
             << ",\"owned_gpu_bytes\":" << rendererCounters.ownedGpuBytes
             << ",\"max_owned_gpu_bytes\":" << runtime.maxOwnedGpuBytes << ",\"encoder_cpus\":" << jsonQuote(encoderCpusText)
             << ",\"video_uploads\":" << rendererCounters.videoUploads << ",\"last_upload_ms\":" << rendererCounters.lastUploadMs
-            << ",\"video_texture_bytes\":" << rendererCounters.videoTextureBytes << "},\"publisher\":" << publisher->metricsJson();
-        if (playback) {
+            << ",\"scene_gpu_bytes\":" << rendererCounters.sceneGpuBytes << "},\"publisher\":" << publisher->metricsJson();
+        if (const auto session = activePlayback()) {
             // Decoded, newly shown, rendered and published rates are different things (SPEC 11.2, 17.4).
-            const PlaybackCounters c = playback->counters();
+            const PlaybackCounters c = session->counters();
             out << ",\"media\":{\"video_new_frames_hz_10s\":" << videoUpdateRate.hz(now, 10'000'000'000)
                 << ",\"video_new_frames\":" << c.newFrames << ",\"buffering_events\":" << c.bufferingEvents
                 << ",\"buffering_ms\":" << c.bufferingNs / 1'000'000 << ",\"late_samples\":" << c.lateSamples
-                << ",\"nominal_fps\":" << (playback->hasVideo() ? playback->videoInfo()->averageFps : 0.0) << '}';
+                << ",\"nominal_fps\":" << (session->hasVideo() ? session->firstVideo()->averageFps : 0.0) << '}';
         }
         if (http) {
             const HttpStats h = http->stats();
             out << ",\"http\":{\"accepted\":" << h.accepted << ",\"served\":" << h.served << ",\"active\":" << h.active
                 << ",\"over_limit\":" << h.overLimit << ",\"bad_requests\":" << h.badRequests << ",\"host_rejected\":" << h.hostRejected
-                << ",\"origin_rejected\":" << h.originRejected << ",\"write_failures\":" << h.writeFailures << "}";
+                << ",\"origin_rejected\":" << h.originRejected << ",\"token_rejected\":" << h.tokenRejected
+                << ",\"write_failures\":" << h.writeFailures << "}";
         }
         out << '}';
         return out.str();
     }
 
+    std::string scenesJson() {
+        std::ostringstream out;
+        const auto entries = scanLibrary(libraryDir);
+        std::string activeId;
+        uint64_t activeVersion = 0;
+        {
+            std::lock_guard<std::mutex> lock(sceneMutex);
+            activeId = activePack ? activePack->id : "foundation_lab";
+            activeVersion = activePack ? activePack->version : 1;
+        }
+        out << "{\"library_dir\":" << jsonQuote(libraryDir) << ",\"current\":{\"pack_id\":" << jsonQuote(activeId) << ",\"version\":" << big(activeVersion)
+            << "},\"scenes\":[{\"pack_id\":\"foundation_lab\",\"version\":\"1\",\"title\":\"foundation_lab\",\"representation\":\"foundation\","
+               "\"depth_level\":\"\",\"depth_window\":false,\"origin\":\"authored\",\"builtin\":true,\"favorite\":false,\"tags\":[],\"problem\":\"\","
+               "\"active\":"
+            << (activeId == "foundation_lab" ? "true" : "false") << '}';
+        for (const auto& e : entries) {
+            out << ",{\"pack_id\":" << jsonQuote(e.packId) << ",\"version\":" << big(e.version) << ",\"title\":" << jsonQuote(e.title)
+                << ",\"representation\":" << jsonQuote(e.representation) << ",\"depth_level\":" << jsonQuote(e.depthLevel)
+                << ",\"depth_window\":" << (e.depthLevel == "D2" || e.depthLevel == "D3" ? "true" : "false") << ",\"origin\":" << jsonQuote(e.origin)
+                << ",\"builtin\":false,\"favorite\":" << (e.favourite ? "true" : "false") << ",\"tags\":[";
+            for (size_t i = 0; i < e.tags.size(); ++i) out << (i ? "," : "") << jsonQuote(e.tags[i]);
+            out << "],\"problem\":" << jsonQuote(e.problem) << ",\"active\":" << (e.packId == activeId && e.version == activeVersion ? "true" : "false")
+                << '}';
+        }
+        out << "]}";
+        return out.str();
+    }
+
     // ---- HTTP -------------------------------------------------------------------------------
+    HttpResponse page(const std::string& file) {
+        std::string html = readFile(options.webRoot + "/madoverse/" + file);
+        if (html.empty()) return error(500, file + " missing");
+        // The session token goes only into pages this server serves (SPEC 7.2).
+        const std::string marker = "{{MADOVERSE_TOKEN}}";
+        for (size_t at = html.find(marker); at != std::string::npos; at = html.find(marker, at)) html.replace(at, marker.size(), sessionToken);
+        return {200, "text/html; charset=utf-8", html, {{"Cache-Control", "no-store"}}};
+    }
+
+    HttpResponse handlePlayback(const HttpRequest& r) {
+        const auto session = activePlayback();
+        if (!session) return error(409, "the current scene has no video or audio");
+        if (!mediaReplay.empty()) return error(409, "playback follows the media log during a replay");
+        try {
+            bool audioChanged = false;
+            if (r.params.count("action")) {
+                const std::string& a = r.params.at("action");
+                if (a == "play") session->play();
+                else if (a == "pause") session->pause();
+                else return error(400, "action must be play or pause");
+            }
+            if (r.params.count("seek_ms")) {
+                const double ms = std::stod(r.params.at("seek_ms"));
+                if (!std::isfinite(ms)) return error(400, "seek_ms must be finite");
+                session->seek(int64_t(std::llround(ms * 1e6)));
+            }
+            if (r.params.count("loop")) session->setLoop(r.params.at("loop") == "1" || r.params.at("loop") == "true");
+            if (r.params.count("volume_db")) {
+                session->setVolume(std::stod(r.params.at("volume_db")));
+                audioChanged = true;
+            }
+            if (r.params.count("mute")) {
+                session->setMuted(r.params.at("mute") == "1" || r.params.at("mute") == "true");
+                audioChanged = true;
+            }
+            if (audioChanged) saveAudioSettings(*session);
+        } catch (const std::exception& e) {
+            return error(400, e.what());
+        }
+        return {204, "application/json", "", {}};
+    }
+
+    HttpResponse handleActivate(const HttpRequest& r) {
+        if (options.mode == "replay") return error(409, "scenes follow the recording during a replay");
+        std::string id;
+        uint64_t version = 0;
+        try {
+            const Json body = Json::parse(r.body);
+            if (!body.isObject()) return error(400, "expected a JSON object");
+            for (const auto& [k, v] : body.members())
+                if (k != "pack_id" && k != "version") return error(400, "unknown key " + k);
+            const Json* p = body.find("pack_id");
+            if (!p || !p->isString()) return error(400, "pack_id (string) required");
+            id = p->string();
+            if (const Json* v = body.find("version")) {
+                if (!v->isNumber() || v->number() < 1 || std::floor(v->number()) != v->number()) return error(400, "version must be a positive integer");
+                version = uint64_t(v->number());
+            }
+        } catch (const std::exception& e) {
+            return error(400, e.what());
+        }
+        SceneRequest req;
+        if (id == "foundation_lab") req.kind = SceneRequest::builtin;
+        else {
+            const auto entry = findLibraryPack(libraryDir, id, version);
+            if (!entry) return error(404, "no pack " + id + (version ? " version " + std::to_string(version) : "") + " in the library");
+            if (!entry->problem.empty()) return error(422, entry->problem);
+            req.kind = SceneRequest::library;
+            req.packId = entry->packId;
+            req.version = entry->version;
+            req.directory = entry->directory;
+        }
+        req.packId = req.kind == SceneRequest::builtin ? "foundation_lab" : req.packId;
+        const uint64_t requestId = request(req);
+        return json(202, "{\"request_id\":" + big(requestId) + ",\"pack_id\":" + jsonQuote(req.packId) + ",\"version\":" + big(req.version) + "}");
+    }
+
     HttpResponse handle(const HttpRequest& r) {
         const std::string& path = r.path;
         if (path == "/" && r.method == "GET") {
             std::ostringstream page;
-            page << "<!doctype html><meta charset=utf-8><title>Madoverse</title><h1>Madoverse</h1><ul>";
+            page << "<!doctype html><meta charset=utf-8><title>Madoverse</title><h1>Madoverse</h1><p><a href=\"/control\">コントロール</a></p><ul>";
             std::lock_guard<std::mutex> lock(shared);
             for (const auto& id : knownSurfaces) page << "<li><a href=\"/view/" << id << "\">" << id << "</a>";
             page << "</ul>";
             return {200, "text/html; charset=utf-8", page.str(), {}};
         }
+        if (path == "/control" && r.method == "GET") return page("control.html");
         if (path.rfind("/view/", 0) == 0 && r.method == "GET") {
             const std::string id = path.substr(6);
             {
                 std::lock_guard<std::mutex> lock(shared);
                 if (!knownSurfaces.count(id)) return error(404, "unknown surface " + id);
             }
-            const std::string page = readFile(options.webRoot + "/madoverse/view.html");
-            if (page.empty()) return error(500, "view page missing");
-            return {200, "text/html; charset=utf-8", page, {}};
+            return page("view.html");
         }
-        if ((path == "/madoverse/view.js" || path == "/madoverse/view.css") && r.method == "GET") {
+        if ((path == "/madoverse/view.js" || path == "/madoverse/view.css" || path == "/madoverse/control.js" || path == "/madoverse/control.css") &&
+            r.method == "GET") {
             const std::string file = readFile(options.webRoot + path);
             if (file.empty()) return error(404, "missing " + path);
             return {200, path.size() > 3 && path.substr(path.size() - 3) == ".js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
@@ -674,6 +1201,8 @@ struct WindowApp::Impl {
             std::lock_guard<std::mutex> lock(shared);
             return json(200, rendererJson);
         }
+        if (path == "/api/v1/scenes" && r.method == "GET") return json(200, scenesJson());
+        if (path == "/api/v1/scenes/activate" && r.method == "POST") return handleActivate(r);
         if (path == "/api/v1/eye" && r.method == "POST") {
             if (options.mode != "mouse") return error(409, "mouse input is only accepted in mouse mode");
             try {
@@ -686,39 +1215,22 @@ struct WindowApp::Impl {
             }
             return {204, "application/json", "", {}};
         }
-        if (path == "/api/v1/playback" && r.method == "POST") {
-            if (!playback) return error(409, "no media is loaded (start with --video or --audio)");
-            if (!mediaReplay.empty()) return error(409, "playback follows the media log during a replay");
+        if (path == "/api/v1/playback" && r.method == "POST") return handlePlayback(r);
+        if (path == "/api/v1/tracking" && r.method == "POST") {
+            if (options.mode == "replay") return error(409, "the eye follows the recording during a replay");
             try {
-                bool audioChanged = false;
-                if (r.params.count("action")) {
-                    const std::string& a = r.params.at("action");
-                    if (a == "play") playback->play();
-                    else if (a == "pause") playback->pause();
-                    else return error(400, "action must be play or pause");
-                }
-                if (r.params.count("seek_ms")) {
-                    const double ms = std::stod(r.params.at("seek_ms"));
-                    if (!std::isfinite(ms)) return error(400, "seek_ms must be finite");
-                    playback->seek(int64_t(std::llround(ms * 1e6)));
-                }
-                if (r.params.count("loop")) playback->setLoop(r.params.at("loop") == "1" || r.params.at("loop") == "true");
-                if (r.params.count("volume_db")) {
-                    playback->setVolume(std::stod(r.params.at("volume_db")));
-                    audioChanged = true;
-                }
-                if (r.params.count("mute")) {
-                    playback->setMuted(r.params.at("mute") == "1" || r.params.at("mute") == "true");
-                    audioChanged = true;
-                }
-                if (audioChanged) saveAudioSettings();
-            } catch (const std::exception& e) {
-                return error(400, e.what());
+                const Json body = Json::parse(r.body);
+                const Json* e = body.isObject() ? body.find("enabled") : nullptr;
+                if (!e || !e->isBool() || body.members().size() != 1) return error(400, "{\"enabled\": true|false} required");
+                trackingEnabled = e->boolean();
+            } catch (const std::exception& ex) {
+                return error(400, ex.what());
             }
+            lastSnapshotNs = 0;
             return {204, "application/json", "", {}};
         }
         if (path == "/api/v1/debug/decode-stall" && r.method == "POST") {
-            if (!options.testHooks || !playback) return error(404, "no such resource");
+            if (!options.testHooks || !activePlayback()) return error(404, "no such resource");
             const bool on = r.params.count("on") && r.params.at("on") == "1";
             if (on) {
                 std::lock_guard<std::mutex> lock(stallMutex);
@@ -756,6 +1268,7 @@ struct WindowApp::Impl {
     int run() {
         loadConfiguration();
         startedNs = nowNs();
+        sessionToken = randomToken();
         PublisherLimits limits;
         limits.jpegQuality = runtime.jpegQuality;
         limits.workers = runtime.encoderWorkers;
@@ -776,8 +1289,10 @@ struct WindowApp::Impl {
         rendererName = renderer->glRenderer();
         rendererVersion = renderer->glVersion();
         rendererSoftware = renderer->softwareRenderer();
-        startPlayback();
         makeProvider();
+        std::string startupNote;
+        if (const auto first = startupRequest(startupNote)) activateNow(*first);
+        if (!startupNote.empty()) lastActivationError = startupNote;
         if (!options.recordDir.empty()) {
             std::filesystem::create_directories(options.recordDir);
             renderLog = std::make_unique<RenderEyeLog>((std::filesystem::path(options.recordDir) / "render-eye.csv").string());
@@ -791,6 +1306,12 @@ struct WindowApp::Impl {
         }
         if (options.mode == "camera") startCamera();
         lastEye = provider->last();
+        startBackground();
+        if (options.serve) {
+            http = std::make_unique<HttpServer>([this](const HttpRequest& r) { return handle(r); }, runtime.maxHttpConnections,
+                                                runtime.httpSendTimeoutMs);
+            http->setSessionToken(sessionToken);
+        }
         {
             // The API answers with a real status from the first request on.
             const std::string status = statusSnapshot(), metrics = metricsSnapshot(nowNs());
@@ -798,9 +1319,7 @@ struct WindowApp::Impl {
             statusJson = status;
             rendererJson = metrics;
         }
-        if (options.serve) {
-            http = std::make_unique<HttpServer>([this](const HttpRequest& r) { return handle(r); }, runtime.maxHttpConnections,
-                                                runtime.httpSendTimeoutMs);
+        if (http) {
             http->start(uint16_t(runtime.port));
             std::cout << "madoverse-window: listening on http://127.0.0.1:" << http->port() << "/ (mode " << options.mode << ", "
                       << rendererName << ")" << std::endl;
@@ -810,6 +1329,8 @@ struct WindowApp::Impl {
         while (!gStop.load()) {
             if (gReload.exchange(false)) reload();
             int64_t now = nowNs();
+            if (now < next) advanceScene(now, next);
+            now = nowNs();
             if (now >= next - period / 2 && now < next) prepareMedia(next);
             if (now >= next) {
                 cycle(now, next);
@@ -844,8 +1365,17 @@ struct WindowApp::Impl {
         writeOutput();
         if (http) http->stop();
         if (camera) camera->stop();
+        stopBackground();
         releaseStall();
-        playback.reset(); // joins the decoder and closes the audio device
+        {
+            std::lock_guard<std::mutex> lock(sceneMutex);
+            playback.reset(); // joins the decoders and closes the audio device
+        }
+        incoming.reset();
+        ready.reset();
+        for (auto& t : cleanup)
+            if (t.joinable()) t.join();
+        cleanup.clear();
         return 0;
     }
 };

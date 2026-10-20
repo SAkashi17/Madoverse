@@ -45,6 +45,8 @@ private:
     std::vector<std::vector<uint8_t>> free_;
 };
 
+enum class RenderMode { colour, coverage };
+
 struct ViewFamily {
     uint64_t frameSetNumber = 0;          // increases within one server epoch
     int64_t startedNs = 0;                // monotonic time the cycle was fixed
@@ -56,7 +58,10 @@ struct ViewFamily {
     int64_t contentTimeNs = 0;            // the playback clock (requested time)
     bool mediaActive = false, playing = false, buffering = false;
     std::vector<AssetSample> assets;      // PTS vector actually shown
-    std::shared_ptr<const VideoFrame> videoFrame;
+    std::vector<std::pair<std::string, std::shared_ptr<const VideoFrame>>> videoFrames; // by video asset id
+    double fade = 1;                      // scene change transition: 1 visible, 0 black (the set code stays)
+    RenderMode mode = RenderMode::colour; // coverage: flags for the pack check (T20)
+    bool drawSetCode = true;              // previews leave the diagnostic set code out
     uint64_t layoutGeneration = 1, calibrationGeneration = 1, surfaceSetGeneration = 1;
     std::vector<SurfaceView> targets;     // projections from planViews(), configuration order
     std::vector<std::pair<std::string, std::string>> excluded;

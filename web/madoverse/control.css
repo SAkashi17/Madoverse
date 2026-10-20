@@ -1,0 +1,31 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f6f6f4;
+  --panel: #ffffff;
+  --text: #1d1d1b;
+  --muted: #66665f;
+  --accent: #2f6db5;
+  --line: #d9d9d4;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161615; --panel: #222220; --text: #ececea; --muted: #a3a39c; --accent: #7aaef0; --line: #3a3a37; }
+}
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 720px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+h1 { font-size: 1.4rem; margin: 0 0 8px; }
+h2 { font-size: 1.05rem; margin: 0 0 8px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 12px 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 6px 0; }
+.note { color: var(--muted); font-size: 0.9rem; margin: 4px 0; }
+.badge { font-size: 0.8rem; border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; color: var(--muted); }
+.badge.depth { color: var(--accent); border-color: var(--accent); }
+button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+button:disabled { opacity: 0.5; }
+input[type=range] { width: 100%; max-width: 420px; }
+#scenes { list-style: none; padding: 0; margin: 0; }
+#scenes li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+#scenes li:first-child { border-top: none; }
+#scenes li.active strong::after { content: '（表示中）'; color: var(--accent); font-weight: normal; }
+#message { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--text); color: var(--bg);
+  padding: 8px 14px; border-radius: 6px; max-width: calc(100% - 32px); }

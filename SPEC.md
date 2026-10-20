@@ -340,7 +340,7 @@ v2.0の最大の変更は、v1.0で「将来」に置いていた音声入力と
 | F47 | 必須 | Studio | 1／2 | 来歴：取込素材の出典・権利の確認・処理の版（フェーズ1）。AI生成の表示と、供給元・モデルID・日時・プロンプト・seed（対応時）・透かし情報・規約版（フェーズ2） |
 | F48 | 条件付き | Window | 1 | 仮想窓枠レイヤーと、実物の窓枠を置く場合の設置・校正指針 |
 | F49 | 必須 | 両方 | 1 | ネット・供給元・Studioの障害時も、ライブラリ再生・切替・頭部追従を継続し、理由付きでジョブを終える |
-| F50 | 必須 | Window | 1 | プレビュー描画：Windowと同じ投影・描画コードで、指定眼位置の全面画像をオフスクリーンに書き出すCLI（`madoverse-window --render-preview`） |
+| F50 | 必須 | Window | 1 | プレビュー描画：Windowと同じ投影・描画コードで、指定眼位置の全面画像をオフスクリーンに書き出すCLI（`madoverse-window --render-preview --screens S --pack DIR --output OUT [--points p7\|p15 \| --eye X,Y,Z] [--time-ms T]`。M5） |
 
 ---
 
@@ -637,6 +637,11 @@ provenance_file: provenance.json
 
 ns単位の時刻はJavaScriptの整数精度を超え得るため、JSONでは文字列で持つ（13.3節と同じ規則）。
 
+M5で確定した形式の全体（各キー、平面の3隅、`uv_space`・`uv_rect`・`plate_rect_px`、マット動画 `matte_asset_id`、簡単なメッシュ `.mesh`、最小GLB、
+`library.json`、来歴の必須項目、方向背景の方位の約束）は [docs/madoverse/pack-format.md](docs/madoverse/pack-format.md) と
+[schemas/manifest-v2.schema.json](schemas/manifest-v2.schema.json) に置く。上の例は論理構造で、実際のmanifestでは平面は `corners_m`、
+メッシュは `.mesh` か `.glb` を指す。
+
 ### 6.5 素材の検査（validate-content）
 
 `inspect-content`／`validate-content` 相当の入口を用意し、手作り・取込・生成の全パックで同じ検査を行う。
@@ -649,6 +654,11 @@ ns単位の時刻はJavaScriptの整数精度を超え得るため、JSONでは�
 - 生成パックでは、来歴ファイルの必須項目（F47）と、品質表示の値（補完・外挿の割合とマスクの画素数等）が検査結果と一致すること。
 
 元映像は上書きしない。パックは書込完了後に読み取り専用の版として扱い、変更は新しい版で行う。
+
+実装（M5）：`madoverse-window --validate-pack DIR [--screens S]`。静的な検査に加え、`--screens` があればP15（パックと画面の観察範囲の共通部分）
+から全描画可能面を同じ描画器の被覆モードで描き、何も定義されていない画素（穴）、見えている硬いレイヤー端（不透明部分が素材の縁で
+切れている）、見えている裏面を数える。黒い素材は穴に数えない。問題のある視点・面は画像で残す。この検査は、レイヤーの縁にミップマップの
+平均色が漏れるシェーダーの不具合も見つけた（12.1節）。
 
 ### 6.6 RGB-Dを採用する場合（F29）
 
@@ -697,6 +707,7 @@ Windowは、眼・素材・配置を1巡に一度だけ確定し、全対象面�
 - 待受と要求元の検査：両プロセスの待受は初期ループバックとし、外部公開しない。ブラウザで開いた別のWebページからのループバック宛て要求（CSRF）と、DNSリバインディングで課金や切替が起こらないよう、次を必須にする。
   - `Host` ヘッダーが自身の待受（`127.0.0.1:<port>`、`localhost:<port>`）以外なら拒否する。
   - 状態を変える要求は、`Origin` が自身のオリジンと一致し、かつページ配信時に発行したセッショントークン（`X-Madoverse-Token`）を持つ場合だけ受ける。CORSの許可ヘッダーは返さない。
+  - 実装（M5）：トークンは起動ごとに `/dev/urandom` の128ビット。Windowが配信するページ（`/control`、`/view/{id}`）の `<meta name="madoverse-token">` にだけ入れ、ログには出さない。比較は長さ一定時間。`Origin` が付いていて自分のオリジンでなければ403。ブラウザはPOSTに必ず `Origin` を付けるため、`Origin` のない要求はブラウザ以外（同じ利用者のローカルのツール・試験）とみなし、トークンだけで判定する。`Host` の検査はGETを含む全要求に適用する。
   - StudioはWindowの中継からの要求だけを受ける。起動時に作る共有秘密（権限0600のファイル）を中継ヘッダーに付けて確かめる。
   - 確認カードの承認は、カードごとの `confirm_nonce` を伴う場合だけ受ける。
 
@@ -932,7 +943,7 @@ assetTimelineNs = rescale_to_ns(PTS - firstPTS, streamTimeBase)
 | 再開 | 保持した時刻へ時計を再基準化し、待った実時間分を飛ばさない |
 | ループ | 次のloopIndex・pendingEpochで先頭を準備し、素材群の準備後に全面同じ巡回でcommit。古い周回の遅い結果は捨てる |
 | シーク | pendingEpochでキーフレームへ移動・flushし、目標時刻まで復号。完了まで旧サンプルを保持。Bフレームの参照を守るため、目標のPTSから最大の並べ替え遅延（PTS−DTS）だけ前へ移動し、最初に出たフレームが目標より後なら幅を倍にして移動し直す（ファイル先頭まで） |
-| 風景交換 | pendingEpochで新manifest・形状・初期映像・音声を検証し、準備後に共通contentEpochでcommit。失敗時は旧風景を維持 |
+| 風景交換 | pendingEpochで新manifest・形状・初期映像・音声を検証し、準備後に共通contentEpochでcommit。失敗時は旧風景を維持。M5の実装：(1) 別スレッドでmanifestと内容の検査、デコーダの起動と最初の画像、画像のlinear化とmip段の作成（CPU）。(2) 準備ができたら0.25秒の暗転を始め、その間にGPUへの転送を巡回の空き時間に時間制限付きで少しずつ行う。(3) 暗転が終わり転送が済んだ巡回境界でcommit（contentEpochが進む。眼の追跡状態は保ち、観察範囲だけ新しいパックのものにする）。(4) 0.25秒で明転。音も同じ時間でフェードする。旧セッションの終了（デコーダ・音声デバイス）は描画スレッドの外。表示ホストのIntel GPUで、5回の切替を通して巡回開始の間隔は最大36.5ms |
 | 交換の演出 | 既定は0.25秒で暗転→commit→0.25秒で明転。演出中も頭部追従を続ける。演出なしも選べる |
 
 pendingは旧サンプルのepochを付け替えない。commitは巡回境界で行い、その後は旧世代の準備中FrameSetを新規公開しない。素材・校正・面構成の変更にも同じ世代検査を適用する。
@@ -961,6 +972,8 @@ M4の実装：時計の位置のフレームがまだ復号されていないと
 
 透過レイヤーは、観察範囲内で前後関係が入れ替わらないように分割する。1枚板の中心でソートして成立しない内容は、形状を分けるか範囲を狭める。高度なOrder Independent Transparencyを必須にしない。
 
+M5の実装：方向背景は、画面の長方形を通る各画素の視線方向を `T_W_S` の回転でSへ戻して正距円筒を引く（方位の0／360度の継ぎ目では、折り返した座標の微分でmip段を選ぶ）。透過レイヤーは、その巡回の1つの眼からノード中心までの距離で奥から並べる（全面で同じ順）。被覆の検査は同じ描画器の別モードで、不透明物の深度を先に書いてから旗を描き、裏面はわずかに奥へずらして閉じた立体の稜線で数えない。テクスチャは画素ごとの条件分岐の外で読む（分岐の中で読むと、レイヤーの縁にかかる2×2画素で微分が未定義になり、粗いmip段の平均色が縁に漏れた）。
+
 ### 12.2 動的マスク付きレイヤー
 
 D2の中景・近景は、静止プレートの上に動的領域だけ動画テクスチャを重ねる。シェーダーで `mix(plate, video, dynamicMask)` をlinear空間で行い、境界は柔らかいマスクでぼかす。動画UVは元動画の画素座標（`uv_space: video`）で持ち、レイヤーごとの切り出しをシェーダーで行う。
@@ -972,6 +985,7 @@ D2の中景・近景は、静止プレートの上に動的領域だけ動画テ
   - M4の実装：YUV→R'G'B'はCPU（swscale、ストリームの行列とrangeを明示）。新しい画像ごとに一度だけ、伝達関数を外して（sRGBのタグはsRGB、それ以外は `video_transfer_policy`：既定 `bt1886`＝表示ガンマ2.4、または `as_srgb`）RGBA16Fのlinearテクスチャへ書き、mipmapもlinearで作る。面のFBOは `GL_SRGB8_ALPHA8` で、合成・補間はlinear、書き出しでsRGBへ符号化する（読み戻しは符号化済みの値）。タグのない行列は高さ720以上でBT.709、未満でBT.601、タグのないrangeはlimitedと仮定し、警告に出す。BT.709以外の色域は変換せず警告する。PQ・HLGは拒否する（SDRのみ）。
   - 回転は表示行列（時計回り0・90・180・270度、鏡像は拒否）を、SARは表示の縦横比をテクスチャ座標と面の大きさで適用する。
 - alphaなし動画をalphaありと仮定しない。基準入力はstraight alphaとし、補間・mipmap生成の前にlinearのpremultipliedへ統一する。マットはcoverageとして正規化し、伝達関数を適用しない。
+  - M5の実装：画像はCPUでlinearの乗算済み（マスクは被覆率）にし、mip段も2×2の平均でCPUで作ってからRGBA16F（マスクはR16F）へ転送する。動画とマット動画は、新しい画像ごとに1回の描画で「linear化した色×マットの輝度」の乗算済みテクスチャにし、mip段を作る。動的マスクは `mix(プレート, 動画, マスク)` をlinear lightで行う。
 - premultiplied入力を許す場合は、乗算済みの空間を保存し、必要ならunpremultiply→線形化→premultiplyを行う。不明な素材を推測で処理しない。
 - FFmpegの行ストライド、負のlinesize、画像上下、RGB／BGRを明示して処理する。
 - 画面別に自動露出や色味を変えない。生成パノラマと動画レイヤーの境界の色合わせはStudio側で行い、Windowで面ごとに補正しない。
@@ -1035,7 +1049,7 @@ Window（待受は1ポート）：
 | API | 内容 |
 |---|---|
 | `GET /view/{surfaceId}` | 面専用の表示ページ。全画面開始・接続状態 |
-| `GET /control` | コントロールページ（マイク、確認カード、進捗、ライブラリ、再生操作）。Studio停止時も再生・切替・追跡は使える |
+| `GET /control` | コントロールページ（マイク、確認カード、進捗、ライブラリ、再生操作）。Studio停止時も再生・切替・追跡は使える（M5：ライブラリ・再生・音量・追跡On／Off・面のページ。取込とフェーズ2の項目はStudio停止として無効表示） |
 | `GET /api/v1/frame-sets/latest?after={setId}&epoch={serverEpoch}&wait_ms=100` | 最新の完全なFrameSet manifest。新しい組がなければ上限内の待ち後204 |
 | `GET /api/v1/frame-sets/{epoch}/{setId}/{surfaceId}.jpg` | 指定した組・面の画像だけを返す。別の組の画像で代用しない |
 | `GET /api/v1/status` | 追跡・素材・再生・音・校正・カメラ別・面別・配信の状態、表示中のパック |
@@ -1043,11 +1057,11 @@ Window（待受は1ポート）：
 | `POST /api/v1/playback` | 再生・停止・シーク・音量・消音・ループ（M4：`action=play\|pause`、`seek_ms=`、`loop=0\|1`、`volume_db=`（−60〜0）、`mute=0\|1`。巡回の境目で反映。音量・消音は `runtime.json` へ保存。素材がなければ409、記録再生中も409） |
 | `POST /api/v1/audio/duck` | 録音中の減衰の開始・解除（30秒で自動解除）。フェーズ2 |
 | `POST /api/v1/debug/decode-stall?on=1\|0` | 試験用：デコードを止める・再開する（T16）。`--test-hooks` で起動したときだけ存在し、それ以外は404 |
-| `POST /api/v1/tracking` | 追跡のOn／Off、追跡やり直し（M3では `POST /api/v1/tracking/reset` の追跡やり直しのみ） |
+| `POST /api/v1/tracking` | 追跡のOn／Off（M5：本文 `{"enabled": true\|false}`。Offは全面が基準眼位置、観測源 `reference`）。追跡やり直しは `POST /api/v1/tracking/reset`（カメラモード） |
 | `POST /api/v1/eye?u=&v=` | マウスモードの視点（観察範囲内の正規化座標）。他のモードでは409 |
 | `POST /api/v1/viewport/{surfaceId}?width=&height=&dpr=` | 表示ページの画像の大きさの報告。変わると表示世代が進み、実寸の再確認が必要と状態に出す（8.5節） |
-| `GET /api/v1/scenes` | 登録済みパックの一覧（読み取り専用、ゴミ箱の印を除外） |
-| `POST /api/v1/scenes/activate` | 登録済みパックへの切替（コントロールページ・Studioから） |
+| `GET /api/v1/scenes` | 登録済みパックの一覧（読み取り専用、ゴミ箱の印を除外）。M5：組み込みの foundation_lab、各パックの最新版、版・題名・表現・奥行きの窓かどうか・お気に入り・タグ・読めない理由・表示中の印 |
+| `POST /api/v1/scenes/activate` | 登録済みパックへの切替（コントロールページ・Studioから）。M5：本文 `{"pack_id": "...", "version": n}`（versionは任意）、準備を始めて202と `request_id`。未登録404、読めないmanifest 422、記録再生中409。結果は状態の `scene.transition` |
 | `/studio/api/v1/*` | Studio APIの中継（7.2節） |
 
 Studio（Window経由で `/studio` を前に付けて呼ぶ）：
@@ -1242,7 +1256,7 @@ app: madoverse_window
 input_mode: mouse
 camera_config: cameras.json
 library_dir: ~/.local/share/madoverse/library
-startup_scene: last_used
+startup_scene: last_used          # last_used | none | <pack id>（最後に切り替えたライブラリのパックを $XDG_STATE_HOME/madoverse/window-state.json に覚える）
 listen: {host: 127.0.0.1, port: 8765}
 studio_upstream: {host: 127.0.0.1, port: 8766, connect_timeout_ms: 2000}
 render_target_hz: 30

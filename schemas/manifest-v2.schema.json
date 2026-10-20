@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://madoverse.local/schemas/manifest-v2.schema.json",
+  "title": "Madoverse scene pack manifest v2",
+  "description": "SPEC chapter 6 and docs/madoverse/pack-format.md. The Window's parser (src/madoverse/pack.cpp) is the reference; cross-field rules (representation vs content, references, uniform scale of T_W_S, timing against the media) are checked there and by madoverse-window --validate-pack.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "version", "representation", "depth_level", "origin", "world_units", "supported_eye_volume", "assets", "nodes"],
+  "properties": {
+    "schema_version": {"const": 2},
+    "id": {"$ref": "#/$defs/identifier"},
+    "version": {"type": "integer", "minimum": 1},
+    "title": {"type": "string"},
+    "representation": {"enum": ["planar_video", "panorama_video", "layered_scene_video", "world_scene"]},
+    "depth_level": {"enum": ["D0", "D1", "D2", "D3"]},
+    "origin": {"enum": ["authored", "imported", "generated"]},
+    "world_units": {"const": "meters"},
+    "T_W_S": {
+      "type": "array", "minItems": 4, "maxItems": 4,
+      "items": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}}
+    },
+    "source_camera": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "hfov_deg": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 180},
+        "hfov_source": {"enum": ["metadata", "user", "specified", "estimated", "measured"]}
+      }
+    },
+    "supported_eye_volume": {
+      "type": "object", "additionalProperties": false, "required": ["min_m", "max_m"],
+      "properties": {"min_m": {"$ref": "#/$defs/vec3"}, "max_m": {"$ref": "#/$defs/vec3"}}
+    },
+    "timeline": {
+      "type": "object", "additionalProperties": false, "required": ["duration_ns", "loop"],
+      "properties": {
+        "duration_ns": {"$ref": "#/$defs/nanoseconds"},
+        "loop": {"type": "boolean"},
+        "loop_trim_last_frame": {"type": "boolean"},
+        "loop_crossfade_ns": {"const": "0"}
+      }
+    },
+    "assets": {"type": "array", "items": {"$ref": "#/$defs/asset"}},
+    "nodes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/node"}},
+    "quality": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "coverage_ratio": {"$ref": "#/$defs/ratio"},
+        "inpainted_ratio": {"$ref": "#/$defs/ratio"},
+        "outpainted_ratio": {"$ref": "#/$defs/ratio"},
+        "scale_source": {"enum": ["measured", "estimated", "authored", "unknown"]},
+        "approximations": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "provenance_file": {"$ref": "#/$defs/path"}
+  },
+  "$defs": {
+    "identifier": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"},
+    "path": {"type": "string", "minLength": 1, "not": {"anyOf": [{"pattern": "^/"}, {"pattern": "(^|/)\\.\\.(/|$)"}]}},
+    "vec3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+    "rect": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number"}},
+    "ratio": {"type": "number", "minimum": 0, "maximum": 1},
+    "nanoseconds": {
+      "description": "Integer nanoseconds; strings keep values beyond 2^53 exact.",
+      "oneOf": [{"type": "string", "pattern": "^(0|[1-9][0-9]{0,18})$"}, {"type": "integer", "minimum": 0}]
+    },
+    "asset": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "path"],
+      "properties": {
+        "id": {"$ref": "#/$defs/identifier"},
+        "kind": {"enum": ["video", "audio", "image"]},
+        "path": {"$ref": "#/$defs/path"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "timeline_offset_ns": {"const": "0"},
+        "alpha": {"enum": ["none", "straight", "premultiplied"]},
+        "transfer": {"type": "string"},
+        "projection": {"enum": ["planar", "equirectangular_360x180"]},
+        "matrix": {"type": "string"},
+        "range": {"enum": ["limited", "full"]},
+        "color_primaries": {"type": "string"}
+      }
+    },
+    "node": {
+      "type": "object", "additionalProperties": false, "required": ["id", "geometry"],
+      "properties": {
+        "id": {"$ref": "#/$defs/identifier"},
+        "geometry": {"enum": ["plane", "mesh", "infinite_direction_background"]},
+        "asset_id": {"$ref": "#/$defs/identifier"},
+        "mesh": {"type": "string", "pattern": "\\.(mesh|glb)$"},
+        "corners_m": {
+          "type": "object", "additionalProperties": false, "required": ["bottom_left", "bottom_right", "top_left"],
+          "properties": {
+            "bottom_left": {"$ref": "#/$defs/vec3"},
+            "bottom_right": {"$ref": "#/$defs/vec3"},
+            "top_left": {"$ref": "#/$defs/vec3"}
+          }
+        },
+        "uv_space": {"enum": ["unit", "video"]},
+        "uv_rect": {"$ref": "#/$defs/rect"},
+        "plate_rect_px": {"$ref": "#/$defs/rect"},
+        "dynamic_mask": {"$ref": "#/$defs/path"},
+        "dynamic_asset_id": {"$ref": "#/$defs/identifier"},
+        "matte_asset_id": {"$ref": "#/$defs/identifier"},
+        "inpaint_mask": {"$ref": "#/$defs/path"},
+        "outpaint_mask": {"$ref": "#/$defs/path"},
+        "opaque": {"type": "boolean"}
+      },
+      "allOf": [
+        {"if": {"properties": {"geometry": {"const": "plane"}}}, "then": {"required": ["asset_id", "corners_m"]}},
+        {"if": {"properties": {"geometry": {"const": "mesh"}}}, "then": {"required": ["mesh"]}},
+        {"if": {"properties": {"geometry": {"const": "infinite_direction_background"}}}, "then": {"required": ["asset_id"]}}
+      ]
+    }
+  }
+}
