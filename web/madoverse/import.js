@@ -22,9 +22,10 @@
   const stageLabels = { I1: '調査', I2: '区間選択', I3: '正規化', I4: '画角と向き', I5: '奥行き化・補完', I7: '検査・プレビュー' };
   const fieldLabels = {
     loop_length_s: 'ループの長さ（秒）', segment_start_s: '開始位置（秒）', front_azimuth_deg: '正面の方位（度、右が+）',
-    projection: '写真の種類', hfov_deg: '水平画角（度）', vfov_deg: '垂直画角（度）',
+    projection: '写真の種類', hfov_deg: '水平画角（度）', vfov_deg: '垂直画角（度）', save_as: '残し方',
   };
   const projectionLabels = { perspective: '普通の写真', cylindrical: '円筒パノラマ', equirectangular: '360度パノラマ' };
+  const choiceLabels = { ...projectionLabels, d0: '平面の動画として残す（D0、奥行きなし）', d2: '奥行き付き（開始位置を選び直す）' };
   const checkLabels = {
     resolution: '解像度（px/度）', horizon_tilt: '地平線の傾き（度）', sharpness_far: '遠景の鮮鋭度', sharpness_near: '近景の鮮鋭度',
     exposure_clipping: '白飛び・黒つぶれ', panorama_seam: '360度の左右端（SSIM）', near_people: '近くの人物', text: '文字',
@@ -157,7 +158,7 @@
       if (choices[field]) {
         input = document.createElement('select');
         for (const choice of choices[field]) {
-          const option = text('option', projectionLabels[choice] || choice);
+          const option = text('option', choiceLabels[choice] || choice);
           option.value = choice;
           input.appendChild(option);
         }
@@ -211,8 +212,13 @@
   function renderItems(job) {
     const list = $('#scene-items');
     if (!list) return;
+    renderItemRows(list, (job.result && job.result.scene_items) || [], (it, want) => post(`${api}/jobs/${job.id}/items`, { [it.id]: want }));
+  }
+
+  // Rows of elements with a switch each; toggle(item, wanted) answers whether the change was made.
+  function renderItemRows(list, items, toggle) {
     list.textContent = '';
-    for (const it of (job.result && job.result.scene_items) || []) {
+    for (const it of items) {
       const li = document.createElement('li');
       const label = document.createElement('label');
       const box = document.createElement('input');
@@ -222,7 +228,7 @@
       box.disabled = nothing;
       box.addEventListener('change', async () => {
         const want = box.checked;
-        if (await post(`${api}/jobs/${job.id}/items`, { [it.id]: want })) it.enabled = want;
+        if (await toggle(it, want)) it.enabled = want;
         else box.checked = !want;
       });
       label.appendChild(box);
@@ -329,7 +335,8 @@
   }
 
   // ---- library tidying (the Studio writes library.json; SPEC 7.2) ----
-  function renderLibrary(data) {
+  let openItems = null; // pack whose element list is open: its rows survive the periodic refresh
+  function renderLibrary(data, studioStatus) {
     const list = $('#library-edit');
     list.textContent = '';
     for (const pack of data.packs) {
@@ -341,6 +348,38 @@
       li.appendChild(pack.trashed_at
         ? button('元に戻す', async () => { if (await post(`${api}/library/${pack.pack_id}/restore`)) refresh(); })
         : button('ゴミ箱へ', async () => { if (await post(`${api}/library/${pack.pack_id}/trash`)) refresh(); }));
+      // The elements of an imported photo (SPEC 5.9, 14.1): On/Off, applied when the scene is shown.
+      const version = pack.versions[pack.versions.length - 1];
+      li.appendChild(button('要素', async () => {
+        if (openItems && openItems.pack === pack.pack_id) { openItems = null; refresh(); return; }
+        const answer = await get(`${api}/library/${pack.pack_id}/${version}/items`);
+        if (!answer) return;
+        if (!answer.items.length) { message(`${pack.title}: 要素の一覧はありません（写真の取込で作られます）`); return; }
+        openItems = { pack: pack.pack_id, version, items: answer.items };
+        refresh();
+      }));
+      if (openItems && openItems.pack === pack.pack_id) {
+        const rows = document.createElement('ul');
+        rows.className = 'items';
+        renderItemRows(rows, openItems.items, async (it, want) => {
+          if (!(await post(`${api}/library/${pack.pack_id}/${version}/items`, { [it.id]: want }))) return false;
+          // Shown now: show it again so the change is heard and seen (0.5 s fade).
+          const status = await get('/api/v1/status');
+          if (status && status.scene && status.scene.pack_id === pack.pack_id) await activate(pack.pack_id, status.scene.version || version);
+          return true;
+        });
+        li.appendChild(rows);
+      }
+      list.appendChild(li);
+    }
+    // Space (SPEC 14.5): the trash can be emptied now (never the scene on display).
+    const lib = studioStatus && studioStatus.library;
+    if (lib && lib.trash_bytes > 0) {
+      const li = item(text('span', `ゴミ箱 ${(lib.trash_bytes / 2 ** 20).toFixed(0)} MB（空き ${(lib.free_bytes / 2 ** 30).toFixed(1)} GB）`));
+      li.appendChild(button('ゴミ箱を空にする', async () => {
+        const done = await post(`${api}/library/trash/empty`);
+        if (done) { message(`${(done.freed_bytes / 2 ** 20).toFixed(0)} MB 空けました`); refresh(); }
+      }));
       list.appendChild(li);
     }
   }
@@ -355,7 +394,7 @@
       const jobs = await get(`${api}/jobs`);
       if (jobs) renderJobs(jobs);
       const library = await get(`${api}/library`);
-      if (library) renderLibrary(library);
+      if (library) renderLibrary(library, await get(`${api}/status`));
     } catch (_) {
       $('#import-ui').hidden = true; // the Window answers again soon; nothing else depends on this
     }

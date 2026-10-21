@@ -87,7 +87,8 @@ class Studio:
             counts[j["state"]] = counts.get(j["state"], 0) + 1
         return {"ok": True, "version": VERSION, "uptime_s": round(time.time() - self.started), "active_job": self.importer.active,
                 "job_states": counts, "import_dir": str(self.cfg.import_dir), "provider": self.importer.provider.describe(),
-                "library": {"used_bytes": self.library.usage_bytes(), "quota_bytes": self.cfg.quota_bytes, "free_bytes": disk.free}}
+                "library": {"used_bytes": self.library.usage_bytes(), "quota_bytes": self.cfg.quota_bytes, "free_bytes": disk.free,
+                            "trash_bytes": self.library.trash_bytes(), "min_free_bytes": self.cfg.min_free_bytes}}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -156,7 +157,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if method == "GET":
                 if route == "/health":
-                    return self._send(200, {"ok": True, "version": VERSION})
+                    # The Window shows a short notice when an import finishes or needs a decision (SPEC 14.1).
+                    attention = {state: [j["id"] for j in s.store.in_states((state,))] for state in ("preview_ready", "needs_decision")}
+                    return self._send(200, {"ok": True, "version": VERSION, "attention": attention})
                 if route == "/status":
                     return self._send(200, s.status())
                 if route == "/candidates":
@@ -181,6 +184,9 @@ class Handler(BaseHTTPRequestHandler):
                 m = re.fullmatch(r"/library/([a-z0-9][a-z0-9_-]{0,63})/([1-9][0-9]{0,8})/provenance", route)
                 if m:
                     return self._send(200, s.library.provenance(m.group(1), int(m.group(2))))
+                m = re.fullmatch(r"/library/([a-z0-9][a-z0-9_-]{0,63})/([1-9][0-9]{0,8})/items", route)
+                if m:
+                    return self._send(200, {"items": s.library.items(m.group(1), int(m.group(2)))})
                 return self._error(404, "not found")
             body = self._body()
             if route == "/imports":
@@ -211,6 +217,14 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     job = s.importer.cancel(job_id)
                 return self._send(200, public_job(job))
+            m = re.fullmatch(r"/library/([a-z0-9][a-z0-9_-]{0,63})/([1-9][0-9]{0,8})/items", route)
+            if m:
+                return self._send(200, {"items": s.library.set_items(m.group(1), int(m.group(2)), body)})
+            if route == "/library/trash/empty":
+                shown = window.displayed_packs(s.cfg.window_url)
+                if shown is None:
+                    return self._error(409, "the Window does not answer: what is on display is unknown, nothing deleted")
+                return self._send(200, s.library.empty_trash(shown))
             m = re.fullmatch(r"/library/([a-z0-9][a-z0-9_-]{0,63})/(trash|restore|meta)", route)
             if m:
                 pack_id, action = m.groups()

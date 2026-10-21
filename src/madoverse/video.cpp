@@ -588,6 +588,10 @@ const VideoInfo& VideoAsset::info() const { return impl_->info; }
 
 std::shared_ptr<const VideoFrame> VideoAsset::frameAt(uint64_t loopIndex, int64_t t, uint64_t generation) {
     auto& p = *impl_;
+    // The timeline may be up to 1 ms longer than this video's loop (SPEC 2.4): a time in that gap
+    // shows the last picture. Without this a clock held there (loop switched on at the end) would
+    // wait for a frame that no pass produces.
+    t = std::min<int64_t>(t, std::max<int64_t>(0, p.info.loopLengthNs - 1));
     std::shared_ptr<const VideoFrame> found;
     bool freed = false;
     {

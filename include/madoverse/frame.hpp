@@ -64,6 +64,7 @@ struct ViewFamily {
     // Procedural motion time (SPEC 6.7, 12.7): loop index x timeline + content time, so a loop has
     // no seam; it stops while playback is paused. Validation can force the largest displacement.
     int64_t motionTimeNs = 0;
+    std::string notice;               // a short notice for the windows (SPEC 14.1), empty when none
     bool forceDisplacement = false;
     std::array<float, 2> forcedDirection{1, 0};
     bool motionOff = false;               // validation: the same picture without motion (cost measurement)

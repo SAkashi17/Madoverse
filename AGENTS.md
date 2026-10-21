@@ -17,6 +17,7 @@
 - Never log or commit credentials, personal calibration data, face images or recordings. Private data lives in the git-ignored `local/`.
 - Automated tests must not open `/dev/video0`, display windows, SSH or browsers. Open the camera only for an explicit hardware measurement on this Ubuntu host, and save no images unless the procedure requires it.
 - Check free space before large builds, model downloads or video imports (about 12 GB free on 2026-10-19; 169 GB on 2026-10-20).
+- Everyday start and stop: `bin/madoverse` (systemd user units for the Window and the Studio; `install` writes them only when the user runs it). Tests never install, reload or start services.
 - Main commands: `make`, `make test`, `make native-test`, `make madoverse-test`, `make verify` (everything), `make model-test`, `make window-lab` (the synthetic reference pack). Record exact commands and results.
 - Scene packs follow docs/madoverse/pack-format.md (manifest v2 for video imports; v3 for image-based D2 with `motion.json` from M9 and `sound.json` from M10, SPEC 6.4, 6.7, 6.8); keep the schemas in `schemas/` and the parsers in src/madoverse/pack.cpp and motion.cpp in step. Files are JSON.
 - Tests must not use the user's library or remembered scene: pass `--library` and a private `XDG_STATE_HOME`. Studio tests use private library, state, work, import and `XDG_RUNTIME_DIR` directories, the mock depth adapter (the real model only where marked), and stop every process they start.

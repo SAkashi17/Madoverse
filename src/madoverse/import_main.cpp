@@ -16,6 +16,8 @@
 //                       [--sound-library DIR]   procedural motion (M9), scene elements and sound (M10)
 //               [--cylindrical --vfov DEG [--view-hfov DEG]]  a cylindrical panorama (hfov x vfov)
 //               [--roll-deg D]  level a photo whose horizon rises D degrees to the right
+//   planar --clip P [--audio A] --output DIR --id ID --screens S --hfov DEG [--title T] [--version N]
+//          [--distance M] [--provenance FILE]                           a flat video pack (D0, SPEC 14.5)
 //   inspect PATH --projection perspective|cylindrical|equirectangular --hfov DEG
 //           [--segmentation-model P] [--roll-deg D]                      SPEC 5.4 image checks (after levelling by D)
 // The depth model is local/models/midas_v21_small.onnx (scripts/fetch-depth-model.sh), checked
@@ -211,6 +213,21 @@ int run(int argc, char** argv) {
         if (!o.elementConfidencePath.empty() && o.elementMapPath.empty()) throw UsageError("--element-confidence goes with --element-map");
         if (!o.segmentationModelPath.empty() && !o.elementMapPath.empty()) throw UsageError("give --segmentation-model or --element-map, not both");
         std::cout << reconstructJson(reconstructPack(o)) << '\n';
+    } else if (command == "planar") {
+        const Args a(argc, argv, 2, {});
+        a.only({"--clip", "--audio", "--output", "--id", "--screens", "--hfov", "--title", "--version", "--distance", "--provenance"});
+        PlanarOptions o;
+        o.clipPath = a.required("--clip");
+        o.audioPath = a.text("--audio");
+        o.outputDir = a.required("--output");
+        o.packId = a.required("--id");
+        o.screensPath = a.required("--screens");
+        o.hfovDeg = std::stod(a.required("--hfov"));
+        o.title = a.text("--title");
+        o.version = uint64_t(a.integer("--version", 1));
+        o.distanceM = a.number("--distance", o.distanceM);
+        if (a.has("--provenance")) o.provenanceJson = readFile(a.values.at("--provenance"));
+        std::cout << writePlanarPack(o) << '\n';
     } else if (command == "inspect") {
         const Args a(argc, argv, 2, {});
         a.only({"--projection", "--hfov", "--segmentation-model", "--roll-deg"});
@@ -239,7 +256,7 @@ int main(int argc, char** argv) {
     try {
         return run(argc, argv);
     } catch (const UsageError& e) {
-        std::cerr << "madoverse-import: " << e.what() << "\nusage: madoverse-import probe|motion|normalize|coverage|reconstruct|inspect ... (see the source header)\n";
+        std::cerr << "madoverse-import: " << e.what() << "\nusage: madoverse-import probe|motion|normalize|coverage|reconstruct|planar|inspect ... (see the source header)\n";
         return 2;
     } catch (const std::exception& e) {
         std::cout << "{\"error\":" << jsonQuote(e.what()) << "}\n";

@@ -108,7 +108,10 @@ class Library:
                     raise ValueError("tags must be up to 20 strings")
                 if key == "order" and not isinstance(value, int):
                     raise ValueError("order must be an integer")
-                if key not in ("favorite", "tags", "order", "trashed_at"):
+                if key in ("switches", "items") and not (isinstance(value, dict) and len(value) <= 256 and
+                                                         all(isinstance(k, str) and isinstance(v, bool) for k, v in value.items())):
+                    raise ValueError(f"{key} must map ids to true or false")
+                if key not in ("favorite", "tags", "order", "trashed_at", "switches", "items"):
                     raise ValueError(f"unknown metadata {key}")
                 data[key] = value
             self._write_meta(pack_id, data)
@@ -119,6 +122,49 @@ class Library:
 
     def restore(self, pack_id: str) -> dict:
         return self.set_meta(pack_id, trashed_at=None)
+
+    # ---- the confirmation list of installed packs (SPEC 5.9 step 6, 14.1) ----
+    def items(self, pack_id: str, version: int) -> list[dict]:
+        """The pack's elements as imported (provenance), with the user's On/Off from library.json."""
+        listed = (self.provenance(pack_id, version).get("import") or {}).get("scene_items") or []
+        chosen = self.meta(pack_id).get("items") or {}
+        return [{**item, "enabled": chosen.get(item["id"], item.get("enabled", False))} for item in listed]
+
+    def set_items(self, pack_id: str, version: int, values: dict) -> list[dict]:
+        """Switches elements On/Off: their effects and sound sources become library.json switches,
+        which the Window applies over the pack when it shows it (the pack itself is not changed)."""
+        items = {i["id"]: i for i in self.items(pack_id, version)}
+        for key, value in values.items():
+            if key not in items:
+                raise ValueError(f"no item {key}")
+            if not isinstance(value, bool):
+                raise ValueError(f"{key}: true or false")
+        meta = self.meta(pack_id)
+        switches, chosen = dict(meta.get("switches") or {}), dict(meta.get("items") or {})
+        for key, value in values.items():
+            chosen[key] = value
+            for effect in items[key].get("motion", []) + items[key].get("sound", []):
+                switches[effect] = value
+        self.set_meta(pack_id, switches=switches, items=chosen)
+        return self.items(pack_id, version)
+
+    def empty_trash(self, displayed: set[str]) -> dict:
+        """Deletes every trashed pack now, except one on display (SPEC 14.5: low disk space)."""
+        removed, freed = [], 0
+        for d in sorted(self.root.iterdir()) if self.root.is_dir() else []:
+            if not d.is_dir() or d.name.startswith(".") or d.name in displayed or not self.meta(d.name).get("trashed_at"):
+                continue
+            size = tree_size(d)
+            with self._lock:
+                _set_writable(d, True)
+                shutil.rmtree(d)
+            removed.append(d.name)
+            freed += size
+        return {"removed": removed, "freed_bytes": freed}
+
+    def trash_bytes(self) -> int:
+        return sum(tree_size(d) for d in (self.root.iterdir() if self.root.is_dir() else [])
+                   if d.is_dir() and not d.name.startswith(".") and self.meta(d.name).get("trashed_at"))
 
     def purge(self, displayed: set[str], now: dt.datetime | None = None) -> list[str]:
         """Deletes packs trashed longer than trash_days, except those on display."""

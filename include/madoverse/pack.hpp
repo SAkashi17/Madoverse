@@ -65,6 +65,9 @@ struct PackManifest {
     std::string scaleSource;
     std::vector<std::string> approximations;
     std::string provenanceFile;
+    // The user's On/Off of effects and sound sources by id (library.json "switches", SPEC 5.9 step
+    // 6), applied over motion.json and sound.json when the pack is shown. Not part of the manifest.
+    std::map<std::string, bool> switches;
     std::string motionFile, soundFile; // v3: motion.json (SPEC 6.7), sound.json (6.8)
     std::string directory;            // where it was read from
 
@@ -137,6 +140,8 @@ struct LibraryEntry {
     std::string problem;              // manifest unreadable: listed with the reason, not activatable
 };
 std::vector<LibraryEntry> scanLibrary(const std::string& root); // newest version per pack, trashed excluded
+// library.json's "switches" of a pack directory (<library>/<pack>), empty when none or unreadable.
+std::map<std::string, bool> readPackSwitches(const std::string& packDirectory);
 std::optional<LibraryEntry> findLibraryPack(const std::string& root, const std::string& packId, uint64_t version = 0);
 
 // A planar_video (D0) pack in memory for a single video (M4's --video): one plane behind the

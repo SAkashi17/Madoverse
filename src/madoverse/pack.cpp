@@ -1125,6 +1125,23 @@ LibraryMeta readMeta(const fs::path& packDir) {
 
 } // namespace
 
+std::map<std::string, bool> readPackSwitches(const std::string& packDirectory) {
+    std::map<std::string, bool> out;
+    std::ifstream in(fs::path(packDirectory) / "library.json");
+    if (!in) return out;
+    std::ostringstream all;
+    all << in.rdbuf();
+    try {
+        const Json j = Json::parse(all.str());
+        if (const Json* v = j.isObject() ? j.find("switches") : nullptr; v && v->isObject())
+            for (const auto& [id, on] : v->members())
+                if (on.isBool()) out[id] = on.boolean();
+    } catch (const std::exception&) {
+        // Unreadable metadata changes nothing: the pack plays as made.
+    }
+    return out;
+}
+
 std::vector<LibraryEntry> scanLibrary(const std::string& root) {
     std::vector<LibraryEntry> out;
     std::error_code ec;

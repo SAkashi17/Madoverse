@@ -1329,4 +1329,71 @@ std::string reconstructJson(const ReconstructReport& r) {
     return o.str();
 }
 
+std::string writePlanarPack(const PlanarOptions& o) {
+    if (o.clipPath.empty() || o.outputDir.empty() || o.packId.empty()) throw std::invalid_argument("planar: clip, output and id required");
+    if (fs::exists(o.outputDir)) throw std::invalid_argument("output directory must be new: " + o.outputDir);
+    if (!(o.hfovDeg > 5 && o.hfovDeg < 170) || !(o.distanceM > 0)) throw std::invalid_argument("planar: hfov 5..170 degrees, distance above 0");
+    const Screens screens = loadScreens(o.screensPath);
+    const VideoInfo info = probeVideo(o.clipPath);
+    const fs::path out = o.outputDir;
+    fs::create_directories(out / "media");
+    fs::copy_file(o.clipPath, out / "media/clip.mp4");
+    if (!o.audioPath.empty()) fs::copy_file(o.audioPath, out / "media/ambience.wav");
+    // The anchor's width seen from the reference eye against the camera's field of view.
+    const Surface* anchor = findSurface(screens, screens.anchorSurfaceId);
+    if (!anchor) throw std::runtime_error("planar: no anchor surface");
+    const SurfaceFrame f = surfaceFrame(*anchor);
+    const Vec3 middle = f.origin + f.axisR * (f.widthM / 2) + f.axisU * (f.heightM / 2);
+    const double eyeDistance = portal::dot(screens.layout.referenceEye - middle, f.normal);
+    const double fill = 2 * eyeDistance * std::tan(o.hfovDeg * kPi / 360) / f.widthM;
+    PackManifest p = planarVideoPack(screens, "media/clip.mp4", info.displayAspect, o.audioPath.empty() ? "" : "media/ambience.wav", info.loopLengthNs, true,
+                                     o.distanceM, fill);
+    // Around the plane: the first picture carried out from its edges and graded to its top and
+    // bottom colours (as an image import's direction background), so no surface shows nothing.
+    {
+        FrameReader reader(o.clipPath, 640);
+        cv::Mat frame;
+        int64_t t = 0;
+        if (!reader.next(frame, t)) throw std::runtime_error("planar: no picture in " + o.clipPath);
+        const SourceCamera cam{frame.cols, frame.rows, o.hfovDeg};
+        const int PW = 2048, PH = 1024;
+        cv::Mat pano(PH, PW, CV_8UC3);
+        const cv::Scalar top = cv::mean(frame.rowRange(0, std::max(1, frame.rows / 10))), bottom = cv::mean(frame.rowRange(frame.rows - std::max(1, frame.rows / 10), frame.rows));
+        for (int y = 0; y < PH; ++y)
+            for (int x = 0; x < PW; ++x) {
+                const double lon = ((x + 0.5) / PW - 0.5) * 2 * kPi, lat = (0.5 - (y + 0.5) / PH) * kPi;
+                const double cu = frame.cols / 2.0 + cam.focalPx() * std::tan(std::clamp(lon, -1.45, 1.45)),
+                             cv_ = frame.rows / 2.0 - cam.focalPx() * std::tan(std::clamp(lat, -1.2, 1.2));
+                const cv::Vec3b e = frame.at<cv::Vec3b>(std::clamp(int(cv_), 0, frame.rows - 1), std::clamp(int(cu), 0, frame.cols - 1));
+                const double away = std::clamp((std::abs(lon) - o.hfovDeg * kPi / 360) / 0.6, 0.0, 1.0);
+                const cv::Scalar& g = lat >= 0 ? top : bottom;
+                cv::Vec3b c;
+                for (int i = 0; i < 3; ++i) c[i] = uint8_t(std::lround(e[i] * (1 - away) + g[i] * away));
+                pano.at<cv::Vec3b>(y, x) = c;
+            }
+        cv::GaussianBlur(pano, pano, {0, 0}, 6);
+        writePng(out / "media/background.png", pano);
+    }
+    const PackNode& n = p.nodes.front();
+    std::ostringstream m;
+    auto v3 = [&](const Vec3& v) { return "[" + num(v.x) + "," + num(v.y) + "," + num(v.z) + "]"; };
+    m << "{\n\"schema_version\":2,\"id\":" << jsonQuote(o.packId) << ",\"version\":" << o.version << ",\"title\":" << jsonQuote(o.title.empty() ? o.packId : o.title)
+      << ",\n\"representation\":\"planar_video\",\"depth_level\":\"D0\",\"origin\":\"imported\",\"world_units\":\"meters\",\n"
+      << "\"source_camera\":{\"hfov_deg\":" << num(o.hfovDeg) << "},\n"
+      << "\"supported_eye_volume\":{\"min_m\":" << v3(p.supportedEyeVolume.min) << ",\"max_m\":" << v3(p.supportedEyeVolume.max) << "},\n"
+      << "\"timeline\":{\"duration_ns\":\"" << info.loopLengthNs << "\",\"loop\":true,\"loop_trim_last_frame\":false,\"loop_crossfade_ns\":\"0\"},\n"
+      << "\"assets\":[\n {\"id\":\"video\",\"kind\":\"video\",\"path\":\"media/clip.mp4\",\"sha256\":\"" << sha256File((out / "media/clip.mp4").string())
+      << "\",\"timeline_offset_ns\":\"0\"}" << (o.audioPath.empty() ? "" : ",\n {\"id\":\"audio\",\"kind\":\"audio\",\"path\":\"media/ambience.wav\"}") 
+      << ",\n {\"id\":\"background\",\"kind\":\"image\",\"path\":\"media/background.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}\n],\n"
+      << "\"nodes\":[\n {\"id\":\"background\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"background\"},\n {\"id\":\"video_plane\",\"geometry\":\"plane\",\"asset_id\":\"video\",\"corners_m\":{\"bottom_left\":" << v3(n.corners[0])
+      << ",\"bottom_right\":" << v3(n.corners[1]) << ",\"top_left\":" << v3(n.corners[2]) << "}}\n],\n"
+      << "\"quality\":{\"coverage_ratio\":0,\"inpainted_ratio\":0,\"outpainted_ratio\":0,\"scale_source\":\"unknown\",\"approximations\":[\"planar_video_no_depth\",\"extrapolated_directions\"]},\n"
+      << "\"provenance_file\":\"provenance.json\"\n}\n";
+    std::ofstream(out / "manifest.json") << m.str();
+    std::ofstream(out / "provenance.json") << (o.provenanceJson.empty() ? "{\"schema_version\":1,\"sources\":[]}" : o.provenanceJson) << '\n';
+    loadPackManifest(out.string());
+    return "{\"depth_level\":\"D0\",\"quality\":{\"coverage_ratio\":0,\"inpainted_ratio\":0,\"outpainted_ratio\":0},\"approximations\":[\"planar_video_no_depth\",\"extrapolated_directions\"],"
+           "\"layer_depths_m\":[],\"duration_ns\":" + std::to_string(info.loopLengthNs) + "}";
+}
+
 } // namespace madoverse

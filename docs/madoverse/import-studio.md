@@ -53,6 +53,8 @@ Studioが止まっていても、窓の表示・切替・追跡・再生はそ�
    画角が分かれば入れる（メタデータがあればそれが優先される）。
 3. 進み具合はジョブの欄に出る（調査→区間選択→正規化→画角と向き→奥行き化・補完→検査・プレビュー）。
    - 静止区間がループの長さ（既定30秒）に足りないときは「確認が必要」になり、長さと開始位置を聞かれる。
+   - 静止区間がない（カメラが動き続ける）動画は、「平面の動画として残す（D0、奥行きなし）」か開始位置の選び直しか取消を聞かれる（SPEC 14.5）。
+     D0は、撮影の画角どおりに見える平面と、最初の画面を外へ延ばした方向背景で作り、奥行き付きの窓としては数えない。自動承認では理由付きで失敗する。
    - 360度動画では正面の方位（素材の中央が0°、右が+、±120°以内）を聞かれる。水平線は水平とみなす。
    - 写真では画像の検査（SPEC 5.4）を行う：水平1度あたりの画素数（25以上）、地平線の傾き（0.5°以内）、遠景・近景の鮮鋭度、
      白飛び・黒つぶれ、360度パノラマの左右端のつながり、領域分割のモデルがあれば近くの人物。地平線が傾いていれば自動で水平に回して
@@ -68,7 +70,8 @@ Studioが止まっていても、窓の表示・切替・追跡・再生はそ�
 4. 「プレビュー」で、P7の各視点から見た全面の静止画と、眼を左右に動かした短い動画、品質表示（被覆率、補完・外挿の割合、
    近似の一覧、画角とその決め方、ループの継ぎ目、写真なら画像の検査と付けた動き）を確かめる。奥行きは推定で、物の裏側や画面の外は補った絵である。
    写真では、見つけた要素ごとに面積・確信度と付けた動き・音の一覧が出て、承認の前に個別にOn／Offできる（確信度0.6未満は最初からOff。
-   かすみは候補として最初からOff）。
+   かすみは候補として最初からOff）。登録した後も、コントロールページのライブラリの「要素」から切り替えられる（パックは変えず `library.json` に入り、
+   表示中なら表示し直して反映する）。日常の起動・停止と障害時の振る舞いは [daily-operation.md](daily-operation.md)。
 5. 「承認して表示」でライブラリへ登録し（`<library>/<pack_id>/<版>/`、以後変更されない）、窓をその風景へ切り替える。
 
 CLIからも同じことができる（任意のパスの素材を取り込める）：
@@ -80,7 +83,7 @@ bin/madoverse-studio decide <job> loop_length_s=12
 bin/madoverse-studio import ~/Pictures/浜.jpg --author 自分 --license 自分で撮影 --hfov 70          # 写真（動き付き、v3）
 bin/madoverse-studio import ~/Pictures/岬.jpg --author 自分 --license 自分で撮影 --projection cylindrical --hfov 180 --vfov 60
 bin/madoverse-studio decide <job>                    # 画像の検査に不合格でも続ける（測定値は品質表示に残る）
-bin/madoverse-studio items <job> birds=off sea=on    # 要素の一覧のOn／Off（承認の前だけ）
+bin/madoverse-studio items <job> birds=off sea=on    # 要素の一覧のOn／Off（承認の前。登録後はライブラリの「要素」から）
 bin/madoverse-studio approve <job>
 bin/madoverse-studio library ; bin/madoverse-studio trash <pack> ; bin/madoverse-studio restore <pack>
 ```
@@ -125,6 +128,7 @@ bin/madoverse-studio library ; bin/madoverse-studio trash <pack> ; bin/madoverse
 | `reconstruct (--clip|--image) … --output DIR --id ID --screens S --hfov H` | I4〜I7の奥行き化・層・補完・外挿・メッシュ・方向背景・manifest |
 | `reconstruct --image … [--segmentation-model M \| --element-map PNG [--element-confidence PNG]] [--sound-library DIR] [--no-motion] [--roll-deg D] [--cylindrical --vfov V [--view-hfov 100]] [--equirect]` | 写真（M9・M10）：v3・GLBの層・`motion.json`・`sound.json`と要素の一覧（`scene_items`）。要素の地図の画素値は1空・2海・3湖・4川・5滝・6木・7草花・8火・9町・10山・11砂浜・12人や車、確信度の地図は0〜255。横長の写真は重なりのある正方形のタイルで深度を推定し、重なりの食い違いを品質値 `depth_tile_disagreement` に残す |
 | `inspect PATH --projection perspective\|cylindrical\|equirectangular --hfov H [--segmentation-model M] [--roll-deg D]` | 画像の検査（SPEC 5.4）。`--roll-deg` は水平に回した後の再検査 |
+| `planar --clip P [--audio A] --output DIR --id ID --screens S --hfov H` | 平面の動画のパック（D0、SPEC 14.5） |
 
 どれもJSONを1つ出す。失敗は `{"error": …}` と終了コード1。
 

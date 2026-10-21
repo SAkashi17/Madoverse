@@ -15,6 +15,8 @@
 #include "portal/tracking.hpp"
 
 #include <opencv2/core.hpp>
+
+#include <malloc.h>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
@@ -159,7 +161,20 @@ struct WindowApp::Impl {
     std::unique_ptr<RenderEyeLog> renderLog;
     std::vector<RenderEye> replay;
     size_t replayIndex = 0;
-    std::unique_ptr<portal::CameraTracker> camera;
+    std::unique_ptr<portal::CameraTracker> camera; // replaced by the supervisor after a disconnection (cameraPtrMutex)
+    portal::CameraTrackerOptions cameraOptions;
+    std::mutex cameraPtrMutex;
+    std::thread cameraSupervisor;
+    std::atomic<bool> stopCameraSupervisor{false};
+    std::string cameraState = "off", cameraLastError;       // off | running | reconnecting (cameraPtrMutex)
+    uint64_t cameraLosses = 0, cameraReconnects = 0, cameraAttempts = 0;
+    // Short notices for the windows (SPEC 14.1): shown for a few seconds in every frame set.
+    std::mutex noticeMutex;
+    std::string noticeText;
+    int64_t noticeUntilNs = 0;
+    uint64_t noticeCount = 0;
+    std::set<std::string> seenReady, seenDecide;            // Studio jobs already announced (probe thread)
+    bool attentionPrimed = false;
     std::unique_ptr<LandmarkLog> landmarkLog;
     int64_t startedNs = 0, lastSnapshotNs = 0;
     std::string encoderCpusText, sessionToken, libraryDir;
@@ -378,8 +393,81 @@ struct WindowApp::Impl {
                 ++cameraQueueDropped;
             }
         };
-        camera = std::make_unique<portal::CameraTracker>(o);
-        camera->start();
+        cameraOptions = o;
+        try {
+            auto tracker = std::make_unique<portal::CameraTracker>(o);
+            tracker->start();
+            std::lock_guard<std::mutex> lock(cameraPtrMutex);
+            camera = std::move(tracker);
+            cameraState = "running";
+        } catch (const std::exception& e) {
+            // An unplugged camera is waited for (SPEC 14.5); anything else is a setup error.
+            if (std::filesystem::exists(o.device)) throw;
+            {
+                std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                cameraState = "reconnecting";
+                cameraLastError = e.what();
+                ++cameraLosses;
+            }
+            notify("カメラが見つかりません。接続を待っています");
+        }
+        startCameraSupervisor();
+    }
+
+    void notify(const std::string& text) {
+        std::lock_guard<std::mutex> lock(noticeMutex);
+        noticeText = text;
+        noticeUntilNs = nowNs() + 6'000'000'000;
+        ++noticeCount;
+    }
+    std::string currentNotice(int64_t now) {
+        std::lock_guard<std::mutex> lock(noticeMutex);
+        return now < noticeUntilNs ? noticeText : std::string();
+    }
+
+    // SPEC 14.5: a camera that stops (unplugged, failed) is opened again every 3 s; meanwhile the
+    // eye holds and then waits as when the face is lost.
+    void startCameraSupervisor() {
+        cameraSupervisor = std::thread([this] {
+            int64_t lastAttempt = 0;
+            while (!stopCameraSupervisor) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                bool down = false;
+                {
+                    std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                    down = !camera || camera->failed();
+                    if (down && cameraState == "running") {
+                        cameraState = "reconnecting";
+                        cameraLastError = camera ? camera->metrics().diagnostic : "camera stopped";
+                        ++cameraLosses;
+                        notify("カメラが切断されました。再接続しています");
+                    }
+                }
+                const int64_t now = nowNs();
+                if (!down || now - lastAttempt < 3'000'000'000) continue;
+                lastAttempt = now;
+                std::unique_ptr<portal::CameraTracker> old;
+                {
+                    std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                    old = std::move(camera);
+                    ++cameraAttempts;
+                }
+                if (old) old->stop();
+                old.reset();
+                try {
+                    auto tracker = std::make_unique<portal::CameraTracker>(cameraOptions);
+                    tracker->start();
+                    std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                    camera = std::move(tracker);
+                    cameraState = "running";
+                    ++cameraReconnects;
+                    notify("カメラにつながりました");
+                } catch (const std::exception& e) {
+                    std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                    cameraLastError = e.what();
+                }
+            }
+        });
     }
 
     // ---- scenes: preparation ------------------------------------------------------------------
@@ -434,6 +522,7 @@ struct WindowApp::Impl {
         auto pack = std::make_shared<PackManifest>(loadPackManifest(dir));
         if (request.kind == SceneRequest::library && (pack->id != request.packId || pack->version != request.version))
             throw std::runtime_error("manifest id/version differ from the library entry");
+        if (request.kind == SceneRequest::library) pack->switches = readPackSwitches(std::filesystem::path(dir).parent_path().string());
         const PackCheck check = checkPackContent(*pack, &checkScreens);
         std::string errors;
         for (const auto& i : check.issues) {
@@ -450,9 +539,18 @@ struct WindowApp::Impl {
         // sound.json (SPEC 6.8, F56): its assets decoded once, mixed on the content clock.
         if (!pack->soundFile.empty()) {
             const auto path = [&](const std::string& rel) { return (std::filesystem::path(pack->directory) / rel).string(); };
-            const SoundSpec spec = loadSound(path(pack->soundFile));
+            SoundSpec spec = loadSound(path(pack->soundFile));
+            for (auto& b : spec.beds) // the user's On/Off from the library (SPEC 5.9)
+                if (const auto sw = pack->switches.find(b.id); sw != pack->switches.end()) b.enabled = sw->second;
+            for (auto& s : spec.points)
+                if (const auto sw = pack->switches.find(s.id); sw != pack->switches.end()) s.enabled = sw->second;
             std::shared_ptr<const MotionSpec> motion;
-            if (!pack->motionFile.empty()) motion = std::make_shared<const MotionSpec>(loadMotion(path(pack->motionFile)));
+            if (!pack->motionFile.empty()) {
+                MotionSpec m = loadMotion(path(pack->motionFile));
+                for (auto& e : m.effects) // switched-off birds make no calls
+                    if (const auto sw = pack->switches.find(e.id); sw != pack->switches.end()) e.enabled = sw->second;
+                motion = std::make_shared<const MotionSpec>(std::move(m));
+            }
             std::map<std::string, std::shared_ptr<const AudioClip>> clips;
             uint64_t budget = runtime.maxMediaCpuBytes / 2;
             for (const auto& a : pack->assets)
@@ -512,6 +610,7 @@ struct WindowApp::Impl {
                     preparing = false;
                     if (!failure.empty()) {
                         lastActivationError = failure; // the current scene stays (SPEC 11.4, 14.5)
+                        notify("風景を開けませんでした。今の風景を続けます（理由はコントロールに出ます）");
                         pendingDescription.clear();
                     } else if (requested) {
                         dropped = std::move(result); // a newer request arrived meanwhile: prepare that one
@@ -521,6 +620,7 @@ struct WindowApp::Impl {
                     }
                 }
                 retire(std::move(dropped));
+                malloc_trim(0); // the previous scene's images and meshes, released while preparing this one
             }
         });
     }
@@ -547,7 +647,20 @@ struct WindowApp::Impl {
             std::unique_lock<std::mutex> lock(studioProbeMutex);
             while (!stopStudioProbe) {
                 lock.unlock();
-                studio->probe();
+                if (studio->probe()) {
+                    // A finished import or a question waiting is announced once (SPEC 14.1).
+                    const StudioAttention a = studio->attention();
+                    const std::set<std::string> ready(a.ready.begin(), a.ready.end()), decide(a.decide.begin(), a.decide.end());
+                    if (attentionPrimed) {
+                        for (const auto& id : ready)
+                            if (!seenReady.count(id)) notify("取込が終わりました。コントロールでプレビューを確認できます");
+                        for (const auto& id : decide)
+                            if (!seenDecide.count(id)) notify("取込で確認が必要です。コントロールを開いてください");
+                    }
+                    seenReady = ready;
+                    seenDecide = decide;
+                    attentionPrimed = true;
+                }
                 lock.lock();
                 studioProbeCv.wait_for(lock, std::chrono::seconds(5), [this] { return stopStudioProbe; });
             }
@@ -560,7 +673,10 @@ struct WindowApp::Impl {
     void retire(std::shared_ptr<PlaybackSession> session) {
         if (!session) return;
         // Closing decoders and the audio device can take tens of ms: not on the render thread.
-        cleanup.emplace_back([s = std::move(session)]() mutable { s.reset(); });
+        cleanup.emplace_back([s = std::move(session)]() mutable {
+            s.reset();
+            malloc_trim(0); // give the freed decoder and audio buffers back (M11: RSS stays near the scenes in use)
+        });
         if (cleanup.size() > 8) {
             for (auto& t : cleanup)
                 if (t.joinable()) t.join();
@@ -643,6 +759,7 @@ struct WindowApp::Impl {
                     lastActivationError = e.what();
                     pendingDescription.clear();
                     take->playback.reset();
+                    notify("風景を開けませんでした。今の風景を続けます（理由はコントロールに出ます）");
                 }
                 if (take) retire(std::move(take));
             }
@@ -660,6 +777,7 @@ struct WindowApp::Impl {
                         lastActivationError = e.what();
                         pendingDescription.clear();
                     }
+                    notify("風景を開けませんでした。今の風景を続けます（理由はコントロールに出ます）");
                     renderer->abortScene();
                     retire(std::move(incoming));
                     if (auto p = activePlayback()) p->setAudioTransition(1, fadeNs() / 1e6);
@@ -918,6 +1036,7 @@ struct WindowApp::Impl {
         family.contentEpoch = contentEpochBase + (media.active ? media.contentEpoch : 1);
         lastContentEpoch = family.contentEpoch;
         family.fade = fadeAt(now);
+        family.notice = currentNotice(now);
         if (media.active) {
             family.mediaActive = true;
             family.contentTimeNs = media.contentTimeNs;
@@ -1022,6 +1141,14 @@ struct WindowApp::Impl {
             // F14: a planar video or a panorama is shown, but never counted as a depth window.
             << ",\"depth_window\":" << (p && p->depthWindow() ? "true" : "false") << ",\"origin\":" << jsonQuote(p ? p->origin : "authored");
         if (p) {
+            // The user's On/Off from library.json, applied over the pack (SPEC 5.9).
+            out << ",\"switches\":{";
+            bool firstSwitch = true;
+            for (const auto& [id, on] : p->switches) {
+                out << (firstSwitch ? "" : ",") << jsonQuote(id) << ':' << (on ? "true" : "false");
+                firstSwitch = false;
+            }
+            out << '}';
             out << ",\"supported_eye_volume\":{\"min_m\":" << vec(p->supportedEyeVolume.min) << ",\"max_m\":" << vec(p->supportedEyeVolume.max)
                 << "},\"quality\":{";
             bool first = true;
@@ -1127,9 +1254,18 @@ struct WindowApp::Impl {
             << ",\"version\":" << jsonQuote(rendererVersion) << ",\"software_renderer\":" << (rendererSoftware ? "true" : "false") << "}"
             << ",\"reload\":{\"ok\":" << reloadsOk << ",\"failed\":" << reloadsFailed << ",\"last_error\":" << jsonQuote(lastReloadError) << "}"
             << ",\"control_url\":\"/control\"";
+        {
+            std::lock_guard<std::mutex> lock(noticeMutex);
+            out << ",\"notice\":{\"text\":" << jsonQuote(nowNs() < noticeUntilNs ? noticeText : std::string()) << ",\"count\":" << noticeCount << '}';
+        }
+        std::lock_guard<std::mutex> cameraLock(cameraPtrMutex);
+        if (options.mode == "camera" && !camera)
+            out << ",\"camera\":{\"state\":" << jsonQuote(cameraState) << ",\"last_error\":" << jsonQuote(cameraLastError) << ",\"losses\":" << cameraLosses
+                << ",\"reconnects\":" << cameraReconnects << ",\"attempts\":" << cameraAttempts << '}';
         if (camera) {
             const auto m = camera->metrics();
-            out << ",\"camera\":{\"capture_hz\":" << m.captureHz << ",\"inference_hz\":" << m.inferenceHz << ",\"accepted_hz\":" << m.acceptedHz
+            out << ",\"camera\":{\"state\":" << jsonQuote(cameraState) << ",\"last_error\":" << jsonQuote(cameraLastError) << ",\"losses\":" << cameraLosses
+                << ",\"reconnects\":" << cameraReconnects << ",\"attempts\":" << cameraAttempts << ",\"capture_hz\":" << m.captureHz << ",\"inference_hz\":" << m.inferenceHz << ",\"accepted_hz\":" << m.acceptedHz
                 << ",\"pixel_format\":" << jsonQuote(m.pixelFormat) << ",\"diagnostic\":" << jsonQuote(m.diagnostic)
                 << ",\"capture_controls\":" << jsonQuote(m.captureControls) << ",\"detected_frames\":" << m.detectedFrames
                 << ",\"flow_frames\":" << m.flowFrames << ",\"flow_lost\":" << m.flowLost << ",\"warm_starts\":" << m.warmStarts
@@ -1596,7 +1732,12 @@ struct WindowApp::Impl {
         recordPublished(nowNs());
         writeOutput();
         if (http) http->stop();
-        if (camera) camera->stop();
+        stopCameraSupervisor = true;
+        if (cameraSupervisor.joinable()) cameraSupervisor.join();
+        {
+            std::lock_guard<std::mutex> lock(cameraPtrMutex);
+            if (camera) camera->stop();
+        }
         stopBackground();
         releaseStall();
         {

@@ -242,6 +242,9 @@ public:
     void stop();
     EyeSample latest(int64_t nowNs=monotonicNowNs());
     TrackingMetrics metrics() const;
+    // The capture or inference stopped on an error (a disconnected camera): the caller may start a
+    // new tracker (Madoverse SPEC 14.5).
+    bool failed() const;
     void resetTarget(); // explicit user action; keeps the camera and calibration running
 private:
     struct Impl;

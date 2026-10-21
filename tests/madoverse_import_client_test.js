@@ -46,6 +46,10 @@ const state = {
   candidates: { import_dir: '/home/u/Madoverse/import', candidates: [{ name: 'shore.mp4', size_bytes: 52000000, modified: 1, kind: 'video', jobs: [] }] },
   jobs: { jobs: [] },
   library: { packs: [{ pack_id: 'shore_abc123', versions: [1], title: 'Shore', favorite: false, trashed_at: null }] },
+  status: { library: { trash_bytes: 0, free_bytes: 50 * 2 ** 30 } },
+  'library/shore_abc123/1/items': { items: [
+    { id: 'sea', kind: 'detected', enabled: true, area_ratio: 0.3, confidence: 0.9, motion: ['sea1'], sound: ['sea_bed'], candidates: [] }] },
+  '/api/v1/status': { scene: { pack_id: 'shore_abc123', version: '1' } },
 };
 const posts = [];
 const context = {
@@ -193,9 +197,30 @@ const refresh = async () => { vm.runInContext(source, context); await settle(); 
   assert.deepEqual(posts.pop(), { url: '/studio/api/v1/library/shore_abc123/meta', token: 'tok-xyz', body: { favorite: true } });
   await buttonIn(pack, 'ゴミ箱へ').listeners.click();
   assert.equal(posts.pop().url, '/studio/api/v1/library/shore_abc123/trash');
+  // The elements of an installed pack: switching one off is stored by the Studio, and the pack on
+  // display is shown again so the change takes effect (SPEC 5.9, 14.1).
+  await buttonIn(elements['#library-edit'].children[0], '要素').listeners.click();
+  await settle();
+  const opened = elements['#library-edit'].children[0];
+  const box = find(opened, (e) => e.tag === 'input');
+  assert.equal(box.checked, true);
+  box.checked = false;
+  await box.listeners.change();
+  await settle();
+  const activated = posts.pop(), switched = posts.pop();
+  assert.deepEqual([switched.url, switched.body], ['/studio/api/v1/library/shore_abc123/1/items', { sea: false }]);
+  assert.deepEqual([activated.url, activated.body], ['/api/v1/scenes/activate', { pack_id: 'shore_abc123', version: 1 }]);
+  // Low on space (SPEC 14.5): the trash can be emptied now.
+  state.status = { library: { trash_bytes: 300 * 2 ** 20, free_bytes: 2 * 2 ** 30 } };
+  await refresh();
+  const trashRow = elements['#library-edit'].children[1];
+  assert.match(trashRow.children[0].textContent, /ゴミ箱 300 MB（空き 2.0 GB）/);
+  await buttonIn(trashRow, 'ゴミ箱を空にする').listeners.click();
+  await settle();
+  assert.equal(posts.pop().url, '/studio/api/v1/library/trash/empty');
 
   assert.ok(posts.every((x) => x.token === 'tok-xyz'));
-  console.log('madoverse import client: mocked DOM checks passed (Studio down, candidates, rights, import, decisions, preview, approve+activate, library, token)');
+  console.log('madoverse import client: mocked DOM checks passed (Studio down, candidates, rights, import, decisions, preview, approve+activate, library, elements, trash, token)');
   process.exit(0);
 })().catch((error) => {
   console.error('madoverse import client FAILED:', error);

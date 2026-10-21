@@ -372,6 +372,10 @@ void CameraTracker::stop() {
     p.observationLog.reset();
     p.capture.close();
 }
+bool CameraTracker::failed() const {
+    auto& p=*impl_;std::lock_guard<std::mutex> lock(p.resultMutex);
+    return p.stopping&&!p.counters.diagnostic.empty()&&p.startedNs!=0;
+}
 EyeSample CameraTracker::latest(int64_t nowNs) {std::lock_guard<std::mutex> lock(impl_->resultMutex);return impl_->engine.advance(nowNs);}
 TrackingMetrics CameraTracker::metrics() const {
     auto& p=*impl_;std::lock_guard<std::mutex> lock(p.resultMutex);auto result=p.counters;

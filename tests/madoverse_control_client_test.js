@@ -30,7 +30,8 @@ function list() {
 
 const elements = {};
 for (const id of ['connection', 'scene-title', 'scene-depth', 'scene-note', 'transition', 'eye-state', 'playback-off', 'playback', 'play', 'time',
-  'loop', 'seek', 'volume', 'volume-db', 'mute', 'audio-note', 'library-note', 'tracking', 'eye-z-mode', 'eye-z-note', 'gain-x', 'studio', 'message'])
+  'loop', 'seek', 'volume', 'volume-db', 'mute', 'audio-note', 'library-note', 'tracking', 'eye-z-mode', 'eye-z-note', 'gain-x', 'studio', 'message',
+  'prev-scene', 'next-scene'])
   elements[`#${id}`] = element();
 elements['#scenes'] = list();
 elements['#surfaces'] = list();
@@ -105,6 +106,13 @@ const context = {
   await button(0).listeners.click();
   await settle();
   assert.deepEqual(JSON.parse(posts.pop().body), { pack_id: 'foundation_lab' }, 'the built-in scene is chosen by id only');
+  // Previous / next in the library's order (unreadable packs skipped, wrapping round).
+  await elements['#next-scene'].listeners.click();
+  await settle();
+  assert.deepEqual(JSON.parse(posts.pop().body), { pack_id: 'window_lab', version: 1 }, 'next after the first');
+  await elements['#prev-scene'].listeners.click();
+  await settle();
+  assert.deepEqual(JSON.parse(posts.pop().body), { pack_id: 'window_lab', version: 1 }, 'previous wraps round the two usable scenes');
 
   // Playback: pause (while playing), volume, mute, loop, seek.
   await elements['#play'].listeners.click();
@@ -158,7 +166,7 @@ const context = {
   assert.equal(elements['#playback'].hidden, true);
   assert.equal(elements['#playback-off'].hidden, false);
   assert.equal(elements['#scene-depth'].textContent, '奥行きあり D2');
-  console.log('madoverse control client: mocked DOM checks passed (status, library, activate, playback, volume, mute, loop, tracking, depth axis, gain, token, errors)');
+  console.log('madoverse control client: mocked DOM checks passed (status, library, activate, previous/next, playback, volume, mute, loop, tracking, depth axis, gain, token, errors)');
   process.exit(0);
 })().catch((error) => {
   console.error('madoverse control client FAILED:', error);

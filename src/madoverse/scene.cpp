@@ -113,6 +113,8 @@ PreparedScene prepareScene(const PackManifest& p, const std::map<std::string, Vi
     // Procedural motion (SPEC 6.7, F55): parsed and checked against the pack here, off the render thread.
     if (!p.motionFile.empty()) {
         auto motion = std::make_shared<MotionSpec>(loadMotion(file(p.motionFile)));
+        for (auto& e : motion->effects) // the user's On/Off from the library (SPEC 5.9)
+            if (const auto sw = p.switches.find(e.id); sw != p.switches.end()) e.enabled = sw->second;
         checkMotionReferences(*motion, p);
         s.motion = motion;
         s.motionOrigin = p.toWorld({0, 0, 0});

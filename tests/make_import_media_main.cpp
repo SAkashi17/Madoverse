@@ -8,6 +8,7 @@
 //   DIR/photo_small.jpg  the same at 960x540 (too few pixels per degree)
 //   DIR/panorama_cyl.jpg 1800x600 cylindrical panorama of 180 x 60 degrees (10 px/deg)
 //   DIR/photo360.jpg     2048x1024 360x180 panorama, continuous across 0/360 degrees
+//   DIR/pan.mkv          640x360, 24 fps, 8 s, the camera panning throughout (no still segment)
 // With --hd also DIR/landscape1080.mkv: 1920x1080, 30 fps, 40 s (a 2 s pan, then still), for
 // load measurements of a realistic import (about 0.4 GB; written only when asked).
 #include "import_fixture.hpp"
@@ -69,6 +70,9 @@ int main(int argc, char** argv) {
             }
         cv::imwrite((dir / "panorama_cyl.jpg").string(), noisy(cylinder, 2), jpeg);
         cv::imwrite((dir / "photo360.jpg").string(), noisy(seamlessPanorama(2048, 1024), 3), jpeg);
+        ClipSpec pan((dir / "pan.mkv").string(), 640, 360, 8 * 24);
+        pan.frame = [&](int i) { return noisy(shifted(land, i * 1.5 - 140, 0, 1, 640, 360), unsigned(i)); };
+        writeClip(pan);
         if (hd) {
             const cv::Mat bigLand = texture(2400, 1500, 41), bigWater = texture(1920, 1080, 42);
             ClipSpec big((dir / "landscape1080.mkv").string(), 1920, 1080, 40 * 30);

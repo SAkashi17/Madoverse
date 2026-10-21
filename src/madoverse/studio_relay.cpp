@@ -1,5 +1,7 @@
 #include "madoverse/studio_relay.hpp"
 
+#include "madoverse/json.hpp"
+
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -168,13 +170,38 @@ bool StudioRelay::probe() {
         try {
             const std::string req = "GET /studio/api/v1/health HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(port_) +
                                     "\r\nX-Madoverse-Relay-Secret: " + secret + "\r\nX-Madoverse-Via: window\r\nConnection: close\r\n\r\n";
-            ok = exchange(port_, req, 1000, 2000).status == 200;
+            const Reply reply = exchange(port_, req, 1000, 2000);
+            ok = reply.status == 200;
+            if (ok) {
+                // {"attention": {"preview_ready": [...], "needs_decision": [...]}} (older Studios: none).
+                StudioAttention a;
+                try {
+                    const Json body = Json::parse(reply.body);
+                    if (const Json* at = body.isObject() ? body.find("attention") : nullptr; at && at->isObject()) {
+                        auto ids = [&](const char* key, std::vector<std::string>& out) {
+                            if (const Json* v = at->find(key); v && v->isArray())
+                                for (const auto& x : v->items())
+                                    if (x.isString()) out.push_back(x.string());
+                        };
+                        ids("preview_ready", a.ready);
+                        ids("needs_decision", a.decide);
+                    }
+                } catch (const std::exception&) {
+                }
+                std::lock_guard<std::mutex> lock(attentionMutex_);
+                attention_ = a;
+            }
         } catch (const std::exception&) {
             ok = false;
         }
     }
     available_ = ok;
     return ok;
+}
+
+StudioAttention StudioRelay::attention() const {
+    std::lock_guard<std::mutex> lock(attentionMutex_);
+    return attention_;
 }
 
 } // namespace madoverse

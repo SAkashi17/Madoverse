@@ -65,6 +65,7 @@ FrameSetHeader headerOf(const ViewFamily& f) {
     h.loopIndex = f.loopIndex;
     h.contentTimeNs = f.contentTimeNs;
     h.motionTimeNs = f.motionTimeNs;
+    h.notice = f.notice;
     h.mediaActive = f.mediaActive;
     h.playing = f.playing;
     h.buffering = f.buffering;
@@ -316,7 +317,7 @@ std::string FrameSetPublisher::manifestJson(const PublishedSet& s) const {
         << h.eye.edgeDimDirection.z << "],\"strength\":" << h.eye.edgeDimStrength << "}},\"content\":{\"pack_id\":" << quote(h.packId)
         << ",\"pack_version\":" << big(h.packVersion) << ",\"content_epoch\":" << big(h.contentEpoch)
         << ",\"loop_index\":" << big(h.loopIndex) << ",\"content_time_ns\":" << big(h.contentTimeNs)
-        << ",\"motion_time_ns\":" << big(h.motionTimeNs)
+        << ",\"motion_time_ns\":" << big(h.motionTimeNs) << ",\"notice\":" << quote(h.notice)
         << ",\"media\":" << (h.mediaActive ? "true" : "false") << ",\"playing\":" << (h.playing ? "true" : "false")
         << ",\"buffering\":" << (h.buffering ? "true" : "false") << ",\"asset_pts\":{";
     bool firstAsset = true;

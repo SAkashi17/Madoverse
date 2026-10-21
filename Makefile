@@ -156,6 +156,8 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_viewpoint_check.py
 	$(PYTHON) tests/madoverse_motion_check.py
 	$(PYTHON) tests/madoverse_sound_check.py
+	$(PYTHON) tests/madoverse_operations_check.py
+	$(PYTHON) tests/madoverse_launcher_check.py
 	./build/madoverse-import-test
 	node tests/madoverse_import_client_test.js
 	$(PYTHON) tests/madoverse_studio_check.py

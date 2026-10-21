@@ -21,8 +21,11 @@ Windowはv2とv3の両方を読む。動画起点の取込はv2、写真・パ�
 ```
 
 - Windowは各パックの最新版を一覧し（`GET /api/v1/scenes`）、古い版も版を指定すれば切り替えられる。
-- `library.json`：`{"favorite": true, "tags": ["海"], "order": 2, "trashed_at": "2026-10-01T00:00:00Z"}`。`trashed_at` が `null` 以外の
-  パックは一覧から外す（実ファイルの削除はStudioが30日後に行う）。読めない `library.json` は無視する（何も隠さない）。
+- `library.json`：`{"favorite": true, "tags": ["海"], "order": 2, "trashed_at": "2026-10-01T00:00:00Z", "switches": {"birds": false, "bird_calls": false}, "items": {"birds": false}}`。
+  `trashed_at` が `null` 以外のパックは一覧から外す（実ファイルの削除はStudioが30日後に行う。コントロールページの「ゴミ箱を空にする」で今すぐも消せる。
+  表示中のパックは消さない）。`switches` は要素の一覧のOn／Off（SPEC 5.9）で、効果（`motion.json`）と音源（`sound.json`）の `id` ごとの
+  有効・無効。Windowはそのパックを表示するときに上書きし、パック自体は変えない（状態の `scene.switches`）。`items` は一覧の行ごとの状態（Studioの表示用）。
+  読めない `library.json` は無視する（何も隠さず、何も切り替えない）。
 - manifestの `id`・`version` はディレクトリ名と一致しなければならない（違えば一覧に理由付きで出し、切り替えない）。
 
 ## 2. manifest.json
@@ -36,7 +39,7 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 | `id` | 文字列 | ○ | `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}` |
 | `version` | 整数 | ○ | 1以上 |
 | `title` | 文字列 | | 表示名 |
-| `representation` / `depth_level` | 文字列 | ○ | `planar_video`/`D0`、`panorama_video`/`D1`、`layered_scene_video`/`D2`、`world_scene`/`D3`（組は固定） |
+| `representation` / `depth_level` | 文字列 | ○ | `planar_video`/`D0`、`panorama_video`/`D1`、`layered_scene_video`/`D2`、`world_scene`/`D3`（組は固定）。D0は動画の平面1枚以上とGLBなし（方向背景を添えてよい。取込で静止区間がない動画を残すとき、M11） |
 | `origin` | 文字列 | ○ | `authored`、`imported`、`generated` |
 | `world_units` | 文字列 | ○ | `meters` |
 | `T_W_S` | 4×4数値 | | 行優先。素材座標SからWへ。回転×一様な縮尺＋平行移動、最終行 `[0,0,0,1]`、鏡像不可。既定は単位行列 |

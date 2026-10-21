@@ -27,9 +27,9 @@ function headers(map) {
   return { get: (name) => (name.toLowerCase() in lower ? lower[name.toLowerCase()] : null) };
 }
 
-function manifest(epoch, id, { generation = '1', surfaces = ['A', 'B'], excluded = [], state = 'tracking', buffering = false } = {}) {
+function manifest(epoch, id, { generation = '1', surfaces = ['A', 'B'], excluded = [], state = 'tracking', buffering = false, notice = '' } = {}) {
   return {
-    server_epoch: epoch, frame_set_id: id, surface_set_generation: generation, eye: { state }, content: { buffering },
+    server_epoch: epoch, frame_set_id: id, surface_set_generation: generation, eye: { state }, content: { buffering, notice },
     surfaces: surfaces.map((s) => ({ id: s, width: 960, height: 640, url: `/api/v1/frame-sets/${epoch}/${id}/${s}.jpg` })),
     excluded,
   };
@@ -174,8 +174,28 @@ const params = (url) => new URLSearchParams(url.split('?')[1]);
   request = await next();
   assert.equal(params(request.url).get('after'), '9007199254740993', 'identifier kept as an exact string');
 
+  // 6b. The Window's notice of the moment (SPEC 14.1) is shown with the picture; an eye message comes first.
+  const noted = manifest('e2', '9007199254740994', { notice: '取込が終わりました。コントロールでプレビューを確認できます' });
+  request.resolve(manifestResponse(noted));
+  request = await next();
+  request.resolve(imageResponse(noted, 'A'));
+  await settle();
+  decodes.shift().resolve({ set: noted.frame_set_id, close() {} });
+  await settle();
+  assert.equal(elements['#notice'].textContent, '取込が終わりました。コントロールでプレビューを確認できます');
+  request = await next();
+  const both = manifest('e2', '9007199254740995', { notice: 'カメラにつながりました', state: 'outside_eyebox' });
+  request.resolve(manifestResponse(both));
+  request = await next();
+  request.resolve(imageResponse(both, 'A'));
+  await settle();
+  decodes.shift().resolve({ set: both.frame_set_id, close() {} });
+  await settle();
+  assert.match(elements['#notice'].textContent, /観察範囲の外です/, 'the eye message comes first');
+  request = await next();
+
   // 7. This surface excluded from the set: the reason is shown, no image request.
-  request.resolve(manifestResponse(manifest('e2', '9007199254740994', { surfaces: ['B'], excluded: [{ id: 'A', reason: 'Eye is behind or too close to this surface' }] })));
+  request.resolve(manifestResponse(manifest('e2', '9007199254740996', { surfaces: ['B'], excluded: [{ id: 'A', reason: 'Eye is behind or too close to this surface' }] })));
   await settle();
   assert.match(elements['#notice'].textContent, /Eye is behind/);
   request = await next();
@@ -200,7 +220,7 @@ const params = (url) => new URLSearchParams(url.split('?')[1]);
   assert.ok(posts.some((p) => p.url.startsWith('/api/v1/viewport/A?')), 'viewport reported');
   assert.ok(posts.every((p) => p.token === 'token-123'), 'every POST carries the session token of the page');
   assert.equal(maxInflight, 1);
-  console.log('madoverse view client: mocked DOM checks passed (manifest/image order, header check, 410, epoch, resize, excluded, stale, reconnect)');
+  console.log('madoverse view client: mocked DOM checks passed (manifest/image order, header check, 410, epoch, resize, notices, excluded, stale, reconnect)');
   process.exit(0);
 })().catch((error) => {
   console.error('madoverse view client FAILED:', error);

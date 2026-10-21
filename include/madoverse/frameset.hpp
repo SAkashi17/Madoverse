@@ -29,6 +29,7 @@ struct FrameSetHeader {
     uint64_t packVersion = 0, contentEpoch = 0, loopIndex = 0;
     int64_t contentTimeNs = 0;
     int64_t motionTimeNs = 0;             // procedural motion time (SPEC 6.7): runs on across loops
+    std::string notice;                   // a short notice for the windows (SPEC 14.1), empty when none
     bool mediaActive = false, playing = false, buffering = false;
     std::vector<AssetSample> assets;
     uint64_t layoutGeneration = 0, calibrationGeneration = 0, surfaceSetGeneration = 0;

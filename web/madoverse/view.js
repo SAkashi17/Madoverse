@@ -121,9 +121,11 @@
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       if (bitmap.close) bitmap.close();
       state.textContent = `組 ${manifest.frame_set_id}`;
-      // Short notices only (SPEC 14.1): the eye first, then the material waiting for its pictures.
+      // Short notices only (SPEC 14.1): the eye first, then the Window's notice of the moment (a scene
+      // that would not open, the camera, a finished import), then the material waiting for its pictures.
       const buffering = manifest.content && manifest.content.buffering;
-      show(eyeMessages[manifest.eye.state] || (buffering ? '映像を読み込んでいます' : ''));
+      const notice = manifest.content && manifest.content.notice;
+      show(eyeMessages[manifest.eye.state] || notice || (buffering ? '映像を読み込んでいます' : ''));
       return 'drawn';
     } finally {
       clearTimeout(timer);

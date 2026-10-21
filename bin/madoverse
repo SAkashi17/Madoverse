@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""madoverse: everyday start and stop of the Window and the Studio (SPEC 19 M11, 14.4).
+
+Both run as systemd user services (restarted after a crash, stopped cleanly with SIGTERM, logs in
+the journal). Nothing is installed or started until you ask:
+
+  bin/madoverse install [--screens P] [--runtime P] [--library DIR] [--cameras P] [--extra "ARGS"]
+                                          write the two units (~/.config/systemd/user), reload systemd
+  bin/madoverse start | stop | restart    both services (or: start window, stop studio, ...)
+  bin/madoverse status                    the services, and what the Window and the Studio report
+  bin/madoverse logs [window|studio]      the journal of one service (follows)
+  bin/madoverse enable | disable          start at login, or not
+  bin/madoverse urls                      the control page and the surface pages to open
+  bin/madoverse uninstall                 stop, disable and remove the units
+
+Paths default to ~/.config/madoverse/{screens,runtime,cameras}.json. With cameras.json present the
+Window tracks the head with the camera (the local YuNet model), otherwise it starts with the mouse.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+UNITS = ("madoverse-window", "madoverse-studio")
+
+
+def unit_dir(args) -> Path:
+    return Path(args.unit_dir) if getattr(args, "unit_dir", None) else CONFIG / "systemd" / "user"
+
+
+def window_command(args) -> list[str]:
+    screens = Path(args.screens or CONFIG / "madoverse" / "screens.json").expanduser().resolve()
+    runtime = Path(args.runtime or CONFIG / "madoverse" / "runtime.json").expanduser().resolve()
+    command = [str(ROOT / "build" / "madoverse-window"), "--run", "--serve", "--screens", str(screens)]
+    if runtime.exists() or args.runtime:
+        command += ["--runtime", str(runtime)]
+    if args.library:
+        command += ["--library", str(Path(args.library).expanduser().resolve())]
+    cameras = Path(args.cameras or CONFIG / "madoverse" / "cameras.json").expanduser().resolve()
+    if cameras.exists() or args.cameras:
+        command += ["--mode", "camera", "--cameras", str(cameras), "--model", str(ROOT / "local/models/face_detection_yunet_2022mar.onnx"),
+                    "--model-manifest", str(ROOT / "local/models/yunet.manifest")]
+    else:
+        command += ["--mode", "mouse"]
+    if args.extra:
+        command += shlex.split(args.extra)
+    return command
+
+
+def units(args) -> dict[str, str]:
+    window = " ".join(shlex.quote(c) for c in window_command(args))
+    studio = shlex.quote(str(ROOT / "bin" / "madoverse-studio")) + " serve"
+    return {
+        "madoverse-window": f"""[Unit]
+Description=Madoverse Window (the display core: frame sets, tracking, sound)
+After=graphical-session.target sound.target
+
+[Service]
+Type=simple
+ExecStart={window}
+Restart=on-failure
+RestartSec=3
+# The Window stops its camera, decoders, sound and connections on SIGTERM (SPEC 14.4).
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
+""",
+        "madoverse-studio": f"""[Unit]
+Description=Madoverse Studio (imports; the windows run without it)
+After=madoverse-window.service
+
+[Service]
+Type=simple
+ExecStart={studio}
+Nice=10
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
+""",
+    }
+
+
+def systemctl(*args, check=True) -> subprocess.CompletedProcess:
+    return subprocess.run(["systemctl", "--user", *args], check=check, capture_output=True, text=True)
+
+
+def get_json(url: str):
+    try:
+        with urllib.request.urlopen(url, timeout=2) as r:
+            return json.loads(r.read())
+    except Exception:  # noqa: BLE001 - reported as "not answering"
+        return None
+
+
+def window_url() -> str:
+    runtime = CONFIG / "madoverse" / "runtime.json"
+    port = 8765
+    try:
+        port = int((json.loads(runtime.read_text()).get("listen") or {}).get("port", port))
+    except (OSError, ValueError, AttributeError):
+        pass
+    return f"http://127.0.0.1:{port}"
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="madoverse", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", required=True)
+    inst = sub.add_parser("install")
+    for name in ("--screens", "--runtime", "--library", "--cameras", "--extra", "--unit-dir"):
+        inst.add_argument(name)
+    inst.add_argument("--no-reload", action="store_true", help="do not ask systemd to reload (tests)")
+    for name in ("start", "stop", "restart"):
+        sub.add_parser(name).add_argument("which", nargs="?", choices=("window", "studio"))
+    sub.add_parser("status")
+    sub.add_parser("logs").add_argument("which", nargs="?", choices=("window", "studio"), default="window")
+    sub.add_parser("enable")
+    sub.add_parser("disable")
+    sub.add_parser("urls")
+    un = sub.add_parser("uninstall")
+    un.add_argument("--unit-dir")
+    a = p.parse_args(argv)
+
+    if a.command == "install":
+        if not (ROOT / "build" / "madoverse-window").exists():
+            raise SystemExit("madoverse: build/madoverse-window is missing; run make first")
+        d = unit_dir(a)
+        d.mkdir(parents=True, exist_ok=True)
+        for name, text in units(a).items():
+            (d / f"{name}.service").write_text(text)
+            print(f"wrote {d / (name + '.service')}")
+        if not a.no_reload:
+            systemctl("daemon-reload")
+        print("start with: bin/madoverse start   (and bin/madoverse enable to start at login)")
+        return 0
+    if a.command in ("start", "stop", "restart"):
+        names = [f"madoverse-{a.which}"] if a.which else list(UNITS)
+        if a.command == "stop":
+            names.reverse()  # the Studio first: the windows never depend on it
+        systemctl(a.command, *[n + ".service" for n in names])
+        return 0
+    if a.command in ("enable", "disable"):
+        systemctl(a.command, *[n + ".service" for n in UNITS])
+        return 0
+    if a.command == "logs":
+        return subprocess.call(["journalctl", "--user", "-f", "-u", f"madoverse-{a.which}.service"])
+    if a.command == "status":
+        for name in UNITS:
+            state = systemctl("is-active", name + ".service", check=False).stdout.strip() or "unknown"
+            print(f"{name}: {state}")
+        url = window_url()
+        s = get_json(url + "/api/v1/status")
+        if s is None:
+            print(f"Window: not answering at {url}")
+        else:
+            scene = s.get("scene") or {}
+            camera = s.get("camera") or {}
+            print(f"Window: {scene.get('title') or scene.get('pack_id')} ({scene.get('depth_level') or '-'}), eye {s.get('eye', {}).get('state', '?')}"
+                  + (f", camera {camera.get('state')}" if camera else "") + f", Studio {'up' if (s.get('studio') or {}).get('available') else 'down'}")
+            if (s.get("notice") or {}).get("text"):
+                print(f"  notice: {s['notice']['text']}")
+        return 0
+    if a.command == "urls":
+        url = window_url()
+        s = get_json(url + "/api/v1/status")
+        print(f"control: {url}/control")
+        for surface in (s or {}).get("surfaces", []):
+            print(f"surface {surface['id']}: {url}{surface['view_url']}")
+        if s is None:
+            print("(the Window is not answering: the surface pages are /view/<surface id>)")
+        return 0
+    if a.command == "uninstall":
+        for name in UNITS:
+            systemctl("disable", "--now", name + ".service", check=False)
+            (unit_dir(a) / f"{name}.service").unlink(missing_ok=True)
+        systemctl("daemon-reload", check=False)
+        return 0
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

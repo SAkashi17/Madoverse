@@ -339,6 +339,17 @@ class Checks(unittest.TestCase):
             self.assertEqual(set(prov["import"]["sound_sources"]), {"sea_bed", "leaves_bed", "bird_calls", "waves"})
             self.assertTrue(prov["import"]["sounds"] and all(s["license"] == "CC0-1.0" for s in prov["import"]["sounds"]))
             self.assertEqual({i["id"]: i["enabled"] for i in prov["import"]["scene_items"]}, {"sky": True, "sea": True, "trees": True, "birds": False})
+            # After installation the pack stays as made; switching an element stores it in library.json,
+            # which the Window applies when it shows the pack (SPEC 5.9, 14.1).
+            status, body = s.call("GET", f"/library/{r['pack_id']}/1/items")
+            self.assertEqual((status, {i["id"]: i["enabled"] for i in body["items"]}), (200, {"sky": True, "sea": True, "trees": True, "birds": False}))
+            status, body = s.call("POST", f"/library/{r['pack_id']}/1/items", {"birds": True, "sea": False})
+            self.assertEqual((status, {i["id"]: i["enabled"] for i in body["items"]}), (200, {"sky": True, "sea": False, "trees": True, "birds": True}))
+            meta = json.loads((s.dir / "library" / r["pack_id"] / "library.json").read_text())
+            self.assertEqual({k: v for k, v in meta["switches"].items() if k in ("birds", "bird_calls", "sea_bed", "waves")},
+                             {"birds": True, "bird_calls": True, "sea_bed": False, "waves": False})
+            self.assertEqual(s.call("POST", f"/library/{r['pack_id']}/1/items", {"whales": True})[0], 400)
+            self.assertTrue(next(e for e in json.loads((photo_pack / "motion.json").read_text())["effects"] if e["id"] == "birds") is not None)
             packs = {p["pack_id"]: p for p in s.call("GET", "/library")[1]["packs"]}
             self.assertEqual(len(packs), 2)
         finally:
@@ -454,6 +465,69 @@ class Checks(unittest.TestCase):
             status, body = s.call("POST", "/imports", {"candidate": "photo.jpg", "params": {"projection": "fisheye"},
                                                        "rights": {"confirmed": True, "author": "test", "license": "own"}}, via_window=True)
             self.assertEqual(status, 400, body)
+        finally:
+            s.stop()
+
+    def test_14_5_empty_trash_keeps_the_scene_on_display(self):
+        import http.server
+        import threading
+
+        class FakeWindow(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                body = json.dumps({"scene": {"pack_id": "keep_me"}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        window = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeWindow)
+        threading.Thread(target=window.serve_forever, daemon=True).start()
+        down = Studio("trash_down").start()
+        s = Studio("trash", window_url=f"http://127.0.0.1:{window.server_address[1]}").start()
+        try:
+            for studio in (s, down):
+                for pack in ("old_one", "keep_me"):
+                    d = studio.dir / "library" / pack / "1"
+                    d.mkdir(parents=True)
+                    (d / "manifest.json").write_text(json.dumps({"id": pack, "version": 1, "title": pack}))
+                    (d / "media.bin").write_bytes(b"x" * 100000)
+                    self.assertEqual(studio.call("POST", f"/library/{pack}/trash")[0], 200)
+            self.assertGreater(s.call("GET", "/status")[1]["library"]["trash_bytes"], 199999)
+            self.assertEqual(down.call("POST", "/library/trash/empty")[0], 409, "without the Window, nothing is deleted")
+            status, body = s.call("POST", "/library/trash/empty")
+            self.assertEqual((status, body["removed"]), (200, ["old_one"]))
+            self.assertGreaterEqual(body["freed_bytes"], 100000)
+            self.assertTrue((s.dir / "library" / "keep_me" / "1").exists(), "the pack on display is kept")
+        finally:
+            s.stop()
+            down.stop()
+            window.shutdown()
+
+    def test_unusable_clip_kept_as_flat_video(self):
+        """SPEC 14.5: a clip with no still segment asks: keep it as a flat video (D0), another start, or cancel."""
+        s = Studio("d0").start()
+        try:
+            job_id = s.submit(media() / "pan.mkv", loop_length_s=10)
+            job = s.wait(job_id, ("needs_decision",))
+            self.assertEqual((job["decision"]["question"], job["decision"]["defaults"]["save_as"]), ("unusable", "d0"))
+            self.assertIn("no still segment", job["decision"]["message"])
+            self.assertEqual(s.call("POST", f"/jobs/{job_id}/decision", {"save_as": "d0"})[0], 200)
+            job = s.wait(job_id, ("preview_ready",))
+            r = job["result"]
+            self.assertEqual(r["depth_level"], "D0")
+            self.assertIn("planar_video_no_depth", r["approximations"])
+            self.assertEqual(r["validation"]["holes_px"], 0, "the direction background fills what the plane does not cover")
+            self.assertEqual(s.call("POST", f"/jobs/{job_id}/approve")[0], 200)
+            pack = s.dir / "library" / r["pack_id"] / "1"
+            check = subprocess.run([str(BUILD / "madoverse-window"), "--validate-pack", str(pack)], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout[-2000:])
+            # An automatic run does not decide for the user: it fails with the reason.
+            auto = s.submit(media() / "pan.mkv", loop_length_s=10, auto_accept=True, title="auto")
+            self.assertIn("no still segment", s.wait(auto, ("failed",))["reason"])
         finally:
             s.stop()
 

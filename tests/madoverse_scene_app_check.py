@@ -239,6 +239,22 @@ class SceneWindow(unittest.TestCase):
         finally:
             self.assertEqual(server.stop()[0], 0)
 
+    def test_t17_loop_on_again_after_the_end(self):
+        """Loop off until the clip ends, then on: playback goes on into the next loop. window_lab's timeline is
+        up to 1 ms longer than its video (SPEC 2.4); the held end once fell in that gap and waited for ever (M11)."""
+        server = self.server("screens-one.json", "--scene", "window_lab")
+        try:
+            server.wait_for(lambda: (lambda s: s if s["scene"]["pack_id"] == "window_lab" and s.get("playback") else None)(server.json("/api/v1/status")), 20)
+            self.assertEqual(server.request("/api/v1/playback?loop=0", "POST")[0], 204)
+            ended = server.wait_for(lambda: (lambda p: p if p["ended"] else None)(server.json("/api/v1/status")["playback"]), 10)
+            self.assertTrue(ended, "the clip ends with the loop off")
+            self.assertEqual(server.request("/api/v1/playback?loop=1", "POST")[0], 204)
+            going = server.wait_for(lambda: (lambda p: p if int(p["loop_index"]) >= 1 and not p["buffering"] else None)(
+                server.json("/api/v1/status")["playback"]), 8)
+            self.assertTrue(going, "T17 with the loop on again, playback goes on into the next loop")
+        finally:
+            self.assertEqual(server.stop()[0], 0)
+
     def test_t51_request_origin_checks(self):
         server = self.server("screens-one.json")
         try:

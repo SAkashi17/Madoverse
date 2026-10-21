@@ -107,7 +107,7 @@ class Importer:
         if not rights.get("license"):
             raise ValueError("give the licence or terms (e.g. own recording)")
         allowed = {"title", "loop_length_s", "segment_start_s", "hfov_deg", "front_azimuth_deg", "audio", "auto_accept", "layers",
-                   "projection", "vfov_deg", "motion"}
+                   "projection", "vfov_deg", "motion", "save_as"}
         unknown = set(params) - allowed
         if unknown:
             raise ValueError(f"unknown parameters: {', '.join(sorted(unknown))}")
@@ -119,6 +119,8 @@ class Importer:
             raise ValueError("projection must be perspective, cylindrical or equirectangular")
         if not isinstance(params.get("motion", True), bool):
             raise ValueError("motion must be true or false")
+        if params.get("save_as", "d2") not in ("d2", "d0"):
+            raise ValueError("save_as must be d2 or d0")
         source = {"path": str(path), "name": path.name, "size_bytes": path.stat().st_size,
                   "rights": {"confirmed": True, "author": rights.get("author", ""), "url": rights.get("url", ""),
                              "license": rights["license"], "note": rights.get("note", ""),
@@ -300,18 +302,41 @@ class Importer:
         estimate = 200 * 2**20 if kind == "photo" else int(loop_s * megabits * 1e6 / 8 * 3 + 300 * 2**20)
         free = shutil.disk_usage(self.cfg.library_dir).free
         if free - estimate < self.cfg.min_free_bytes:
+            trash = self.library.trash_bytes()
+            hint = f"; emptying the trash frees {trash / 2**30:.1f} GB (control page)" if trash else ""
             raise StageFailure(f"not enough free space: {free / 2**30:.1f} GB free, about {estimate / 2**30:.1f} GB needed plus "
-                               f"{self.cfg.min_free_bytes / 2**30:.0f} GB kept free")
+                               f"{self.cfg.min_free_bytes / 2**30:.0f} GB kept free{hint}")
         used = self.library.usage_bytes()
         if used + estimate > self.cfg.quota_bytes:
             raise StageFailure(f"library quota reached: {used / 2**30:.1f} of {self.cfg.quota_bytes / 2**30:.0f} GB used")
         return {"survey": survey, "kind": kind, "estimate_bytes": estimate}
 
     # ---- I2: still segment, loop and seam ----
+    def _unusable(self, job: dict, why: str, segments: list) -> NeedsDecision | StageFailure:
+        """SPEC 14.5: a clip without a usable still segment: choose another segment, keep it as a flat
+        video (D0, no depth) or cancel. 360 clips and automatic runs just fail with the reason."""
+        if job["stage_results"]["I1"]["kind"] == "360" or job["params"].get("auto_accept") or job["params"].get("decided_unusable"):
+            return StageFailure(why)
+        return NeedsDecision({"question": "unusable", "fields": ["save_as", "segment_start_s"], "choices": {"save_as": ["d0", "d2"]},
+                              "message": f"{why}. Keep it as a flat video without depth (D0), choose another start, or cancel.",
+                              "defaults": {"save_as": "d0"}, "segments_s": [[a / NS, b / NS] for a, b in segments]})
+
     def _I2(self, job: dict, work: Path) -> dict:
         src = job["source"]["path"]
         params = job["params"]
         want = float(params.get("loop_length_s", self.cfg.loop_length_s))
+        if params.get("save_as") == "d0":
+            # A flat video (SPEC 14.5): the asked length from the asked start, no stillness needed.
+            duration = int(job["stage_results"]["I1"]["survey"].get("duration_ns", "0"))
+            start = int(float(params.get("segment_start_s", 0)) * NS)
+            if not 0 <= start < duration - 2 * NS:
+                raise StageFailure(f"start {start / NS:.1f} s leaves less than 2 s of the clip")
+            length = min(int(want * NS), duration - start)
+            crossfade = NS if length >= 4 * NS else 0
+            if crossfade and start + length + crossfade > duration:
+                length -= crossfade
+            return {"start_ns": start, "length_ns": length, "crossfade_ns": crossfade, "stabilize": False, "seam_similarity": None,
+                    "segment_ns": [start, start + length], "cuts": None, "max_rms_px": None, "d0": True}
         base = ["motion", src, "--loop-min-ns", 10 * NS, "--loop-max-ns", int(want * NS), "--min-segment-ns", 10 * NS]
         motion = self._tool(job, base, work)
         stabilize = False
@@ -319,21 +344,21 @@ class Importer:
             # Small shakes are stabilised (SPEC 5.0); larger motion leaves nothing to use.
             relaxed = self._tool(job, [*base, "--rms-limit", 1.5, "--drift-limit", 8], work)
             if not relaxed["segments"]:
-                raise StageFailure(f"no still segment of 10 s or more (camera motion up to {motion['max_rms_px']:.2f} px per frame "
-                                   f"at 1080p, {motion['cuts']} scene cuts)")
+                raise self._unusable(job, f"no still segment of 10 s or more (camera motion up to {motion['max_rms_px']:.2f} px per frame "
+                                          f"at 1080p, {motion['cuts']} scene cuts)", [])
             motion, stabilize = relaxed, True
         segments = [(int(s["start_ns"]), int(s["end_ns"])) for s in motion["segments"]]
         if "segment_start_s" in params:
             start = int(float(params["segment_start_s"]) * NS)
             seg = next(((a, b) for a, b in segments if a <= start < b), None)
             if seg is None:
-                raise StageFailure(f"{params['segment_start_s']} s is not inside a still segment")
+                raise self._unusable(job, f"{params['segment_start_s']} s is not inside a still segment", segments)
         else:
             seg = segments[0]
             start = seg[0]
         available = seg[1] - start
         if available < 10 * NS:
-            raise StageFailure(f"the still segment is only {available / NS:.1f} s (10 s at least)")
+            raise self._unusable(job, f"the still segment is only {available / NS:.1f} s (10 s at least)", segments)
         length = min(int(want * NS), available)
         if length < int(want * NS) - NS // 2 and not params.get("auto_accept") and not params.get("decided_segment"):
             raise NeedsDecision({"question": "segment", "fields": ["loop_length_s", "segment_start_s"],
@@ -381,7 +406,7 @@ class Importer:
             if want_audio:
                 args += ["--audio-output", audio]
             report = self._tool(job, args, work)
-            if report["seam_ssim"] >= 0.95 or crossfade:
+            if report["seam_ssim"] >= 0.95 or crossfade or sel.get("d0"):
                 break
             crossfade = NS  # the seam failed after all: crossfade it (once)
         # Check again what came out (SPEC 5.0 I3): timing, length, motion, seam.
@@ -389,6 +414,9 @@ class Importer:
         frame_ns = report["fps"][1] * NS / report["fps"][0]
         if abs(int(probe["duration_ns"]) - int(report["duration_ns"])) > frame_ns or probe["variable_frame_rate"]:
             raise StageFailure(f"normalised clip timing is off ({probe['duration_ns']} ns, expected {report['duration_ns']} ns)")
+        if sel.get("d0"):  # a flat video: the seam and stillness are reported, not required
+            return {"clip": str(clip), "audio": str(audio) if audio.exists() else None, "report": report,
+                    "crossfade_ns": crossfade, "seam_ssim": report["seam_ssim"], "fov_scale": report["fov_scale"]}
         if report["seam_ssim"] < 0.95:
             raise StageFailure(f"loop seam SSIM {report['seam_ssim']:.3f} below 0.95 even with a crossfade")
         recheck = self._tool(job, ["motion", clip, "--min-segment-ns", max(NS, int(report["duration_ns"]) - 2 * int(frame_ns))], work)
@@ -543,6 +571,16 @@ class Importer:
         if kind == "360":
             request["equirect"] = True
             request["front_azimuth"] = r["I4"]["front_azimuth_deg"]
+        if r["I2"].get("d0"):
+            # SPEC 14.5: kept as a flat video (D0): no depth, so no provider; the plane covers the
+            # camera's view from the reference eye, a direction background the rest.
+            args = ["planar", "--clip", r["I3"]["clip"], "--output", out, "--id", pack_id, "--title", title, "--version", version,
+                    "--screens", self.cfg.screens_path, "--hfov", r["I4"]["hfov_deg"]]
+            if r["I3"]["audio"]:
+                args += ["--audio", r["I3"]["audio"]]
+            report = self._tool(job, args, work)
+            self._write_provenance(job, out, report, None)
+            return {"pack_id": pack_id, "version": version, "report": report, "provider": {"provider": "none", "model": "flat video (D0)"}, "elements": None}
         report = self.provider.reconstruct(job["id"], request, log=work / "tools.log")
         if not (out / "manifest.json").exists():
             raise ProviderError("invalid_response", "the provider reported success but wrote no manifest")

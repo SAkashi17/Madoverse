@@ -221,6 +221,16 @@ struct ReconstructReport {
     std::vector<SoundLibraryEntry> sounds;   // library sounds copied into the pack (licences for the provenance)
 };
 ReconstructReport reconstructPack(const ReconstructOptions& options);
+
+// A flat video pack (D0, manifest v2 planar_video, SPEC 14.5): what an import can still keep when
+// the clip has no still segment for depth. The plane stands distanceM behind the anchor surface
+// and covers the camera's field of view as seen from the reference eye. Not a depth window (F14).
+struct PlanarOptions {
+    std::string clipPath, audioPath, outputDir, packId, title, screensPath, provenanceJson;
+    uint64_t version = 1;
+    double hfovDeg = 65, distanceM = 30;
+};
+std::string writePlanarPack(const PlanarOptions& options); // returns the report JSON
 std::string reconstructJson(const ReconstructReport&);
 
 // MiDaS small through OpenCV DNN: relative inverse depth (larger is nearer) at the image size.

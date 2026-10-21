@@ -113,7 +113,20 @@
     $('#connection').textContent = '接続中';
   }
 
+  // Previous / next scene in the library's order (SPEC 14.2's phase-1 buttons).
+  let lastScenes = [];
+  async function step(delta) {
+    const usable = lastScenes.filter((s) => !s.problem);
+    if (usable.length < 2) return;
+    const at = usable.findIndex((s) => s.active);
+    const next = usable[((at < 0 ? 0 : at) + delta + usable.length) % usable.length];
+    const body = { pack_id: next.pack_id };
+    if (!next.builtin) body.version = Number(next.version);
+    if (await send('/api/v1/scenes/activate', body)) message(`${next.title || next.pack_id} を準備しています`);
+  }
+
   function renderScenes(data) {
+    lastScenes = data.scenes;
     const list = $('#scenes');
     list.textContent = '';
     for (const scene of data.scenes) {
@@ -160,6 +173,8 @@
     } catch (_) { /* the next refresh tries again */ }
   }
 
+  $('#prev-scene').addEventListener('click', () => step(-1));
+  $('#next-scene').addEventListener('click', () => step(1));
   $('#play').addEventListener('click', () => playback({ action: status && status.playback && status.playback.playing ? 'pause' : 'play' }).then(refresh));
   $('#loop').addEventListener('change', (e) => playback({ loop: e.target.checked ? '1' : '0' }));
   $('#seek').addEventListener('input', () => { seeking = true; });

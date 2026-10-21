@@ -18,6 +18,9 @@
 - M8（覗き込み時の追跡範囲）の記録：[docs/madoverse/M8-report.md](docs/madoverse/M8-report.md)
 - M9（画像起点のD2と動き）の記録：[docs/madoverse/M9-report.md](docs/madoverse/M9-report.md)
 - M10（動きと音の自動付与、複数音源の混合）の記録：[docs/madoverse/M10-report.md](docs/madoverse/M10-report.md)
+- M11（フェーズ1の仕上げ）の記録：[docs/madoverse/M11-report.md](docs/madoverse/M11-report.md)
+- 日常の起動・停止と障害時の振る舞い：[docs/madoverse/daily-operation.md](docs/madoverse/daily-operation.md)
+- 既定値とその根拠：[docs/madoverse/defaults.md](docs/madoverse/defaults.md)、フェーズ1の状態と未実施項目：[docs/madoverse/phase1-status.md](docs/madoverse/phase1-status.md)
 - 視点の滑らかさの調整・奥行き軸のモード・覗き込み（追跡可能範囲の測定、視点の増幅）：[docs/madoverse/viewpoint-tuning.md](docs/madoverse/viewpoint-tuning.md)
 - 動画・写真・パノラマの取り込み方（Studio）：[docs/madoverse/import-studio.md](docs/madoverse/import-studio.md)
 - 風景パックの形式（manifest v2・v3、`motion.json`、`sound.json`）：[docs/madoverse/pack-format.md](docs/madoverse/pack-format.md)
@@ -46,6 +49,7 @@ make window-lab        # 合成の基準パックを build/library/window_lab/1/
 ./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve --library build/library --scene window_lab
 ./build/madoverse-window --validate-pack build/library/window_lab/1 --screens config/sample/madoverse/screens-l2.json
 ./build/madoverse-window --render-preview --screens config/sample/madoverse/screens-l2.json --pack build/library/window_lab/1 --output /tmp/preview
+bin/madoverse install && bin/madoverse start && bin/madoverse urls   # 毎日の起動（窓とStudioをsystemdのユーザーサービスで、M11）
 scripts/fetch-depth-model.sh && make studio-venv && bin/madoverse-studio serve   # 取込（M6）
 scripts/fetch-segmentation-model.sh   # 写真の動き用の領域分割（M9。ADE20K学習のため個人利用に限る）
 ./build/madoverse-make-sounds ~/.local/share/madoverse/sounds   # 環境音の初期ライブラリ（M10、合成、CC0。Studioが初回に自動で作る）
