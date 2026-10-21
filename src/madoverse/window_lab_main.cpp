@@ -20,7 +20,11 @@
 //              weight map (root 0 .. tip 1); foliage_sway
 //   near       plane at z = -1.2 m: a shared plate cut by an alpha_mask (a wooden frame)
 //   haze       mist between far and mid; gulls: 8 birds 15..40 m; day: light_drift (2 min)
+// With "sound_lab" (or "all") also sound_lab (SPEC 6.8, F56, T58): motion_lab with sound.json: a
+// bed (220 + 330 Hz, 3.3 s, louder with the gust), a chime fixed at azimuth +60 every 2-4 s, and
+// calls linked to the gulls every 1-3 s while one is in the window.
 #include "madoverse/pack.hpp"
+#include "madoverse/sound_library.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -304,9 +308,10 @@ cv::Mat noiseImage(int w, int h, double cell, uint32_t seed) {
     return big;
 }
 
-void writeMotionLab(const fs::path& libraryDir) {
-    const fs::path root = libraryDir / "motion_lab" / "1";
-    const fs::path staging = libraryDir / ".staging" / "motion_lab";
+void writeMotionLab(const fs::path& libraryDir, bool withSound) {
+    const std::string id = withSound ? "sound_lab" : "motion_lab";
+    const fs::path root = libraryDir / id / "1";
+    const fs::path staging = libraryDir / ".staging" / id;
     fs::remove_all(staging);
     for (const char* d : {"media", "layers", "masks"}) fs::create_directories(staging / d);
     // Sky: blue gradient with white clouds above the horizon, darker ground below; mask = sky.
@@ -431,8 +436,40 @@ void writeMotionLab(const fs::path& libraryDir) {
            " {\"id\":\"day\",\"type\":\"light_drift\",\"period_min\":2,\"amplitude\":0.06}\n]}\n";
     std::ofstream(staging / "provenance.json") << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\","
                                                   "\"tool\":\"madoverse-make-window-lab\",\"license\":\"same as the repository\"}]}\n";
+    std::string soundAssets;
+    if (withSound) {
+        fs::create_directories(staging / "media/sounds");
+        const int rate = 48000;
+        std::vector<float> hum(size_t(2 * 3.3 * rate)), chime(size_t(0.4 * rate)), call(size_t(0.5 * rate));
+        for (size_t i = 0; i < hum.size() / 2; ++i) {
+            const double t = double(i) / rate;
+            hum[2 * i] = hum[2 * i + 1] = float(0.2 * std::sin(2 * M_PI * 220 * t) + 0.1 * std::sin(2 * M_PI * 330 * t));
+        }
+        for (size_t i = 0; i < chime.size(); ++i) {
+            const double t = double(i) / rate;
+            chime[i] = float(0.5 * std::sin(2 * M_PI * 880 * t) * std::exp(-t / 0.12));
+        }
+        double phase = 0;
+        for (size_t i = 0; i < call.size(); ++i) {
+            const double t = double(i) / rate;
+            phase += 2 * M_PI * (1400 - 800 * t) / rate;
+            call[i] = float(0.5 * std::sin(phase) * std::sin(M_PI * t / 0.5));
+        }
+        madoverse::writeWav((staging / "media/sounds/hum.wav").string(), hum, 2, rate);
+        madoverse::writeWav((staging / "media/sounds/chime.wav").string(), chime, 1, rate);
+        madoverse::writeWav((staging / "media/sounds/call.wav").string(), call, 1, rate);
+        std::ofstream(staging / "sound.json")
+            << "{\"schema_version\":1,\"seed\":1729,\n"
+               "\"beds\":[{\"id\":\"hum_bed\",\"asset_id\":\"hum\",\"gain_db\":-12,\"wind_gain_db\":6}],\n"
+               "\"point_sources\":[\n"
+               " {\"id\":\"chime\",\"asset_ids\":[\"chime\"],\"azimuth_deg\":60,\"elevation_deg\":10,\"distance_m\":20,\"gain_db\":-10,\"interval_s\":[2,4]},\n"
+               " {\"id\":\"gull_calls\",\"asset_ids\":[\"call\"],\"link\":{\"effect\":\"gulls\"},\"gain_db\":-12,\"interval_s\":[1,3]}]}\n";
+        soundAssets = ",\n {\"id\":\"hum\",\"kind\":\"audio\",\"path\":\"media/sounds/hum.wav\"},\n"
+                      " {\"id\":\"chime\",\"kind\":\"audio\",\"path\":\"media/sounds/chime.wav\"},\n"
+                      " {\"id\":\"call\",\"kind\":\"audio\",\"path\":\"media/sounds/call.wav\"}";
+    }
     std::ostringstream m;
-    m << "{\n\"schema_version\":3,\"id\":\"motion_lab\",\"version\":1,\"title\":\"motion_lab (synthetic motion reference)\","
+    m << "{\n\"schema_version\":3,\"id\":\"" << id << "\",\"version\":1,\"title\":\"" << id << (withSound ? " (synthetic sound reference)" : " (synthetic motion reference)") << "\","
          "\"representation\":\"layered_scene_image\",\"depth_level\":\"D2\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
          "\"eye_z_mode\":\"fixed\",\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
          "\"supported_eye_volume\":{\"min_m\":[-0.2,-0.15,0.6],\"max_m\":[0.2,0.15,1.2]},\n"
@@ -440,14 +477,14 @@ void writeMotionLab(const fs::path& libraryDir) {
          " {\"id\":\"sky\",\"kind\":\"image\",\"path\":\"media/sky.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"},\n"
          " {\"id\":\"far_plate\",\"kind\":\"image\",\"path\":\"layers/far_plate.png\",\"alpha\":\"straight\",\"transfer\":\"srgb\"},\n"
          " {\"id\":\"trees\",\"kind\":\"image\",\"path\":\"layers/trees.png\",\"alpha\":\"straight\",\"transfer\":\"srgb\"},\n"
-         " {\"id\":\"near_plate\",\"kind\":\"image\",\"path\":\"layers/near_plate.png\",\"transfer\":\"srgb\"}\n"
-         "],\n\"nodes\":[\n"
+         " {\"id\":\"near_plate\",\"kind\":\"image\",\"path\":\"layers/near_plate.png\",\"transfer\":\"srgb\"}"
+      << soundAssets << "\n],\n\"nodes\":[\n"
          " {\"id\":\"sky\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"sky\"},\n "
       << plane("far", "far_plate", -40, 40, -6, 24, -30, ",\"opaque\":false") << ",\n"
       << " {\"id\":\"mid\",\"geometry\":\"mesh\",\"mesh\":\"layers/trees.glb\",\"asset_id\":\"trees\",\"opaque\":false},\n "
       << plane("near", "near_plate", -0.6, 0.6, -0.3, 0.3, -1.2, ",\"alpha_mask\":\"masks/near_frame.png\",\"opaque\":false") << "\n],\n"
-      << "\"motion_file\":\"motion.json\",\n"
-         "\"quality\":{\"coverage_ratio\":1.0,\"scale_source\":\"authored\",\"approximations\":[\"procedural_motion\"]},\n"
+      << "\"motion_file\":\"motion.json\",\n" << (withSound ? "\"sound_file\":\"sound.json\",\n" : "")
+      << "\"quality\":{\"coverage_ratio\":1.0,\"scale_source\":\"authored\",\"approximations\":[\"procedural_motion\"]},\n"
          "\"provenance_file\":\"provenance.json\"\n}\n";
     std::ofstream(staging / "manifest.json") << m.str();
     madoverse::loadPackManifest(staging.string()); // refuse to publish a manifest this code cannot read
@@ -468,13 +505,14 @@ std::string plane(const char* id, const char* asset, double x0, double x1, doubl
 
 int main(int argc, char** argv) {
     const std::string which = argc == 3 ? argv[2] : "window_lab";
-    if ((argc != 2 && argc != 3) || (which != "window_lab" && which != "motion_lab" && which != "all")) {
-        std::cerr << "usage: madoverse-make-window-lab LIBRARY_DIR [window_lab|motion_lab|all]   (writes LIBRARY_DIR/<pack>/1/)\n";
+    if ((argc != 2 && argc != 3) || (which != "window_lab" && which != "motion_lab" && which != "sound_lab" && which != "all")) {
+        std::cerr << "usage: madoverse-make-window-lab LIBRARY_DIR [window_lab|motion_lab|sound_lab|all]   (writes LIBRARY_DIR/<pack>/1/)\n";
         return 1;
     }
     try {
-        if (which != "window_lab") writeMotionLab(argv[1]);
-        if (which == "motion_lab") return 0;
+        if (which == "motion_lab" || which == "all") writeMotionLab(argv[1], false);
+        if (which == "sound_lab" || which == "all") writeMotionLab(argv[1], true);
+        if (which == "motion_lab" || which == "sound_lab") return 0;
         const fs::path root = fs::path(argv[1]) / "window_lab" / "1";
         const fs::path staging = fs::path(argv[1]) / ".staging" / "window_lab";
         fs::remove_all(staging);

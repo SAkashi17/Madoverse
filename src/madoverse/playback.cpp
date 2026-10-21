@@ -23,6 +23,7 @@ struct PlaybackSession::Impl {
     PlaybackOptions options;
     std::vector<std::pair<std::string, std::unique_ptr<VideoAsset>>> videos;
     std::shared_ptr<const AudioClip> clip;
+    std::shared_ptr<const SoundScene> sound;
     std::shared_ptr<AudioRenderer> renderer;
     std::unique_ptr<AudioOutput> output;
     std::string audioState = "none", audioError;
@@ -125,12 +126,16 @@ PlaybackSession::PlaybackSession(PlaybackOptions options) : impl_(std::make_uniq
         p.videos.emplace_back(id, std::make_unique<VideoAsset>(path, v));
     }
     int64_t duration = p.options.durationNs;
+    if (duration <= 0 && p.videos.empty() && !p.clip) throw std::invalid_argument("a sound mix without media needs a timeline length");
     if (duration <= 0) duration = !p.videos.empty() ? p.videos.front().second->info().loopLengthNs : p.clip->durationNs();
     p.clock.emplace(duration, p.loop);
-    if (p.clip) {
+    p.sound = p.options.sound;
+    if (p.clip && p.sound) throw std::invalid_argument("playback takes one audio file or a sound mix, not both");
+    if (p.clip || p.sound) {
         if (p.options.audioBackend == "none") p.audioState = "disabled";
         else {
-            p.renderer = std::make_shared<AudioRenderer>(p.clip, 48000);
+            p.renderer = p.sound ? std::make_shared<AudioRenderer>(std::static_pointer_cast<const AudioSignal>(p.sound), 48000)
+                                 : std::make_shared<AudioRenderer>(p.clip, 48000);
             p.renderer->setGain(p.volumeDb, p.muted);
             try {
                 p.output = std::make_unique<AudioOutput>(p.renderer, p.options.audioBackend);
@@ -213,6 +218,11 @@ MediaSample PlaybackSession::sample(int64_t now) {
     p.last = out;
     p.last.frames.clear();
     return out;
+}
+
+void PlaybackSession::noteReplayed(const MediaSample& sample) {
+    impl_->last = sample;
+    impl_->last.frames.clear();
 }
 
 MediaSample PlaybackSession::replay(uint64_t loopIndex, int64_t contentTimeNs, int timeoutMs) {
@@ -302,7 +312,7 @@ void PlaybackSession::setAudioTransition(double target, double rampMs) {
 }
 
 bool PlaybackSession::hasVideo() const { return !impl_->videos.empty(); }
-bool PlaybackSession::hasAudio() const { return impl_->clip != nullptr; }
+bool PlaybackSession::hasAudio() const { return impl_->clip != nullptr || impl_->sound != nullptr; }
 std::map<std::string, VideoInfo> PlaybackSession::videoInfos() const {
     std::map<std::string, VideoInfo> out;
     for (const auto& [id, v] : impl_->videos) out[id] = v->info();
@@ -331,7 +341,7 @@ std::string PlaybackSession::statusJson(int64_t) const {
     std::ostringstream out;
     out << std::setprecision(6);
     const auto& s = p.last;
-    out << "{\"clock_only\":" << (p.videos.empty() && !p.clip ? "true" : "false") << ",\"playing\":" << (s.playing ? "true" : "false")
+    out << "{\"clock_only\":" << (p.videos.empty() && !p.clip && !p.sound ? "true" : "false") << ",\"playing\":" << (s.playing ? "true" : "false")
         << ",\"buffering\":" << (s.buffering ? "true" : "false")
         << ",\"ended\":" << (s.ended ? "true" : "false") << ",\"loop\":" << (loop() ? "true" : "false")
         << ",\"content_time_ns\":" << bigSigned(s.contentTimeNs) << ",\"duration_ns\":" << bigSigned(p.clock->durationNs())
@@ -363,10 +373,33 @@ std::string PlaybackSession::statusJson(int64_t) const {
         first = false;
     }
     out << '}';
-    if (p.clip) {
-        out << ",\"audio\":{\"path\":" << jsonQuote(p.clip->path) << ",\"codec\":" << jsonQuote(p.clip->codec) << ",\"source_rate\":" << p.clip->sourceRate
-            << ",\"source_channels\":" << p.clip->sourceChannels << ",\"duration_ns\":" << bigSigned(p.clip->durationNs())
-            << ",\"state\":" << jsonQuote(p.audioState) << ",\"error\":" << jsonQuote(p.audioError) << ",\"volume_db\":" << volumeDb()
+    if (p.clip || p.sound) {
+        out << ",\"audio\":{";
+        if (p.clip)
+            out << "\"path\":" << jsonQuote(p.clip->path) << ",\"codec\":" << jsonQuote(p.clip->codec) << ",\"source_rate\":" << p.clip->sourceRate
+                << ",\"source_channels\":" << p.clip->sourceChannels << ",\"duration_ns\":" << bigSigned(p.clip->durationNs()) << ',';
+        else {
+            // The mix (SPEC 6.8): beds with their gain now, and the point-source events of the last
+            // 30 s and the next second at the motion time (loops included, as the sound uses).
+            const double t = (double(s.loopIndex) * double(p.clock->durationNs()) + double(s.contentTimeNs)) * 1e-9;
+            out << "\"mix\":{\"motion_time_s\":" << std::setprecision(12) << t << std::setprecision(6) << ",\"beds\":[";
+            for (size_t b = 0; b < p.sound->spec().beds.size(); ++b) {
+                const auto& bed = p.sound->spec().beds[b];
+                out << (b ? "," : "") << "{\"id\":" << jsonQuote(bed.id) << ",\"enabled\":" << (bed.enabled ? "true" : "false")
+                    << ",\"gain_db\":" << p.sound->bedGainDb(b, t) << '}';
+            }
+            out << "],\"events\":[";
+            const auto events = p.sound->events(std::max(0.0, t - 30), t + 1);
+            for (size_t k = 0; k < events.size(); ++k) {
+                const auto& e = events[k];
+                out << (k ? "," : "") << "{\"source\":" << jsonQuote(e.sourceId) << ",\"asset\":" << jsonQuote(e.assetId) << ",\"slot\":" << e.slot
+                    << ",\"start_s\":" << std::setprecision(12) << e.startS << std::setprecision(6) << ",\"duration_s\":" << e.durationS
+                    << ",\"azimuth_deg\":" << e.azimuthDeg << ",\"elevation_deg\":" << e.elevationDeg << ",\"distance_m\":" << e.distanceM
+                    << ",\"gain_db\":" << e.gainDb << '}';
+            }
+            out << "]},";
+        }
+        out << "\"state\":" << jsonQuote(p.audioState) << ",\"error\":" << jsonQuote(p.audioError) << ",\"volume_db\":" << volumeDb()
             << ",\"muted\":" << (muted() ? "true" : "false");
         if (p.output) {
             const AudioStats a = p.renderer->stats();

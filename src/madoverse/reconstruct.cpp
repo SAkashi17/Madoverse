@@ -5,6 +5,7 @@
 
 #include "madoverse/audio.hpp"
 #include "madoverse/http.hpp"
+#include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/segmentation.hpp"
 #include "madoverse/video.hpp"
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <numeric>
 #include <sstream>
 #include <stdexcept>
@@ -492,9 +494,18 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         const cv::Mat source = cv::imread(imagePath, cv::IMREAD_COLOR);
         if (!givenElements.empty()) {
             if (givenElements.size() != source.size()) throw std::runtime_error("the element map must be an 8-bit image of the photo's size");
+            cv::Mat sure;
+            if (!o.elementConfidencePath.empty()) {
+                sure = cv::imread(o.elementConfidencePath, cv::IMREAD_GRAYSCALE);
+                if (sure.empty()) throw std::runtime_error("cannot read " + o.elementConfidencePath);
+                if (o.cylindrical || o.rollDeg != 0) throw std::invalid_argument("--element-confidence is for plain photos");
+                if (sure.size() != source.size()) throw std::runtime_error("the confidence map must be the photo's size");
+                sure.convertTo(sure, CV_32F, 1 / 255.0);
+            }
             for (int e = 0; e < kSceneElements; ++e) {
                 cv::Mat m = givenElements == (e + 1);
                 m.convertTo(elementSource[size_t(e)], CV_32F, 1 / 255.0);
+                if (!sure.empty()) elementSource[size_t(e)] = elementSource[size_t(e)].mul(sure);
                 cv::GaussianBlur(elementSource[size_t(e)], elementSource[size_t(e)], {0, 0}, 1.0);
             }
             report.approximations.push_back("given_element_map");
@@ -731,6 +742,64 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     const auto tws = multiply(twc, sToC);
     report.coverage = planCoverage(screens, volume, twc, view.camera, report.layerDepthsM);
 
+    // 4b. Scene elements: where each is and how far (SPEC 5.9 step 3), and the plan of motion and
+    //     sound from them (steps 4-6). Directions are W's from the reference eye.
+    ElementSummaries summaries{};
+    ScenePlan plan;
+    if (elements) {
+        auto toW = [&](const Vec3& s) {
+            const Vec3 w{tws[0] * s.x + tws[1] * s.y + tws[2] * s.z, tws[4] * s.x + tws[5] * s.y + tws[6] * s.z, tws[8] * s.x + tws[9] * s.y + tws[10] * s.z};
+            return w * (1.0 / std::max(1e-12, portal::length(w)));
+        };
+        for (int e = 0; e < kSceneElements; ++e) {
+            ElementSummary& s = summaries[size_t(e)];
+            const cv::Mat& pc = elementC[size_t(e)];
+            Vec3 dirS{0, 0, 0};
+            if (view.equirect) {
+                // The whole panorama, each pixel weighted by its solid angle.
+                const cv::Mat& ps = elementSource[size_t(e)];
+                double total = 0, area = 0, prob = 0;
+                for (int y = 0; y < ps.rows; y += 2) {
+                    const double lat = (0.5 - (y + 0.5) / ps.rows) * kPi, w = std::cos(lat);
+                    for (int x = 0; x < ps.cols; x += 2) {
+                        total += w;
+                        const float p = ps.at<float>(y, x);
+                        if (p <= 0.5f) continue;
+                        const double lon = ((x + 0.5) / ps.cols - 0.5) * 2 * kPi;
+                        area += w;
+                        prob += w * p;
+                        dirS = dirS + Vec3{std::cos(lat) * std::sin(lon), std::sin(lat), -std::cos(lat) * std::cos(lon)} * w;
+                    }
+                }
+                s.areaRatio = total > 0 ? area / total : 0;
+                s.confidence = area > 0 ? prob / area : 0;
+            } else {
+                const cv::Mat present = pc > 0.5;
+                s.areaRatio = cv::countNonZero(present) / double(W * H);
+                s.confidence = s.areaRatio > 0 ? cv::mean(pc, present)[0] : 0;
+                const cv::Moments mo = cv::moments(present, true);
+                if (mo.m00 > 0) dirS = view.toS(view.camera.directionOf(mo.m10 / mo.m00 + 0.5, mo.m01 / mo.m00 + 0.5));
+            }
+            if (portal::length(dirS) > 0) {
+                const Vec3 w = toW(dirS);
+                s.azimuthDeg = std::atan2(w.x, -w.z) * 180 / kPi;
+                s.elevationDeg = std::asin(std::clamp(w.y, -1.0, 1.0)) * 180 / kPi;
+            }
+            // Distance: the median depth where the element shows in the view (the sky: infinitely far).
+            std::vector<float> d;
+            for (int y = 0; y < H; y += 2)
+                for (int x = 0; x < W; x += 2)
+                    if (pc.at<float>(y, x) > 0.5f && !sky.at<uint8_t>(y, x)) d.push_back(depth.at<float>(y, x));
+            if (SceneElement(e) == SceneElement::sky) s.distanceM = 1000;
+            else if (d.empty()) s.distanceM = o.farM;
+            else {
+                std::nth_element(d.begin(), d.begin() + long(d.size() / 2), d.end());
+                s.distanceM = d[d.size() / 2];
+            }
+        }
+        plan = planScene(summaries, report.layerDepthsM.back());
+    }
+
     // 5. Per layer: matte, fill, extrapolation, masks, mesh (SPEC 5.5 steps 4-7, 5.0 I6).
     const fs::path out = o.outputDir;
     fs::create_directories(out / "media");
@@ -738,9 +807,12 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     double visibleSum = 0, inpaintSum = 0, outpaintSum = 0;
     std::ostringstream nodes, plateAssets;
     std::vector<std::string> effects;              // motion.json entries (SPEC 6.7)
-    // Restrained defaults (SPEC 5.6): noticed in the first seconds, not watched.
-    constexpr double kWaterAmplitudePx = 1.5, kWaterWavelengthPx = 24, kSwayAmplitudePx = 3;
-    const double maxAmplitude = elements ? std::max(kWaterAmplitudePx, kSwayAmplitudePx) : 0;
+    std::vector<std::string> writtenLayers;        // finite layers in the pack, far to near
+    bool shadeDone = false;
+    // Restrained defaults (SPEC 5.6): noticed in the first seconds, not watched. The sway (3 px)
+    // is the largest displacement (the sea 2.5 px); fills behind moving regions reach that far.
+    constexpr double kSwayAmplitudePx = 3;
+    const double maxAmplitude = elements ? kSwayAmplitudePx : 0;
     // Depth steps (SPEC 5.5 step 4): a triangle is not built when, seen from the farthest eye of
     // the supported volume, its two ends would part by more than 3 source pixels (the rubber
     // sheet that would otherwise cover what was never seen). Continuous slopes such as ground
@@ -824,7 +896,15 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         // Motion masks of this layer, in plate pixels (SPEC 5.6): water where the layer shows water;
         // a sway weight per plant region, 0 at its lowest point (root) to 1 at its top, reaching
         // past the silhouette by the amplitude so the edge moves too.
-        std::vector<std::pair<std::string, cv::Mat>> layerMasks;
+        // Each candidate: plate area, the effect's id, list item, mask file suffix, motion.json
+        // entry (without node, mask and enabled), and the mask. At most four per node (SPEC 6.7):
+        // the largest are kept.
+        struct LayerEffect {
+            double area;
+            std::string id, item, suffix, json;
+            cv::Mat mask;
+        };
+        std::vector<LayerEffect> layerEffects;
         if (elements) {
             const cv::Mat own = cls == k;
             auto toPlate = [&](const cv::Mat& cSpace) {
@@ -834,12 +914,39 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                 p.convertTo(out, CV_8U, 255.0);
                 return out;
             };
-            cv::Mat water = elementC[size_t(SceneElement::water)].clone();
-            water.setTo(0, ~own);
-            const cv::Mat waterPlate = toPlate(water);
-            if (cv::countNonZero(waterPlate > 128) > 0.002 * cv::countNonZero(visible)) layerMasks.emplace_back("water", waterPlate);
-            const cv::Mat plants = (elementC[size_t(SceneElement::foliage)] > 0.5) & own;
-            if (cv::countNonZero(plants) > 0.002 * W * H) {
+            const std::string ks = std::to_string(k);
+            cv::Mat anyWater = cv::Mat::zeros(H, W, CV_8U);
+            for (SceneElement x : {SceneElement::sea, SceneElement::lake, SceneElement::river, SceneElement::waterfall}) {
+                if (!plan.item(toString(x))) continue;
+                cv::Mat water = elementC[size_t(x)].clone();
+                water.setTo(0, ~own);
+                anyWater |= water > 0.5;
+                const cv::Mat waterPlate = toPlate(water);
+                const double area = cv::countNonZero(waterPlate > 128);
+                if (area <= 0.002 * cv::countNonZero(visible)) continue;
+                // The sea moves most; a river and a waterfall flow (SPEC 5.9's table).
+                std::ostringstream e;
+                if (x == SceneElement::sea) e << "\"type\":\"water_ripple\",\"amplitude_px\":2.5,\"wavelength_px\":32,\"glint\":0.6";
+                else if (x == SceneElement::lake) e << "\"type\":\"water_ripple\",\"amplitude_px\":1.2,\"wavelength_px\":20,\"glint\":0.5";
+                else if (x == SceneElement::waterfall) e << "\"type\":\"water_ripple\",\"amplitude_px\":2,\"wavelength_px\":14,\"glint\":0.3,\"flow_deg\":-90";
+                else {
+                    // A river flows along its longer axis, towards the viewer (down the picture).
+                    const cv::Moments mo = cv::moments(water > 0.5, true);
+                    double flow = -90;
+                    if (mo.m00 > 0) {
+                        const double angle = 0.5 * std::atan2(2 * mo.mu11, mo.mu20 - mo.mu02); // image axes, y down
+                        double dx = std::cos(angle), dy = std::sin(angle);
+                        if (dy < 0) dx = -dx, dy = -dy;
+                        flow = std::atan2(-dy, dx) * 180 / kPi;
+                    }
+                    e << "\"type\":\"water_ripple\",\"amplitude_px\":1.5,\"wavelength_px\":18,\"glint\":0.4,\"flow_deg\":" << num(flow);
+                }
+                layerEffects.push_back({area, std::string(toString(x)) + ks, toString(x), toString(x), e.str(), waterPlate});
+            }
+            for (SceneElement x : {SceneElement::trees, SceneElement::plants}) {
+                if (!plan.item(toString(x))) continue;
+                const cv::Mat plants = (elementC[size_t(x)] > 0.5) & own;
+                if (cv::countNonZero(plants) <= 0.002 * W * H) continue;
                 cv::Mat labels, stats, centroids, weight = cv::Mat::zeros(H, W, CV_32F);
                 cv::connectedComponentsWithStats(plants, labels, stats, centroids, 8, CV_32S);
                 for (int y = 0; y < H; ++y)
@@ -853,8 +960,22 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                 const int grow = 2 * int(std::ceil(kSwayAmplitudePx)) + 1;
                 cv::dilate(weight, weight, cv::getStructuringElement(cv::MORPH_ELLIPSE, {grow, grow}));
                 cv::GaussianBlur(weight, weight, {0, 0}, 1.5);
-                layerMasks.emplace_back("foliage", toPlate(weight));
+                std::ostringstream e;
+                e << "\"type\":\"foliage_sway\",\"amplitude_px\":" << kSwayAmplitudePx << ",\"frequency_hz\":" << (x == SceneElement::trees ? 0.4 : 0.6);
+                layerEffects.push_back({double(cv::countNonZero(plants)), std::string(toString(x)) + ks, toString(x), toString(x), e.str(), toPlate(weight)});
             }
+            // Cloud shadows on the ground (SPEC 5.9): the farthest layer with land under a sky.
+            if (plan.skyDrift && !shadeDone) {
+                const cv::Mat land = own & ~anyWater & (sky == 0);
+                if (cv::countNonZero(land) > 0.05 * cv::countNonZero(own) && cv::countNonZero(land) > 0.01 * W * H) {
+                    cv::Mat landF;
+                    land.convertTo(landF, CV_32F, 1 / 255.0);
+                    layerEffects.push_back({double(cv::countNonZero(land)), "shade" + ks, "sky", "land", "\"type\":\"cloud_shadow\",\"strength\":0.12", toPlate(landF)});
+                    shadeDone = true;
+                }
+            }
+            std::stable_sort(layerEffects.begin(), layerEffects.end(), [](const LayerEffect& a, const LayerEffect& b) { return a.area > b.area; });
+            if (layerEffects.size() > size_t(kMaxEffectsPerNode)) layerEffects.resize(size_t(kMaxEffectsPerNode));
         }
         // Mesh: a grid displaced to the layer depth, in S (step 7).
         MeshData mesh;
@@ -906,19 +1027,16 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         const std::string meshFile = video ? base + ".mesh" : base + ".glb";
         if (video) writeMeshFile((out / meshFile).string(), mesh);
         else writeGlb((out / meshFile).string(), mesh, {0, 0, 0});
-        for (const auto& [kind, mask] : layerMasks) {
-            const std::string path = base + "_" + kind + ".png";
-            writePng(out / path, mask);
-            std::ostringstream e;
-            if (kind == "water")
-                e << "{\"id\":\"water" << k << "\",\"type\":\"water_ripple\",\"node\":\"layer" << k << "\",\"mask\":\"" << path
-                  << "\",\"amplitude_px\":" << kWaterAmplitudePx << ",\"wavelength_px\":" << kWaterWavelengthPx << ",\"glint\":0.5}";
-            else
-                e << "{\"id\":\"sway" << k << "\",\"type\":\"foliage_sway\",\"node\":\"layer" << k << "\",\"mask\":\"" << path
-                  << "\",\"amplitude_px\":" << kSwayAmplitudePx << ",\"frequency_hz\":0.4}";
-            effects.push_back(e.str());
-            report.motionEffects.push_back((kind == "water" ? "water" : "sway") + std::to_string(k));
+        for (const auto& le : layerEffects) {
+            const std::string path = base + "_" + le.suffix + ".png";
+            writePng(out / path, le.mask);
+            ListedItem* item = plan.item(le.item);
+            effects.push_back("{\"id\":\"" + le.id + "\",\"node\":\"layer" + std::to_string(k) + "\",\"mask\":\"" + path + "\"," + le.json +
+                              ",\"enabled\":" + (item->enabled ? "true" : "false") + "}");
+            item->motion.push_back(le.id);
+            report.motionEffects.push_back(le.id);
         }
+        writtenLayers.push_back("layer" + std::to_string(k));
         plateAssets << ",\n {\"id\":\"plate" << k << "\",\"kind\":\"image\",\"path\":\"" << base << "_plate.png\",\"alpha\":\"straight\",\"transfer\":\"srgb\"}";
         nodes << ",\n {\"id\":\"layer" << k << "\",\"geometry\":\"mesh\",\"mesh\":\"" << meshFile << "\",\"asset_id\":\"plate" << k << "\",\"uv_space\":";
         if (videoUv)
@@ -998,10 +1116,98 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         backgroundAsset = " {\"id\":\"background\",\"kind\":\"image\",\"path\":\"media/background.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}";
     }
     report.timingsMs["background"] = msSince(t0);
-    if (elements && report.elements["sky_area_ratio"] >= 0.02) {
-        effects.insert(effects.begin(), "{\"id\":\"clouds\",\"type\":\"sky_drift\",\"node\":\"background\",\"mask\":\"media/background_sky.png\",\"speed_deg_per_min\":1.5}");
+    if (elements && plan.skyDrift) {
+        effects.insert(effects.begin(), std::string("{\"id\":\"clouds\",\"type\":\"sky_drift\",\"node\":\"background\",\"mask\":\"media/background_sky.png\",") +
+                                            "\"speed_deg_per_min\":1.5,\"enabled\":" + (plan.skyDriftEnabled ? "true" : "false") + "}");
         report.motionEffects.insert(report.motionEffects.begin(), "clouds");
     }
+    if (elements && plan.birds.wanted) {
+        std::ostringstream e;
+        e << "{\"id\":\"birds\",\"type\":\"particles\",\"kind\":\"birds\",\"count\":" << plan.birds.count << ",\"depth_m\":[" << num(plan.birds.nearM) << ','
+          << num(plan.birds.farM) << "],\"enabled\":" << (plan.birds.enabled ? "true" : "false") << '}';
+        effects.push_back(e.str());
+        report.motionEffects.push_back("birds");
+    }
+    if (elements && plan.lightDrift) {
+        effects.push_back(std::string("{\"id\":\"daylight\",\"type\":\"light_drift\",\"period_min\":30,\"amplitude\":0.04,\"enabled\":") +
+                          (plan.lightDriftEnabled ? "true" : "false") + "}");
+        report.motionEffects.push_back("daylight");
+    }
+    if (elements && plan.mist && writtenLayers.size() >= 2) {
+        // A candidate only (Off): haze between the two farthest layers.
+        effects.push_back("{\"id\":\"haze\",\"type\":\"mist\",\"between\":[\"" + writtenLayers[0] + "\",\"" + writtenLayers[1] + "\"],\"density\":0.1,\"enabled\":false}");
+        report.motionEffects.push_back("haze");
+    } else if (ListedItem* mist = plan.item("mist")) {
+        mist->motion.clear();
+        mist->note = "a candidate, but the pack has a single finite layer";
+    }
+    // Sound (SPEC 5.9 "音の組み立て", 6.8): beds and point sources from the library, copied into the pack.
+    std::ostringstream soundAssets;
+    std::string soundJson;
+    if (elements && !o.soundLibraryPath.empty() && (!plan.beds.empty() || !plan.points.empty())) {
+        const SoundLibrary library = loadSoundLibrary(o.soundLibraryPath);
+        fs::create_directories(out / "media/sounds");
+        std::map<std::string, bool> copied;
+        auto take = [&](const SoundLibraryEntry& entry) {
+            if (copied.count(entry.id)) return;
+            const std::string rel = "media/sounds/" + entry.id + fs::path(entry.file).extension().string();
+            fs::copy_file(library.path(entry), out / rel);
+            soundAssets << ",\n {\"id\":" << jsonQuote(entry.id) << ",\"kind\":\"audio\",\"path\":" << jsonQuote(rel) << ",\"sha256\":" << jsonQuote(entry.sha256) << '}';
+            report.sounds.push_back(entry);
+            copied[entry.id] = true;
+        };
+        std::ostringstream s;
+        s << "{\"schema_version\":1,\"seed\":1,\"beds\":[";
+        bool first = true;
+        for (const auto& b : plan.beds) {
+            const auto found = library.find(b.tag, "bed");
+            if (found.empty()) {
+                plan.item(b.item)->note += (plan.item(b.item)->note.empty() ? "" : "; ") + std::string("no library sound for ") + b.tag;
+                continue;
+            }
+            take(*found.front());
+            s << (first ? "\n " : ",\n ") << "{\"id\":" << jsonQuote(b.id) << ",\"asset_id\":" << jsonQuote(found.front()->id) << ",\"gain_db\":" << num(b.gainDb)
+              << ",\"wind_gain_db\":" << num(b.windGainDb) << ",\"enabled\":" << (b.enabled ? "true" : "false") << '}';
+            first = false;
+            report.soundSources.push_back(b.id);
+        }
+        s << "],\"point_sources\":[";
+        first = true;
+        for (const auto& p : plan.points) {
+            auto found = library.find(p.tag, "point");
+            if (found.empty()) {
+                plan.item(p.item)->note += (plan.item(p.item)->note.empty() ? "" : "; ") + std::string("no library sound for ") + p.tag;
+                continue;
+            }
+            if (found.size() > size_t(p.variants)) found.resize(size_t(p.variants));
+            s << (first ? "\n " : ",\n ") << "{\"id\":" << jsonQuote(p.id) << ",\"asset_ids\":[";
+            for (size_t i = 0; i < found.size(); ++i) {
+                take(*found[i]);
+                s << (i ? "," : "") << jsonQuote(found[i]->id);
+            }
+            s << ']';
+            if (p.linkEffect.empty())
+                s << ",\"azimuth_deg\":" << num(p.azimuthDeg) << ",\"elevation_deg\":" << num(p.elevationDeg) << ",\"distance_m\":" << num(std::max(0.5, p.distanceM));
+            else s << ",\"link\":{\"effect\":" << jsonQuote(p.linkEffect) << '}';
+            s << ",\"gain_db\":" << num(p.gainDb) << ",\"interval_s\":[" << num(p.intervalMinS) << ',' << num(p.intervalMaxS)
+              << "],\"enabled\":" << (p.enabled ? "true" : "false") << '}';
+            first = false;
+            report.soundSources.push_back(p.id);
+        }
+        s << "]}\n";
+        if (!report.soundSources.empty()) {
+            soundJson = s.str();
+            std::ofstream(out / "sound.json") << soundJson;
+            report.approximations.push_back("procedural_sound");
+        }
+        // Items keep only the sounds that were written.
+        for (auto& item : plan.items)
+            item.sound.erase(std::remove_if(item.sound.begin(), item.sound.end(),
+                                            [&](const std::string& id) { return std::find(report.soundSources.begin(), report.soundSources.end(), id) == report.soundSources.end(); }),
+                             item.sound.end());
+    } else
+        for (auto& item : plan.items) item.sound.clear();
+    report.sceneItems = plan.items;
     if (!effects.empty()) {
         // One gentle wind for every effect (SPEC 5.9 phase 1: no wind cues from the image yet).
         std::ofstream m(out / "motion.json");
@@ -1056,12 +1262,13 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         m << (firstAsset ? "" : ",\n") << backgroundAsset;
         firstAsset = false;
     }
-    m << plateAssets.str() << "\n],\n\"nodes\":[\n {\"id\":\"background\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\""
+    m << plateAssets.str() << soundAssets.str() << "\n],\n\"nodes\":[\n {\"id\":\"background\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\""
       << (backgroundAsset == "clip" ? "clip" : "background") << "\"}" << nodes.str() << "\n],\n"
       << "\"quality\":{\"coverage_ratio\":" << num(report.quality["coverage_ratio"]) << ",\"inpainted_ratio\":" << num(report.quality["inpainted_ratio"])
       << ",\"outpainted_ratio\":" << num(report.quality["outpainted_ratio"]) << ",\"scale_source\":\"estimated\",\"approximations\":[";
     for (size_t i = 0; i < report.approximations.size(); ++i) m << (i ? "," : "") << jsonQuote(report.approximations[i]);
-    m << "]},\n" << (effects.empty() ? "" : "\"motion_file\":\"motion.json\",\n") << "\"provenance_file\":\"provenance.json\"\n}\n";
+    m << "]},\n" << (effects.empty() ? "" : "\"motion_file\":\"motion.json\",\n") << (soundJson.empty() ? "" : "\"sound_file\":\"sound.json\",\n")
+      << "\"provenance_file\":\"provenance.json\"\n}\n";
     std::ofstream(out / "manifest.json") << m.str();
     loadPackManifest(out.string()); // never hand over a manifest the Window cannot read
     if (o.rollDeg != 0 && o.debugDir.empty()) fs::remove(imagePath);
@@ -1110,7 +1317,15 @@ std::string reconstructJson(const ReconstructReport& r) {
     }
     o << "},\"motion_effects\":[";
     for (size_t i = 0; i < r.motionEffects.size(); ++i) o << (i ? "," : "") << jsonQuote(r.motionEffects[i]);
-    o << "]}";
+    o << "],\"sound_sources\":[";
+    for (size_t i = 0; i < r.soundSources.size(); ++i) o << (i ? "," : "") << jsonQuote(r.soundSources[i]);
+    o << "],\"sounds\":[";
+    for (size_t i = 0; i < r.sounds.size(); ++i) {
+        const auto& s = r.sounds[i];
+        o << (i ? "," : "") << "{\"asset_id\":" << jsonQuote(s.id) << ",\"origin\":" << jsonQuote(s.origin) << ",\"license\":" << jsonQuote(s.license)
+          << ",\"author\":" << jsonQuote(s.author) << ",\"source\":" << jsonQuote(s.source) << ",\"sha256\":" << jsonQuote(s.sha256) << '}';
+    }
+    o << "],\"scene_items\":" << sceneItemsJson(r.sceneItems) << '}';
     return o.str();
 }
 

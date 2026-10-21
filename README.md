@@ -17,9 +17,10 @@
 - M7（視点の滑らかさと奥行き軸）の記録：[docs/madoverse/M7-report.md](docs/madoverse/M7-report.md)
 - M8（覗き込み時の追跡範囲）の記録：[docs/madoverse/M8-report.md](docs/madoverse/M8-report.md)
 - M9（画像起点のD2と動き）の記録：[docs/madoverse/M9-report.md](docs/madoverse/M9-report.md)
+- M10（動きと音の自動付与、複数音源の混合）の記録：[docs/madoverse/M10-report.md](docs/madoverse/M10-report.md)
 - 視点の滑らかさの調整・奥行き軸のモード・覗き込み（追跡可能範囲の測定、視点の増幅）：[docs/madoverse/viewpoint-tuning.md](docs/madoverse/viewpoint-tuning.md)
 - 動画・写真・パノラマの取り込み方（Studio）：[docs/madoverse/import-studio.md](docs/madoverse/import-studio.md)
-- 風景パックの形式（manifest v2・v3、`motion.json`）：[docs/madoverse/pack-format.md](docs/madoverse/pack-format.md)
+- 風景パックの形式（manifest v2・v3、`motion.json`、`sound.json`）：[docs/madoverse/pack-format.md](docs/madoverse/pack-format.md)
 - カメラの校正と cameras.json（1台・2台）：[docs/madoverse/camera-calibration.md](docs/madoverse/camera-calibration.md)
 - 依存の一覧：[docs/dependencies.md](docs/dependencies.md)
 - 仕様v2.0からの修正理由：[docs/spec-review-v2.md](docs/spec-review-v2.md)
@@ -31,7 +32,8 @@
 または `--video` の動画1本（平面に貼るD0のパック）。動画と音は1つの再生時計に従い、
 コントロールページ（`/control`）から風景の切替（0.5秒の暗転）・再生・音量・頭の追跡のOn／Off・前後（奥行き）の動きの扱い・左右の動きの増幅ができる。
 手持ちの動画・写真は、Studio（`bin/madoverse-studio serve`）を動かすとコントロールページから取り込める（外部サービスなし。
-区間選択・ループ化・正規化・奥行き推定・層・補完・外挿・プレビュー・登録。写真・パノラマは画像の検査と、空・水・植物の領域分割による動き付き。
+区間選択・ループ化・正規化・奥行き推定・層・補完・外挿・プレビュー・登録。写真・パノラマは画像の検査と、領域分割で見つけた要素
+（空・海・川・木・町など）に応じた動きと環境音付き。要素ごとにOn／Offできる。
 [import-studio.md](docs/madoverse/import-studio.md)）。
 
 ```bash
@@ -40,12 +42,13 @@ make build/madoverse-window
 ./build/madoverse-window --check-config config/sample/madoverse/screens-l2.json
 ./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve   # 自動軌跡の眼
 ./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve --video 風景.mp4 --audio 環境音.m4a
-make window-lab        # 合成の基準パックを build/library/window_lab/1/ と motion_lab/1/（動き、v3）に作る
+make window-lab        # 合成の基準パックを build/library/window_lab/1/、motion_lab/1/（動き、v3）、sound_lab/1/（音）に作る
 ./build/madoverse-window --run --screens config/sample/madoverse/screens-l2.json --serve --library build/library --scene window_lab
 ./build/madoverse-window --validate-pack build/library/window_lab/1 --screens config/sample/madoverse/screens-l2.json
 ./build/madoverse-window --render-preview --screens config/sample/madoverse/screens-l2.json --pack build/library/window_lab/1 --output /tmp/preview
 scripts/fetch-depth-model.sh && make studio-venv && bin/madoverse-studio serve   # 取込（M6）
 scripts/fetch-segmentation-model.sh   # 写真の動き用の領域分割（M9。ADE20K学習のため個人利用に限る）
+./build/madoverse-make-sounds ~/.local/share/madoverse/sounds   # 環境音の初期ライブラリ（M10、合成、CC0。Studioが初回に自動で作る）
 ./build/madoverse-import inspect 写真.jpg --projection perspective --hfov 65   # 画像の検査（M9）
 ./build/madoverse-eye-tune --synthetic --screens config/sample/madoverse/screens-l2.json   # 視点の設定の比較（M7。実機は記録したランドマークで）
 make madoverse-test

@@ -20,22 +20,28 @@ constexpr int kClasses = 150;
 } // namespace
 
 const char* toString(SceneElement e) {
-    switch (e) {
-    case SceneElement::sky: return "sky";
-    case SceneElement::water: return "water";
-    case SceneElement::foliage: return "foliage";
-    case SceneElement::waterfall: return "waterfall";
-    }
-    throw std::invalid_argument("unknown scene element");
+    static const char* names[kSceneElements] = {"sky", "sea", "lake", "river", "waterfall", "trees", "plants", "fire", "town", "mountain", "beach", "movers"};
+    const int i = int(e);
+    if (i < 0 || i >= kSceneElements) throw std::invalid_argument("unknown scene element");
+    return names[i];
 }
 
 const std::vector<int>& elementClasses(SceneElement e) {
-    // object150_info.csv (1-based): sky 3; water 22, sea 27, river 61, swimming pool 110, lake 129;
-    // tree 5, grass 10, plant 18, flower 67, palm 73; waterfall 114.
+    // object150_info.csv lists them 1-based: sky 3; sea 27; water 22, swimming pool 110, lake 129;
+    // river 61; waterfall 114; tree 5, palm 73; grass 10, plant 18, flower 67; fireplace 50;
+    // building 2, road 7, sidewalk 12, house 26, skyscraper 49, path 53, tower 85; mountain 17,
+    // hill 69; sand 47; person 13, car 21, boat 77, bus 81, truck 84, airplane 91, van 103, ship 104,
+    // minibike 117, animal 127, bicycle 128.
     static const std::array<std::vector<int>, kSceneElements> classes{
-        std::vector<int>{2}, std::vector<int>{21, 26, 60, 109, 128}, std::vector<int>{4, 9, 17, 66, 72}, std::vector<int>{113}};
+        std::vector<int>{2},          std::vector<int>{26},  std::vector<int>{21, 109, 128}, std::vector<int>{60},
+        std::vector<int>{113},        std::vector<int>{4, 72}, std::vector<int>{9, 17, 66},  std::vector<int>{49},
+        std::vector<int>{1, 6, 11, 25, 48, 52, 84}, std::vector<int>{16, 68}, std::vector<int>{46},
+        std::vector<int>{12, 20, 76, 80, 83, 90, 102, 103, 116, 126, 127}};
     return classes[size_t(e)];
 }
+
+bool isWater(SceneElement e) { return e == SceneElement::sea || e == SceneElement::lake || e == SceneElement::river || e == SceneElement::waterfall; }
+bool isFoliage(SceneElement e) { return e == SceneElement::trees || e == SceneElement::plants; }
 
 struct SegmentationModel::Impl {
     cv::dnn::Net net;

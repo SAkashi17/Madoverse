@@ -7,6 +7,7 @@
                                                  start an import (you confirm the rights with it)
   jobs | job ID | decide ID [KEY=VALUE...] | approve ID | discard ID | cancel ID
                                                  (decide with no values: go on despite failed image checks)
+  items ID ITEM=on|off...                        switch elements of a photo's confirmation list before approval
   library | trash PACK | restore PACK
 """
 
@@ -74,6 +75,9 @@ def main(argv=None) -> int:
     dec = sub.add_parser("decide")
     dec.add_argument("id")
     dec.add_argument("values", nargs="*", help="KEY=VALUE")
+    it = sub.add_parser("items")
+    it.add_argument("id")
+    it.add_argument("values", nargs="+", help="ITEM=on|off")
     sub.add_parser("library")
     for name in ("trash", "restore"):
         sub.add_parser(name).add_argument("pack")
@@ -112,6 +116,14 @@ def main(argv=None) -> int:
     elif a.command == "decide":
         values = dict(v.split("=", 1) for v in a.values)
         out = _call(cfg, "POST", f"/jobs/{a.id}/decision", {k: _value(v) for k, v in values.items()})
+    elif a.command == "items":
+        values = {}
+        for v in a.values:
+            key, _, state = v.partition("=")
+            if state not in ("on", "off"):
+                raise SystemExit(f"madoverse-studio: {v}: use ITEM=on or ITEM=off")
+            values[key] = state == "on"
+        out = _call(cfg, "POST", f"/jobs/{a.id}/items", values)
     elif a.command in ("approve", "discard", "cancel"):
         out = _call(cfg, "POST", f"/jobs/{a.id}/{a.command}")
     elif a.command == "library":

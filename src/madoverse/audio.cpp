@@ -109,6 +109,14 @@ AudioRenderer::AudioRenderer(std::shared_ptr<const AudioClip> clip, int outputRa
     : clip_(std::move(clip)), outputRate_(outputRate), settings_(settings) {
     if (!clip_ || clip_->frames() < 2) throw std::invalid_argument("audio clip is empty");
     if (outputRate_ <= 0) throw std::invalid_argument("output rate must be positive");
+    rate_ = clip_->sampleRate;
+}
+
+AudioRenderer::AudioRenderer(std::shared_ptr<const AudioSignal> signal, int outputRate, AudioSyncSettings settings)
+    : signal_(std::move(signal)), outputRate_(outputRate), settings_(settings) {
+    if (!signal_ || signal_->sampleRate() <= 0) throw std::invalid_argument("audio signal missing");
+    if (outputRate_ <= 0) throw std::invalid_argument("output rate must be positive");
+    rate_ = signal_->sampleRate();
 }
 
 void AudioRenderer::setOutputLatency(int64_t ns) {
@@ -158,7 +166,7 @@ AudioStats AudioRenderer::stats() const {
 double AudioRenderer::absoluteFrames(int64_t steadyNs) const {
     const auto p = clock_->at(steadyNs);
     const double ns = clock_->loop() ? double(p.loopIndex) * double(clock_->durationNs()) + double(p.contentTimeNs) : double(p.contentTimeNs);
-    return ns * clip_->sampleRate / 1e9;
+    return ns * rate_ / 1e9;
 }
 
 // Linear interpolation inside the clip; past its last sample the clip continues as its point
@@ -275,7 +283,7 @@ void AudioRenderer::render(float* out, uint32_t frames, int64_t callbackNs) {
     // Drift: where this callback's first frame is in content, against the clock at the moment it
     // is heard. Averaged over a second, so callback jitter does not trigger corrections.
     if (clock_->playing() && envelope_ >= 1 && fadeRemaining_ == 0) {
-        driftSumMs_ += (position_ - absoluteFrames(heardNs)) * 1000.0 / clip_->sampleRate;
+        driftSumMs_ += (position_ - absoluteFrames(heardNs)) * 1000.0 / rate_;
         ++driftCount_;
     }
     if (driftCount_ > 0 && callbackNs - lastMeasureNs_ >= settings_.measureIntervalNs) {
@@ -298,20 +306,36 @@ void AudioRenderer::render(float* out, uint32_t frames, int64_t callbackNs) {
             trim_ = next;
         }
     }
-    const double step = double(clip_->sampleRate) / outputRate_ * (1.0 + trim_);
+    const double step = double(rate_) / outputRate_ * (1.0 + trim_);
     const double envelopeStep = 1000.0 / (settings_.fadeMs * outputRate_);
     const double gainStep = 1000.0 / (settings_.crossfadeMs * outputRate_);
+    // A signal renders whole blocks: where the clock is, and where a crossfade comes from. Frames
+    // that stay silent (faded out) are rendered too: the signal is a pure function of position.
+    if (signal_) {
+        blockA_.resize(size_t(frames) * 2);
+        signal_->render(position_, step, frames, blockA_.data());
+        if (fadeRemaining_ > 0) {
+            blockB_.assign(size_t(frames) * 2, 0.0f);
+            signal_->render(fadeFrom_, step, uint32_t(std::min<int64_t>(frames, fadeRemaining_)), blockB_.data());
+        }
+    }
     for (uint32_t i = 0; i < frames; ++i) {
         if (envelope_ <= 0 && envelopeTarget_ <= 0) {
             out[2 * i] = out[2 * i + 1] = 0;
             continue;
         }
         float l = 0, r = 0;
-        sampleAt(position_, l, r);
+        if (signal_) {
+            l = blockA_[2 * i];
+            r = blockA_[2 * i + 1];
+        } else sampleAt(position_, l, r);
         if (fadeRemaining_ > 0) {
             const double a = 0.5 - 0.5 * std::cos(M_PI * double(fadeLength_ - fadeRemaining_) / double(fadeLength_));
             float ol = 0, orr = 0;
-            sampleAt(fadeFrom_, ol, orr);
+            if (signal_) {
+                ol = blockB_[2 * i];
+                orr = blockB_[2 * i + 1];
+            } else sampleAt(fadeFrom_, ol, orr);
             l = float(l * a + ol * (1 - a));
             r = float(r * a + orr * (1 - a));
             fadeFrom_ += step;

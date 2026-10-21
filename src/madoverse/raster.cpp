@@ -538,10 +538,12 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
     glDepthFunc(GL_LESS);
     const bool coverage = family.mode == RenderMode::coverage;
     const float clear = coverage ? 0.0f : 0.0070f; // linear for sRGB 0.08, the M3 background
-    // The cycle's procedural motion, evaluated once for every surface (SPEC 12.7).
+    // The cycle's procedural motion, evaluated once for every surface (SPEC 12.7). Forced
+    // displacement (validation) includes switched-off effects: the user may switch them on later.
     std::optional<MotionFrame> motion;
     if (p.scene && p.scene->scene().motion && !family.motionOff)
-        motion = evaluateMotion(*p.scene->scene().motion, family.motionTimeNs, p.scene->scene().motionOrigin, p.scene->scene().backgroundNodeId);
+        motion = evaluateMotion(*p.scene->scene().motion, family.motionTimeNs, p.scene->scene().motionOrigin, p.scene->scene().backgroundNodeId,
+                                family.forceDisplacement);
     for (const auto& view : family.targets) {
         auto found = p.targets.find(view.id);
         require(found != p.targets.end(), "no render target for surface " + view.id);

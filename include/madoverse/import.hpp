@@ -7,6 +7,8 @@
 // coverage, manifest). Video conversion itself (I3) is the ffmpeg command, run by Studio.
 #include "madoverse/coverage.hpp"
 #include "madoverse/geometry.hpp"
+#include "madoverse/scene_elements.hpp"
+#include "madoverse/sound_library.hpp"
 
 #include <opencv2/core.hpp>
 
@@ -189,6 +191,10 @@ struct ReconstructOptions {
     // from the scene elements: the ADE20K segmentation model, or a given element map (tests and
     // manual correction: 8-bit, source image size, 0 none, 1 sky, 2 water, 3 foliage, 4 waterfall).
     std::string segmentationModelPath, elementMapPath;
+    // With --element-map: a grey image (0..255) of how sure each labelled pixel is (tests, tools).
+    std::string elementConfidencePath;
+    // The ambient sound library (DIR with library.json, SPEC 5.9): photos get sound.json from it.
+    std::string soundLibraryPath;
     bool motion = true;
     // A cylindrical panorama photo (SPEC 5.0 I4, 5.7): hfovDeg x vfovDeg around the horizon. It is
     // turned into a 360x180 panorama (the rest continued from its edges) and imported like one:
@@ -210,6 +216,9 @@ struct ReconstructReport {
     std::vector<std::string> approximations;
     std::map<std::string, double> elements;  // per element: area_ratio (probability > 0.5) and confidence (mean probability there)
     std::vector<std::string> motionEffects;  // ids written to motion.json
+    std::vector<ListedItem> sceneItems;      // the confirmation list (SPEC 5.9 step 6)
+    std::vector<std::string> soundSources;   // ids written to sound.json
+    std::vector<SoundLibraryEntry> sounds;   // library sounds copied into the pack (licences for the provenance)
 };
 ReconstructReport reconstructPack(const ReconstructOptions& options);
 std::string reconstructJson(const ReconstructReport&);

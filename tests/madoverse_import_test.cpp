@@ -15,6 +15,8 @@
 #include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/segmentation.hpp"
+#include "madoverse/sound.hpp"
+#include "madoverse/sound_library.hpp"
 #include "madoverse/video.hpp"
 #include "import_fixture.hpp"
 
@@ -37,6 +39,7 @@ extern "C" {
 #include <iostream>
 #include <limits>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -851,11 +854,13 @@ void photoMotion() {
     const std::string screens = root + "/config/sample/madoverse/screens-l2.json";
     const SourceCamera cam{960, 540, 65};
     const Scene scene = renderScene(cam, [&](double u, double v) { return cam.directionOf(u, v); });
-    // Elements: sky, water on the hills (layer 1), plants on the near block (layer 0).
+    // Elements (value = SceneElement + 1): sky, sea on the hills (layer 1), trees on the near block (layer 0).
     cv::Mat elements(scene.label.size(), CV_8U, cv::Scalar(0));
-    elements.setTo(1, scene.label == 3);
-    elements.setTo(2, scene.label == 1);
-    elements.setTo(3, scene.label == 0);
+    elements.setTo(int(SceneElement::sky) + 1, scene.label == 3);
+    elements.setTo(int(SceneElement::sea) + 1, scene.label == 1);
+    elements.setTo(int(SceneElement::trees) + 1, scene.label == 0);
+    const fs::path sounds = work / "sounds";
+    writeSynthesizedLibrary(sounds.string());
     cv::imwrite((work / "elements.png").string(), elements);
     ReconstructOptions o;
     o.imagePath = (work / "scene.png").string();
@@ -868,31 +873,60 @@ void photoMotion() {
     o.layers = 3;
     o.workWidth = 960;
     o.elementMapPath = (work / "elements.png").string();
+    o.soundLibraryPath = sounds.string();
     o.provenanceJson = provenanceFor(o.imagePath);
     const ReconstructReport r = reconstructPack(o);
     const PackManifest m = loadPackManifest(o.outputDir);
-    expect(m.schemaVersion == 3 && m.representation == "layered_scene_image" && m.motionFile == "motion.json", "photo: manifest v3, layered_scene_image, motion.json");
+    expect(m.schemaVersion == 3 && m.representation == "layered_scene_image" && m.motionFile == "motion.json" && m.soundFile == "sound.json",
+           "photo: manifest v3, layered_scene_image, motion.json and sound.json");
     for (const auto& n : m.nodes)
         if (n.geometry == "mesh") expect(n.mesh.size() > 4 && n.mesh.substr(n.mesh.size() - 4) == ".glb" && n.assetId == "plate" + n.id.substr(5), "photo: layers are GLB meshes on their plates");
     expectContentOk(m, screens, "photo with motion");
     const MotionSpec spec = loadMotion((fs::path(o.outputDir) / "motion.json").string());
     std::vector<std::string> ids;
     for (const auto& e : spec.effects) ids.push_back(e.id + ":" + toString(e.type) + ":" + e.node + ":" + e.mask);
-    const std::vector<std::string> expected{"clouds:sky_drift:background:media/background_sky.png", "water1:water_ripple:layer1:layers/layer1_water.png",
-                                            "sway0:foliage_sway:layer0:layers/layer0_foliage.png"};
-    expect(ids == expected && r.motionEffects == std::vector<std::string>({"clouds", "water1", "sway0"}), "photo: sky drift, water on the hills, sway on the near plants");
+    const std::vector<std::string> expected{"clouds:sky_drift:background:media/background_sky.png", "shade2:cloud_shadow:layer2:layers/layer2_land.png",
+                                            "sea1:water_ripple:layer1:layers/layer1_sea.png", "trees0:foliage_sway:layer0:layers/layer0_trees.png", "birds:particles::"};
+    expect(ids == expected && r.motionEffects == std::vector<std::string>({"clouds", "shade2", "sea1", "trees0", "birds"}),
+           "photo: sky drift, cloud shadows on the far land, the sea on the hills, trees swaying, birds by the sea");
+    for (const auto& e : spec.effects) expect(e.enabled, "photo: confident elements are on");
+    expect(spec.find("sea1")->amplitudePx == 2.5 && spec.find("birds")->kind == "birds", "photo: the sea moves more than a lake would");
+    // Sound (SPEC 5.9, 6.8): the sea and the leaves as beds, waves from the sea, gulls with the birds.
+    {
+        const SoundSpec sound = loadSound((fs::path(o.outputDir) / "sound.json").string());
+        std::set<std::string> beds, points;
+        for (const auto& b : sound.beds) beds.insert(b.id + ":" + b.assetId + (b.enabled ? "" : ":off"));
+        for (const auto& p : sound.points) points.insert(p.id + ":" + p.assetIds.front() + ":" + p.linkEffect + (p.enabled ? "" : ":off"));
+        expect(beds == std::set<std::string>({"sea_bed:sea_waves", "leaves_bed:leaves"}), "photo: sea and leaves beds");
+        expect(points == std::set<std::string>({"waves:wave_crash_1:", "bird_calls:gull_1:birds"}), "photo: waves and gull calls (linked to the birds)");
+        const SoundPoint* waves = nullptr;
+        for (const auto& p : sound.points)
+            if (p.id == "waves") waves = &p;
+        expect(waves && waves->azimuthDeg && std::abs(*waves->azimuthDeg) < 20 && waves->distanceM && std::abs(*waves->distanceM - 12) < 0.5,
+               "photo: the waves come from the sea's direction and distance");
+        expect(r.sounds.size() == 7 && std::all_of(r.sounds.begin(), r.sounds.end(), [](const SoundLibraryEntry& e) { return e.license == "CC0-1.0"; }),
+               "photo: the library sounds and their licence are reported for the provenance");
+        std::map<std::string, const ListedItem*> items;
+        for (const auto& i : r.sceneItems) items[i.id] = &i;
+        expect(items.size() == 4 && items.at("sky")->motion == std::vector<std::string>({"clouds", "shade2"}) && items.at("sea")->motion == std::vector<std::string>({"sea1"}) &&
+                   items.at("trees")->motion == std::vector<std::string>({"trees0"}) && items.at("birds")->kind == "derived" &&
+                   items.at("sea")->sound == std::vector<std::string>({"sea_bed", "waves"}) && items.at("birds")->sound == std::vector<std::string>({"bird_calls"}),
+               "photo: the confirmation list ties every motion and sound to its element");
+        expect(std::abs(items.at("sea")->summary.distanceM - 12) < 0.5 && std::abs(items.at("trees")->summary.distanceM - 4) < 0.1 && items.at("sky")->summary.distanceM == 1000,
+               "photo: element distances from the depth");
+    }
     expect(std::abs(r.elements.at("sky_area_ratio") - cv::countNonZero(scene.label == 3) / double(scene.label.total())) < 0.01, "photo: the sky's area from the map");
     // Masks in plate pixels: water only where the hills are, sway 0 at the plants' foot to 1 at their top.
     const fs::path dir = o.outputDir;
     const cv::Mat outpaint = cv::imread((dir / "layers/layer1_outpaint.png").string(), cv::IMREAD_GRAYSCALE);
     const cv::Rect frame = cv::boundingRect(outpaint == 0);
-    const cv::Mat water = cv::imread((dir / "layers/layer1_water.png").string(), cv::IMREAD_GRAYSCALE)(frame);
+    const cv::Mat water = cv::imread((dir / "layers/layer1_sea.png").string(), cv::IMREAD_GRAYSCALE)(frame);
     cv::Mat hills, others;
     cv::erode(scene.label == 1, hills, cv::getStructuringElement(cv::MORPH_ELLIPSE, {7, 7}));
     cv::erode(scene.label != 1, others, cv::getStructuringElement(cv::MORPH_ELLIPSE, {7, 7}));
     expect(cv::countNonZero(hills & (water < 250)) == 0 && cv::countNonZero(others & (water > 5)) == 0, "photo: the water mask is the hills");
     const cv::Mat outpaint0 = cv::imread((dir / "layers/layer0_outpaint.png").string(), cv::IMREAD_GRAYSCALE);
-    const cv::Mat sway = cv::imread((dir / "layers/layer0_foliage.png").string(), cv::IMREAD_GRAYSCALE)(cv::boundingRect(outpaint0 == 0));
+    const cv::Mat sway = cv::imread((dir / "layers/layer0_trees.png").string(), cv::IMREAD_GRAYSCALE)(cv::boundingRect(outpaint0 == 0));
     const cv::Rect plants = cv::boundingRect(scene.label == 0);
     const int cx = plants.x + plants.width / 2;
     expect(sway.at<uint8_t>(plants.y + 2, cx) > 200 && sway.at<uint8_t>(plants.y + plants.height - 1, cx) < 10 &&
@@ -922,7 +956,29 @@ void photoMotion() {
     // Every effect evaluates at a late time (the shader sees wrapped, finite values).
     {
         const MotionFrame f = evaluateMotion(spec, int64_t(5e14), {0, 0, 0}, "background");
-        expect(f.nodeEffects.size() == 2 && f.background.active, "photo: water and sway on their nodes, sky drift on the background");
+        expect(f.nodeEffects.size() == 3 && f.background.active && f.particles.size() == size_t(spec.find("birds")->count),
+               "photo: shadow, sea and sway on their nodes, sky drift on the background, the birds");
+    }
+    // T57: an element seen with low confidence is listed but Off, with everything it brings.
+    {
+        cv::Mat sure(scene.label.size(), CV_8U, cv::Scalar(255));
+        sure.setTo(140, scene.label == 1); // 0.55: seen (above 0.5) but not sure (below 0.6)
+        cv::imwrite((work / "sure.png").string(), sure);
+        ReconstructOptions unsure = o;
+        unsure.outputDir = (work / "pack_unsure").string();
+        unsure.elementConfidencePath = (work / "sure.png").string();
+        const ReconstructReport ur = reconstructPack(unsure);
+        const MotionSpec um = loadMotion((fs::path(unsure.outputDir) / "motion.json").string());
+        const SoundSpec us = loadSound((fs::path(unsure.outputDir) / "sound.json").string());
+        expect(um.find("sea1") && um.find("birds") && um.find("trees0") && um.find("clouds"), "T57 the unsure sea keeps its effects (Off)");
+        expect(!um.find("sea1")->enabled && !um.find("birds")->enabled && um.find("trees0")->enabled && um.find("clouds")->enabled,
+               "T57 the unsure sea is Off, and the birds it implied; the trees stay on");
+        for (const auto& b : us.beds) expect(b.enabled == (b.id != "sea_bed"), "T57 the sea's bed is Off");
+        for (const auto& p : us.points) expect(!p.enabled, "T57 the waves and the gulls are Off");
+        bool listed = false;
+        for (const auto& i : ur.sceneItems) listed = listed || (i.id == "sea" && !i.enabled && i.summary.confidence < 0.6);
+        expect(listed, "T57 the sea is listed (to switch on)");
+        expectContentOk(loadPackManifest(unsure.outputDir), screens, "unsure photo");
     }
     // --no-motion: no motion.json, the layers and manifest of a still photo.
     {

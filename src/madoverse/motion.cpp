@@ -137,6 +137,13 @@ const char* toString(MotionType t) {
     throw std::invalid_argument("unknown motion type");
 }
 
+double windGust(const MotionWind& wind, double timeS) {
+    // Occasional, smooth gusts, the same for every effect and sound (SPEC 5.6: one wind).
+    const double raw = noise1(timeS * 0.12, mix64(wind.seed) ^ 0x6a5d39eae1163b2bull);
+    const double shape = std::clamp((raw - 0.55) / 0.35, 0.0, 1.0);
+    return wind.gustStrength * shape * shape * (3 - 2 * shape);
+}
+
 const MotionEffect* MotionSpec::find(const std::string& id) const {
     for (const auto& e : effects)
         if (e.id == id) return &e;
@@ -336,15 +343,12 @@ double maxDisplacementPx(const MotionEffect& e) {
     }
 }
 
-MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye, const std::string& backgroundNodeId) {
+MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye, const std::string& backgroundNodeId, bool includeDisabled) {
     MotionFrame f;
     const double t = double(timeNs) * 1e-9;
     f.timeS = t;
     const uint64_t seed = mix64(m.wind.seed);
-    // Gusts: occasional, smooth, the same for every effect (SPEC 5.6: one wind for everything).
-    const double gustRaw = noise1(t * 0.12, seed ^ 0x6a5d39eae1163b2bull);
-    const double gustShape = std::clamp((gustRaw - 0.55) / 0.35, 0.0, 1.0);
-    f.gust = m.wind.gustStrength * gustShape * gustShape * (3 - 2 * gustShape);
+    f.gust = windGust(m.wind, t);
     const auto dir = imageDirection(m.wind.directionDeg);
     const double seedX = double(mix64(seed ^ 1) % 256), seedY = double(mix64(seed ^ 2) % 256);
     auto offset = [&](double rate, const std::string& id) {
@@ -354,7 +358,7 @@ MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye,
         return std::array<float, 2>{float(wrap(seedX + extra + dir[0] * s, 256)), float(wrap(seedY + extra + dir[1] * s, 256))};
     };
     for (const auto& e : m.effects) {
-        if (!e.enabled) continue;
+        if (!e.enabled && !includeDisabled) continue;
         EffectUniform u;
         switch (e.type) {
         case MotionType::waterRipple: {

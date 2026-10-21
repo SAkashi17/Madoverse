@@ -9,6 +9,7 @@
 // stays; on recovery playback continues from the held time instead of catching up.
 #include "madoverse/audio.hpp"
 #include "madoverse/media_time.hpp"
+#include "madoverse/sound.hpp"
 #include "madoverse/video.hpp"
 
 #include <cstdint>
@@ -27,6 +28,7 @@ namespace madoverse {
 struct PlaybackOptions {
     std::vector<std::pair<std::string, std::string>> videos; // asset id, path
     std::string audioPath;
+    std::shared_ptr<const SoundScene> sound;  // sound.json's mix (SPEC 6.8) instead of one audio file
     int64_t durationNs = 0;                   // timeline length; 0: the first video's loop length (required without media)
     bool loop = true;
     bool loopTrimLastFrame = false;
@@ -69,6 +71,9 @@ public:
     // Replay of a recorded cycle: the pictures valid at (loopIndex, contentTimeNs), waiting for
     // the decoders so the replay shows the recorded pictures regardless of decode speed.
     MediaSample replay(uint64_t loopIndex, int64_t contentTimeNs, int timeoutMs);
+    // A replayed cycle's clock as the status reports it (the Window sets the logged clock after
+    // replay(), and also for packs without video, which have nothing to replay()).
+    void noteReplayed(const MediaSample& sample);
     // Waits until every video has its first picture (scene preparation, previews).
     bool waitFirstFrames(int timeoutMs);
 

@@ -1,5 +1,6 @@
 #include "madoverse/pack.hpp"
 #include "madoverse/motion.hpp"
+#include "madoverse/sound.hpp"
 
 #include "madoverse/json.hpp"
 #include "madoverse/video.hpp"
@@ -281,9 +282,12 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         if (x.kind == "audio") ++audios;
         p.assets.push_back(std::move(x));
     }
-    if (audios > 1) bad("assets", "at most one audio asset (ambient sound) in this version");
+    // v2: one audio asset, the ambient sound on the timeline. v3 with sound.json: any number, mixed
+    // by the Window on the content clock (SPEC 6.8); they need no timeline of their own.
+    const bool mixed = root.find("sound_file") != nullptr;
+    if (audios > 1 && !mixed) bad("assets", "at most one audio asset (ambient sound) without sound_file");
     bool timed = false;
-    for (const auto& a : p.assets) timed = timed || a.kind != "image";
+    for (const auto& a : p.assets) timed = timed || a.kind == "video" || (a.kind == "audio" && !mixed);
     if (timed && !p.hasTimeline) bad("timeline", "required when the pack has video or audio");
 
     // Nodes.
@@ -784,6 +788,7 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
         return true;
     };
     std::map<std::string, std::pair<int, int>> imageSize;
+    std::map<std::string, int64_t> audioLength; // audio assets, ns
     std::map<std::string, VideoInfo> videos;
     for (const auto& a : p.assets) {
         const std::string where = "asset " + a.id;
@@ -844,7 +849,9 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                 for (const auto& w : info.warnings) warn(where, w);
             } else {
                 const int64_t d = audioDurationNs(file(a.path));
-                if (d >= 0 && d + 1'000'000 < p.durationNs) warn(where, "audio is shorter than the timeline (silence until the loop restarts)");
+                if (p.soundFile.empty() && d >= 0 && d + 1'000'000 < p.durationNs)
+                    warn(where, "audio is shorter than the timeline (silence until the loop restarts)");
+                if (d >= 0) audioLength[a.id] = d;
             }
         } catch (const std::exception& e) {
             error(where, e.what());
@@ -998,7 +1005,29 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
             error("motion_file", e.what());
         }
     }
-    if (!p.soundFile.empty()) exists(p.soundFile, "sound_file"); // contents checked with the mixer (M10)
+    // Sound (SPEC 6.5, 6.8): the file, its references, and lengths the mixer can use (a bed loops
+    // with a 0.5 s crossfade, so it needs 2 s; a point sound plays once, at most 30 s).
+    if (!p.soundFile.empty() && exists(p.soundFile, "sound_file")) {
+        try {
+            const SoundSpec sound = loadSound(file(p.soundFile));
+            std::optional<MotionSpec> motion;
+            if (!p.motionFile.empty() && fs::exists(file(p.motionFile))) motion = loadMotion(file(p.motionFile));
+            checkSoundReferences(sound, p, motion ? &*motion : nullptr);
+            for (const auto& b : sound.beds) {
+                const auto d = audioLength.find(b.assetId);
+                if (d != audioLength.end() && d->second < 2'000'000'000) error("sound bed " + b.id, "a bed needs at least 2 s to loop");
+            }
+            for (const auto& s : sound.points)
+                for (const auto& id : s.assetIds) {
+                    const auto d = audioLength.find(id);
+                    if (d != audioLength.end() && d->second > 30'000'000'000) error("sound point " + s.id, "asset " + id + " is longer than 30 s");
+                }
+            r.measured["sound_beds"] = double(sound.beds.size());
+            r.measured["sound_point_sources"] = double(sound.points.size());
+        } catch (const std::exception& e) {
+            error("sound_file", e.what());
+        }
+    }
     // Provenance (SPEC 15.5, F47): imported and generated packs must say where the material came from.
     if (p.origin != "authored") {
         if (p.provenanceFile.empty()) error("provenance_file", "required for " + p.origin + " packs");

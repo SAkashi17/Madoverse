@@ -529,9 +529,13 @@ class Importer:
                 request["roll_deg"] = i4["roll_deg"]
             if job["params"].get("motion", True) is False:
                 request["no_motion"] = True
-            elif self.cfg.segmentation_model():
-                segmentation = self.cfg.segmentation_model()
-                request["segmentation_model"] = segmentation
+            else:
+                if self.cfg.segmentation_model():
+                    segmentation = self.cfg.segmentation_model()
+                    request["segmentation_model"] = segmentation
+                library = self._sound_library(job, work)
+                if library:
+                    request["sound_library"] = library
         else:
             request["clip"] = r["I3"]["clip"]
             if r["I3"]["audio"]:
@@ -552,6 +556,57 @@ class Importer:
             elements = {"model": self.provider.describe()["model"], "runtime": "none", "license": "n/a"}
         self._write_provenance(job, out, report, elements)
         return {"pack_id": pack_id, "version": version, "report": report, "provider": self.provider.describe(), "elements": elements}
+
+    def _sound_library(self, job: dict, work: Path) -> Path | None:
+        """The ambient sound library, synthesized locally the first time (nothing is downloaded)."""
+        library = Path(self.cfg.sound_library_dir)
+        if (library / "library.json").exists():
+            return library
+        if not Path(self.cfg.sounds_tool).exists():
+            return None
+        done = self.runner.run(job["id"], [str(self.cfg.sounds_tool), str(library)], timeout=600, log=work / "tools.log")
+        return library if done.returncode == 0 and (library / "library.json").exists() else None
+
+    def set_items(self, job_id: str, values: dict) -> dict:
+        """Switches items of the confirmation list (SPEC 5.9 step 6) On or Off before approval: the
+        staged pack's motion.json and sound.json, the provenance and the job's result follow."""
+        job = self.store.get(job_id)
+        if job is None:
+            raise KeyError(job_id)
+        if job["state"] != "preview_ready":
+            raise TransitionError(f"job {job_id} is {job['state']}, not preview_ready")
+        report = job["stage_results"]["I5"]["report"]
+        items = {i["id"]: i for i in report.get("scene_items", [])}
+        for key, value in values.items():
+            if key not in items:
+                raise ValueError(f"no item {key}")
+            if not isinstance(value, bool):
+                raise ValueError(f"{key}: true or false")
+        pack = self.cfg.staging_dir / job_id / "pack"
+        changes = {}
+        for key, value in values.items():
+            items[key]["enabled"] = value
+            for effect in items[key].get("motion", []) + items[key].get("sound", []):
+                changes[effect] = value
+        for name, section in (("motion.json", ("effects",)), ("sound.json", ("beds", "point_sources"))):
+            path = pack / name
+            if not path.exists():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            for key in section:
+                for entry in data.get(key, []):
+                    if entry.get("id") in changes:
+                        entry["enabled"] = changes[entry["id"]]
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        provenance = pack / "provenance.json"
+        if provenance.exists():
+            data = json.loads(provenance.read_text(encoding="utf-8"))
+            data.setdefault("import", {})["scene_items"] = list(items.values())
+            provenance.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        stage = {**job["stage_results"], "I5": {**job["stage_results"]["I5"], "report": {**report, "scene_items": list(items.values())}}}
+        result = {**job["result"], "scene_items": list(items.values())}
+        return self.store.update(job_id, stage_results=stage, result=result, message="elements switched: " + ", ".join(
+            f"{k} {'on' if v else 'off'}" for k, v in values.items()))
 
     def _write_provenance(self, job: dict, pack: Path, report: dict, elements: dict | None = None):
         """SPEC 15.5, F47: where the material came from and what was made up (T42: fill and extrapolation recorded)."""
@@ -577,7 +632,11 @@ class Importer:
                 "field_of_view": {k: v for k, v in r["I4"].items() if k != "image_checks"},
                 "image_checks": r["I4"].get("image_checks"),
                 "scene_elements": elements,
+                "scene_items": report.get("scene_items", []),
                 "motion_effects": report.get("motion_effects", []),
+                "sound_sources": report.get("sound_sources", []),
+                # SPEC 5.9: where every sound came from and on what terms.
+                "sounds": report.get("sounds", []),
                 "depth": {**self.provider.describe(), **{k: report.get("quality", {}).get(k) for k in ("depth_tiles", "depth_tile_disagreement")
                                                           if k in report.get("quality", {})}},
                 "scale_source": "estimated",
@@ -635,4 +694,5 @@ class Importer:
                 "hfov_deg": r["I4"]["hfov_deg"], "hfov_source": r["I4"]["hfov_source"], "previews": r["I7"]["previews"],
                 "projection": r["I4"].get("projection"), "image_checks": r["I4"].get("image_checks"),
                 "motion_effects": report.get("motion_effects", []), "elements": report.get("elements", {}),
+                "scene_items": report.get("scene_items", []), "sound_sources": report.get("sound_sources", []),
                 "validation": r["I7"]["validation"], "timings_ms": job["timings"]}

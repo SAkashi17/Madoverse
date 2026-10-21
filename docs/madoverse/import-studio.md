@@ -1,7 +1,8 @@
-# 取込経路とStudioの使い方（M6・M9）
+# 取込経路とStudioの使い方（M6・M9・M10）
 
 手持ちの動画・写真・パノラマを、外部のサービスを使わずに奥行き付きの風景パック（D2）にして窓へ出す手順。
-写真とパノラマは、空・水・植物を見分けて雲・水面・葉が動くパック（manifest v3、M9）になる。
+写真とパノラマは、写っているもの（空・海・湖・川・滝・木・草花・火・町・山・砂浜・人や車）を見分けて、雲・水面・葉が動き（M9）、
+波や葉ずれ・鳥の声などの環境音が鳴る（M10）パック（manifest v3）になる。
 仕様は [SPEC.md](../../SPEC.md) 2.1節・5.0〜5.6節・6.7節・7.2節・16.3節。
 
 ## 準備（一度だけ）
@@ -59,10 +60,15 @@ Studioが止まっていても、窓の表示・切替・追跡・再生はそ�
      （続けた場合は品質表示と来歴に残る）。文字の検出は未採用。
    - 2:1や横長（2.5:1以上）の画像は、360度パノラマか円筒パノラマか普通の写真かを聞かれる（取込の欄の「写真の種類」で先に選べる）。
      円筒パノラマは水平・垂直の画角も要る。360度パノラマは正面の方位を選べる（±180°）。
-   - 写真の動き：空は雲が流れ、水面は波打ち、植物は根元を固定して揺れる（風は1つ）。要らなければ「写真に動きを付けない」。
-     揺れる部分の裏は、揺れの振幅の分だけ広く補完する。
+   - 写真の動き：空は雲が流れて地面に雲の影が落ち、海は大きく・湖は小さく波打ち、川は流れの向きに、滝は下へ流れ、木と草花は根元を固定して揺れ、
+     町は光がゆっくり変わる。海辺・森・山で空があれば鳥が飛ぶ（風は1つ）。要らなければ「写真に動きを付けない」。
+     揺れる部分の裏は、揺れの振幅の分だけ広く補完する。人・動物・車は動かさない（部分動画の候補として示す）。
+   - 写真の音：見つけたものから土台の音（海・湖・川・滝・葉ずれ・町・焚き火、何もなければ風）を2本まで、点音源（岩に寄せる波、鐘、
+     鳥の声。鳥の声は飛んでいる鳥が窓に見える時だけ、その方向から）を選ぶ。音量は面積と距離から、方向は写っている位置から決める。
 4. 「プレビュー」で、P7の各視点から見た全面の静止画と、眼を左右に動かした短い動画、品質表示（被覆率、補完・外挿の割合、
    近似の一覧、画角とその決め方、ループの継ぎ目、写真なら画像の検査と付けた動き）を確かめる。奥行きは推定で、物の裏側や画面の外は補った絵である。
+   写真では、見つけた要素ごとに面積・確信度と付けた動き・音の一覧が出て、承認の前に個別にOn／Offできる（確信度0.6未満は最初からOff。
+   かすみは候補として最初からOff）。
 5. 「承認して表示」でライブラリへ登録し（`<library>/<pack_id>/<版>/`、以後変更されない）、窓をその風景へ切り替える。
 
 CLIからも同じことができる（任意のパスの素材を取り込める）：
@@ -74,9 +80,25 @@ bin/madoverse-studio decide <job> loop_length_s=12
 bin/madoverse-studio import ~/Pictures/浜.jpg --author 自分 --license 自分で撮影 --hfov 70          # 写真（動き付き、v3）
 bin/madoverse-studio import ~/Pictures/岬.jpg --author 自分 --license 自分で撮影 --projection cylindrical --hfov 180 --vfov 60
 bin/madoverse-studio decide <job>                    # 画像の検査に不合格でも続ける（測定値は品質表示に残る）
+bin/madoverse-studio items <job> birds=off sea=on    # 要素の一覧のOn／Off（承認の前だけ）
 bin/madoverse-studio approve <job>
 bin/madoverse-studio library ; bin/madoverse-studio trash <pack> ; bin/madoverse-studio restore <pack>
 ```
+
+## 環境音のライブラリ
+
+写真の音は、タグ付きの環境音ライブラリ（既定 `~/.local/share/madoverse/sounds/`、`studio.json` の `sound_library_dir`）から選び、パックへ写す。
+最初の写真の取込で、Studioが `build/madoverse-make-sounds` で合成した初期ライブラリ（海の波・湖・せせらぎ・滝・風・葉ずれ・雨・町・焚き火の土台の音と、
+カモメ・小鳥・鐘・岩に寄せる波。48 kHzのWAV、約57 MB、CC0）を作る。録音ではなく合成なので、聞き比べて物足りなければ自分の録音や
+利用条件の確かな録音を足せる。`library.json` の `entries` に1件加える（録音は合成より優先される）：
+
+```json
+{"id":"my_waves","kind":"bed","file":"my_waves.flac","tags":["sea"],"origin":"recorded","license":"自分で録音","author":"自分","sha256":"…"}
+```
+
+`kind` は `bed`（継ぎ目なくループさせる2秒以上の音）か `point`（1回鳴る30秒までの音）、`tags` は要素の音の種類
+（土台：`sea`・`lake`・`river`・`waterfall`・`leaves`・`town`・`fire`・`wind`、点：`wave_crash`・`gull`・`songbird`・`bell`）。
+`sha256` はファイルのSHA-256（`sha256sum`）で、合わなければ読まない。使った音の出典・条件はパックの来歴（`import.sounds`）に残る。
 
 ## 層を手で直す
 
@@ -101,7 +123,7 @@ bin/madoverse-studio library ; bin/madoverse-studio trash <pack> ; bin/madoverse
 | `normalize --input … --output clip.mp4 [--audio-output a.wav] --start-ns --end-ns [--crossfade-ns] [--stabilize] [--equirect]` | I3 |
 | `coverage --screens S --hfov 65 [--depths 3,10,40]` | 被覆計画（面ごとの方位・仰角、層ごとのプレート範囲、不足する面） |
 | `reconstruct (--clip|--image) … --output DIR --id ID --screens S --hfov H` | I4〜I7の奥行き化・層・補完・外挿・メッシュ・方向背景・manifest |
-| `reconstruct --image … [--segmentation-model M \| --element-map PNG] [--no-motion] [--roll-deg D] [--cylindrical --vfov V [--view-hfov 100]] [--equirect]` | 写真（M9）：v3・GLBの層・`motion.json`。要素の地図は画素値1空・2水・3植物・4滝。横長の写真は重なりのある正方形のタイルで深度を推定し、重なりの食い違いを品質値 `depth_tile_disagreement` に残す |
+| `reconstruct --image … [--segmentation-model M \| --element-map PNG [--element-confidence PNG]] [--sound-library DIR] [--no-motion] [--roll-deg D] [--cylindrical --vfov V [--view-hfov 100]] [--equirect]` | 写真（M9・M10）：v3・GLBの層・`motion.json`・`sound.json`と要素の一覧（`scene_items`）。要素の地図の画素値は1空・2海・3湖・4川・5滝・6木・7草花・8火・9町・10山・11砂浜・12人や車、確信度の地図は0〜255。横長の写真は重なりのある正方形のタイルで深度を推定し、重なりの食い違いを品質値 `depth_tile_disagreement` に残す |
 | `inspect PATH --projection perspective\|cylindrical\|equirectangular --hfov H [--segmentation-model M] [--roll-deg D]` | 画像の検査（SPEC 5.4）。`--roll-deg` は水平に回した後の再検査 |
 
 どれもJSONを1つ出す。失敗は `{"error": …}` と終了コード1。

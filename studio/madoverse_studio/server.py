@@ -196,6 +196,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error(400, "candidate (a file in the import folder) required")
                 job = s.importer.submit(path, body.get("rights") or {}, body.get("params") or {})
                 return self._send(201, public_job(job))
+            m = re.fullmatch(r"/jobs/([0-9a-z-]{1,40})/items", route)
+            if m:
+                return self._send(200, public_job(s.importer.set_items(m.group(1), body)))
             m = re.fullmatch(r"/jobs/([0-9a-z-]{1,40})/(decision|approve|discard|cancel)", route)
             if m:
                 job_id, action = m.groups()

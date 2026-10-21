@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://madoverse.local/schemas/sound.schema.json",
+  "title": "Madoverse ambient sound (sound.json) v1",
+  "description": "SPEC 6.8 and docs/madoverse/pack-format.md (10). The Window's parser (src/madoverse/sound.cpp parseSound) is the reference; references to the pack (audio assets, every audio asset used, linked effects are particles of motion.json) and lengths (a bed at least 2 s, a point sound at most 30 s) are checked by checkPackContent and --validate-pack. Unknown keys are errors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999999999999
+    },
+    "beds": {
+      "type": "array",
+      "maxItems": 4,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "asset_id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/identifier"
+          },
+          "asset_id": {
+            "$ref": "#/$defs/identifier"
+          },
+          "gain_db": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": 6
+          },
+          "wind_gain_db": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 12,
+            "description": "added at the strongest gust of motion.json's wind"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "point_sources": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "asset_ids"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/identifier"
+          },
+          "asset_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "azimuth_deg": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180,
+            "description": "W: -Z is 0, +X is +90; required unless linked"
+          },
+          "elevation_deg": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "distance_m": {
+            "type": "number",
+            "minimum": 0.5,
+            "maximum": 100000
+          },
+          "gain_db": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": 6
+          },
+          "interval_s": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 3600
+            },
+            "description": "[shortest, longest] gap between plays"
+          },
+          "link": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "effect"
+            ],
+            "properties": {
+              "effect": {
+                "$ref": "#/$defs/identifier"
+              }
+            },
+            "description": "a particles effect: plays while one is in the window, from it"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "azimuth_deg"
+            ]
+          },
+          {
+            "required": [
+              "link"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"
+    }
+  }
+}

@@ -128,10 +128,10 @@ def write_grey_png(path: Path, width: int, height: int, row) -> None:
 
 
 def synthetic_elements(path: Path, width: int, height: int, horizon: float) -> None:
-    """Element map (1 sky, 2 water, 3 plants) matching synthetic_depth: sky above the horizon, water
-    below it, plants in the near bottom-left corner."""
+    """Element map (value = SceneElement + 1: 1 sky, 2 sea, 6 trees) matching synthetic_depth: sky
+    above the horizon, sea below it, trees in the near bottom-left corner."""
     top, sea = int(height * horizon), int(height * (horizon + 0.15))
-    plants = bytes([3] * (width // 4) + [0] * (width - width // 4))
+    plants = bytes([6] * (width // 4) + [0] * (width - width // 4))
 
     def row(y):
         if y < top:

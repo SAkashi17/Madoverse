@@ -36,6 +36,7 @@ SPEC 3.3節の記録。版は2026-10-19に表示ホスト（Ubuntu 24.04.3 LTS�
 | 依存 | 版 | ライセンス | 用途 |
 |---|---|---|---|
 | 領域分割 `ade20k_mobilenetv2dilated_c1.onnx` | CSAILVision/semantic-segmentation-pytorch（コミット `8f27c9b9…`、2020-10-31）の学習済み重み MobileNetV2dilated + C1_deepsup（`encoder_epoch_20.pth` SHA-256 `f9271676…`、`decoder_epoch_20.pth` SHA-256 `23acb59a…`）を `scripts/convert-segmentation-model.py` でONNXにしたもの（SHA-256 `6e612914…`、8175053バイト） | **重み・コード：BSD-3-Clause**（`local/models/segmentation/CSAIL_SEGMENTATION_LICENSE`、SHA-256 `c745c9e0…`）。**学習データ：ADE20K**（MIT CSAILは画像の著作権を持たず、利用は「非営利の研究・教育目的」に限る。https://ade20k.csail.mit.edu/terms/ 、2026-10-21確認） | 写真・パノラマの空・水・植物等の領域（ADE20Kの150クラス）。**利用者の判断（2026-10-21）で、個人利用に限り採用**。重みとデータセットの両方が商用利用可という基準（SPEC 3.3）を学習データが満たさないため、Web版・iPad版などで配布する前に、両方が商用可のモデルへ差し替える。詳細は [model-manifest.md](model-manifest.md) |
+| 環境音の初期ライブラリ（M10） | `madoverse-make-sounds` が固定の種から合成（土台の音9本・点の音10本、48 kHz WAV、約57 MB）。外部の素材・取得なし | CC0-1.0（このリポジトリのコードで生成） | 写真の環境音（SPEC 5.9、6.8）。利用者が録音を `library.json` に足すときは、その条件を各項目の `license` に書き、来歴に残る |
 
 領域分割の候補と判断（2026-10-21）：ADE20Kで学習したモデルはどれも学習データの条件（非営利の研究・教育のみ）を満たさない。
 COCO系は画像ごとのFlickrのライセンスに従い、商用可とは言えない。利用者に (1) 学習モデルを使わない規則による検出、

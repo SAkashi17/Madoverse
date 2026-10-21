@@ -29,7 +29,18 @@
     resolution: '解像度（px/度）', horizon_tilt: '地平線の傾き（度）', sharpness_far: '遠景の鮮鋭度', sharpness_near: '近景の鮮鋭度',
     exposure_clipping: '白飛び・黒つぶれ', panorama_seam: '360度の左右端（SSIM）', near_people: '近くの人物', text: '文字',
   };
-  const motionLabels = { clouds: '雲', water: '水面', sway: '葉の揺れ' };
+  const motionLabels = {
+    clouds: '雲の流れ', shade: '雲の影', sea: '波', lake: 'さざ波', river: '流れ', waterfall: '滝の流れ', trees: '木の揺れ', plants: '草花の揺れ',
+    birds: '鳥', daylight: '光の変化', haze: 'かすみ',
+  };
+  const itemLabels = {
+    sky: '空・雲', sea: '海', lake: '湖・水面', river: '川', waterfall: '滝', trees: '木', plants: '草・植物・花', fire: '火', town: '町・通り',
+    mountain: '山', beach: '砂浜', movers: '人・動物・車', birds: '鳥', mist: 'かすみ',
+  };
+  const soundLabels = {
+    sea_bed: '波の音', lake_bed: '水音', river_bed: 'せせらぎ', waterfall_bed: '滝の音', leaves_bed: '葉ずれ', town_bed: '町のざわめき', fire_bed: '焚き火',
+    wind_bed: '風', waves: '打ち寄せる波', bird_calls: '鳥の声', bell: '鐘',
+  };
   const approximationLabels = {
     relative_depth: '奥行きは推定', assumed_depth_range: '距離の範囲は仮定', given_depth: '奥行きは与えられた値',
     inpainted_disocclusion: '隠れた所を補完', extrapolated_edges: '画面の外を外挿', static_depth: '奥行きは静止',
@@ -196,6 +207,37 @@
     if (previewJob && !data.jobs.some((j) => j.id === previewJob.id && j.state === 'preview_ready')) closePreview();
   }
 
+  // ---- the confirmation list (SPEC 5.9 step 6): every element with its motion and sound, On/Off ----
+  function renderItems(job) {
+    const list = $('#scene-items');
+    if (!list) return;
+    list.textContent = '';
+    for (const it of (job.result && job.result.scene_items) || []) {
+      const li = document.createElement('li');
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = !!it.enabled;
+      const nothing = !(it.motion || []).length && !(it.sound || []).length;
+      box.disabled = nothing;
+      box.addEventListener('change', async () => {
+        const want = box.checked;
+        if (await post(`${api}/jobs/${job.id}/items`, { [it.id]: want })) it.enabled = want;
+        else box.checked = !want;
+      });
+      label.appendChild(box);
+      const parts = [itemLabels[it.id] || it.id];
+      if (it.kind === 'detected') parts.push(`面積 ${percent(it.area_ratio)}、確信度 ${percent(it.confidence)}`);
+      const what = [...(it.motion || []).map((m) => motionLabels[m.replace(/[0-9]+$/, '')] || m), ...(it.sound || []).map((s) => soundLabels[s] || s)];
+      if (what.length) parts.push(`${[...new Set(what)].join('・')}`);
+      if ((it.candidates || []).includes('video_patch')) parts.push('部分動画の候補');
+      if (nothing && !(it.candidates || []).length) parts.push('動き・音なし');
+      label.appendChild(text('span', ` ${parts.join('：')}`));
+      li.appendChild(label);
+      list.appendChild(li);
+    }
+  }
+
   // ---- preview and approval ----
   function openPreview(job) {
     previewJob = job;
@@ -225,6 +267,7 @@
       lines.push(`動き: ${[...new Set(names)].join('、') || 'なし'}`);
     }
     for (const l of lines) quality.appendChild(text('li', l));
+    renderItems(job);
     const grid = $('#preview-images');
     grid.textContent = '';
     for (const point of (r.previews && r.previews.p7) || []) {

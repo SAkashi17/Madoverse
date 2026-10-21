@@ -80,6 +80,7 @@ class Studio:
             "library_dir": str(self.dir / "library"), "state_dir": str(self.dir / "state"), "work_dir": str(self.dir / "state" / "work"), "import_dir": str(self.dir / "import"),
             "screens_path": str(ROOT / "config/sample/madoverse/screens-l2.json"), "port": self.port, "window_url": "http://127.0.0.1:9",
             "depth_adapter": "mock", "preset": "veryfast", "retry_backoff_s": 0.2, "nice": 0,
+            "sound_library_dir": str(TMP / "sounds"),  # synthesized once by the first Studio that needs it
             "preview_env": {"LIBGL_ALWAYS_SOFTWARE": "1", "MESA_SHADER_CACHE_DISABLE": "true"},
         }
         self.config.update(overrides)
@@ -307,17 +308,37 @@ class Checks(unittest.TestCase):
                              {"resolution": "pass", "horizon_tilt": "pass", "sharpness_far": "pass", "sharpness_near": "pass",
                               "exposure_clipping": "pass", "panorama_seam": "not_run", "near_people": "not_run", "text": "not_run"})
             self.assertEqual([e.rstrip("0123456789") for e in r["motion_effects"]][:1], ["clouds"])
-            self.assertTrue({"water", "sway"} <= {e.rstrip("0123456789") for e in r["motion_effects"]}, r["motion_effects"])
+            self.assertTrue({"sea", "trees", "birds"} <= {e.rstrip("0123456789") for e in r["motion_effects"]}, r["motion_effects"])
             self.assertIn("procedural_motion", r["approximations"])
+            self.assertIn("procedural_sound", r["approximations"])
             self.assertEqual(r["validation"]["holes_px"], 0)
+            # The confirmation list (SPEC 5.9): switching the birds off before approval switches off their
+            # flight and their calls in the staged pack; unknown items and non-booleans are refused.
+            self.assertEqual({i["id"]: i["enabled"] for i in r["scene_items"]}, {"sky": True, "sea": True, "trees": True, "birds": True})
+            status, job = s.call("POST", f"/jobs/{photo}/items", {"birds": False})
+            self.assertEqual(status, 200, job)
+            self.assertFalse(next(i for i in job["result"]["scene_items"] if i["id"] == "birds")["enabled"])
+            self.assertEqual(s.call("POST", f"/jobs/{photo}/items", {"whales": True})[0], 400)
+            self.assertEqual(s.call("POST", f"/jobs/{photo}/items", {"sea": "yes"})[0], 400)
             self.assertEqual(s.call("POST", f"/jobs/{photo}/approve")[0], 200)
+            self.assertEqual(s.call("POST", f"/jobs/{photo}/items", {"birds": True})[0], 409, "installed packs are not changed")
             photo_pack = s.dir / "library" / r["pack_id"] / "1"
+            motion = json.loads((photo_pack / "motion.json").read_text())
+            sound = json.loads((photo_pack / "sound.json").read_text())
+            self.assertFalse(next(e for e in motion["effects"] if e["id"] == "birds")["enabled"])
+            self.assertFalse(next(p for p in sound["point_sources"] if p["id"] == "bird_calls")["enabled"])
+            self.assertTrue(next(e for e in motion["effects"] if e["id"].startswith("sea"))["enabled"])
             manifest = json.loads((photo_pack / "manifest.json").read_text())
             self.assertEqual((manifest["schema_version"], manifest["representation"], manifest["motion_file"]), (3, "layered_scene_image", "motion.json"))
             prov = json.loads((photo_pack / "provenance.json").read_text())
             self.assertEqual(prov["import"]["image_checks"]["pass"], True)
             self.assertEqual(prov["import"]["scene_elements"]["license"], "n/a", "the mock's elements are recorded as such")
             self.assertEqual(prov["import"]["motion_effects"], r["motion_effects"])
+            # M10: sound from the library, every sound's licence recorded, the confirmation list.
+            self.assertEqual(manifest["sound_file"], "sound.json")
+            self.assertEqual(set(prov["import"]["sound_sources"]), {"sea_bed", "leaves_bed", "bird_calls", "waves"})
+            self.assertTrue(prov["import"]["sounds"] and all(s["license"] == "CC0-1.0" for s in prov["import"]["sounds"]))
+            self.assertEqual({i["id"]: i["enabled"] for i in prov["import"]["scene_items"]}, {"sky": True, "sea": True, "trees": True, "birds": False})
             packs = {p["pack_id"]: p for p in s.call("GET", "/library")[1]["packs"]}
             self.assertEqual(len(packs), 2)
         finally:

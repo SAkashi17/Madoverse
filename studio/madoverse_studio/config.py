@@ -40,6 +40,10 @@ class StudioConfig:
     # Scene elements for the procedural motion of photos (SPEC 5.6; ADE20K-trained, personal use
     # only: docs/dependencies.md). Default: local/models/ade20k_mobilenetv2dilated_c1.onnx when present.
     segmentation_model_path: Path | None = None
+    # The ambient sound library (SPEC 5.9): synthesized by madoverse-make-sounds on first use; add
+    # licensed recordings to its library.json (docs/madoverse/import-studio.md).
+    sound_library_dir: Path = Path("sounds")
+    sounds_tool: Path = REPO_ROOT / "build" / "madoverse-make-sounds"
     quota_bytes: int = 8 * 2**30       # library plus unapproved packs (library_quota_gb 8)
     min_free_bytes: int = 3 * 2**30    # never start an import that would leave less free (min_free_disk_gb 3)
     nice: int = 10                     # SPEC 3.2: the Studio's work yields to the Window
@@ -93,6 +97,7 @@ def load_config(path: str | None = None) -> StudioConfig:
         work_dir=cache_home / "madoverse" / "work",
         import_dir=home / "Madoverse" / "import",
         screens_path=config_home / "madoverse" / "screens.json",
+        sound_library_dir=data_home / "madoverse" / "sounds",
     )
     file = Path(path) if path else config_home / "madoverse" / "studio.json"
     if not file.exists():

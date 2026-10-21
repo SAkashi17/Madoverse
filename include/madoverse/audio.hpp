@@ -3,7 +3,9 @@
 // Ambient audio (SPEC 11.3, 11.4, 12.6): a clip decoded once to float stereo at the output rate,
 // an AudioRenderer that follows the PlaybackClock on the device thread (drift measured every
 // second, resampling-rate trim above 20 ms, re-cue with a crossfade above 80 ms, 10 ms loop
-// crossfade, fades at pause/resume, volume ramps), and the miniaudio playback device.
+// crossfade, fades at pause/resume, volume ramps), and the miniaudio playback device. Instead of
+// one clip the renderer can play an AudioSignal, a pure function of content time (the
+// multi-source mix of sound.json, SPEC 6.8, F56) with the same following, fades and ramps.
 #include "madoverse/media_time.hpp"
 
 #include <cstdint>
@@ -28,6 +30,16 @@ struct AudioClip {
 // Decodes the first audio stream to stereo float at sampleRate. Throws when the decoded clip would
 // exceed maxBytes (clips are held in memory; long recordings need a streaming decoder, not done).
 AudioClip loadAudioClip(const std::string& path, int sampleRate, uint64_t maxBytes);
+
+// Sound as a function of absolute content position (loops of the timeline included, so loops
+// have no seam): the same positions always give the same samples, whatever was rendered before.
+class AudioSignal {
+public:
+    virtual ~AudioSignal() = default;
+    virtual int sampleRate() const = 0;
+    // Interleaved stereo frames at positions start + i * step (frames at sampleRate()).
+    virtual void render(double start, double step, uint32_t frames, float* out) const = 0;
+};
 
 struct AudioSyncSettings {
     int64_t measureIntervalNs = 1'000'000'000; // drift evaluated once per second
@@ -55,6 +67,7 @@ struct AudioStats {
 class AudioRenderer {
 public:
     AudioRenderer(std::shared_ptr<const AudioClip> clip, int outputRate, AudioSyncSettings settings = {});
+    AudioRenderer(std::shared_ptr<const AudioSignal> signal, int outputRate, AudioSyncSettings settings = {});
     // Time from a callback to the moment its first frame is heard (from the device's buffering).
     void setOutputLatency(int64_t ns);
     // The clock after any play, pause, seek, buffering or loop change (control thread).
@@ -73,6 +86,9 @@ private:
     void startCrossfade(double target);
 
     std::shared_ptr<const AudioClip> clip_;
+    std::shared_ptr<const AudioSignal> signal_;
+    int rate_ = 48000;              // the clip's or the signal's rate
+    std::vector<float> blockA_, blockB_; // signal blocks (device thread)
     int outputRate_;
     AudioSyncSettings settings_;
     mutable std::mutex mutex_;

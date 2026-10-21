@@ -624,10 +624,12 @@ void motion(RasterSceneRenderer& r) {
             return n;
         };
         // The plate is 512 px over about 6 m: 2 cm of margin is about 1.7 px.
-        const size_t none = check(R"({"id":"w","type":"water_ripple","node":"wall","mask":"all.png","amplitude_px":8,"enabled":false})");
+        const size_t none = check("");
         const size_t small = check(R"({"id":"w","type":"water_ripple","node":"wall","mask":"all.png","amplitude_px":0.5})");
         const size_t large = check(R"({"id":"w","type":"water_ripple","node":"wall","mask":"all.png","amplitude_px":8})");
+        const size_t off = check(R"({"id":"w","type":"water_ripple","node":"wall","mask":"all.png","amplitude_px":8,"enabled":false})");
         expect(none == 0, "T56 the plate covers every view of the volume (" + std::to_string(none) + " holes)");
+        expect(off > 100, "T56 a switched-off effect is checked at its amplitude too: the user may switch it on (SPEC 5.9)");
         expect(small == 0, "T56 a displacement within the margin shows no hole even at its largest (" + std::to_string(small) + ")");
         expect(large > 100, "T56 a displacement beyond the margin reads outside the plate: holes are found (" + std::to_string(large) + ")");
     }

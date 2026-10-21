@@ -94,7 +94,11 @@ struct MotionFrame {
 // timeNs: continuous content time (loop index x timeline + content time, so loops have no seam).
 // origin: where particles are placed around (the pack's S origin, the reference eye).
 // backgroundNodeId: the direction background's node (its sky_drift drifts in longitude).
-MotionFrame evaluateMotion(const MotionSpec& motion, int64_t timeNs, const Vec3& origin, const std::string& backgroundNodeId = "");
+// includeDisabled: validation's worst case (SPEC 5.9: the user may switch any effect on later).
+MotionFrame evaluateMotion(const MotionSpec& motion, int64_t timeNs, const Vec3& origin, const std::string& backgroundNodeId = "",
+                           bool includeDisabled = false);
+// The wind's gust at a time, 0 .. wind.gustStrength (shared by motion and sound, SPEC 6.8).
+double windGust(const MotionWind& wind, double timeS);
 
 // The largest UV displacement an effect can produce on its node, in source pixels (SPEC 6.5:
 // the extra inpainted margin must cover it). 0 for effects that do not displace.

@@ -445,13 +445,29 @@ struct WindowApp::Impl {
         for (const auto& a : pack->assets) {
             const std::string file = (std::filesystem::path(pack->directory) / a.path).string();
             if (a.kind == "video") o.videos.push_back({a.id, file});
-            if (a.kind == "audio") o.audioPath = file;
+            if (a.kind == "audio" && pack->soundFile.empty()) o.audioPath = file;
+        }
+        // sound.json (SPEC 6.8, F56): its assets decoded once, mixed on the content clock.
+        if (!pack->soundFile.empty()) {
+            const auto path = [&](const std::string& rel) { return (std::filesystem::path(pack->directory) / rel).string(); };
+            const SoundSpec spec = loadSound(path(pack->soundFile));
+            std::shared_ptr<const MotionSpec> motion;
+            if (!pack->motionFile.empty()) motion = std::make_shared<const MotionSpec>(loadMotion(path(pack->motionFile)));
+            std::map<std::string, std::shared_ptr<const AudioClip>> clips;
+            uint64_t budget = runtime.maxMediaCpuBytes / 2;
+            for (const auto& a : pack->assets)
+                if (a.kind == "audio") {
+                    auto clip = std::make_shared<const AudioClip>(loadAudioClip(path(a.path), 48000, budget));
+                    budget -= std::min<uint64_t>(budget, clip->samples.size() * sizeof(float));
+                    clips[a.id] = clip;
+                }
+            o.sound = std::make_shared<const SoundScene>(spec, clips, motion, pack->toWorld({0, 0, 0}), soundViewOf(checkScreens));
         }
         o.durationNs = pack->durationNs;
         o.loop = pack->loop && options.loop;
         o.loopTrimLastFrame = pack->loopTrimLastFrame;
         // A pack with procedural motion and no media still needs a running clock (SPEC F55).
-        const bool clockOnly = o.videos.empty() && o.audioPath.empty() && !pack->motionFile.empty();
+        const bool clockOnly = o.videos.empty() && o.audioPath.empty() && (!pack->motionFile.empty() || o.sound);
         if (clockOnly && o.durationNs <= 0) {
             o.durationNs = kClockOnlyTimelineNs;
             o.loop = true;
@@ -786,6 +802,7 @@ struct WindowApp::Impl {
             m.frames.clear();
             m.assets.clear();
         }
+        playback->noteReplayed(m);
         return m;
     }
 

@@ -12,7 +12,8 @@
 //               [--near M] [--far M] [--layers N] [--sample-fps F] [--work-width PX]
 //               [--model P] [--depth-input P] [--audio P] [--equirect] [--front-azimuth DEG]
 //               [--provenance FILE] [--duration-ns N] [--class-map PNG] [--debug-dir DIR]  I4-I7
-//               photos: [--segmentation-model P | --element-map PNG] [--no-motion]  procedural motion (M9)
+//               photos: [--segmentation-model P | --element-map PNG [--element-confidence PNG]] [--no-motion]
+//                       [--sound-library DIR]   procedural motion (M9), scene elements and sound (M10)
 //               [--cylindrical --vfov DEG [--view-hfov DEG]]  a cylindrical panorama (hfov x vfov)
 //               [--roll-deg D]  level a photo whose horizon rises D degrees to the right
 //   inspect PATH --projection perspective|cylindrical|equirectangular --hfov DEG
@@ -170,7 +171,8 @@ int run(int argc, char** argv) {
         const Args a(argc, argv, 2, {"--equirect", "--no-motion", "--cylindrical"});
         a.only({"--clip", "--image", "--output", "--id", "--title", "--version", "--screens", "--eye-volume", "--hfov", "--hfov-source", "--yaw", "--near", "--far",
                 "--layers", "--sample-fps", "--work-width", "--model", "--depth-input", "--audio", "--equirect", "--front-azimuth", "--provenance", "--duration-ns",
-                "--class-map", "--debug-dir", "--segmentation-model", "--element-map", "--no-motion", "--cylindrical", "--vfov", "--view-hfov", "--roll-deg"});
+                "--class-map", "--debug-dir", "--segmentation-model", "--element-map", "--no-motion", "--cylindrical", "--vfov", "--view-hfov", "--roll-deg",
+                "--element-confidence", "--sound-library"});
         ReconstructOptions o;
         o.clipPath = a.text("--clip");
         o.imagePath = a.text("--image");
@@ -204,6 +206,9 @@ int run(int argc, char** argv) {
         o.vfovDeg = a.number("--vfov", 0);
         o.viewHfovDeg = a.number("--view-hfov", o.viewHfovDeg);
         o.rollDeg = a.number("--roll-deg", 0);
+        o.elementConfidencePath = a.text("--element-confidence");
+        o.soundLibraryPath = a.text("--sound-library");
+        if (!o.elementConfidencePath.empty() && o.elementMapPath.empty()) throw UsageError("--element-confidence goes with --element-map");
         if (!o.segmentationModelPath.empty() && !o.elementMapPath.empty()) throw UsageError("give --segmentation-model or --element-map, not both");
         std::cout << reconstructJson(reconstructPack(o)) << '\n';
     } else if (command == "inspect") {

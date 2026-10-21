@@ -16,12 +16,19 @@ namespace madoverse {
 // The converted model's SHA-256 (scripts/fetch-segmentation-model.sh converts deterministically).
 extern const char* const kSegmentationModelSha256;
 
-enum class SceneElement { sky, water, foliage, waterfall };
-constexpr int kSceneElements = 4;
+// The elements of SPEC 5.9's table that ADE20K has classes for (snow has none: phase 2). In a
+// given element map (--element-map) the pixel value is the element's index + 1.
+enum class SceneElement { sky, sea, lake, river, waterfall, trees, plants, fire, town, mountain, beach, movers };
+constexpr int kSceneElements = 12;
 const char* toString(SceneElement);
-// ADE20K class indices (0-based) of an element: sky {sky}; water {water, sea, river, swimming
-// pool, lake}; foliage {tree, grass, plant, flower, palm}; waterfall {waterfall}.
+// ADE20K class indices (0-based): sky {sky}; sea {sea}; lake {water, swimming pool, lake};
+// river {river}; waterfall {waterfall}; trees {tree, palm}; plants {grass, plant, flower};
+// fire {fireplace}; town {building, road, sidewalk, house, skyscraper, path, tower}; mountain
+// {mountain, hill}; beach {sand}; movers {person, car, boat, bus, truck, airplane, van, ship,
+// minibike, animal, bicycle} (never moved: candidates for a partial video).
 const std::vector<int>& elementClasses(SceneElement);
+bool isWater(SceneElement);
+bool isFoliage(SceneElement);
 
 struct ElementMaps {
     // Per element: the summed class probability (0..1, CV_32F) at the image size.

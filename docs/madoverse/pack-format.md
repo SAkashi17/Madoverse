@@ -2,7 +2,8 @@
 
 WindowとStudioの唯一のデータ契約（SPEC 第6章）。手作り・取込・生成のどのパックも同じ規則で読み、検査し、表示する。
 この文書は表示コア（`madoverse-window`）が実装している規則そのもので、JSON Schemaは [schemas/manifest-v2.schema.json](../../schemas/manifest-v2.schema.json)
-と [schemas/manifest-v3.schema.json](../../schemas/manifest-v3.schema.json)（v3で増えたものは2.5節）、動きは [schemas/motion.schema.json](../../schemas/motion.schema.json)（9章）。
+と [schemas/manifest-v3.schema.json](../../schemas/manifest-v3.schema.json)（v3で増えたものは2.5節）、動きは [schemas/motion.schema.json](../../schemas/motion.schema.json)（9章）、
+音は [schemas/sound.schema.json](../../schemas/sound.schema.json)（10章）。
 読込の実装は `src/madoverse/pack.cpp`（`parsePackManifest`、`checkPackContent`）と `motion.cpp`、描画は `src/madoverse/scene.cpp`・`scene_gl.cpp`。
 Windowはv2とv3の両方を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3を書く。
 
@@ -54,7 +55,7 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 | キー | 内容 |
 |---|---|
 | `id` | 識別子（assets内で重複不可） |
-| `kind` | `video`、`audio`（パックに1件まで、環境音）、`image` |
+| `kind` | `video`、`audio`（`sound_file` がなければパックに1件まで、タイムラインに沿う環境音）、`image` |
 | `path` | ファイル |
 | `sha256` | 任意。64桁の小文字16進。あれば検査で照合 |
 | `timeline_offset_ns` | 動画・音声のみ。この版では `"0"` のみ |
@@ -112,7 +113,7 @@ v2のすべてに加えて：
 |---|---|
 | `representation: layered_scene_image` | 画像起点のD2（`depth_level: D2`）。レイヤーは画像（部分動画は `video_patch` の動きとして載せる） |
 | `motion_file` | `motion.json`（9章）。手続き的な動き |
-| `sound_file` | `sound.json`（SPEC 6.8、M10で実装） |
+| `sound_file` | `sound.json`（10章）。あれば音声の資産は何件でもよく、すべて `sound.json` から使われていること。タイムラインは要らない（Windowの時計で鳴る） |
 | `source_camera.hfov_deg` | 0〜360（円筒パノラマの素材も書ける。v2は0〜180） |
 | asset `projection: cylindrical` | 画像だけ。`hfov_deg`（0〜360）と `vfov_deg`（0〜180）が必須。xが方位に、yが仰角の正接に比例する。縦横比が画角と合わなければ警告 |
 | node `alpha_mask` | 主素材（画像）の被覆率を別のマスクで与える（1枚の画像を層に切り分ける）。`opaque: false` であること |
@@ -245,4 +246,36 @@ JSON Schemaは [schemas/motion.schema.json](../../schemas/motion.schema.json)、
   粒子は全体で500まで、マスクはプレートと同じ大きさ、`rect_px` はプレートの中。
 - 時刻に依存する値はCPUで倍精度で計算し、それぞれの周期（ノイズの格子は256単位）で巻き戻してからシェーダーへ渡す。100日以上動かしても精度が落ちない。
 - 変位の最大値（`amplitude_px`）は、取込の補完が手前の層の裏をその分だけ広く埋める量でもある（SPEC 6.5、T42）。
+
+## 10. sound.json（SPEC 6.8、F56）
+
+環境音を完成した1本に混ぜず、素材と配置の定義として持つ。Windowが共通再生時計の時刻（ループ番号×ループ長＋素材時刻）で混ぜる。
+JSON Schemaは [schemas/sound.schema.json](../../schemas/sound.schema.json)、読込と混合は `src/madoverse/sound.cpp`。未知のキーは拒否する。
+
+```json
+{"schema_version": 1, "seed": 1,
+ "beds": [{"id": "sea_bed", "asset_id": "sea_waves", "gain_db": -14, "wind_gain_db": 3}],
+ "point_sources": [
+  {"id": "waves", "asset_ids": ["wave_crash_1", "wave_crash_2"], "azimuth_deg": -10, "elevation_deg": -5, "distance_m": 80,
+   "gain_db": -22, "interval_s": [7, 16]},
+  {"id": "bird_calls", "asset_ids": ["gull_1", "gull_2", "gull_3"], "link": {"effect": "birds"}, "gain_db": -24, "interval_s": [6, 18], "enabled": false}]}
+```
+
+| キー | 内容 |
+|---|---|
+| `seed` | 0以上10^15未満の整数（既定1）。点音源の鳴る時刻と選ぶ素材を決める |
+| `beds[]` | 土台の音（4件まで）：`id`、`asset_id`、`gain_db`（−60〜6、既定−12）、`wind_gain_db`（0〜12、既定0：`motion.json` の風の突風が最も強いときに足す量）、`enabled` |
+| `point_sources[]` | 点音源（16件まで）：`id`、`asset_ids`（1〜16件。鳴るたびに1つ選ぶ）、`azimuth_deg`（−180〜180。Wの−Zが0、+Xが+90）、`elevation_deg`（−90〜90、既定0）、`distance_m`（0.5〜100000、既定30）、`gain_db`（−60〜6、既定−18）、`interval_s`（[最短, 最長]、0.5〜3600 s、既定[8, 25]）、`link`（`{"effect": 粒子の効果}`）、`enabled` |
+
+- 土台の音は自分の長さで繰り返す。末尾0.5秒（短い素材は長さの1/4）を先頭へ等電力で重ねてつなぐので、録音した素材も継ぎ目なくループする（2秒以上必要）。
+- 点音源の時刻：枠 k（平均間隔 (a+b)/2 ごと）に1回、枠の中央から ±(b−a)/4 ずらして鳴る。隣り合う音の間隔は必ず a〜b。時刻・素材・音量の揺らぎ（±2 dB）は
+  `seed`・`id`・枠番号だけで決まる（シーク・記録再生・別の起動で同じ）。点音源の素材は1回鳴るもの（30秒まで）。
+- `link` 付きの点音源は、その粒子（鳥など）のどれかが窓に見えている時だけ鳴り、最も近い粒子の方位・距離から聞こえる（`azimuth_deg` 等は不要）。
+  粒子の効果がOffなら鳴らない。
+- 定位：方位を左右へ等電力で振り分ける（正面は左右同じ、+90は右だけ）。正面から60°を超えると小さく（真後ろで−6 dB）、45°・90°・135°を超えるごとに、
+  また300 mより遠いと、高域を落とした版（8・4.5・2.5 kHz）を使う。
+- 土台の音の音量は10 msの格子で突風に追従し、点音源は両端10 msでフェードする。一時停止・シーク・風景の切替は環境音と同じフェード（SPEC 11.3）。
+- 状態（`/api/v1/status` の `playback.audio.mix`）：その時の動きの時刻、土台の音の現在の音量、直近30秒と次の1秒の点音源の出来事。
+- `madoverse-make-window-lab LIB sound_lab`（`make window-lab`）は、motion_labに土台の音（220＋330 Hz）、方位+60の点音源、カモメに連動する点音源を加えた
+  `sound_lab` を作る（T58）。
 

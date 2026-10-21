@@ -25,7 +25,7 @@ function element(tag = 'div') {
 }
 const elements = {};
 for (const id of ['studio', 'import-ui', 'import-dir', 'candidates', 'import-form', 'import-file', 'rights', 'author', 'url', 'license', 'title',
-  'loop-length', 'hfov', 'no-audio', 'projection', 'vfov', 'no-motion', 'import-start', 'import-close', 'jobs', 'preview', 'preview-title', 'quality', 'sweep', 'preview-images',
+  'loop-length', 'hfov', 'no-audio', 'projection', 'vfov', 'no-motion', 'scene-items', 'import-start', 'import-close', 'jobs', 'preview', 'preview-title', 'quality', 'sweep', 'preview-images',
   'approve', 'discard', 'library-edit', 'message']) elements[`#${id}`] = element();
 elements['#license'].value = '自分で撮影';
 elements['#loop-length'].value = '30';
@@ -104,7 +104,12 @@ const refresh = async () => { vm.runInContext(source, context); await settle(); 
     { id: 'j2', state: 'preview_ready', stage: 'I7', reason: '', source: { name: 'pano.mp4' }, decision: {},
       result: { pack_id: 'shore_abc123', version: 2, title: 'Shore', depth_level: 'D2', loop_s: 10, hfov_deg: 65, hfov_source: 'estimated',
         seam_ssim: 0.991, quality: { coverage_ratio: 0.63, parallax_coverage_ratio: 0.63, inpainted_ratio: 0.21, outpainted_ratio: 0.5, depth_tiles: 2, depth_tile_disagreement: 0.082 },
-        approximations: ['relative_depth', 'unmeasured_hfov', 'procedural_motion'], projection: 'cylindrical', motion_effects: ['clouds', 'water1', 'sway0', 'sway1'],
+        approximations: ['relative_depth', 'unmeasured_hfov', 'procedural_motion'], projection: 'cylindrical', motion_effects: ['clouds', 'sea1', 'trees0', 'trees1'],
+        scene_items: [
+          { id: 'sea', kind: 'detected', enabled: true, area_ratio: 0.25, confidence: 0.91, motion: ['sea1'], sound: ['sea_bed', 'waves'], candidates: [] },
+          { id: 'birds', kind: 'derived', enabled: false, from: ['sea', 'sky'], motion: ['birds'], sound: ['bird_calls'], candidates: [] },
+          { id: 'movers', kind: 'detected', enabled: false, area_ratio: 0.06, confidence: 0.8, motion: [], sound: [], candidates: ['video_patch'] },
+        ],
         image_checks: { pass: false, checks: [{ name: 'resolution', state: 'fail', value: 10, threshold: 25 }, { name: 'exposure_clipping', state: 'pass', value: 0, threshold: 0.08 }] },
         previews: { p7: [{ name: 'center', surfaces: ['A', 'B'] }, { name: 'upper_left', surfaces: ['A', 'B'] }],
           sweep: [{ name: 'sweep0', surfaces: ['A', 'B'] }, { name: 'sweep1', surfaces: ['A', 'B'] }] } } },
@@ -155,7 +160,22 @@ const refresh = async () => { vm.runInContext(source, context); await settle(); 
   assert.match(quality, /種類: 円筒パノラマ/);
   assert.match(quality, /奥行きのタイル 2 枚、重なりの食い違い 8%/);
   assert.match(quality, /画像の検査: 不合格のまま続行（解像度（px\/度） 10.0）/);
-  assert.match(quality, /動き: 雲、水面、葉の揺れ/);
+  assert.match(quality, /動き: 雲の流れ、波、木の揺れ/);
+  // The confirmation list (SPEC 5.9): each element with what it brings, switchable.
+  const rows = elements['#scene-items'].children;
+  const rowText = (row) => find(row, (e) => e.tag === 'span').textContent;
+  const rowBox = (row) => find(row, (e) => e.tag === 'input');
+  assert.equal(rows.length, 3);
+  assert.match(rowText(rows[0]), /海：面積 25%、確信度 91%：波・波の音・打ち寄せる波/);
+  assert.equal(rowBox(rows[0]).checked, true);
+  assert.equal(rowBox(rows[1]).checked, false);
+  assert.match(rowText(rows[2]), /人・動物・車.*部分動画の候補/);
+  assert.equal(rowBox(rows[2]).disabled, true, 'people are never moved: nothing to switch on');
+  rowBox(rows[1]).checked = true;
+  await rowBox(rows[1]).listeners.change();
+  await settle();
+  p = posts.pop();
+  assert.deepEqual([p.url, p.body], ['/studio/api/v1/jobs/j2/items', { birds: true }]);
   assert.equal(elements['#preview-images'].children.length, 4);
   assert.equal(elements['#preview-images'].children[0].children[0].src, '/studio/api/v1/jobs/j2/preview/p7/center/A.png');
   assert.equal(elements['#sweep'].src, '/studio/api/v1/jobs/j2/preview/sweep/sweep0/A.png');
