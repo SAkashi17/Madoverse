@@ -31,5 +31,10 @@ cv::Mat shifted(const cv::Mat& big, double dx, double dy, double scale, int w, i
 // 360x180 panorama: hue wheel by azimuth (continuous across +-180), white horizon line, a red
 // bar at azimuth 0, a blue bar at +90 (right), textured ground below the horizon.
 cv::Mat panorama(int w, int h, double waterOffsetPx);
+// M9 photos: a 1920x1080 landscape for 65 degrees (29.5 px/deg; level horizon with a light skyline,
+// a dark sea with level swell lines, textured ground), and a 360x180 panorama that continues across
+// 0/360 degrees (periodic colours, wrapped blocks).
+cv::Mat landscape();
+cv::Mat seamlessPanorama(int w, int h);
 
 } // namespace madoverse::importfx

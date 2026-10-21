@@ -2,6 +2,7 @@
 
 #include "madoverse/frame.hpp"
 #include "madoverse/http.hpp"
+#include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/playback.hpp"
 #include "madoverse/raster.hpp"
@@ -11,6 +12,12 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include <algorithm>
+#include <chrono>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <tuple>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -54,8 +61,9 @@ struct Offline {
     std::unique_ptr<PlaybackSession> playback;
     std::unique_ptr<RasterSceneRenderer> renderer;
     MediaSample media;
+    int64_t timeNs = 0;
 
-    explicit Offline(const OfflineOptions& o) {
+    explicit Offline(const OfflineOptions& o) : timeNs(o.timeNs) {
         runtime = loadRuntimeConfig(o.runtimePath);
         screens = loadScreens(o.screensPath);
         pack = loadPackManifest(packDirectory(o));
@@ -84,9 +92,16 @@ struct Offline {
         renderer->commitScene();
     }
 
-    RenderedSet render(const Vec3& eye, RenderMode mode, uint64_t number) {
+    // forced: validation only, every displacing motion at its amplitude in that direction (SPEC 6.5).
+    RenderedSet render(const Vec3& eye, RenderMode mode, uint64_t number, const std::array<float, 2>* forced = nullptr, bool motionOff = false) {
         ViewFamily f;
         f.frameSetNumber = number;
+        f.motionTimeNs = timeNs;
+        f.motionOff = motionOff;
+        if (forced) {
+            f.forceDisplacement = true;
+            f.forcedDirection = *forced;
+        }
         f.eye.renderEyeWorldM = eye;
         f.packId = pack.id;
         f.packVersion = pack.version;
@@ -214,8 +229,23 @@ int validatePack(const OfflineOptions& o) {
             out << ",\"coverage\":[";
             uint64_t holes = 0, edges = 0, backs = 0, number = 1;
             first = true;
-            for (const auto& [name, eye] : scene.points(p15)) {
-                const RenderedSet set = scene.render(eye, RenderMode::coverage, number++);
+            // With procedural motion, also every displacing effect at its largest displacement in
+            // eight directions (SPEC 6.5: no unfilled pixel may show at any phase).
+            std::vector<std::pair<std::string, std::optional<std::array<float, 2>>>> phases{{"", std::nullopt}};
+            bool displaces = false;
+            if (!scene.pack.motionFile.empty())
+                for (const auto& e : loadMotion((fs::path(scene.pack.directory) / scene.pack.motionFile).string()).effects)
+                    displaces = displaces || (e.enabled && maxDisplacementPx(e) > 0);
+            if (displaces)
+                for (int k = 0; k < 8; ++k) {
+                    const double a = k * M_PI / 4;
+                    phases.push_back({"_motion" + std::to_string(k * 45), std::array<float, 2>{float(std::cos(a)), float(std::sin(a))}});
+                }
+            std::vector<std::tuple<std::string, Vec3, std::optional<std::array<float, 2>>>> runs;
+            for (const auto& [pointName, point] : scene.points(p15))
+                for (const auto& [phase, direction] : phases) runs.emplace_back(pointName + phase, point, direction);
+            for (const auto& [name, eye, direction] : runs) {
+                const RenderedSet set = scene.render(eye, RenderMode::coverage, number++, direction ? &*direction : nullptr);
                 for (const auto& s : set.surfaces) {
                     uint64_t h = 0, e = 0, b = 0;
                     for (size_t k = 0; k + 3 < s.rgba.size(); k += 4) {
@@ -238,6 +268,30 @@ int validatePack(const OfflineOptions& o) {
             }
             out << "],\"coverage_totals\":{\"holes_px\":" << holes << ",\"layer_edge_px\":" << edges << ",\"back_face_px\":" << backs << '}';
             pass = pass && holes == 0 && edges == 0 && backs == 0;
+            if (!scene.pack.motionFile.empty()) {
+                // Motion cost (SPEC 12.7): a cycle's drawing (all surfaces, with readback) from the centre
+                // eye with and without the motion; the median difference against motion.max_cost_ms.
+                // Judged on a hardware renderer only: software GL timings say nothing about the display host.
+                const Vec3 centre = center(intersect(scene.pack.supportedEyeVolume,
+                                                     screens->hasObservationVolume ? screens->observationVolume : scene.pack.supportedEyeVolume));
+                auto median = [&](bool off) {
+                    std::vector<double> ms;
+                    for (int k = 0; k < 11; ++k) {
+                        const auto t0 = std::chrono::steady_clock::now();
+                        scene.render(centre, RenderMode::colour, number++, nullptr, off);
+                        ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+                    }
+                    std::sort(ms.begin(), ms.end());
+                    return ms[ms.size() / 2];
+                };
+                median(false); // warm up shader variants
+                const double without = median(true), with = median(false), cost = std::max(0.0, with - without);
+                const bool judged = !scene.renderer->softwareRenderer();
+                out << ",\"motion_cost\":{\"cost_ms\":" << cost << ",\"cycle_with_ms\":" << with << ",\"cycle_without_ms\":" << without
+                    << ",\"max_cost_ms\":" << scene.runtime.motionMaxCostMs << ",\"judged\":" << (judged ? "true" : "false")
+                    << ",\"note\":" << jsonQuote(judged ? "" : "software renderer: not judged") << '}';
+                if (judged && cost > scene.runtime.motionMaxCostMs) pass = false;
+            }
         } else if (!screens)
             out << ",\"coverage\":\"not_run (needs --screens)\"";
         out << ",\"pass\":" << (pass ? "true" : "false") << '}';

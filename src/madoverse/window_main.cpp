@@ -70,7 +70,7 @@ void usage(std::ostream& out) {
            "                       --pack shows a scene pack (manifest v2), --scene a pack of the library; without\n"
            "                       either, runtime startup_scene (default: the last one used). /control switches scenes.\n"
            "  --render-preview --screens PATH (--pack DIR | --scene ID[@VERSION] [--library DIR]) --output DIR\n"
-           "        [--eye X,Y,Z | --points p7|p15|sweep] [--time-ms T] [--runtime PATH]\n"
+           "        [--eye X,Y,Z | --points p7|p15|sweep] [--time-ms T | --time-ns T] [--runtime PATH]\n"
            "                       render the pack offline with the Window's renderer: DIR/<point>/<surface>.png\n"
            "  --validate-pack DIR [--screens PATH] [--runtime PATH] [--output DIR]\n"
            "                       check a pack (files, timing, colour, geometry, provenance; with --screens also\n"
@@ -342,6 +342,11 @@ int main(int argc, char** argv) {
                     const double ms = std::stod(v);
                     valid = std::isfinite(ms) && ms >= 0;
                     o.timeNs = int64_t(std::llround(ms * 1e6));
+                } else if (preview && key == "--time-ns") {
+                    // Exact content time (a recorded cycle's media.csv value, for comparing procedural motion).
+                    size_t used = 0;
+                    o.timeNs = std::stoll(v, &used);
+                    valid = used == v.size() && o.timeNs >= 0;
                 } else if (preview && key == "--eye") {
                     madoverse::Vec3 eye;
                     valid = parseEye(v, eye);

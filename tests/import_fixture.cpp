@@ -220,4 +220,45 @@ cv::Mat panorama(int w, int h, double waterOffsetPx) {
     return out;
 }
 
+// A 1920x1080 landscape for 65 degrees (29.5 px/deg): a sky gradient, a level sea horizon at 42 %
+// with a skyline of light blocks, a dark sea with level swell lines, textured ground in front.
+cv::Mat landscape() {
+    const int w = 1920, h = 1080, horizon = 454;
+    cv::Mat img(h, w, CV_8UC3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            img.at<cv::Vec3b>(y, x) = y < horizon ? cv::Vec3b(uint8_t(235 - y / 6), uint8_t(200 - y / 8), uint8_t(150 - y / 6)) : cv::Vec3b(70, 50, 25);
+    cv::RNG rng(5);
+    for (int x = 0; x < w;) {
+        const int bw = rng.uniform(30, 120), bh = rng.uniform(20, 140);
+        cv::rectangle(img, {x, horizon - bh}, {x + bw - 1, horizon - 1}, cv::Scalar(rng.uniform(150, 220), rng.uniform(150, 220), rng.uniform(150, 220)), cv::FILLED);
+        x += bw + rng.uniform(0, 60);
+    }
+    for (int y = horizon + 12; y < 700; y += 18) cv::line(img, {0, y}, {w - 1, y}, cv::Scalar(100, 80, 50), 1);
+    cv::Mat ground;
+    cv::resize(texture(960, 190, 31), ground, {w, h - 700}, 0, 0, cv::INTER_NEAREST);
+    ground.copyTo(img.rowRange(700, h));
+    return img;
+}
+
+// A 360x180 panorama that continues across 0/360 degrees: periodic sky and ground, wrapped blocks.
+cv::Mat seamlessPanorama(int w, int h) {
+    cv::Mat img(h, w, CV_8UC3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const double az = 2 * kPi * (x + 0.5) / w, el = (0.5 - (y + 0.5) / h) * 180;
+            double g = 0;
+            for (int f = 1; f <= 24; ++f) g += std::sin(f * az + f * f * 0.7 + y * 0.03 * (f % 3)) / f;
+            img.at<cv::Vec3b>(y, x) = el > 0 ? cv::Vec3b(uint8_t(170 + 40 * std::sin(az)), uint8_t(150 + 40 * std::cos(az)), uint8_t(110 + el / 2))
+                                             : cv::Vec3b(uint8_t(90 + 30 * g), uint8_t(110 + 30 * g), uint8_t(80 + 20 * g));
+        }
+    cv::RNG rng(9);
+    for (int i = 0; i < 30; ++i) {
+        const int x = rng.uniform(0, w), y = rng.uniform(h / 2 - 60, h / 2 + 120), bw = rng.uniform(10, 60), bh = rng.uniform(10, 50);
+        const cv::Scalar c(rng.uniform(0, 255), rng.uniform(0, 255), rng.uniform(0, 255));
+        for (int shift : {0, -w}) cv::rectangle(img, {x + shift, y}, {x + shift + bw, y + bh}, c, cv::FILLED); // wraps
+    }
+    return img;
+}
+
 } // namespace madoverse::importfx

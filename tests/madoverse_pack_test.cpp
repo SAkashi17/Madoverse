@@ -3,6 +3,7 @@
 // (files, hashes, timing, RGB/matte alignment, geometry in front of a screen, quality numbers,
 // provenance), the read-only library, eye point sets P7/P15, the planar video pack, half floats.
 #include "madoverse/json.hpp"
+#include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/scene.hpp"
 #include "media_fixture.hpp"
@@ -16,6 +17,8 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <sstream>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -351,6 +354,150 @@ void pointsAndPlanes() {
     expect(d0.depthLevel == "D0" && !d0.depthWindow(), "F14 a planar video is not a depth window");
 }
 
+// ---- M9: manifest v3, motion.json (SPEC 6.4, 6.7; T56 data part) ----------------------------------
+
+std::string v3(const std::string& extraTop, const std::string& assets, const std::string& nodes, const std::string& representation = "layered_scene_image") {
+    return "{\"schema_version\":3,\"id\":\"img\",\"version\":1,\"representation\":\"" + representation +
+           "\",\"depth_level\":\"D2\",\"origin\":\"authored\",\"world_units\":\"meters\","
+           "\"supported_eye_volume\":{\"min_m\":[-0.2,-0.15,0.6],\"max_m\":[0.2,0.15,1.2]}," +
+           extraTop + "\"assets\":[" + assets + "],\"nodes\":[" + nodes + "]}";
+}
+const std::string kPlate = R"({"id":"plate","kind":"image","path":"plate.png"})";
+const std::string kPano = R"({"id":"plate","kind":"image","path":"plate.png","projection":"cylindrical","hfov_deg":120,"vfov_deg":40})";
+std::string flat(const std::string& id, double z, const std::string& extra = "") {
+    std::ostringstream o;
+    o << R"({"id":")" << id << R"(","geometry":"plane","asset_id":"plate","corners_m":{"bottom_left":[-1,-1,)" << z << R"(],"bottom_right":[1,-1,)" << z
+      << R"(],"top_left":[-1,1,)" << z << "]}" << extra << "}";
+    return o.str();
+}
+
+void manifestV3() {
+    const PackManifest p = parsePackManifest(
+        v3(R"("motion_file":"motion.json","sound_file":"sound.json","eye_z_mode":"fixed",)", kPano,
+           flat("far", -10) + "," + R"({"id":"mid","geometry":"mesh","mesh":"mid.glb","asset_id":"plate","opaque":false},)" +
+               flat("near", -2, R"(,"alpha_mask":"near_alpha.png","opaque":false)")),
+        "");
+    expect(p.schemaVersion == 3 && p.representation == "layered_scene_image" && p.motionFile == "motion.json" && p.soundFile == "sound.json" &&
+               p.assets[0].projection == "cylindrical" && *p.assets[0].hfovDeg == 120 && p.nodes[2].alphaMask == "near_alpha.png",
+           "T56 a v3 image-based D2 manifest parses (cylindrical plate, textured GLB layer, alpha mask, motion and sound files)");
+    auto bad = [](const std::string& text, const std::string& fragment, const std::string& what) {
+        expectFailure([&] { parsePackManifest(text, ""); }, fragment, "T56 " + what);
+    };
+    const std::string two = flat("a", -5) + "," + flat("b", -9);
+    auto asV2 = [](std::string t) { return t.replace(t.find("\"schema_version\":3"), 18, "\"schema_version\":2"); };
+    bad(asV2(v3("", kPlate, two)), "schema_version 3", "layered_scene_image needs v3");
+    bad(asV2(v3(R"("motion_file":"m.json",)", kPlate, two, "layered_scene_video")), "schema_version 3", "motion_file needs v3");
+    bad(asV2(v3("", kPano, two, "layered_scene_video")), "schema_version 3", "cylindrical needs v3");
+    bad(asV2(v3("", kPlate, flat("a", -5, R"(,"alpha_mask":"m.png","opaque":false)") + "," + flat("b", -9), "layered_scene_video")), "schema_version 3",
+        "alpha_mask needs v3");
+    bad(v3("", R"({"id":"plate","kind":"image","path":"p.png","projection":"cylindrical","hfov_deg":120})", two), "hfov_deg and vfov_deg",
+        "cylindrical needs both angles");
+    bad(v3("", R"({"id":"plate","kind":"image","path":"p.png","hfov_deg":120})", two), "cylindrical", "angles belong to cylindrical images");
+    bad(v3("", kPlate, flat("a", -5, R"(,"alpha_mask":"m.png")") + "," + flat("b", -9)), "not opaque", "an alpha-masked layer is transparent");
+    bad(v3(R"("timeline":{"duration_ns":"4000000000","loop":true},)", kPlate + R"(,{"id":"v","kind":"video","path":"v.mkv"})",
+           R"({"id":"a","geometry":"plane","asset_id":"v","corners_m":{"bottom_left":[-1,-1,-5],"bottom_right":[1,-1,-5],"top_left":[-1,1,-5]}},)" + flat("b", -9)),
+        "video_patch", "image-based layers are images (videos only as partial videos)");
+    bad(v3("", kPlate, flat("a", -5)), "two finite layers", "an image-based D2 still needs depth layers");
+    expectFailure([&] { parsePackManifest(asV2(v3("", kPlate, R"({"id":"m","geometry":"mesh","mesh":"m.glb","asset_id":"plate"},)" + flat("b", -9), "layered_scene_video")), ""); },
+                  "schema_version 3", "T56 a GLB with an image needs v3");
+
+    // motion.json: every type, then the refusals.
+    const std::string all = R"({"schema_version":1,"wind":{"direction_deg":250,"speed":0.4,"gust_strength":0.3,"seed":1729},"effects":[
+      {"id":"clouds","type":"sky_drift","node":"sky","mask":"m/c.png","speed_deg_per_min":1.5},
+      {"id":"shade","type":"cloud_shadow","node":"far","strength":0.15},
+      {"id":"sea","type":"water_ripple","node":"far","mask":"m/w.png","amplitude_px":1.5,"wavelength_px":24,"glint":0.6,"flow_deg":10},
+      {"id":"palms","type":"foliage_sway","node":"mid","mask":"m/f.png","amplitude_px":3,"frequency_hz":0.4},
+      {"id":"haze","type":"mist","between":["far","mid"],"density":0.12},
+      {"id":"gulls","type":"particles","kind":"birds","count":6,"depth_m":[20,80],"path":"soaring"},
+      {"id":"falls","type":"video_patch","node":"far","mask":"m/v.png","asset_id":"falls","rect_px":[10,10,90,60],"enabled":false},
+      {"id":"dusk","type":"light_drift","period_min":30,"amplitude":0.05}]})";
+    const MotionSpec m = parseMotion(all);
+    expect(m.effects.size() == 8 && m.wind.seed == 1729 && m.find("falls") && !m.find("falls")->enabled && m.find("sea")->flowDeg &&
+               m.find("gulls")->count == 6,
+           "T56 motion.json with every type parses");
+    auto badMotion = [&](const std::string& from, const std::string& to, const std::string& fragment, const std::string& what) {
+        std::string t = all;
+        const size_t at = t.find(from);
+        if (at == std::string::npos) throw std::runtime_error("test text not found: " + from);
+        t.replace(at, from.size(), to);
+        expectFailure([&] { parseMotion(t); }, fragment, "T56 " + what);
+    };
+    badMotion("\"type\":\"mist\"", "\"type\":\"rainbow\"", "unknown type", "an unknown type is an error, never ignored");
+    badMotion("\"amplitude_px\":1.5", "\"amplitude_px\":9", "must be in", "water amplitude limit");
+    badMotion("\"amplitude_px\":3", "\"amplitude_px\":13", "must be in", "sway amplitude limit");
+    badMotion("\"count\":6", "\"count\":501", "must be in", "particle count limit");
+    badMotion("\"depth_m\":[20,80]", "\"depth_m\":[80,20]", "near must be below far", "particle depth order");
+    badMotion("\"path\":\"soaring\"", "\"path\":\"falling\"", "does not suit", "particle path suits the kind");
+    badMotion("\"between\":[\"far\",\"mid\"]", "\"between\":[\"far\",\"far\"]", "two different", "mist between two layers");
+    badMotion("\"node\":\"mid\",\"mask\":\"m/f.png\",", "\"node\":\"mid\",", "missing \"mask\"", "a sway needs its weight map");
+    badMotion("\"glint\":0.6", "\"glint\":0.6,\"colour\":1", "unknown key", "unknown keys");
+    badMotion("\"seed\":1729", "\"seed\":1.5", "integer", "integer seed");
+    badMotion("\"rect_px\":[10,10,90,60]", "\"rect_px\":[90,10,10,60]", "empty rectangle", "patch rectangle");
+    expectFailure([&] { parseMotion(R"({"schema_version":2,"effects":[]})"); }, "must be 1", "T56 motion schema version");
+
+    // References against a pack.
+    PackManifest pack;
+    pack = parsePackManifest(v3(R"("motion_file":"motion.json","timeline":{"duration_ns":"4000000000","loop":true},)",
+                                kPlate + R"(,{"id":"pano","kind":"image","path":"s.png","projection":"equirectangular_360x180"},{"id":"falls","kind":"video","path":"f.mkv"})",
+                                R"({"id":"sky","geometry":"infinite_direction_background","asset_id":"pano"},)" + flat("far", -10) + "," +
+                                    flat("mid", -5, R"(,"opaque":false)")),
+                             "");
+    checkMotionReferences(m, pack);
+    auto badRef = [&](const std::string& extra, const std::string& fragment, const std::string& what) {
+        std::string t = all;
+        t.replace(t.rfind("]}"), 2, "," + extra + "]}");
+        expectFailure([&] { checkMotionReferences(parseMotion(t), pack); }, fragment, "T56 " + what);
+    };
+    badRef(R"({"id":"x","type":"water_ripple","node":"nowhere","mask":"m.png"})", "unknown node", "unknown node");
+    badRef(R"({"id":"x","type":"cloud_shadow","node":"sky"})", "finite layer", "only the sky drifts on the background");
+    badRef(R"({"id":"x","type":"light_drift"})", "one light_drift", "one light drift");
+    badRef(R"({"id":"x","type":"particles","kind":"snow","count":495,"depth_m":[2,8]})", "particles in all", "the particle total is bounded");
+    badRef(R"({"id":"x","type":"video_patch","node":"mid","mask":"m.png","asset_id":"plate","rect_px":[0,0,4,4]})", "must be a video",
+           "a partial video is a video");
+    badRef(R"({"id":"x1","type":"cloud_shadow","node":"far"},{"id":"x2","type":"cloud_shadow","node":"far"},{"id":"x3","type":"cloud_shadow","node":"far"})",
+           "more than 4 effects", "at most four effects on a node");
+
+    // Evaluation: a function of time, wind and seed only, small numbers at any time, bounded displacement.
+    const Vec3 origin{0, 0, 0.8};
+    const MotionFrame a = evaluateMotion(m, 7'500'000'000, origin, "sky"), b = evaluateMotion(m, 7'500'000'000, origin, "sky"),
+                      c = evaluateMotion(m, 7'600'000'000, origin, "sky");
+    bool same = a.nodeEffects.size() == b.nodeEffects.size() && a.particles.size() == b.particles.size() && a.background.lonOffset == b.background.lonOffset;
+    for (size_t i = 0; same && i < a.nodeEffects.size(); ++i) same = a.nodeEffects[i].uniform.a == b.nodeEffects[i].uniform.a && a.nodeEffects[i].uniform.b == b.nodeEffects[i].uniform.b;
+    for (size_t i = 0; same && i < a.particles.size(); ++i) same = portal::length(a.particles[i].positionW - b.particles[i].positionW) == 0;
+    expect(same, "T56 the same time gives the same motion");
+    expect(a.nodeEffects.size() == 4 && a.background.active && a.particles.size() == 6, "T56 enabled effects only; the sky drift goes to the background");
+    bool moved = false;
+    for (size_t i = 0; i < a.particles.size(); ++i) moved = moved || portal::length(a.particles[i].positionW - c.particles[i].positionW) > 0;
+    expect(moved && a.background.lonOffset != c.background.lonOffset, "T56 another time moves");
+    for (const auto& p : a.particles) {
+        const double d = portal::length(p.positionW - origin);
+        expect(d > 20 * 0.9 && d < 80 * 1.1, "T56 birds stay in their depth range");
+    }
+    const MotionFrame late = evaluateMotion(m, int64_t(99) * 86400 * 1'000'000'000, origin, "sky");
+    for (const auto& e : late.nodeEffects)
+        for (float v : e.uniform.b) expect(std::isfinite(v) && std::abs(v) <= 256, "T56 values stay small after 99 days (wrapped phases)");
+    expect(late.background.lonOffset >= 0 && late.background.lonOffset < 1, "T56 the sky drift offset wraps");
+    expect(maxDisplacementPx(*m.find("sea")) == 1.5 && maxDisplacementPx(*m.find("palms")) == 3 && maxDisplacementPx(*m.find("shade")) == 0,
+           "T56 largest displacement per effect");
+    // Gusts: within [0, gust_strength] and not constant.
+    double lo = 1, hi = 0;
+    for (int s = 0; s < 600; ++s) {
+        const double g = evaluateMotion(m, int64_t(s) * 1'000'000'000, origin, "sky").gust;
+        lo = std::min(lo, g);
+        hi = std::max(hi, g);
+    }
+    expect(lo >= 0 && hi <= 0.3 + 1e-12 && hi > 0.05 && lo < 0.01, "T56 gusts come and go within gust_strength");
+
+    // A GLB with UVs (an image-based layer) round-trips.
+    MeshData quad;
+    quad.positions = {-1, -1, -5, 1, -1, -5, -1, 1, -5, 1, 1, -5};
+    quad.uvs = {0, 1, 1, 1, 0, 0, 1, 0};
+    quad.indices = {0, 1, 3, 0, 3, 2};
+    writeGlb((work / "quad.glb").string(), quad, {0, 0, 0});
+    const MeshData back = loadGlb((work / "quad.glb").string());
+    expect(back.uvs == quad.uvs && back.positions == quad.positions && back.indices == quad.indices, "T56 GLB TEXCOORD_0 round trip");
+}
+
 } // namespace
 
 int main() {
@@ -363,12 +510,13 @@ int main() {
         contentChecks();
         library();
         pointsAndPlanes();
+        manifestV3();
         fs::remove_all(work);
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         fs::remove_all(work);
         return 1;
     }
-    std::cout << "madoverse packs: " << checks << " checks passed (JSON, manifest v2, meshes/GLB, alpha, content checks, library, P7/P15)\n";
+    std::cout << "madoverse packs: " << checks << " checks passed (JSON, manifest v2/v3, meshes/GLB, alpha, content checks, library, P7/P15, T56 motion.json)\n";
     return 0;
 }

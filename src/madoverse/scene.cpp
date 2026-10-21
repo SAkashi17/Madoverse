@@ -105,10 +105,24 @@ PreparedScene prepareScene(const PackManifest& p, const std::map<std::string, Vi
             s.textures.push_back(textureFrom(id, loadColourImage(file(a.path), a.transfer, a.alpha), a.projection == "equirectangular_360x180"));
         return id;
     };
-    auto maskTexture = [&](const std::string& path) {
+    auto maskTexture = [&](const std::string& path, bool wrapU = false) {
         const std::string id = "mask:" + path;
-        if (textureIds.insert(id).second) s.textures.push_back(textureFrom(id, loadMaskImage(file(path)), false));
+        if (textureIds.insert(id).second) s.textures.push_back(textureFrom(id, loadMaskImage(file(path)), wrapU));
         return id;
+    };
+    // Procedural motion (SPEC 6.7, F55): parsed and checked against the pack here, off the render thread.
+    if (!p.motionFile.empty()) {
+        auto motion = std::make_shared<MotionSpec>(loadMotion(file(p.motionFile)));
+        checkMotionReferences(*motion, p);
+        s.motion = motion;
+        s.motionOrigin = p.toWorld({0, 0, 0});
+    }
+    auto effectsOn = [&](const std::string& nodeId) {
+        std::vector<const MotionEffect*> out;
+        if (s.motion)
+            for (const auto& e : s.motion->effects)
+                if (e.node == nodeId && e.type != MotionType::videoPatch) out.push_back(&e);
+        return out;
     };
     auto binding = [&](const std::string& video, const std::string& matte, bool wrapU) {
         const std::string id = video + "|" + matte;
@@ -135,6 +149,10 @@ PreparedScene prepareScene(const PackManifest& p, const std::map<std::string, Vi
             const PackAsset& a = *p.asset(n.assetId);
             if (a.kind == "image") out.mainTexture = imageTexture(a);
             else out.mainBinding = binding(a.id, "", true);
+            for (const MotionEffect* e : effectsOn(n.id)) { // sky_drift only (checked)
+                s.backgroundNodeId = n.id;
+                s.backgroundSkyMask = maskTexture(e->mask, true);
+            }
             s.nodes.push_back(std::move(out));
             continue;
         }
@@ -190,6 +208,25 @@ PreparedScene prepareScene(const PackManifest& p, const std::map<std::string, Vi
                 out.dynamicTransform = {0, 0, float(1 / vw), float(1 / vh)};
                 out.maskTexture = maskTexture(n.dynamicMask);
             }
+            if (!n.alphaMask.empty()) out.alphaMaskTexture = maskTexture(n.alphaMask);
+            // A partial video (video_patch) is a dynamic region over its plate rectangle (SPEC 5.8, 6.7).
+            if (s.motion)
+                for (const auto& e : s.motion->effects)
+                    if (e.type == MotionType::videoPatch && e.node == n.id && e.enabled && main.kind == "image") {
+                        const LinearImage plate = loadMaskImage(file(e.mask));
+                        const auto& r = e.rectPx;
+                        const double pw = double(plate.width), ph = double(plate.height);
+                        out.dynamicBinding = binding(e.assetId, "", false);
+                        out.dynamicTransform = {float(r[0] / pw), float(r[1] / ph), float(pw / (r[2] - r[0])), float(ph / (r[3] - r[1]))};
+                        out.maskTexture = maskTexture(e.mask);
+                        out.maskTransform = {0, 0, 1, 1};
+                    }
+            size_t slot = 0;
+            for (const MotionEffect* e : effectsOn(n.id)) {
+                out.effectIds.push_back(e->id);
+                if (!e->mask.empty()) out.effectMasks[slot] = maskTexture(e->mask);
+                ++slot;
+            }
         }
         Vec3 sum{};
         const size_t count = out.vertices.size() / 9;
@@ -197,6 +234,31 @@ PreparedScene prepareScene(const PackManifest& p, const std::map<std::string, Vi
         out.centroid = sum / double(std::max<size_t>(1, count));
         s.nodes.push_back(std::move(out));
     }
+    // Mist (SPEC 5.6): a plane facing the reference eye half way between its two layers, wide enough
+    // for every surface's view; its effect draws drifting translucent noise on it.
+    if (s.motion)
+        for (const auto& e : s.motion->effects) {
+            if (e.type != MotionType::mist) continue;
+            double depth = 0;
+            for (const auto& id : e.between)
+                for (const auto& node : s.nodes)
+                    if (node.id == id) depth += std::max(0.5, s.motionOrigin.z - node.centroid.z) / 2;
+            PreparedNode mist;
+            mist.id = "mist:" + e.id;
+            mist.opaque = false;
+            mist.mist = true;
+            mist.effectIds = {e.id};
+            const double halfW = depth * std::tan(70.0 * M_PI / 180), halfH = depth * std::tan(40.0 * M_PI / 180);
+            const Vec3 c{s.motionOrigin.x, s.motionOrigin.y, s.motionOrigin.z - depth};
+            const std::array<Vec3, 4> corners{Vec3{c.x - halfW, c.y - halfH, c.z}, Vec3{c.x + halfW, c.y - halfH, c.z}, Vec3{c.x - halfW, c.y + halfH, c.z},
+                                              Vec3{c.x + halfW, c.y + halfH, c.z}};
+            const std::array<std::array<float, 2>, 4> uv{{{0, 1}, {1, 1}, {0, 0}, {1, 0}}};
+            for (size_t k = 0; k < 4; ++k)
+                mist.vertices.insert(mist.vertices.end(), {float(corners[k].x), float(corners[k].y), float(corners[k].z), uv[k][0], uv[k][1], 1, 1, 1, 1});
+            mist.indices = {0, 1, 3, 0, 3, 2};
+            mist.centroid = c;
+            s.nodes.push_back(std::move(mist));
+        }
     return s;
 }
 

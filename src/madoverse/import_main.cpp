@@ -12,17 +12,27 @@
 //               [--near M] [--far M] [--layers N] [--sample-fps F] [--work-width PX]
 //               [--model P] [--depth-input P] [--audio P] [--equirect] [--front-azimuth DEG]
 //               [--provenance FILE] [--duration-ns N] [--class-map PNG] [--debug-dir DIR]  I4-I7
+//               photos: [--segmentation-model P | --element-map PNG] [--no-motion]  procedural motion (M9)
+//               [--cylindrical --vfov DEG [--view-hfov DEG]]  a cylindrical panorama (hfov x vfov)
+//               [--roll-deg D]  level a photo whose horizon rises D degrees to the right
+//   inspect PATH --projection perspective|cylindrical|equirectangular --hfov DEG
+//           [--segmentation-model P] [--roll-deg D]                      SPEC 5.4 image checks (after levelling by D)
 // The depth model is local/models/midas_v21_small.onnx (scripts/fetch-depth-model.sh), checked
 // against its pinned SHA-256 before use; nothing is downloaded here.
 #include "madoverse/import.hpp"
 
 #include "madoverse/http.hpp"
 #include "madoverse/pack.hpp"
+#include "madoverse/segmentation.hpp"
 
 extern "C" {
 #include <libavutil/log.h>
 }
 
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -157,10 +167,10 @@ int run(int argc, char** argv) {
         r.coverage = plan;
         std::cout << reconstructJson(r) << '\n';
     } else if (command == "reconstruct") {
-        const Args a(argc, argv, 2, {"--equirect"});
+        const Args a(argc, argv, 2, {"--equirect", "--no-motion", "--cylindrical"});
         a.only({"--clip", "--image", "--output", "--id", "--title", "--version", "--screens", "--eye-volume", "--hfov", "--hfov-source", "--yaw", "--near", "--far",
                 "--layers", "--sample-fps", "--work-width", "--model", "--depth-input", "--audio", "--equirect", "--front-azimuth", "--provenance", "--duration-ns",
-                "--class-map", "--debug-dir"});
+                "--class-map", "--debug-dir", "--segmentation-model", "--element-map", "--no-motion", "--cylindrical", "--vfov", "--view-hfov", "--roll-deg"});
         ReconstructOptions o;
         o.clipPath = a.text("--clip");
         o.imagePath = a.text("--image");
@@ -187,7 +197,32 @@ int run(int argc, char** argv) {
         o.durationNs = a.integer("--duration-ns", 0);
         o.classMapPath = a.text("--class-map");
         o.debugDir = a.text("--debug-dir");
+        o.segmentationModelPath = a.text("--segmentation-model");
+        o.elementMapPath = a.text("--element-map");
+        o.motion = !a.has("--no-motion");
+        o.cylindrical = a.has("--cylindrical");
+        o.vfovDeg = a.number("--vfov", 0);
+        o.viewHfovDeg = a.number("--view-hfov", o.viewHfovDeg);
+        o.rollDeg = a.number("--roll-deg", 0);
+        if (!o.segmentationModelPath.empty() && !o.elementMapPath.empty()) throw UsageError("give --segmentation-model or --element-map, not both");
         std::cout << reconstructJson(reconstructPack(o)) << '\n';
+    } else if (command == "inspect") {
+        const Args a(argc, argv, 2, {});
+        a.only({"--projection", "--hfov", "--segmentation-model", "--roll-deg"});
+        if (a.positional.size() != 1) throw UsageError("inspect PATH");
+        cv::Mat image = cv::imread(a.positional[0], cv::IMREAD_COLOR);
+        if (image.empty()) throw std::runtime_error("cannot read " + a.positional[0]);
+        const std::string projection = a.required("--projection");
+        double hfov = projection == "equirectangular" ? 360 : std::stod(a.required("--hfov"));
+        if (a.has("--roll-deg")) { // the check again after levelling (SPEC 5.4), at the narrower view
+            if (projection != "perspective") throw UsageError("--roll-deg is for perspective photos");
+            double k = 1;
+            image = levelPhoto(image, a.number("--roll-deg", 0), cv::INTER_LINEAR, k);
+            hfov = 2 * std::atan(k * std::tan(hfov * 3.14159265358979323846 / 360)) * 180 / 3.14159265358979323846;
+        }
+        std::optional<SegmentationModel> model;
+        if (a.has("--segmentation-model")) model.emplace(a.values.at("--segmentation-model"));
+        std::cout << inspectionJson(inspectImage(image, projection, hfov, model ? &*model : nullptr)) << '\n';
     } else throw UsageError("unknown command " + command);
     return 0;
 }
@@ -199,7 +234,7 @@ int main(int argc, char** argv) {
     try {
         return run(argc, argv);
     } catch (const UsageError& e) {
-        std::cerr << "madoverse-import: " << e.what() << "\nusage: madoverse-import probe|motion|normalize|coverage|reconstruct ... (see the source header)\n";
+        std::cerr << "madoverse-import: " << e.what() << "\nusage: madoverse-import probe|motion|normalize|coverage|reconstruct|inspect ... (see the source header)\n";
         return 2;
     } catch (const std::exception& e) {
         std::cout << "{\"error\":" << jsonQuote(e.what()) << "}\n";

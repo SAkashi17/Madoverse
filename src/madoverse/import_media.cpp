@@ -3,6 +3,7 @@
 #include "madoverse/http.hpp"
 #include "madoverse/media_time.hpp"
 #include "madoverse/pack.hpp"
+#include "madoverse/segmentation.hpp"
 #include "madoverse/video.hpp"
 
 extern "C" {
@@ -584,6 +585,186 @@ std::string motionJson(const MotionReport& r) {
             o << (first ? "" : ",") << '"' << s.timeNs << '"';
             first = false;
         }
+    o << "]}";
+    return o.str();
+}
+
+// ---- image checks (SPEC 5.4) -------------------------------------------------------------------
+
+bool ImageInspection::pass() const {
+    for (const auto& c : checks)
+        if (c.state == "fail") return false;
+    return true;
+}
+
+namespace {
+// Mean structural similarity of two equal-size grey images over windows of the given size.
+double ssimOf(const cv::Mat& a, const cv::Mat& b, cv::Size window) {
+    cv::Mat x, y;
+    a.convertTo(x, CV_64F);
+    b.convertTo(y, CV_64F);
+    const double c1 = 6.5025, c2 = 58.5225;
+    cv::Mat mx, my, xx, yy, xy;
+    cv::blur(x, mx, window);
+    cv::blur(y, my, window);
+    cv::blur(x.mul(x), xx, window);
+    cv::blur(y.mul(y), yy, window);
+    cv::blur(x.mul(y), xy, window);
+    const cv::Mat vx = xx - mx.mul(mx), vy = yy - my.mul(my), cxy = xy - mx.mul(my);
+    cv::Mat num = (2 * mx.mul(my) + c1).mul(2 * cxy + c2), den = (mx.mul(mx) + my.mul(my) + c1).mul(vx + vy + c2);
+    cv::Mat map;
+    cv::divide(num, den, map);
+    return cv::mean(map)[0];
+}
+} // namespace
+
+ImageInspection inspectImage(const cv::Mat& bgr, const std::string& projection, double hfovDeg, SegmentationModel* segmentation) {
+    if (bgr.empty() || bgr.type() != CV_8UC3) throw std::invalid_argument("image checks need an 8-bit colour image");
+    if (projection != "perspective" && projection != "cylindrical" && projection != "equirectangular")
+        throw std::invalid_argument("projection must be perspective, cylindrical or equirectangular");
+    const bool equirect = projection == "equirectangular";
+    ImageInspection r;
+    auto add = [&](const std::string& name, const std::string& state, double value, double threshold, const std::string& detail) {
+        r.checks.push_back({name, state, value, threshold, detail});
+    };
+    // Resolution: pixels per degree of the image's field of view (initial threshold 25 px/deg).
+    const double ppd = bgr.cols / (equirect ? 360.0 : hfovDeg);
+    add("resolution", ppd >= 25 ? "pass" : "fail", ppd, 25, "horizontal pixels per degree");
+    cv::Mat grey;
+    cv::cvtColor(bgr, grey, cv::COLOR_BGR2GRAY);
+    const double k = 1024.0 / grey.cols;
+    cv::Mat small;
+    cv::resize(grey, small, {}, k, k, cv::INTER_AREA);
+    // Horizon tilt from long, nearly horizontal lines (<= 0.5 deg; the rule is below).
+    if (equirect) add("horizon_tilt", "not_run", 0, 0.5, "checked on the front view of a 360 image");
+    else {
+        cv::Mat edges;
+        cv::Canny(small, edges, 30, 90);
+        std::vector<cv::Vec4i> lines;
+        cv::HoughLinesP(edges, lines, 1, CV_PI / 720, 60, small.cols / 8.0, 10);
+        std::vector<std::pair<double, double>> angles; // degrees, length
+        for (const auto& l : lines) {
+            const double dx = l[2] - l[0], dy = l[3] - l[1], len = std::hypot(dx, dy);
+            double a = std::atan2(-dy, dx) * 180 / CV_PI;
+            a = a > 90 ? a - 180 : a < -90 ? a + 180 : a;
+            if (std::abs(a) > 15) continue;
+            // The segment's end points are only good to a pixel, and a slightly tilted edge is a
+            // staircase whose steps Hough may return one at a time: refit the edge pixels within
+            // 1.5 px of the line, over the segment and half its length beyond either end, three
+            // times (each fit takes in the next steps) for a sub-pixel angle.
+            cv::Point2d origin(l[0], l[1]), dir(dx / len, dy / len);
+            for (int pass = 0; pass < 3; ++pass) {
+                const cv::Point2d from = origin - dir * (len / 2), to = origin + dir * (1.5 * len);
+                const cv::Rect box = cv::Rect(cv::Point(int(std::min(from.x, to.x)) - 2, int(std::min(from.y, to.y)) - 2),
+                                              cv::Point(int(std::max(from.x, to.x)) + 3, int(std::max(from.y, to.y)) + 3)) &
+                                     cv::Rect(0, 0, edges.cols, edges.rows);
+                std::vector<cv::Point2f> points;
+                for (int y = box.y; y < box.y + box.height; ++y)
+                    for (int x = box.x; x < box.x + box.width; ++x) {
+                        if (!edges.at<uint8_t>(y, x)) continue;
+                        const cv::Point2d q = cv::Point2d(x, y) - origin;
+                        const double t = q.dot(dir);
+                        if (t >= -len / 2 && t <= 1.5 * len && std::abs(q.x * dir.y - q.y * dir.x) <= 1.5) points.emplace_back(float(x), float(y));
+                    }
+                if (points.size() < 20) break;
+                cv::Vec4f fit;
+                cv::fitLine(points, fit, cv::DIST_HUBER, 0, 0.01, 0.01);
+                cv::Point2d d(fit[0], fit[1]);
+                if (d.dot(dir) < 0) d = -d;
+                const cv::Point2d onLine(fit[2], fit[3]);
+                origin = onLine + d * (origin - onLine).dot(d);
+                dir = d;
+                a = std::atan2(-dir.y, dir.x) * 180 / CV_PI;
+                a = a > 90 ? a - 180 : a < -90 ? a + 180 : a;
+            }
+            angles.push_back({a, len});
+        }
+        // The horizon and what is level with it share one angle; perspective lines (roofs, roads)
+        // spread. The tilt is the length-weighted mean of the largest group within 0.3 degrees,
+        // and only when that group holds 40 % of the line length (else the lines disagree: not run).
+        double total = 0, best = 0, tilt = 0;
+        for (const auto& [a, len] : angles) total += len;
+        for (const auto& [c, unused] : angles) {
+            double weight = 0, sum = 0;
+            for (const auto& [a, len] : angles)
+                if (std::abs(a - c) <= 0.3) weight += len, sum += a * len;
+            if (weight > best) best = weight, tilt = sum / weight;
+        }
+        std::ostringstream detail;
+        detail << std::fixed << std::setprecision(0) << "degrees, positive: rising to the right; the level lines are " << (total > 0 ? 100 * best / total : 0)
+               << " % of the line length";
+        if (angles.empty()) add("horizon_tilt", "not_run", 0, 0.5, "no long horizontal line found");
+        else if (best < 0.4 * total) add("horizon_tilt", "not_run", tilt, 0.5, "the lines disagree (perspective?): " + detail.str());
+        else add("horizon_tilt", std::abs(tilt) <= 0.5 ? "pass" : "fail", tilt, 0.5, detail.str());
+    }
+    // Sharpness of the far (upper) and near (lower) halves at the required density of 25 px/deg
+    // (finer blur is not seen): the 90th percentile of |Laplacian| over pixels with a clear gradient
+    // (a blurred image has soft edges everywhere).
+    cv::Mat atDensity = grey;
+    const double densityScale = std::min(1.0, 25 * (equirect ? 360.0 : hfovDeg) / grey.cols);
+    if (densityScale < 1 || grey.cols > 4096) cv::resize(grey, atDensity, {}, std::min(densityScale, 4096.0 / grey.cols), std::min(densityScale, 4096.0 / grey.cols), cv::INTER_AREA);
+    for (const auto& [name, rows] : {std::pair<std::string, cv::Range>{"sharpness_far", cv::Range(0, atDensity.rows / 2)},
+                                     std::pair<std::string, cv::Range>{"sharpness_near", cv::Range(atDensity.rows / 2, atDensity.rows)}}) {
+        const cv::Mat part = atDensity.rowRange(rows);
+        cv::Mat lap, gx, gy;
+        cv::Laplacian(part, lap, CV_32F, 3);
+        cv::Sobel(part, gx, CV_32F, 1, 0, 3);
+        cv::Sobel(part, gy, CV_32F, 0, 1, 3);
+        std::vector<float> values;
+        for (int y = 1; y + 1 < part.rows; ++y)
+            for (int x = 1; x + 1 < part.cols; ++x)
+                if (std::hypot(gx.at<float>(y, x), gy.at<float>(y, x)) > 40) values.push_back(std::abs(lap.at<float>(y, x)));
+        if (values.size() < 200) {
+            add(name, "not_run", 0, 40, "too few edges (e.g. sky)");
+            continue;
+        }
+        std::nth_element(values.begin(), values.begin() + long(values.size() * 9 / 10), values.end());
+        const double v = values[values.size() * 9 / 10];
+        add(name, v >= 40 ? "pass" : "fail", v, 40, "90th percentile |Laplacian| on edges");
+    }
+    // Exposure: clipped highlights or shadows (initial threshold 8 % of the pixels).
+    const double clipped = double(cv::countNonZero(grey >= 254) + cv::countNonZero(grey <= 1)) / double(grey.total());
+    add("exposure_clipping", clipped <= 0.08 ? "pass" : "fail", clipped, 0.08, "fraction of pixels at 0/255");
+    // 360 seam: the two columns either side of 0/360 degrees are neighbours, so they must look
+    // alike (SSIM >= 0.9 over 2 x 8 windows, at 1024 px width). The same measure between interior
+    // neighbours is reported for comparison.
+    if (equirect) {
+        auto pairSsim = [&](int x) { // columns x-2, x-1 against x, x+1 (wrapping)
+            const int w = small.cols;
+            cv::Mat l(small.rows, 2, CV_8U), r(small.rows, 2, CV_8U);
+            for (int k = 0; k < 2; ++k) {
+                small.col((x - 2 + k + w) % w).copyTo(l.col(k));
+                small.col((x + k) % w).copyTo(r.col(k));
+            }
+            return ssimOf(l, r, {2, 8});
+        };
+        const double seam = pairSsim(0);
+        std::vector<double> inner;
+        for (int i = 1; i < 16; ++i) inner.push_back(pairSsim(i * small.cols / 16));
+        std::sort(inner.begin(), inner.end());
+        std::ostringstream detail;
+        detail << std::setprecision(3) << "SSIM of the columns either side of 0/360 degrees (interior neighbours: median " << inner[inner.size() / 2] << ')';
+        add("panorama_seam", seam >= 0.9 ? "pass" : "fail", seam, 0.9, detail.str());
+    } else add("panorama_seam", "not_run", 0, 0.9, "not a 360 image");
+    // People close to the camera (ADE20K person in the lower half, initial threshold 2 %).
+    if (segmentation && !equirect) {
+        const std::vector<cv::Mat> p = segmentation->classProbabilities(bgr);
+        const cv::Mat person = p[12].rowRange(p[12].rows / 2, p[12].rows) > 0.5;
+        const double area = cv::countNonZero(person) / double(p[12].total());
+        add("near_people", area <= 0.02 ? "pass" : "fail", area, 0.02, "share of the image that is a person in the lower half");
+    } else add("near_people", "not_run", 0, 0.02, segmentation ? "use the front view of a 360 image" : "no segmentation model");
+    add("text", "not_run", 0, 0, "no text detector adopted");
+    return r;
+}
+
+std::string inspectionJson(const ImageInspection& r) {
+    std::ostringstream o;
+    o << std::setprecision(6) << "{\"pass\":" << (r.pass() ? "true" : "false") << ",\"checks\":[";
+    for (size_t i = 0; i < r.checks.size(); ++i) {
+        const auto& c = r.checks[i];
+        o << (i ? "," : "") << "{\"name\":" << jsonQuote(c.name) << ",\"state\":" << jsonQuote(c.state) << ",\"value\":" << c.value
+          << ",\"threshold\":" << c.threshold << ",\"detail\":" << jsonQuote(c.detail) << '}';
+    }
     o << "]}";
     return o.str();
 }

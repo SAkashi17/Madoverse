@@ -5,9 +5,16 @@
 // independent brute-force ray computation for 1-4 surfaces and several eye volumes; reconstruction
 // of a synthetic scene with known depth (layer depths and boundaries, fill and extrapolation
 // masks, quality numbers, meshes in S, no triangles across depth steps) and of a 360x180 source.
+// M9 (T40-T42 image items, T52 panorama): image checks on a synthetic landscape with known tilt,
+// blur, resolution, exposure and 360 seam defects; tiled depth against a synthetic estimator with
+// per-tile scales; photos with an element map (motion.json, water and sway masks, the wider fill
+// behind moving regions, GLB layers, manifest v3); levelling; a cylindrical panorama. The
+// segmentation model is used only when present (local/models), otherwise reported as not run.
 #include "madoverse/import.hpp"
 #include "madoverse/audio.hpp"
+#include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
+#include "madoverse/segmentation.hpp"
 #include "madoverse/video.hpp"
 #include "import_fixture.hpp"
 
@@ -558,7 +565,8 @@ void reconstruction() {
         expect(inpaintWrong == 0, "reconstruct: layer " + std::to_string(k) + " fill mask is the nearer layers (" + std::to_string(inpaintWrong) + " wrong)");
         // Mesh: vertices of the layer's own region lie on its plane and project to their pixel;
         // no triangle spans a depth step.
-        const MeshData mesh = loadMeshFile((fs::path(o.outputDir) / ("layers/layer" + std::to_string(k) + ".mesh")).string());
+        // Photos: GLB layers (manifest v3).
+        const MeshData mesh = loadGlb((fs::path(o.outputDir) / ("layers/layer" + std::to_string(k) + ".glb")).string());
         const double planes[3] = {4, 12, 40};
         int onPlane = 0, offPlane = 0;
         for (size_t v = 0; v < mesh.positions.size() / 3; ++v) {
@@ -659,7 +667,7 @@ void reconstruction() {
             const Vec3 front0 = toW(40, 0), right = toW(130, 0), up = toW(0, 90);
             expect(std::abs(front0.z + 1) < 1e-9 && std::abs(right.x - 1) < 1e-9 && std::abs(up.y - 1) < 1e-9, "360: front, right and up in W");
             // Layer 2 (40 m) vertex at the view's centre lies 40 m along the front azimuth in S.
-            const MeshData mesh = loadMeshFile((fs::path(p.outputDir) / "layers/layer2.mesh").string());
+            const MeshData mesh = loadGlb((fs::path(p.outputDir) / "layers/layer2.glb").string());
             double best = 1e9;
             Vec3 centre{0, 0, 0};
             for (size_t v = 0; v < mesh.positions.size() / 3; ++v) {
@@ -677,6 +685,357 @@ void reconstruction() {
     }
 }
 
+// ---- M9: image checks, tiled depth, photo motion, levelling, cylindrical panoramas -------------
+
+ImageCheck checkOf(const ImageInspection& r, const std::string& name) { // a copy: callers pass temporaries
+    for (const auto& c : r.checks)
+        if (c.name == name) return c;
+    throw std::runtime_error("no image check " + name);
+}
+
+cv::Mat rotated(const cv::Mat& m, double degrees) { // rising to the right by +degrees
+    cv::Mat out;
+    cv::warpAffine(m, out, cv::getRotationMatrix2D({m.cols / 2.f, m.rows / 2.f}, degrees, 1.1), m.size(), cv::INTER_LINEAR, cv::BORDER_REFLECT);
+    return out;
+}
+
+// T40 (image): known defects are found, the normal image is not rejected.
+void imageChecks() {
+    const cv::Mat good = landscape();
+    const ImageInspection g = inspectImage(good, "perspective", 65);
+    for (const char* name : {"resolution", "horizon_tilt", "sharpness_far", "sharpness_near", "exposure_clipping"})
+        expect(checkOf(g, name).state == "pass", std::string("T40 the normal landscape passes ") + name + " (" + std::to_string(checkOf(g, name).value) + ")");
+    for (const char* name : {"panorama_seam", "near_people", "text"}) expect(checkOf(g, name).state == "not_run", std::string("T40 not run: ") + name);
+    expect(g.pass() && std::abs(checkOf(g, "horizon_tilt").value) < 0.1, "T40 the normal landscape passes, level");
+    // Tilt: measured to 0.15 degrees; 0.3 passes, beyond 0.5 fails.
+    for (double a : {0.3, 0.8, -1.5, 3.0}) {
+        const ImageCheck c = checkOf(inspectImage(rotated(good, a), "perspective", 65), "horizon_tilt");
+        expect(std::abs(c.value - a) < 0.15 && (c.state == "pass") == (std::abs(a) <= 0.5),
+               "T40 horizon tilt " + std::to_string(a) + " measured " + std::to_string(c.value) + " (" + c.state + ")");
+    }
+    {
+        // Converging lines (a road, roofs in perspective) and no level line: no horizon is read, so
+        // nothing is levelled.
+        cv::Mat street(1080, 1920, CV_8UC3, cv::Scalar(150, 150, 150));
+        for (double a : {-12.0, -8.0, -5.0, -2.0, 3.0, 6.0, 9.0, 13.0}) {
+            const double t = std::tan(a * kPi / 180);
+            cv::line(street, {0, int(540 + 960 * t)}, {1919, int(540 - 960 * t)}, cv::Scalar(40, 40, 40), 3);
+        }
+        const ImageCheck c = checkOf(inspectImage(street, "perspective", 65), "horizon_tilt");
+        expect(c.state == "not_run", "T40 lines in perspective give no horizon (" + c.state + " " + std::to_string(c.value) + ")");
+    }
+    {
+        cv::Mat blurred;
+        cv::GaussianBlur(good, blurred, {0, 0}, 4);
+        const ImageInspection b = inspectImage(blurred, "perspective", 65);
+        expect(checkOf(b, "sharpness_far").state == "fail" && checkOf(b, "sharpness_near").state == "fail", "T40 a blurred image fails both sharpness checks");
+        expect(checkOf(b, "resolution").state == "pass" && checkOf(b, "exposure_clipping").state == "pass", "T40 blur does not touch the other checks");
+    }
+    {
+        cv::Mat low;
+        cv::resize(good, low, {1280, 720}, 0, 0, cv::INTER_AREA);
+        const ImageCheck c = checkOf(inspectImage(low, "perspective", 65), "resolution");
+        expect(c.state == "fail" && std::abs(c.value - 1280 / 65.0) < 1e-9, "T40 1280 px over 65 degrees is too few pixels per degree");
+        expect(checkOf(inspectImage(good, "cylindrical", 120), "resolution").state == "fail", "T40 the same pixels over a 120 degree panorama are too few");
+    }
+    {
+        cv::Mat blown = good.clone();
+        blown.rowRange(0, 330).setTo(cv::Scalar(255, 255, 255));
+        expect(checkOf(inspectImage(blown, "perspective", 65), "exposure_clipping").state == "fail", "T40 a blown-out sky fails the exposure check");
+    }
+    // 360 left/right edges: a seamless panorama passes; a brightness step or a vertical misalignment
+    // at 0/360 degrees fails.
+    {
+        const cv::Mat pano = seamlessPanorama(4096, 2048);
+        const ImageInspection p = inspectImage(pano, "equirectangular", 360);
+        expect(checkOf(p, "panorama_seam").state == "pass", "T40 a seamless panorama passes the seam check (" + std::to_string(checkOf(p, "panorama_seam").value) + ")");
+        expect(checkOf(p, "horizon_tilt").state == "not_run" && checkOf(p, "near_people").state == "not_run", "T40 360: tilt and people checks are for the front view");
+        cv::Mat stepped = pano.clone(), shifted = pano.clone();
+        for (int x = 0; x < pano.cols; ++x) stepped.col(x) = pano.col(x) * (0.5 + 0.5 * x / pano.cols);
+        pano.rowRange(0, pano.rows - 24).colRange(0, pano.cols / 2).copyTo(shifted.rowRange(24, pano.rows).colRange(0, pano.cols / 2));
+        for (const auto& [what, broken] : {std::pair<std::string, cv::Mat>{"brightness step", stepped}, {"misalignment", shifted}}) {
+            const ImageCheck c = checkOf(inspectImage(broken, "equirectangular", 360), "panorama_seam");
+            expect(c.state == "fail", "T40 360 seam with a " + what + " fails (" + std::to_string(c.value) + ")");
+        }
+    }
+    bool threw = false;
+    try {
+        inspectImage(good, "fisheye", 65);
+    } catch (const std::invalid_argument&) {
+        threw = true;
+    }
+    expect(threw, "T40 an unknown projection is refused");
+    // People: the segmentation model's person class (only with the model; the images here are synthetic).
+    const std::string model = root + "/local/models/ade20k_mobilenetv2dilated_c1.onnx";
+    if (fs::exists(model)) {
+        SegmentationModel m(model);
+        const ImageInspection s = inspectImage(good, "perspective", 65, &m);
+        expect(checkOf(s, "near_people").state == "pass", "T40 no person in the synthetic landscape");
+        const std::vector<cv::Mat> p = m.classProbabilities(good);
+        cv::Mat sum = cv::Mat::zeros(p[0].size(), CV_32F);
+        for (const auto& c : p) sum += c;
+        double lo = 0, hi = 0;
+        cv::minMaxLoc(sum, &lo, &hi);
+        expect(p.size() == 150 && lo > 0.999 && hi < 1.001, "segmentation: 150 class probabilities summing to 1");
+        const ElementMaps e = m.segment(good);
+        const double skyTop = cv::mean(e.probability[size_t(SceneElement::sky)].rowRange(0, 200))[0];
+        std::cout << "segmentation model: run (sky probability in the top rows " << skyTop << ")\n";
+    } else std::cout << "segmentation model: not_run (local/models/ade20k_mobilenetv2dilated_c1.onnx absent)\n";
+}
+
+// T41 (image): tiles estimated with their own scale and shift come back to one scale.
+void tiledDepth() {
+    const int W = 1800, H = 600;
+    cv::Mat img(H, W, CV_8UC3), truth(H, W, CV_32F);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double t = 120 + 60 * std::sin(x / 150.0) + 40.0 * y / H + 20 * std::cos(y / 40.0 + x / 90.0);
+            truth.at<float>(y, x) = float(std::lround(t));
+            img.at<cv::Vec3b>(y, x) = cv::Vec3b(uint8_t(std::lround(t)), 0, 0);
+        }
+    const double scales[] = {1, 2.5, 0.7, 1.8, 1.2, 3}, shifts[] = {0, 30, -10, 5, 50, -20};
+    auto run = [&](bool inconsistent, double& disagreement, int& tiles, int& calls) {
+        calls = 0;
+        return tiledInverseDepth(
+            [&](const cv::Mat& tile) {
+                cv::Mat b;
+                cv::extractChannel(tile, b, 0);
+                b.convertTo(b, CV_32F);
+                const int i = calls++;
+                if (inconsistent && i == 2) cv::flip(cv::Mat(b), b, 1); // a tile whose depth no scale and shift can reconcile
+                return cv::Mat(b * scales[i % 6] + shifts[i % 6]);
+            },
+            img, disagreement, tiles);
+    };
+    double disagreement = 0;
+    int tiles = 0, calls = 0;
+    const cv::Mat merged = run(false, disagreement, tiles, calls);
+    expect(tiles == 5 && calls == 5, "T41 a 3:1 view is estimated in 5 square tiles");
+    // The merge is one affine function of the truth (tile 0's scale): fit and look at the residual.
+    double sxx = 0, sx = 0, sxy = 0, sy = 0, n = 0;
+    for (int y = 0; y < H; y += 3)
+        for (int x = 0; x < W; x += 3) {
+            const double a = truth.at<float>(y, x), b = merged.at<float>(y, x);
+            sxx += a * a, sx += a, sxy += a * b, sy += b, n += 1;
+        }
+    const double k = (n * sxy - sx * sy) / (n * sxx - sx * sx), c = (sy - k * sx) / n;
+    double worst = 0;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) worst = std::max(worst, std::abs(merged.at<float>(y, x) - (k * truth.at<float>(y, x) + c)));
+    expect(std::abs(k - 1) < 1e-3 && std::abs(c) < 0.1 && worst < 0.05, "T41 the tiles come to one scale and shift (largest residual " + std::to_string(worst) + ")");
+    expect(disagreement < 1e-3, "T41 consistent tiles: no disagreement in the overlaps (" + std::to_string(disagreement) + ")");
+    run(true, disagreement, tiles, calls);
+    expect(disagreement > 0.1, "T41 a tile that disagrees is measured (" + std::to_string(disagreement) + ")");
+    run(false, disagreement, tiles, calls); // narrow views are one tile
+    tiledInverseDepth([&](const cv::Mat& m) { ++calls; return cv::Mat(m.size(), CV_32F, cv::Scalar(1)); }, img.colRange(0, 800).clone(), disagreement, tiles);
+    expect(tiles == 1 && disagreement == 0, "T41 a view up to 1.4:1 is one tile");
+}
+
+std::string provenanceFor(const std::string& image) {
+    return R"({"schema_version":1,"sources":[{"origin":"own_recording","author":"test","rights_confirmed":true,)"
+           R"("rights_confirmed_on":"2026-10-20","license":"own","sha256":")" + sha256File(image) + R"("}]})";
+}
+
+void expectContentOk(const PackManifest& m, const std::string& screens, const std::string& what) {
+    const Screens s = loadScreens(screens);
+    const PackCheck c = checkPackContent(m, &s);
+    std::string first;
+    for (const auto& i : c.issues)
+        if (i.severity == "error" && first.empty()) first = i.where + ": " + i.message;
+    expect(c.ok(), what + ": the pack passes the content check (" + first + ")");
+}
+
+// A photo with an element map: motion.json, masks, the wider fill behind moving regions (T42),
+// GLB layers and manifest v3; --no-motion and levelling.
+void photoMotion() {
+    const std::string screens = root + "/config/sample/madoverse/screens-l2.json";
+    const SourceCamera cam{960, 540, 65};
+    const Scene scene = renderScene(cam, [&](double u, double v) { return cam.directionOf(u, v); });
+    // Elements: sky, water on the hills (layer 1), plants on the near block (layer 0).
+    cv::Mat elements(scene.label.size(), CV_8U, cv::Scalar(0));
+    elements.setTo(1, scene.label == 3);
+    elements.setTo(2, scene.label == 1);
+    elements.setTo(3, scene.label == 0);
+    cv::imwrite((work / "elements.png").string(), elements);
+    ReconstructOptions o;
+    o.imagePath = (work / "scene.png").string();
+    o.depthInputPath = (work / "scene_depth.tiff").string();
+    o.outputDir = (work / "pack_motion").string();
+    o.packId = "synthetic_motion";
+    o.screensPath = screens;
+    o.hfovDeg = 65;
+    o.hfovSource = "specified";
+    o.layers = 3;
+    o.workWidth = 960;
+    o.elementMapPath = (work / "elements.png").string();
+    o.provenanceJson = provenanceFor(o.imagePath);
+    const ReconstructReport r = reconstructPack(o);
+    const PackManifest m = loadPackManifest(o.outputDir);
+    expect(m.schemaVersion == 3 && m.representation == "layered_scene_image" && m.motionFile == "motion.json", "photo: manifest v3, layered_scene_image, motion.json");
+    for (const auto& n : m.nodes)
+        if (n.geometry == "mesh") expect(n.mesh.size() > 4 && n.mesh.substr(n.mesh.size() - 4) == ".glb" && n.assetId == "plate" + n.id.substr(5), "photo: layers are GLB meshes on their plates");
+    expectContentOk(m, screens, "photo with motion");
+    const MotionSpec spec = loadMotion((fs::path(o.outputDir) / "motion.json").string());
+    std::vector<std::string> ids;
+    for (const auto& e : spec.effects) ids.push_back(e.id + ":" + toString(e.type) + ":" + e.node + ":" + e.mask);
+    const std::vector<std::string> expected{"clouds:sky_drift:background:media/background_sky.png", "water1:water_ripple:layer1:layers/layer1_water.png",
+                                            "sway0:foliage_sway:layer0:layers/layer0_foliage.png"};
+    expect(ids == expected && r.motionEffects == std::vector<std::string>({"clouds", "water1", "sway0"}), "photo: sky drift, water on the hills, sway on the near plants");
+    expect(std::abs(r.elements.at("sky_area_ratio") - cv::countNonZero(scene.label == 3) / double(scene.label.total())) < 0.01, "photo: the sky's area from the map");
+    // Masks in plate pixels: water only where the hills are, sway 0 at the plants' foot to 1 at their top.
+    const fs::path dir = o.outputDir;
+    const cv::Mat outpaint = cv::imread((dir / "layers/layer1_outpaint.png").string(), cv::IMREAD_GRAYSCALE);
+    const cv::Rect frame = cv::boundingRect(outpaint == 0);
+    const cv::Mat water = cv::imread((dir / "layers/layer1_water.png").string(), cv::IMREAD_GRAYSCALE)(frame);
+    cv::Mat hills, others;
+    cv::erode(scene.label == 1, hills, cv::getStructuringElement(cv::MORPH_ELLIPSE, {7, 7}));
+    cv::erode(scene.label != 1, others, cv::getStructuringElement(cv::MORPH_ELLIPSE, {7, 7}));
+    expect(cv::countNonZero(hills & (water < 250)) == 0 && cv::countNonZero(others & (water > 5)) == 0, "photo: the water mask is the hills");
+    const cv::Mat outpaint0 = cv::imread((dir / "layers/layer0_outpaint.png").string(), cv::IMREAD_GRAYSCALE);
+    const cv::Mat sway = cv::imread((dir / "layers/layer0_foliage.png").string(), cv::IMREAD_GRAYSCALE)(cv::boundingRect(outpaint0 == 0));
+    const cv::Rect plants = cv::boundingRect(scene.label == 0);
+    const int cx = plants.x + plants.width / 2;
+    expect(sway.at<uint8_t>(plants.y + 2, cx) > 200 && sway.at<uint8_t>(plants.y + plants.height - 1, cx) < 10 &&
+               sway.at<uint8_t>(plants.y + plants.height / 2, cx) > 40 && sway.at<uint8_t>(plants.y + plants.height / 2, cx) < 90,
+           "photo: the sway weight rises from the plants' foot (0) to their top (1), squared");
+    // T42: under the swaying plants layer 1 is filled 4 px past them (the 3 px amplitude and one
+    // more); without motion the fill stops nearer.
+    {
+        cv::Mat outside, dist;
+        outside = scene.label != 0;
+        cv::distanceTransform(outside, dist, cv::DIST_L2, 5);
+        const cv::Mat ring = (dist > 0.5) & (dist <= 4.0) & (scene.label <= 1);
+        const cv::Mat moving = cv::imread((dir / "layers/layer1_inpaint.png").string(), cv::IMREAD_GRAYSCALE)(frame);
+        const cv::Mat still = cv::imread((work / "pack_photo/layers/layer1_inpaint.png").string(), cv::IMREAD_GRAYSCALE)(frame);
+        const cv::Mat outer = ring & (dist > 3.7);
+        const int ringPx = cv::countNonZero(ring), movingPx = cv::countNonZero(ring & (moving > 0));
+        const int outerPx = cv::countNonZero(outer), stillPx = cv::countNonZero(outer & (still > 0));
+        expect(ringPx > 100 && movingPx == ringPx, "T42 the fill behind swaying plants reaches 4 px past them (" + std::to_string(movingPx) + "/" + std::to_string(ringPx) + ")");
+        expect(outerPx > 50 && stillPx < outerPx / 2, "T42 without motion the fill stops nearer (" + std::to_string(stillPx) + "/" + std::to_string(outerPx) + " at 3.7-4 px)");
+    }
+    // The direction background's sky mask: sky straight ahead at +10 degrees, hills at -5.
+    {
+        const cv::Mat sky = cv::imread((dir / "media/background_sky.png").string(), cv::IMREAD_GRAYSCALE);
+        auto at = [&](double latDeg) { return sky.at<uint8_t>(int((0.5 - latDeg / 180) * sky.rows), sky.cols / 2); };
+        expect(sky.size() == cv::Size(2048, 1024) && at(10) > 200 && at(-5) < 50, "photo: the background sky mask");
+    }
+    // Every effect evaluates at a late time (the shader sees wrapped, finite values).
+    {
+        const MotionFrame f = evaluateMotion(spec, int64_t(5e14), {0, 0, 0}, "background");
+        expect(f.nodeEffects.size() == 2 && f.background.active, "photo: water and sway on their nodes, sky drift on the background");
+    }
+    // --no-motion: no motion.json, the layers and manifest of a still photo.
+    {
+        ReconstructOptions still = o;
+        still.outputDir = (work / "pack_nomotion").string();
+        still.motion = false;
+        const ReconstructReport sr = reconstructPack(still);
+        const PackManifest sm = loadPackManifest(still.outputDir);
+        expect(sr.motionEffects.empty() && sm.motionFile.empty() && !fs::exists(fs::path(still.outputDir) / "motion.json"), "photo --no-motion: no motion");
+        expectContentOk(sm, screens, "photo without motion");
+    }
+    // Levelling (SPEC 5.4): a horizon rising 1.5 degrees is measured, the photo levelled, re-checked.
+    {
+        const cv::Mat tilted = rotated(landscape(), 1.5);
+        const ImageCheck before = checkOf(inspectImage(tilted, "perspective", 65), "horizon_tilt");
+        expect(before.state == "fail", "levelling: the tilted landscape fails the horizon check");
+        cv::imwrite((work / "tilted.png").string(), tilted);
+        cv::Mat depth(1080, 1920, CV_32F);
+        depth.rowRange(0, 540).setTo(40);
+        depth.rowRange(540, 1080).setTo(8);
+        cv::imwrite((work / "tilted_depth.tiff").string(), depth);
+        ReconstructOptions l = o;
+        l.imagePath = (work / "tilted.png").string();
+        l.depthInputPath = (work / "tilted_depth.tiff").string();
+        l.elementMapPath.clear();
+        l.outputDir = (work / "pack_levelled").string();
+        l.packId = "levelled";
+        l.layers = 2;
+        l.rollDeg = before.value;
+        l.provenanceJson = provenanceFor(l.imagePath);
+        l.debugDir = (work / "levelled_debug").string();
+        const ReconstructReport lr = reconstructPack(l);
+        const cv::Mat levelled = cv::imread((work / "levelled_debug/source_levelled.png").string());
+        double k = 0;
+        expect(cv::norm(levelPhoto(tilted, before.value, cv::INTER_LINEAR, k), levelled, cv::NORM_INF) == 0 && k < 1 && k > 0.95,
+               "levelling: the pack is made from the levelled photo");
+        const ImageCheck after = checkOf(inspectImage(levelled, "perspective", 65), "horizon_tilt");
+        expect(after.state == "pass" && std::abs(after.value) < 0.15, "levelling: the levelled photo is level (" + std::to_string(after.value) + ")");
+        expect(std::abs(lr.quality.at("roll_corrected_deg") - before.value) < 1e-9 &&
+                   std::find(lr.approximations.begin(), lr.approximations.end(), "levelled_horizon") != lr.approximations.end(),
+               "levelling: the quality records the correction");
+        expectContentOk(loadPackManifest(l.outputDir), screens, "levelled photo");
+        {
+            ReconstructOptions plain = l;
+            plain.debugDir.clear();
+            plain.outputDir = (work / "pack_levelled_plain").string();
+            reconstructPack(plain);
+            expect(!fs::exists(fs::path(plain.outputDir) / ".levelled_source.png"), "levelling: the levelled intermediate does not stay in the pack");
+        }
+        bool threw = false;
+        try {
+            ReconstructOptions bad = l;
+            bad.outputDir = (work / "pack_bad_roll").string();
+            bad.rollDeg = 12;
+            reconstructPack(bad);
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        expect(threw, "levelling: more than 10 degrees is refused");
+    }
+}
+
+// T52 (panorama): a cylindrical panorama of 180 x 60 degrees with azimuth and elevation marks comes
+// out as a 360x180 background with the marks at their angles, right staying right.
+void cylindricalPanorama() {
+    const std::string screens = root + "/config/sample/madoverse/screens-l2.json";
+    const int CW = 2160, CH = 900; // 12 px/deg across 180 degrees; rows by the tangent of the elevation
+    const double hfov = 180, vfov = 60, fy = (CH / 2.0) / std::tan(30 * kPi / 180);
+    cv::Mat cyl(CH, CW, CV_8UC3);
+    auto colOf = [&](double azDeg) { return int(std::lround(CW / 2.0 + azDeg / hfov * CW)); };
+    auto rowOf = [&](double elDeg) { return int(std::lround(CH / 2.0 - std::tan(elDeg * kPi / 180) * fy)); };
+    for (int y = 0; y < CH; ++y)
+        for (int x = 0; x < CW; ++x) cyl.at<cv::Vec3b>(y, x) = y < CH / 2 ? cv::Vec3b(200, 170, 140) : cv::Vec3b(70, 110, 90);
+    cv::rectangle(cyl, {colOf(-2), rowOf(25)}, {colOf(2), rowOf(5)}, cv::Scalar(0, 0, 255), cv::FILLED);   // red at 0
+    cv::rectangle(cyl, {colOf(43), rowOf(25)}, {colOf(47), rowOf(5)}, cv::Scalar(255, 0, 0), cv::FILLED);  // blue at +45 (right)
+    cv::rectangle(cyl, {colOf(-60), rowOf(21)}, {colOf(-50), rowOf(19)}, cv::Scalar(0, 255, 0), cv::FILLED); // green at -55, +20
+    cv::imwrite((work / "cylinder.png").string(), cyl);
+    const SourceCamera view{960, 540, 100};
+    const Scene front = renderScene(view, [&](double u, double v) { return view.directionOf(u, v); });
+    cv::imwrite((work / "cylinder_depth.tiff").string(), front.depth);
+    ReconstructOptions o;
+    o.imagePath = (work / "cylinder.png").string();
+    o.depthInputPath = (work / "cylinder_depth.tiff").string();
+    o.outputDir = (work / "pack_cylinder").string();
+    o.packId = "synthetic_cylinder";
+    o.screensPath = screens;
+    o.hfovDeg = hfov;
+    o.vfovDeg = vfov;
+    o.cylindrical = true;
+    o.hfovSource = "specified";
+    o.layers = 3;
+    o.workWidth = 960;
+    o.provenanceJson = provenanceFor(o.imagePath);
+    const ReconstructReport r = reconstructPack(o);
+    expect(std::abs(r.quality.at("panorama_captured_ratio") - 1.0 / 6) < 0.01, "T52 a 180 x 60 degree panorama covers a sixth of the sphere");
+    expect(std::find(r.approximations.begin(), r.approximations.end(), "extrapolated_directions") != r.approximations.end(), "T52 the rest is extrapolated and says so");
+    const PackManifest m = loadPackManifest(o.outputDir);
+    expectContentOk(m, screens, "cylindrical panorama");
+    const PackAsset* bg = m.asset("background");
+    expect(bg && bg->projection == "equirectangular_360x180", "T52 the background is a 360x180 panorama");
+    const cv::Mat pano = cv::imread((fs::path(o.outputDir) / bg->path).string());
+    expect(pano.cols == 2 * pano.rows, "T52 2:1");
+    auto at = [&](double azDeg, double elDeg) {
+        return pano.at<cv::Vec3b>(int((0.5 - elDeg / 180) * pano.rows), int((azDeg / 360 + 0.5) * pano.cols));
+    };
+    auto near = [](cv::Vec3b a, cv::Vec3b b) { return std::abs(a[0] - b[0]) + std::abs(a[1] - b[1]) + std::abs(a[2] - b[2]) < 60; };
+    expect(near(at(0, 15), {0, 0, 255}) && near(at(45, 15), {255, 0, 0}) && near(at(-55, 20), {0, 255, 0}), "T52 the marks at their azimuth and elevation, right staying right");
+    expect(near(at(0, -15), {70, 110, 90}) && near(at(-90, 10), {200, 170, 140}), "T52 sky above and ground below the horizon");
+    bool background = false;
+    for (const auto& n : m.nodes) background = background || n.geometry == "infinite_direction_background";
+    expect(background, "T52 a direction background node");
+}
+
 } // namespace
 
 int main() {
@@ -688,6 +1047,10 @@ int main() {
         normalisation();
         coverage();
         reconstruction();
+        imageChecks();
+        tiledDepth();
+        photoMotion();
+        cylindricalPanorama();
         if (!std::getenv("MADOVERSE_KEEP_TEST_WORK")) fs::remove_all(work);
         else std::cerr << "work directory kept: " << work << "\n";
     } catch (const std::exception& e) {
@@ -695,6 +1058,6 @@ int main() {
         std::cerr << "(work directory kept: " << work << ")\n";
         return 1;
     }
-    std::cout << "madoverse import: " << checks << " checks passed (motion/cuts/segments/loops, normalisation, coverage vs rays, reconstruction, 360)\n";
+    std::cout << "madoverse import: " << checks << " checks passed (motion/cuts/segments/loops, normalisation, coverage vs rays, reconstruction, 360, image checks, tiled depth, photo motion, levelling, cylindrical)\n";
     return 0;
 }

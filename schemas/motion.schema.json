@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://madoverse.local/schemas/motion.schema.json",
+  "title": "Madoverse procedural motion (motion.json) v1",
+  "description": "SPEC 6.7 and docs/madoverse/pack-format.md (9). The Window's parser (src/madoverse/motion.cpp parseMotion) is the reference; references to the pack (nodes, assets, at most 4 node-bound effects per node, one light_drift, at most 500 particles in all, masks the size of their plate) are checked by checkMotionReferences and --validate-pack. Unknown types and keys are errors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "effects"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "wind": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "direction_deg": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 720,
+          "description": "where the wind blows to: 0 into the window (-Z_W), 90 to the right (+X_W)"
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "gust_strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999999999
+        }
+      }
+    },
+    "effects": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "node",
+              "mask"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "sky_drift"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "node": {
+                "$ref": "#/$defs/identifier"
+              },
+              "mask": {
+                "$ref": "#/$defs/path"
+              },
+              "speed_deg_per_min": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 30
+              },
+              "amplitude_px": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 16
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "node"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "cloud_shadow"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "node": {
+                "$ref": "#/$defs/identifier"
+              },
+              "mask": {
+                "$ref": "#/$defs/path"
+              },
+              "strength": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.5
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "node",
+              "mask"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "water_ripple"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "node": {
+                "$ref": "#/$defs/identifier"
+              },
+              "mask": {
+                "$ref": "#/$defs/path"
+              },
+              "amplitude_px": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 8
+              },
+              "wavelength_px": {
+                "type": "number",
+                "minimum": 4,
+                "maximum": 256
+              },
+              "glint": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "flow_deg": {
+                "type": "number",
+                "minimum": -360,
+                "maximum": 720
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "node",
+              "mask"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "foliage_sway"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "node": {
+                "$ref": "#/$defs/identifier"
+              },
+              "mask": {
+                "$ref": "#/$defs/path"
+              },
+              "amplitude_px": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 12
+              },
+              "frequency_hz": {
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 3
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "between"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "mist"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "between": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "$ref": "#/$defs/identifier"
+                },
+                "description": "[farther layer, nearer layer]"
+              },
+              "density": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.5
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "kind",
+              "depth_m"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "particles"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "birds",
+                  "snow",
+                  "rain",
+                  "petals",
+                  "fireflies"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 500
+              },
+              "depth_m": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 1000
+                },
+                "description": "[near, far], near < far"
+              },
+              "path": {
+                "enum": [
+                  "soaring",
+                  "gliding",
+                  "falling",
+                  "drifting"
+                ],
+                "description": "birds: soaring or gliding; the others: falling or drifting"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "light_drift"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "period_min": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 240
+              },
+              "amplitude": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.2
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "node",
+              "mask",
+              "asset_id",
+              "rect_px"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "video_patch"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "node": {
+                "$ref": "#/$defs/identifier"
+              },
+              "mask": {
+                "$ref": "#/$defs/path"
+              },
+              "asset_id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "rect_px": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 65536
+                },
+                "description": "[x0, y0, x1, y1] of the plate the video covers"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "^/"
+          },
+          {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          }
+        ]
+      }
+    }
+  }
+}

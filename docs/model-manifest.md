@@ -77,5 +77,20 @@ Ubuntuでの終了0報告を実カメラ・本人の検出精度の受入に読�
 | 実行 | OpenCV 4.6.0 DNN、CPU。このホスト（Arrow Lake-U）で1枚約0.12秒 |
 | 検証 | 2026-10-20、このUbuntuホストで `scripts/fetch-depth-model.sh` を実行しハッシュ一致。`local/models/midas.manifest` に記録 |
 
+## 領域分割 ADE20K MobileNetV2dilated + C1（取込の動きの付与、M9）
+
+| 項目 | 値 |
+|---|---|
+| 取得元 | `http://sceneparsing.csail.mit.edu/model/pytorch/ade20k-mobilenetv2dilated-c1_deepsup/encoder_epoch_20.pth`（SHA-256 `f9271676aee82c928746d7454dfa93d51fcf51c9ac169e3c61999fa545aee6d7`、7583995バイト）と `decoder_epoch_20.pth`（SHA-256 `23acb59ae788d6987927013167e3253068dfcc4505dfee379e77304a0f985c29`、1486984バイト）。HTTPのため、固定したハッシュで正しさを確かめる |
+| 変換 | `scripts/convert-segmentation-model.py`（標準ライブラリのみ。旧形式のPyTorchファイルを、OrderedDictとテンソルの組立て以外を拒む制限付きのunpicklerで読む。BatchNormを畳み込みに畳み込み、Conv・Clip・Relu・Addだけのopset 10のONNXを書く） |
+| 保存先 | `local/models/ade20k_mobilenetv2dilated_c1.onnx`（Git管理外）、元の重み・ライセンス・クラス表は `local/models/segmentation/` |
+| SHA-256 | `6e6129146d25fae381bec06f8d66a68a971fb6d0a0f6efc13cbcc5aae468427d`（変換は決定的。取得スクリプトが変換結果をこの値と照合する） |
+| サイズ | 8175053 バイト |
+| ライセンス | 重み・コード BSD-3-Clause（`https://raw.githubusercontent.com/CSAILVision/semantic-segmentation-pytorch/8f27c9b97d2ca7c6e05333d5766d144bf7d8c31b/LICENSE`、SHA-256 `c745c9e08731a11492360b4c7a9f6737f570c55167a6af3cd5978da4acc480f0`）。学習データ ADE20K は非営利の研究・教育目的のみ（個人利用に限り採用、配布前に差し替え。[dependencies.md](dependencies.md)） |
+| クラス表 | ADE20Kの150クラス（`object150_info.csv`、SHA-256 `62a130b2db22741a03a296418106dd1cd1242f9d27a76677436e77fbba5336bd`） |
+| 入出力 | 入力 RGB、短辺384px（8の倍数）、平均 (0.485, 0.456, 0.406)、標準偏差 (0.229, 0.224, 0.225)。出力 150クラスのロジット（1/8解像度）。softmaxと拡大は呼び出し側 |
+| 実行 | OpenCV 4.6.0 DNN、CPU。このホストで 552×384 が約0.11秒 |
+| 検証 | 2026-10-21、このUbuntuホストで `scripts/fetch-segmentation-model.sh` を実行し全ハッシュ一致。リポジトリの例の屋外画像（`teaser/ADE_val_00000278.png` の左3分の1）で、面積の上位が建物29%・道路25%・空23%・車6%・看板5%・草5%で、配置も正解の図と一致することを目で確かめた（変換の確認。精度の評価ではない） |
+
 取得は明示的なコマンドだけで行う（`scripts/fetch-depth-model.sh`）。`madoverse-import reconstruct` は読み込む前にSHA-256を確かめ、
 一致しなければ使わない。試験は合成の深度（モック）で動き、モデルがなければ実モデルの試験だけを not_run にする。

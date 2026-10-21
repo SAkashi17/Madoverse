@@ -15,6 +15,7 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 
 namespace madoverse {
@@ -537,6 +538,10 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
     glDepthFunc(GL_LESS);
     const bool coverage = family.mode == RenderMode::coverage;
     const float clear = coverage ? 0.0f : 0.0070f; // linear for sRGB 0.08, the M3 background
+    // The cycle's procedural motion, evaluated once for every surface (SPEC 12.7).
+    std::optional<MotionFrame> motion;
+    if (p.scene && p.scene->scene().motion && !family.motionOff)
+        motion = evaluateMotion(*p.scene->scene().motion, family.motionTimeNs, p.scene->scene().motionOrigin, p.scene->scene().backgroundNodeId);
     for (const auto& view : family.targets) {
         auto found = p.targets.find(view.id);
         require(found != p.targets.end(), "no render target for surface " + view.id);
@@ -559,6 +564,9 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
         if (p.scene) {
             const Surface& sf = p.surfaces.at(view.id);
             SurfaceDraw draw;
+            draw.motion = motion ? &*motion : nullptr;
+            draw.forceDisplacement = family.forceDisplacement;
+            draw.forcedDirection = family.forcedDirection;
             draw.viewProjection = vp.data();
             draw.eye = family.eye.renderEyeWorldM;
             draw.corner = sf.a;

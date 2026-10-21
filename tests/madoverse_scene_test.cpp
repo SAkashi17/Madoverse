@@ -6,6 +6,7 @@
 // direction background (azimuth, T_W_S rotation, no seam at 0/360 degrees), GLB vertex colours,
 // and the scene-change fade.
 #include "madoverse/frame.hpp"
+#include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/raster.hpp"
 #include "madoverse/scene.hpp"
@@ -456,6 +457,303 @@ void glbAndFade(RasterSceneRenderer& r) {
     expect(w && std::abs(pixel(faded.surface("A"), w->first, w->second).r - code(0.5)) <= 2, "the fade scales linear light");
 }
 
+// ---- M9: procedural motion on the GPU (SPEC 6.7, 12.7; T56) ---------------------------------
+
+PackManifest useMotionPack(RasterSceneRenderer& r, const fs::path& dir, const std::string& assets, const std::string& nodes, const std::string& motion,
+                           const std::string& timeline = "") {
+    std::ofstream(dir / "motion.json") << motion;
+    std::ofstream(dir / "manifest.json") << "{\"schema_version\":3,\"id\":\"" << dir.filename().string()
+                                         << "\",\"version\":1,\"representation\":\"layered_scene_image\",\"depth_level\":\"D2\",\"origin\":\"authored\","
+                                            "\"world_units\":\"meters\",\"supported_eye_volume\":{\"min_m\":[-0.2,-0.15,0.5],\"max_m\":[0.2,0.15,1.2]},"
+                                         << timeline << "\"motion_file\":\"motion.json\",\"assets\":[" << assets << "],\"nodes\":[" << nodes << "]}";
+    PackManifest pack = loadPackManifest(dir.string());
+    const PackCheck check = checkPackContent(pack, nullptr);
+    for (const auto& is : check.issues)
+        if (is.severity == "error") throw std::runtime_error("motion test pack " + dir.string() + ": " + is.where + ": " + is.message);
+    std::map<std::string, VideoInfo> videos;
+    for (const auto& a : pack.assets)
+        if (a.kind == "video") videos[a.id] = probeVideo((dir / a.path).string());
+    r.beginScene(std::make_shared<PreparedScene>(prepareScene(pack, videos)));
+    while (!r.buildScene(1'000'000'000)) {
+    }
+    r.commitScene();
+    return pack;
+}
+
+Shown showAt(RasterSceneRenderer& r, const Screens& screens, uint64_t generation, const Vec3& eye, int64_t motionNs,
+             const std::array<float, 2>* forced = nullptr, RenderMode mode = RenderMode::colour,
+             std::vector<std::pair<std::string, std::shared_ptr<const VideoFrame>>> frames = {}) {
+    static uint64_t number = 100000;
+    Shown out;
+    out.family.frameSetNumber = number++;
+    out.family.eye.renderEyeWorldM = eye;
+    out.family.packId = r.sceneId();
+    out.family.surfaceSetGeneration = generation;
+    out.family.mode = mode;
+    out.family.videoFrames = std::move(frames);
+    out.family.drawSetCode = false;
+    out.family.motionTimeNs = motionNs;
+    if (forced) {
+        out.family.forceDisplacement = true;
+        out.family.forcedDirection = *forced;
+    }
+    out.family.targets = planViews(screens, eye).targets;
+    r.submit(out.family);
+    auto sets = r.poll(true);
+    if (sets.size() != 1) throw std::runtime_error("one set expected");
+    out.set = std::move(sets.front());
+    return out;
+}
+
+double toLinear(int code8) {
+    const double c = code8 / 255.0;
+    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+// Pixels around a projected point that differ between two renders (a 7x7 window).
+int differing(const Shown& a, const Shown& b, const Screens& screens, const Vec3& p) {
+    const auto at = where(a, screens, "A", p);
+    if (!at) throw std::runtime_error("test point not on screen A");
+    int n = 0;
+    for (int dy = -3; dy <= 3; ++dy)
+        for (int dx = -3; dx <= 3; ++dx) {
+            const Rgb u = pixel(a.surface("A"), at->first + dx, at->second + dy), v = pixel(b.surface("A"), at->first + dx, at->second + dy);
+            n += (u.r != v.r || u.g != v.g || u.b != v.b) ? 1 : 0;
+        }
+    return n;
+}
+
+cv::Mat noiseTexture(int w, int h, double blur, int seed, const cv::Scalar& base, double spread) {
+    cv::Mat n(h, w, CV_8UC3);
+    cv::RNG rng{static_cast<uint64_t>(seed)};
+    rng.fill(n, cv::RNG::UNIFORM, cv::Scalar::all(0), cv::Scalar::all(255));
+    cv::GaussianBlur(n, n, cv::Size(0, 0), blur);
+    cv::Mat out(h, w, CV_8UC3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (int k = 0; k < 3; ++k)
+                out.at<cv::Vec3b>(y, x)[k] = cv::saturate_cast<uint8_t>(base[k] + spread * (n.at<cv::Vec3b>(y, x)[k] - 128.0) / 128.0 * 4);
+    return out;
+}
+
+void motion(RasterSceneRenderer& r) {
+    const Screens one = sample("screens-one.json");
+    r.configure(one, 50);
+    const Vec3 eye = one.layout.referenceEye;
+    const std::string far = plane("far", "far", {-12, -12, -20}, {12, -12, -20}, {-12, 12, -20});
+    // (1) Water on the left half of the far plate, a swaying textured GLB tree; the rest still.
+    {
+        const fs::path dir = work / "motion";
+        fs::create_directories(dir / "m");
+        cv::Mat plate = noiseTexture(512, 512, 2.0, 1, cv::Scalar(120, 90, 40), 40);
+        cv::Mat stripes(512, 256, CV_8UC3);
+        for (int x = 0; x < 256; ++x) stripes.col(x).setTo(x % 16 < 8 ? cv::Scalar(60, 140, 200) : cv::Scalar(40, 90, 150));
+        stripes.copyTo(plate(cv::Rect(256, 0, 256, 512)));
+        cv::imwrite((dir / "far.png").string(), plate);
+        cv::Mat water(512, 512, CV_8U, cv::Scalar(0));
+        water(cv::Rect(0, 0, 240, 512)).setTo(255);
+        cv::GaussianBlur(water, water, cv::Size(0, 0), 6);
+        cv::imwrite((dir / "m/water.png").string(), water);
+        cv::Mat tree(256, 256, CV_8UC4, cv::Scalar(0, 0, 0, 0)), weight(256, 256, CV_8U, cv::Scalar(0));
+        const cv::Mat leaves = noiseTexture(256, 256, 1.5, 2, cv::Scalar(40, 140, 50), 50);
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const double dx = (x - 128) / 100.0, dy = (y - 128) / 100.0;
+                if (dx * dx + dy * dy <= 1) {
+                    const cv::Vec3b c = leaves.at<cv::Vec3b>(y, x);
+                    tree.at<cv::Vec4b>(y, x) = cv::Vec4b(c[0], c[1], c[2], 255);
+                }
+                weight.at<uint8_t>(y, x) = uint8_t(255 * (255 - y) / 255);
+            }
+        cv::imwrite((dir / "tree.png").string(), tree);
+        cv::imwrite((dir / "m/weight.png").string(), weight);
+        MeshData quad;
+        quad.positions = {0.2f, -0.5f, -4, 1.2f, -0.5f, -4, 0.2f, 0.5f, -4, 1.2f, 0.5f, -4};
+        quad.uvs = {0, 1, 1, 1, 0, 0, 1, 0};
+        quad.indices = {0, 1, 3, 0, 3, 2};
+        writeGlb((dir / "tree.glb").string(), quad, {0, 0, 0});
+        useMotionPack(r, dir, image("far", "far.png") + "," + image("tree", "tree.png", ",\"alpha\":\"straight\""),
+                      far + ",{\"id\":\"tree\",\"geometry\":\"mesh\",\"mesh\":\"tree.glb\",\"asset_id\":\"tree\",\"opaque\":false}",
+                      R"({"schema_version":1,"wind":{"direction_deg":90,"speed":0.5,"seed":7},"effects":[
+                         {"id":"sea","type":"water_ripple","node":"far","mask":"m/water.png","amplitude_px":3,"wavelength_px":16,"glint":0},
+                         {"id":"sway","type":"foliage_sway","node":"tree","mask":"m/weight.png","amplitude_px":8,"frequency_hz":0.7}]})");
+        const Shown a = showAt(r, one, 50, eye, 5'000'000'000), a2 = showAt(r, one, 50, eye, 5'000'000'000), b = showAt(r, one, 50, eye, 5'700'000'000);
+        expect(a.surface("A").rgba == a2.surface("A").rgba, "T56 the same motion time gives the same picture (a paused scene stands still)");
+        expect(differing(a, b, one, {-5, 0, -20}) > 10, "T56 the water moves");
+        expect(differing(a, b, one, {0.7, 0.25, -4}) > 10, "T56 the tree sways (near its top)");
+        expect(differing(a, b, one, {6, -4, -20}) == 0, "T56 the still part of the plate does not move");
+        expect(differing(a, b, one, {0.7, -0.45, -4}) <= 6, "T56 the tree's root hardly moves (weight 0 at the bottom)");
+    }
+    // (2) The largest displacement must not read outside a plate: an opaque plate that just covers
+    //     every view of the volume passes still, and fails with the motion forced to its amplitude.
+    {
+        const fs::path dir = work / "motion_edge";
+        fs::create_directories(dir);
+        const EyeBox box = intersect(one.observationVolume, EyeBox{{-0.2, -0.15, 0.5}, {0.2, 0.15, 1.2}});
+        const Surface& s = *findSurface(one, "A");
+        double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for (const auto& [name, e] : eyePointsP15(box))
+            for (const Vec3& c : {s.a, s.b, s.c, s.b + (s.c - s.a)}) {
+                const double k = (-5 - e.z) / (c.z - e.z);
+                const Vec3 p = e + (c - e) * k;
+                x0 = std::min(x0, p.x), x1 = std::max(x1, p.x), y0 = std::min(y0, p.y), y1 = std::max(y1, p.y);
+            }
+        const double m = 0.02;
+        cv::imwrite((dir / "plate.png").string(), noiseTexture(512, 512, 2.0, 3, cv::Scalar(120, 120, 120), 30));
+        cv::imwrite((dir / "all.png").string(), cv::Mat(512, 512, CV_8U, cv::Scalar(255)));
+        auto holes = [&](const Shown& sh) {
+            size_t n = 0;
+            for (const auto& surf : sh.set.surfaces)
+                for (size_t k = 0; k + 3 < surf.rgba.size(); k += 4) n += surf.rgba[k] < 128 ? 1 : 0;
+            return n;
+        };
+        // Holes over P15, at the normal phase and with every displacement forced to its amplitude.
+        auto check = [&](const std::string& effect) {
+            useMotionPack(r, dir, image("plate", "plate.png"),
+                          plane("wall", "plate", {x0 - m, y0 - m, -5}, {x1 + m, y0 - m, -5}, {x0 - m, y1 + m, -5}) + "," +
+                              plane("behind", "plate", {x0 - m, y0 - m, -6}, {x1 + m, y0 - m, -6}, {x0 - m, y1 + m, -6}),
+                          "{\"schema_version\":1,\"effects\":[" + effect + "]}");
+            size_t n = 0;
+            for (const auto& [name, e] : eyePointsP15(box)) {
+                n += holes(showAt(r, one, 50, e, 0, nullptr, RenderMode::coverage));
+                for (int k = 0; k < 8; ++k) {
+                    const std::array<float, 2> d{float(std::cos(k * kPi / 4)), float(std::sin(k * kPi / 4))};
+                    n += holes(showAt(r, one, 50, e, 0, &d, RenderMode::coverage));
+                }
+            }
+            return n;
+        };
+        // The plate is 512 px over about 6 m: 2 cm of margin is about 1.7 px.
+        const size_t none = check(R"({"id":"w","type":"water_ripple","node":"wall","mask":"all.png","amplitude_px":8,"enabled":false})");
+        const size_t small = check(R"({"id":"w","type":"water_ripple","node":"wall","mask":"all.png","amplitude_px":0.5})");
+        const size_t large = check(R"({"id":"w","type":"water_ripple","node":"wall","mask":"all.png","amplitude_px":8})");
+        expect(none == 0, "T56 the plate covers every view of the volume (" + std::to_string(none) + " holes)");
+        expect(small == 0, "T56 a displacement within the margin shows no hole even at its largest (" + std::to_string(small) + ")");
+        expect(large > 100, "T56 a displacement beyond the margin reads outside the plate: holes are found (" + std::to_string(large) + ")");
+    }
+    // (3) Light drift scales the picture in linear light by the expected factor.
+    {
+        const fs::path dir = work / "motion_light";
+        fs::create_directories(dir);
+        writeColour(dir / "grey.png", 8, 8, cv::Scalar(100, 100, 100));
+        useMotionPack(r, dir, image("grey", "grey.png"),
+                      plane("far", "grey", {-12, -12, -20}, {12, -12, -20}, {-12, 12, -20}) + "," + plane("far2", "grey", {-12, -12, -21}, {12, -12, -21}, {-12, 12, -21}),
+                      R"({"schema_version":1,"effects":[{"id":"day","type":"light_drift","period_min":1,"amplitude":0.2}]})");
+        const Shown base = showAt(r, one, 50, eye, 0), peak = showAt(r, one, 50, eye, 15'000'000'000); // sin = 1 at a quarter period
+        const Rgb p0 = pixel(base.surface("A"), 480, 320), p1 = pixel(peak.surface("A"), 480, 320);
+        const double kr = toLinear(p1.r) / toLinear(p0.r), kb = toLinear(p1.b) / toLinear(p0.b);
+        expect(std::abs(kr - 1.2) < 0.03 && std::abs(kb - 1.1) < 0.03,
+               "T56 light drift: x" + std::to_string(kr) + " red, x" + std::to_string(kb) + " blue (expected 1.2, 1.1)");
+    }
+    // (4) Mist between two layers brightens some of the view; (5) birds are where the motion puts them.
+    {
+        const fs::path dir = work / "motion_air";
+        fs::create_directories(dir);
+        writeColour(dir / "dark.png", 8, 8, cv::Scalar(30, 30, 30));
+        writeColour(dir / "light.png", 8, 8, cv::Scalar(220, 220, 220));
+        const std::string nodes = plane("far", "dark", {-30, -30, -40}, {30, -30, -40}, {-30, 30, -40}) + "," +
+                                  plane("side", "dark", {50, 0, -6}, {51, 0, -6}, {50, 1, -6});
+        useMotionPack(r, dir, image("dark", "dark.png"), nodes,
+                      R"({"schema_version":1,"effects":[{"id":"haze","type":"mist","between":["far","side"],"density":0.5}]})");
+        const Shown misty = showAt(r, one, 50, eye, 3'000'000'000);
+        useMotionPack(r, dir, image("dark", "dark.png"), nodes,
+                      R"({"schema_version":1,"effects":[{"id":"haze","type":"mist","between":["far","side"],"density":0.5,"enabled":false}]})");
+        const Shown clear = showAt(r, one, 50, eye, 3'000'000'000);
+        size_t brighter = 0;
+        for (size_t k = 0; k + 3 < clear.surface("A").rgba.size(); k += 4) brighter += misty.surface("A").rgba[k] > clear.surface("A").rgba[k] + 3 ? 1 : 0;
+        expect(brighter > 5000, "T56 mist lightens part of the view (" + std::to_string(brighter) + " px)");
+        const std::string birds = R"({"schema_version":1,"wind":{"seed":3},"effects":[{"id":"gulls","type":"particles","kind":"birds","count":40,"depth_m":[4,8]}]})";
+        const PackManifest pack = useMotionPack(r, dir, image("light", "light.png"),
+                                                plane("far", "light", {-30, -30, -40}, {30, -30, -40}, {-30, 30, -40}) + "," +
+                                                    plane("side", "light", {50, 0, -6}, {51, 0, -6}, {50, 1, -6}),
+                                                birds);
+        const int64_t t = 4'000'000'000;
+        const Shown flock = showAt(r, one, 50, eye, t);
+        const MotionFrame f = evaluateMotion(parseMotion(birds), t, pack.toWorld({0, 0, 0}));
+        int visible = 0, dark = 0;
+        for (const auto& p : f.particles)
+            if (const auto at = where(flock, one, "A", p.positionW)) {
+                ++visible;
+                dark += pixel(flock.surface("A"), at->first, at->second).r < 120 ? 1 : 0;
+            }
+        expect(visible >= 3 && dark >= visible * 8 / 10,
+               "T56 birds drawn at their positions in W (" + std::to_string(dark) + " of " + std::to_string(visible) + " in view are dark)");
+    }
+    // (6) An alpha mask cuts a shared plate; (7) a textured GLB maps its image by UV.
+    {
+        const fs::path dir = work / "motion_layers";
+        fs::create_directories(dir / "m");
+        writeColour(dir / "white.png", 8, 8, cv::Scalar(255, 255, 255));
+        writeColour(dir / "red.png", 64, 64, cv::Scalar(0, 0, 255));
+        cv::Mat half(64, 64, CV_8U, cv::Scalar(0));
+        half(cv::Rect(0, 0, 32, 64)).setTo(255);
+        cv::imwrite((dir / "m/half.png").string(), half);
+        cv::Mat quads(64, 64, CV_8UC3);
+        quads(cv::Rect(0, 0, 32, 32)).setTo(cv::Scalar(0, 0, 255));
+        quads(cv::Rect(32, 0, 32, 32)).setTo(cv::Scalar(0, 255, 0));
+        quads(cv::Rect(0, 32, 32, 32)).setTo(cv::Scalar(255, 0, 0));
+        quads(cv::Rect(32, 32, 32, 32)).setTo(cv::Scalar(255, 255, 255));
+        cv::imwrite((dir / "quads.png").string(), quads);
+        MeshData quad;
+        quad.positions = {0.1f, -0.4f, -3, 0.9f, -0.4f, -3, 0.1f, 0.4f, -3, 0.9f, 0.4f, -3};
+        quad.uvs = {0, 1, 1, 1, 0, 0, 1, 0};
+        quad.indices = {0, 1, 3, 0, 3, 2};
+        writeGlb((dir / "quads.glb").string(), quad, {0, 0, 0});
+        useMotionPack(r, dir, image("white", "white.png") + "," + image("red", "red.png") + "," + image("quads", "quads.png"),
+                      plane("far", "white", {-12, -12, -20}, {12, -12, -20}, {-12, 12, -20}) + "," +
+                          plane("cut", "red", {-0.9, -0.3, -2}, {-0.1, -0.3, -2}, {-0.9, 0.3, -2}, ",\"alpha_mask\":\"m/half.png\",\"opaque\":false") +
+                          ",{\"id\":\"quads\",\"geometry\":\"mesh\",\"mesh\":\"quads.glb\",\"asset_id\":\"quads\"}",
+                      R"({"schema_version":1,"effects":[]})");
+        const Shown s = showAt(r, one, 50, eye, 0);
+        auto at = [&](const Vec3& p) { return pixel(s.surface("A"), where(s, one, "A", p)->first, where(s, one, "A", p)->second); };
+        expect(isRed(at({-0.7, 0, -2})) && at({-0.3, 0, -2}).r > 240 && at({-0.3, 0, -2}).g > 240, "T56 the alpha mask keeps the left half of the plate");
+        expect(isRed(at({0.3, 0.2, -3})) && isGreen(at({0.7, 0.2, -3})) && isBlue(at({0.3, -0.2, -3})) && at({0.7, -0.2, -3}).g > 240,
+               "T56 a textured GLB layer maps its image by UV (top-left red, top-right green, bottom-left blue)");
+    }
+    // (8) A partial video (video_patch) over its plate rectangle; (9) the sky drifts in longitude, the ground stays.
+    {
+        const fs::path dir = work / "motion_patch";
+        fs::create_directories(dir / "media");
+        writeColour(dir / "grey.png", 256, 256, cv::Scalar(128, 128, 128));
+        cv::imwrite((dir / "mask.png").string(), cv::Mat(256, 256, CV_8U, cv::Scalar(255)));
+        fixture::VideoSpec v;
+        v.path = (dir / "media/red.mkv").string();
+        v.frames = 4;
+        v.uniform = true;
+        v.uniformColour = {1, 0, 0};
+        v.fullRange = true;
+        const auto w = fixture::writeVideo(v);
+        useMotionPack(r, dir, image("grey", "grey.png") + ",{\"id\":\"patch\",\"kind\":\"video\",\"path\":\"media/red.mkv\"}",
+                      plane("far", "grey", {-12, -12, -20}, {12, -12, -20}, {-12, 12, -20}) + "," + plane("far2", "grey", {-12, -12, -21}, {12, -12, -21}, {-12, 12, -21}),
+                      R"({"schema_version":1,"effects":[{"id":"falls","type":"video_patch","node":"far","mask":"mask.png","asset_id":"patch","rect_px":[64,64,192,192]}]})",
+                      "\"timeline\":{\"duration_ns\":\"" + std::to_string(w.endNs) + "\",\"loop\":true},");
+        VideoAsset va(v.path);
+        const Shown s = showAt(r, one, 50, eye, 0, nullptr, RenderMode::colour, {{"patch", va.waitFrameAt(0, 0, 0, 5000)}});
+        const Rgb inside = pixel(s.surface("A"), where(s, one, "A", {0, 0, -20})->first, where(s, one, "A", {0, 0, -20})->second);
+        const Rgb outside = pixel(s.surface("A"), where(s, one, "A", {-7, -4, -20})->first, where(s, one, "A", {-7, -4, -20})->second);
+        expect(inside.r > 200 && inside.g < 60 && std::abs(outside.r - 128) <= 3 && std::abs(outside.g - 128) <= 3,
+               "T56 the partial video covers its rectangle of the plate and nothing else");
+
+        const fs::path sky = work / "motion_sky";
+        fs::create_directories(sky);
+        writeSky(sky / "sky.png");
+        cv::Mat skyMask(512, 1024, CV_8U, cv::Scalar(0));
+        skyMask(cv::Rect(0, 0, 1024, 250)).setTo(255);
+        cv::imwrite((sky / "skymask.png").string(), skyMask);
+        writeColour(sky / "grey.png", 8, 8, cv::Scalar(128, 128, 128));
+        useMotionPack(r, sky, image("sky", "sky.png", ",\"projection\":\"equirectangular_360x180\"") + "," + image("grey", "grey.png"),
+                      "{\"id\":\"sky\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"sky\"}," +
+                          plane("a", "grey", {50, 0, -6}, {51, 0, -6}, {50, 1, -6}) + "," + plane("b", "grey", {50, 0, -7}, {51, 0, -7}, {50, 1, -7}),
+                      R"({"schema_version":1,"wind":{"direction_deg":90,"speed":0.5},"effects":[{"id":"c","type":"sky_drift","node":"sky","mask":"skymask.png","speed_deg_per_min":30}]})");
+        const Shown t0 = showAt(r, one, 50, eye, 0), t1 = showAt(r, one, 50, eye, 20'000'000'000);
+        const auto red0 = centroid(t0.surface("A"), isRed), red1 = centroid(t1.surface("A"), isRed);
+        const auto green0 = centroid(t0.surface("A"), isGreen), green1 = centroid(t1.surface("A"), isGreen);
+        expect(red0 && red1 && green0 && green1, "T56 sky and ground markers visible");
+        expect(red1->first - red0->first > 20, "T56 the sky drifts with the wind (+X): the cloud marker moved right " + std::to_string(red1->first - red0->first) + " px");
+        expect(std::abs(green1->first - green0->first) < 0.5 && std::abs(green1->second - green0->second) < 0.5, "T56 the ground does not drift");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -471,12 +769,13 @@ int main() {
         coverage(renderer);
         background(renderer);
         glbAndFade(renderer);
+        motion(renderer);
         fs::remove_all(work);
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         fs::remove_all(work);
         return 1;
     }
-    std::cout << "madoverse scenes: " << checks << " checks passed (T05b, T06b, T19, T20, background, GLB, fade)\n";
+    std::cout << "madoverse scenes: " << checks << " checks passed (T05b, T06b, T19, T20, background, GLB, fade, T56 motion)\n";
     return 0;
 }

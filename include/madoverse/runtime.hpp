@@ -47,8 +47,10 @@ struct RuntimeConfig {
     // Viewpoint (SPEC 10.4-10.6, 16.2). eye_z_mode auto follows the scene pack (or its geometry).
     std::string eyeZMode = "auto";              // auto | fixed | smoothed | tracked
     double renderTimeExtrapolationMs = 100;     // cap of the render-time extrapolation; 0: off
-    std::array<double, 3> viewpointGain{1, 1, 1}; // M8 (kept, not used yet)
-    double edgeDim = 0.15;                      // M8 (kept, not used yet)
+    std::array<double, 3> viewpointGain{1, 1, 1}; // per-axis viewpoint gain (SPEC 10.5)
+    double edgeDim = 0.15;                      // darkening of the edges towards where the eye left (SPEC 10.5)
+    // Procedural motion (SPEC 12.7): the most the motion may add to a cycle's drawing (all surfaces).
+    double motionMaxCostMs = 4;
     int64_t renderPeriodNs() const;
     int64_t frameSetDeadlineNs() const;
 };

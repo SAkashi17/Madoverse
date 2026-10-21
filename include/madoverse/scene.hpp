@@ -4,6 +4,7 @@
 // geometry already in W, every image already linear premultiplied light (masks as coverage),
 // every video bound to the textures it feeds. Built off the render thread; the renderer only
 // uploads it (in time-bounded steps) and draws it.
+#include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/video.hpp"
 
@@ -50,6 +51,12 @@ struct PreparedNode {
     std::array<float, 4> mainTransform{0, 0, 1, 1}, maskTransform{0, 0, 1, 1}, dynamicTransform{0, 0, 1, 1};
     Vec3 centroid;                    // for back-to-front sorting of transparent nodes
     std::array<float, 9> worldToSource{1, 0, 0, 0, 1, 0, 0, 0, 1}; // background: W direction -> S (row-major)
+    std::string alphaMaskTexture;     // v3 alpha_mask: coverage multiplying the main image
+    // Procedural motion (SPEC 6.7): the ids of the effects drawn on this node in slot order and
+    // their mask textures (empty: the whole node). A mist node is a plane made for its effect.
+    std::vector<std::string> effectIds;
+    std::array<std::string, kMaxEffectsPerNode> effectMasks{};
+    bool mist = false;
 };
 
 struct PreparedScene {
@@ -59,6 +66,11 @@ struct PreparedScene {
     std::vector<PreparedVideoBinding> bindings;
     std::map<std::string, std::pair<int, int>> videoSizes; // video asset id -> coded size (raw upload textures)
     std::vector<PreparedNode> nodes;
+    // Procedural motion: the parsed motion.json (null: none), the background node whose sky
+    // drifts and its mask, and where particles are placed around (S origin = the reference eye).
+    std::shared_ptr<const MotionSpec> motion;
+    std::string backgroundNodeId, backgroundSkyMask;
+    Vec3 motionOrigin{};
     uint64_t gpuBytes() const;        // estimate of the GPU memory the renderer will own for it
 };
 

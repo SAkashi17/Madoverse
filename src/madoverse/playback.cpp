@@ -105,7 +105,10 @@ PlaybackSession::PlaybackSession(PlaybackOptions options) : impl_(std::make_uniq
     p.volumeDb = p.options.volumeDb;
     p.muted = p.options.muted;
     p.loop = p.options.loop;
-    if (p.options.videos.empty() && p.options.audioPath.empty()) throw std::invalid_argument("playback needs a video or an audio file");
+    // Without media the session is the clock alone (SPEC F55: procedural motion of a pack without
+    // video still needs content time); its timeline length must then be given.
+    if (p.options.videos.empty() && p.options.audioPath.empty() && p.options.durationNs <= 0)
+        throw std::invalid_argument("playback needs a video, an audio file or a timeline length");
     uint64_t audioBytes = 0;
     if (!p.options.audioPath.empty()) {
         p.clip = std::make_shared<AudioClip>(loadAudioClip(p.options.audioPath, 48000, p.options.maxMediaBytes / 2));
@@ -328,7 +331,8 @@ std::string PlaybackSession::statusJson(int64_t) const {
     std::ostringstream out;
     out << std::setprecision(6);
     const auto& s = p.last;
-    out << "{\"playing\":" << (s.playing ? "true" : "false") << ",\"buffering\":" << (s.buffering ? "true" : "false")
+    out << "{\"clock_only\":" << (p.videos.empty() && !p.clip ? "true" : "false") << ",\"playing\":" << (s.playing ? "true" : "false")
+        << ",\"buffering\":" << (s.buffering ? "true" : "false")
         << ",\"ended\":" << (s.ended ? "true" : "false") << ",\"loop\":" << (loop() ? "true" : "false")
         << ",\"content_time_ns\":" << bigSigned(s.contentTimeNs) << ",\"duration_ns\":" << bigSigned(p.clock->durationNs())
         << ",\"loop_index\":" << big(s.loopIndex) << ",\"content_epoch\":" << big(s.contentEpoch) << ",\"seek_generation\":" << big(s.seekGeneration)

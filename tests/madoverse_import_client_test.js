@@ -1,6 +1,7 @@
 // Madoverse control page, import part, under a mocked DOM and fetch (SPEC 2.1, 5.0, 7.2; T46 page
 // part, T51 token part): hidden while the Studio is down, candidates, the rights confirmation,
-// starting an import, decisions, the preview with quality numbers, approval then activation,
+// starting an import, decisions (numbers, a photo's projection, failed image checks), the preview
+// with quality numbers (image checks and procedural motion of photos), approval then activation,
 // library favourites and trash, the session token on every command.
 'use strict';
 const fs = require('node:fs');
@@ -24,7 +25,7 @@ function element(tag = 'div') {
 }
 const elements = {};
 for (const id of ['studio', 'import-ui', 'import-dir', 'candidates', 'import-form', 'import-file', 'rights', 'author', 'url', 'license', 'title',
-  'loop-length', 'hfov', 'no-audio', 'import-start', 'import-close', 'jobs', 'preview', 'preview-title', 'quality', 'sweep', 'preview-images',
+  'loop-length', 'hfov', 'no-audio', 'projection', 'vfov', 'no-motion', 'import-start', 'import-close', 'jobs', 'preview', 'preview-title', 'quality', 'sweep', 'preview-images',
   'approve', 'discard', 'library-edit', 'message']) elements[`#${id}`] = element();
 elements['#license'].value = '自分で撮影';
 elements['#loop-length'].value = '30';
@@ -102,11 +103,17 @@ const refresh = async () => { vm.runInContext(source, context); await settle(); 
       decision: { question: 'segment', fields: ['loop_length_s', 'segment_start_s'], message: '12 s only', defaults: { loop_length_s: 12, segment_start_s: 2 } } },
     { id: 'j2', state: 'preview_ready', stage: 'I7', reason: '', source: { name: 'pano.mp4' }, decision: {},
       result: { pack_id: 'shore_abc123', version: 2, title: 'Shore', depth_level: 'D2', loop_s: 10, hfov_deg: 65, hfov_source: 'estimated',
-        seam_ssim: 0.991, quality: { coverage_ratio: 0.63, parallax_coverage_ratio: 0.63, inpainted_ratio: 0.21, outpainted_ratio: 0.5 },
-        approximations: ['relative_depth', 'unmeasured_hfov'],
+        seam_ssim: 0.991, quality: { coverage_ratio: 0.63, parallax_coverage_ratio: 0.63, inpainted_ratio: 0.21, outpainted_ratio: 0.5, depth_tiles: 2, depth_tile_disagreement: 0.082 },
+        approximations: ['relative_depth', 'unmeasured_hfov', 'procedural_motion'], projection: 'cylindrical', motion_effects: ['clouds', 'water1', 'sway0', 'sway1'],
+        image_checks: { pass: false, checks: [{ name: 'resolution', state: 'fail', value: 10, threshold: 25 }, { name: 'exposure_clipping', state: 'pass', value: 0, threshold: 0.08 }] },
         previews: { p7: [{ name: 'center', surfaces: ['A', 'B'] }, { name: 'upper_left', surfaces: ['A', 'B'] }],
           sweep: [{ name: 'sweep0', surfaces: ['A', 'B'] }, { name: 'sweep1', surfaces: ['A', 'B'] }] } } },
     { id: 'j3', state: 'failed', stage: 'I2', reason: 'I2: no still segment of 10 s or more', source: { name: 'pan.mp4' }, decision: {} },
+    { id: 'j4', state: 'needs_decision', stage: 'I4', reason: '', source: { name: 'wide.jpg' },
+      decision: { question: 'projection', fields: ['projection', 'hfov_deg', 'vfov_deg'], message: 'which kind?',
+        choices: { projection: ['perspective', 'cylindrical', 'equirectangular'] }, defaults: { projection: 'cylindrical', hfov_deg: 180, vfov_deg: 60 } } },
+    { id: 'j5', state: 'needs_decision', stage: 'I4', reason: '', source: { name: 'small.jpg' },
+      decision: { question: 'image', fields: [], message: 'does not pass', checks: [{ name: 'resolution', state: 'fail', value: 14.769, threshold: 25 }] } },
   ];
   await refresh();
   const jobs = elements['#jobs'].children;
@@ -121,6 +128,22 @@ const refresh = async () => { vm.runInContext(source, context); await settle(); 
   p = posts.pop();
   assert.equal(p.url, '/studio/api/v1/jobs/j1/decision');
   assert.deepEqual(p.body, { loop_length_s: 10.5, segment_start_s: 2 });
+  // A photo's projection: a choice (sent as text) and numbers.
+  const select = find(jobs[3], (e) => e.tag === 'select');
+  assert.deepEqual(select.children.map((o) => [o.value, o.textContent]),
+    [['perspective', '普通の写真'], ['cylindrical', '円筒パノラマ'], ['equirectangular', '360度パノラマ']]);
+  assert.equal(select.value, 'cylindrical');
+  await buttonIn(jobs[3], '続ける').listeners.click();
+  await settle();
+  assert.deepEqual(posts.pop().body, { projection: 'cylindrical', hfov_deg: 180, vfov_deg: 60 });
+  // Failed image checks: shown with their measurements; going on sends no values.
+  const shown = [];
+  find(jobs[4], (e) => { if (e.tag === 'li' && e !== jobs[4]) shown.push(e.textContent); return false; });
+  assert.deepEqual(shown, ['解像度（px/度）: 14.8（基準 25）']);
+  await buttonIn(jobs[4], '続ける').listeners.click();
+  await settle();
+  p = posts.pop();
+  assert.deepEqual([p.url, p.body], ['/studio/api/v1/jobs/j5/decision', {}]);
 
   // The preview: quality numbers, the P7 pictures, approval installs then switches the Window.
   await buttonIn(jobs[1], 'プレビュー').listeners.click();
@@ -128,7 +151,11 @@ const refresh = async () => { vm.runInContext(source, context); await settle(); 
   const quality = elements['#quality'].children.map((c) => c.textContent).join(' | ');
   assert.match(quality, /被覆率 63%/);
   assert.match(quality, /補完した画素 21%、外挿した画素 50%/);
-  assert.match(quality, /画角は推定/);
+  assert.match(quality, /画角は推定、動きは手続き的に付加/);
+  assert.match(quality, /種類: 円筒パノラマ/);
+  assert.match(quality, /奥行きのタイル 2 枚、重なりの食い違い 8%/);
+  assert.match(quality, /画像の検査: 不合格のまま続行（解像度（px\/度） 10.0）/);
+  assert.match(quality, /動き: 雲、水面、葉の揺れ/);
   assert.equal(elements['#preview-images'].children.length, 4);
   assert.equal(elements['#preview-images'].children[0].children[0].src, '/studio/api/v1/jobs/j2/preview/p7/center/A.png');
   assert.equal(elements['#sweep'].src, '/studio/api/v1/jobs/j2/preview/sweep/sweep0/A.png');
@@ -148,7 +175,7 @@ const refresh = async () => { vm.runInContext(source, context); await settle(); 
   assert.equal(posts.pop().url, '/studio/api/v1/library/shore_abc123/trash');
 
   assert.ok(posts.every((x) => x.token === 'tok-xyz'));
-  console.log('madoverse import client: mocked DOM checks passed (Studio down, candidates, rights, import, decision, preview, approve+activate, library, token)');
+  console.log('madoverse import client: mocked DOM checks passed (Studio down, candidates, rights, import, decisions, preview, approve+activate, library, token)');
   process.exit(0);
 })().catch((error) => {
   console.error('madoverse import client FAILED:', error);

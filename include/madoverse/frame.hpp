@@ -6,6 +6,7 @@
 #include "madoverse/tracking.hpp"
 #include "madoverse/video.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -60,6 +61,12 @@ struct ViewFamily {
     std::vector<AssetSample> assets;      // PTS vector actually shown
     std::vector<std::pair<std::string, std::shared_ptr<const VideoFrame>>> videoFrames; // by video asset id
     double fade = 1;                      // scene change transition: 1 visible, 0 black (the set code stays)
+    // Procedural motion time (SPEC 6.7, 12.7): loop index x timeline + content time, so a loop has
+    // no seam; it stops while playback is paused. Validation can force the largest displacement.
+    int64_t motionTimeNs = 0;
+    bool forceDisplacement = false;
+    std::array<float, 2> forcedDirection{1, 0};
+    bool motionOff = false;               // validation: the same picture without motion (cost measurement)
     RenderMode mode = RenderMode::colour; // coverage: flags for the pack check (T20)
     bool drawSetCode = true;              // previews leave the diagnostic set code out
     uint64_t layoutGeneration = 1, calibrationGeneration = 1, surfaceSetGeneration = 1;

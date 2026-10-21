@@ -217,10 +217,13 @@ class SceneWindow(unittest.TestCase):
             status = server.json("/api/v1/status")
             self.assertEqual(status["scene"]["pack_id"], "window_lab")
             self.assertFalse(status["studio"]["available"], "T31 works with Studio absent")
+            # The first frame set (software GL compiles the shaders first; about 2 s since M9's motion shader).
+            server.wait_for(lambda: server.latest(wait=200)[2], 20)
             # Tracking off: every surface uses the reference eye; on again: the trajectory.
             self.assertEqual(server.request("/api/v1/tracking", "POST", body={"enabled": False})[0], 204)
+            time.sleep(0.2)
             eyes = [m["eye"] for m in self.manifests(server, 0.6)[-5:]]
-            self.assertTrue(all(e["source"] == "reference" and e["render_eye_world_m"] == [0, 0, 0.8] for e in eyes), eyes[:1])
+            self.assertTrue(eyes and all(e["source"] == "reference" and e["render_eye_world_m"] == [0, 0, 0.8] for e in eyes), eyes[:1])
             self.assertEqual(server.request("/api/v1/tracking", "POST", body={"enabled": True})[0], 204)
             time.sleep(0.3)
             self.assertEqual(self.manifests(server, 0.4)[-1]["eye"]["source"], "trajectory")

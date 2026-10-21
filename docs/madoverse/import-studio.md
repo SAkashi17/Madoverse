@@ -1,15 +1,22 @@
-# 取込経路とStudioの使い方（M6）
+# 取込経路とStudioの使い方（M6・M9）
 
-手持ちの動画・写真を、外部のサービスを使わずに奥行き付きの風景パック（D2）にして窓へ出す手順。
-仕様は [SPEC.md](../../SPEC.md) 2.1節・5.0〜5.6節・7.2節・16.3節。
+手持ちの動画・写真・パノラマを、外部のサービスを使わずに奥行き付きの風景パック（D2）にして窓へ出す手順。
+写真とパノラマは、空・水・植物を見分けて雲・水面・葉が動くパック（manifest v3、M9）になる。
+仕様は [SPEC.md](../../SPEC.md) 2.1節・5.0〜5.6節・6.7節・7.2節・16.3節。
 
 ## 準備（一度だけ）
 
 ```bash
 make                                  # madoverse-window と madoverse-import（取込の道具）
 scripts/fetch-depth-model.sh          # MiDaS v2.1 small（67MB、MIT）を local/models へ。ハッシュを確かめる
+scripts/fetch-segmentation-model.sh   # 写真の動き用の領域分割（ADE20K、8MB）。個人利用に限る（下記）
 make studio-venv                      # Studio用の仮想環境 local/studio-venv（標準ライブラリのみ。pip不要）
 ```
+
+領域分割のモデルは、重み・コードはBSD-3-Clauseだが、学習データADE20Kの利用条件が非営利の研究・教育に限るため、
+**個人利用に限って**使う（[dependencies.md](../dependencies.md)）。取得は明示のコマンドだけで、通常の起動では何も取得しない
+（取得スクリプトは公開元から重みを取り、固定したSHA-256を確かめて、標準ライブラリだけでONNXに変換する。十数分かかる）。
+モデルがなければ、写真は動きのない静止したD2になる。
 
 `ffmpeg` コマンドと `python3-venv`（ensurepip）は要らない。動画の変換はWindowと同じFFmpegライブラリ
 （libavcodec経由のlibx264）で行い、Studioは標準ライブラリだけで動く。
@@ -39,15 +46,23 @@ Studioが止まっていても、窓の表示・切替・追跡・再生はそ�
 ## 取り込む
 
 1. 素材を取込フォルダ（既定 `~/Madoverse/import/`）に置く。三脚等で固定して撮った、静止区間が10秒以上ある動画
-   （16:9等、または2:1の正距円筒360度）か写真。
+   （16:9等、または2:1の正距円筒360度）か、写真・パノラマ（普通の写真、円筒パノラマ、2:1の360度パノラマ）。
 2. コントロールページ（`http://127.0.0.1:8765/control`）の「取込」に候補が出る。「取り込む」を押し、
    自分で撮影した／利用が許諾されていることを確かめ、撮影者か出典URLと利用条件を入れて始める。
    画角が分かれば入れる（メタデータがあればそれが優先される）。
 3. 進み具合はジョブの欄に出る（調査→区間選択→正規化→画角と向き→奥行き化・補完→検査・プレビュー）。
    - 静止区間がループの長さ（既定30秒）に足りないときは「確認が必要」になり、長さと開始位置を聞かれる。
    - 360度動画では正面の方位（素材の中央が0°、右が+、±120°以内）を聞かれる。水平線は水平とみなす。
+   - 写真では画像の検査（SPEC 5.4）を行う：水平1度あたりの画素数（25以上）、地平線の傾き（0.5°以内）、遠景・近景の鮮鋭度、
+     白飛び・黒つぶれ、360度パノラマの左右端のつながり、領域分割のモデルがあれば近くの人物。地平線が傾いていれば自動で水平に回して
+     （四隅が欠けない分だけ拡大、画角はその分狭くなる）検査し直す。それ以外の不合格は測定値と基準が示され、続けるか取消を選ぶ
+     （続けた場合は品質表示と来歴に残る）。文字の検出は未採用。
+   - 2:1や横長（2.5:1以上）の画像は、360度パノラマか円筒パノラマか普通の写真かを聞かれる（取込の欄の「写真の種類」で先に選べる）。
+     円筒パノラマは水平・垂直の画角も要る。360度パノラマは正面の方位を選べる（±180°）。
+   - 写真の動き：空は雲が流れ、水面は波打ち、植物は根元を固定して揺れる（風は1つ）。要らなければ「写真に動きを付けない」。
+     揺れる部分の裏は、揺れの振幅の分だけ広く補完する。
 4. 「プレビュー」で、P7の各視点から見た全面の静止画と、眼を左右に動かした短い動画、品質表示（被覆率、補完・外挿の割合、
-   近似の一覧、画角とその決め方、ループの継ぎ目）を確かめる。奥行きは推定で、物の裏側や画面の外は補った絵である。
+   近似の一覧、画角とその決め方、ループの継ぎ目、写真なら画像の検査と付けた動き）を確かめる。奥行きは推定で、物の裏側や画面の外は補った絵である。
 5. 「承認して表示」でライブラリへ登録し（`<library>/<pack_id>/<版>/`、以後変更されない）、窓をその風景へ切り替える。
 
 CLIからも同じことができる（任意のパスの素材を取り込める）：
@@ -56,6 +71,9 @@ CLIからも同じことができる（任意のパスの素材を取り込め�
 bin/madoverse-studio import ~/Videos/shore.mp4 --author 自分 --license 自分で撮影 --loop-length 30
 bin/madoverse-studio jobs
 bin/madoverse-studio decide <job> loop_length_s=12
+bin/madoverse-studio import ~/Pictures/浜.jpg --author 自分 --license 自分で撮影 --hfov 70          # 写真（動き付き、v3）
+bin/madoverse-studio import ~/Pictures/岬.jpg --author 自分 --license 自分で撮影 --projection cylindrical --hfov 180 --vfov 60
+bin/madoverse-studio decide <job>                    # 画像の検査に不合格でも続ける（測定値は品質表示に残る）
 bin/madoverse-studio approve <job>
 bin/madoverse-studio library ; bin/madoverse-studio trash <pack> ; bin/madoverse-studio restore <pack>
 ```
@@ -83,6 +101,8 @@ bin/madoverse-studio library ; bin/madoverse-studio trash <pack> ; bin/madoverse
 | `normalize --input … --output clip.mp4 [--audio-output a.wav] --start-ns --end-ns [--crossfade-ns] [--stabilize] [--equirect]` | I3 |
 | `coverage --screens S --hfov 65 [--depths 3,10,40]` | 被覆計画（面ごとの方位・仰角、層ごとのプレート範囲、不足する面） |
 | `reconstruct (--clip|--image) … --output DIR --id ID --screens S --hfov H` | I4〜I7の奥行き化・層・補完・外挿・メッシュ・方向背景・manifest |
+| `reconstruct --image … [--segmentation-model M \| --element-map PNG] [--no-motion] [--roll-deg D] [--cylindrical --vfov V [--view-hfov 100]] [--equirect]` | 写真（M9）：v3・GLBの層・`motion.json`。要素の地図は画素値1空・2水・3植物・4滝。横長の写真は重なりのある正方形のタイルで深度を推定し、重なりの食い違いを品質値 `depth_tile_disagreement` に残す |
+| `inspect PATH --projection perspective\|cylindrical\|equirectangular --hfov H [--segmentation-model M] [--roll-deg D]` | 画像の検査（SPEC 5.4）。`--roll-deg` は水平に回した後の再検査 |
 
 どれもJSONを1つ出す。失敗は `{"error": …}` と終了コード1。
 

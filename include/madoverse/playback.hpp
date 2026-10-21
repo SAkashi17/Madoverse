@@ -27,7 +27,7 @@ namespace madoverse {
 struct PlaybackOptions {
     std::vector<std::pair<std::string, std::string>> videos; // asset id, path
     std::string audioPath;
-    int64_t durationNs = 0;                   // timeline length; 0: the first video's loop length
+    int64_t durationNs = 0;                   // timeline length; 0: the first video's loop length (required without media)
     bool loop = true;
     bool loopTrimLastFrame = false;
     bool startPlaying = true;

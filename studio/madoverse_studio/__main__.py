@@ -3,8 +3,10 @@
   serve [--config FILE]                          the API on 127.0.0.1 and the import worker
   import FILE --author NAME|--url URL --license TEXT [--licensed] [--title T] [--loop-length S]
          [--hfov DEG] [--front-azimuth DEG] [--no-audio] [--note TEXT] [--auto-accept]
+         [--projection perspective|cylindrical|equirectangular] [--vfov DEG] [--no-motion]   (photos)
                                                  start an import (you confirm the rights with it)
-  jobs | job ID | decide ID KEY=VALUE... | approve ID | discard ID | cancel ID
+  jobs | job ID | decide ID [KEY=VALUE...] | approve ID | discard ID | cancel ID
+                                                 (decide with no values: go on despite failed image checks)
   library | trash PACK | restore PACK
 """
 
@@ -62,13 +64,16 @@ def main(argv=None) -> int:
     imp.add_argument("--hfov", type=float)
     imp.add_argument("--front-azimuth", type=float)
     imp.add_argument("--no-audio", action="store_true")
-    imp.add_argument("--auto-accept", action="store_true", help="take the proposed segment without asking")
+    imp.add_argument("--auto-accept", action="store_true", help="take the proposals (segment, projection, failed image checks) without asking")
+    imp.add_argument("--projection", choices=("perspective", "cylindrical", "equirectangular"))
+    imp.add_argument("--vfov", type=float, help="vertical field of view of a cylindrical panorama")
+    imp.add_argument("--no-motion", action="store_true", help="a photo without procedural motion")
     sub.add_parser("jobs")
     for name in ("job", "approve", "discard", "cancel"):
         sub.add_parser(name).add_argument("id")
     dec = sub.add_parser("decide")
     dec.add_argument("id")
-    dec.add_argument("values", nargs="+", help="KEY=VALUE")
+    dec.add_argument("values", nargs="*", help="KEY=VALUE")
     sub.add_parser("library")
     for name in ("trash", "restore"):
         sub.add_parser(name).add_argument("pack")
@@ -87,7 +92,9 @@ def main(argv=None) -> int:
         if not (a.author or a.url):
             raise SystemExit("madoverse-studio: give --author or --url for the material")
         params = {k: v for k, v in {"title": a.title, "loop_length_s": a.loop_length, "hfov_deg": a.hfov,
-                                    "front_azimuth_deg": a.front_azimuth}.items() if v is not None}
+                                    "front_azimuth_deg": a.front_azimuth, "projection": a.projection, "vfov_deg": a.vfov}.items() if v is not None}
+        if a.no_motion:
+            params["motion"] = False
         if a.no_audio:
             params["audio"] = "none"
         if a.auto_accept:

@@ -60,7 +60,7 @@ build/cgltf.o: src/madoverse/cgltf_impl.c third_party/cgltf/cgltf.h | build
 build/miniaudio.o: src/madoverse/miniaudio_impl.c third_party/miniaudio/miniaudio.h | build
 	$(CC) -O2 -std=c99 -D_GNU_SOURCE -w -Ithird_party/miniaudio -c src/madoverse/miniaudio_impl.c -o $@
 
-MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/pack.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/viewpoint.cpp
+MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/pack.cpp src/madoverse/motion.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/viewpoint.cpp
 MADOVERSE_GEOMETRY_SRC = src/madoverse/geometry.cpp src/madoverse/screens.cpp src/madoverse/diagnostics.cpp src/geometry/geometry.cpp src/geometry/config.cpp
 MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.hpp
 MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
@@ -102,14 +102,14 @@ build/madoverse-audio-test: tests/madoverse_audio_test.cpp tests/media_fixture.c
 build/madoverse-make-media: tests/make_media_main.cpp tests/media_fixture.cpp tests/media_fixture.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(FFMPEG_FLAGS) tests/make_media_main.cpp tests/media_fixture.cpp -o $@ $(FFMPEG_LIBS)
 
-MADOVERSE_PACK_SRC = src/madoverse/json.cpp src/madoverse/pack.cpp src/madoverse/video.cpp src/madoverse/media_time.cpp $(MADOVERSE_GEOMETRY_SRC)
+MADOVERSE_PACK_SRC = src/madoverse/json.cpp src/madoverse/pack.cpp src/madoverse/motion.cpp src/madoverse/video.cpp src/madoverse/media_time.cpp $(MADOVERSE_GEOMETRY_SRC)
 build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/window_lab_main.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 build/madoverse-pack-test: tests/madoverse_pack_test.cpp tests/media_fixture.cpp tests/media_fixture.hpp $(MADOVERSE_PACK_SRC) src/madoverse/scene.cpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_pack_test.cpp tests/media_fixture.cpp $(MADOVERSE_PACK_SRC) src/madoverse/scene.cpp build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
-MADOVERSE_IMPORT_SRC = src/madoverse/import_media.cpp src/madoverse/normalize.cpp src/madoverse/reconstruct.cpp src/madoverse/coverage.cpp \
+MADOVERSE_IMPORT_SRC = src/madoverse/import_media.cpp src/madoverse/normalize.cpp src/madoverse/reconstruct.cpp src/madoverse/segmentation.cpp src/madoverse/coverage.cpp \
 	src/madoverse/audio.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC)
 build/madoverse-import: src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
@@ -126,7 +126,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 
 .PHONY: window-lab
 window-lab: build/madoverse-make-window-lab
-	./build/madoverse-make-window-lab build/library
+	./build/madoverse-make-window-lab build/library all
 
 madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test
 	./build/madoverse-geometry-test
@@ -144,6 +144,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_scene_app_check.py
 	$(PYTHON) tests/madoverse_window_check.py
 	$(PYTHON) tests/madoverse_viewpoint_check.py
+	$(PYTHON) tests/madoverse_motion_check.py
 	./build/madoverse-import-test
 	node tests/madoverse_import_client_test.js
 	$(PYTHON) tests/madoverse_studio_check.py

@@ -1,6 +1,6 @@
 #pragma once
 
-// Scene packs (SPEC chapter 6, F13, F14, F18, F19, F43): the manifest v2 data contract between
+// Scene packs (SPEC chapter 6, F13, F14, F18, F19, F43): the manifest v2/v3 data contract between
 // Studio and the Window, its static checks (validate-content), the CPU side of loading
 // (images to linear premultiplied light, masks as coverage, meshes and minimal GLB into W),
 // the read-only library, and the eye point sets P7 / P15. The format is documented in
@@ -24,7 +24,8 @@ struct PackAsset {
     int64_t timelineOffsetNs = 0;    // video / audio: must be 0 in this version
     std::string alpha = "none";      // image: none | straight | premultiplied; video: none
     std::string transfer;            // image: srgb (default) | linear; video: tag to compare (optional)
-    std::string projection = "planar"; // planar | equirectangular_360x180
+    std::string projection = "planar"; // planar | equirectangular_360x180 | cylindrical (v3)
+    std::optional<double> hfovDeg, vfovDeg; // cylindrical: the image's horizontal and vertical field of view
     std::string matrix, range, primaries; // video tags to compare with the stream (optional)
 };
 
@@ -39,10 +40,12 @@ struct PackNode {
     std::string dynamicMask, dynamicAssetId; // mix(plate, video, mask) in linear light (SPEC 12.2)
     std::string matteAssetId;        // video whose luma is the coverage of the main video
     std::string inpaintMask, outpaintMask; // quality bookkeeping (same rectangle as the plate)
+    std::string alphaMask;           // v3: coverage of the main image from a mask (a shared plate cut into layers)
     bool opaque = true;
 };
 
 struct PackManifest {
+    int schemaVersion = 2;            // 2 or 3 (SPEC 6.4: 3 adds image-based D2, motion and sound)
     std::string id, title;
     uint64_t version = 0;
     std::string representation, depthLevel, origin;
@@ -62,6 +65,7 @@ struct PackManifest {
     std::string scaleSource;
     std::vector<std::string> approximations;
     std::string provenanceFile;
+    std::string motionFile, soundFile; // v3: motion.json (SPEC 6.7), sound.json (6.8)
     std::string directory;            // where it was read from
 
     const PackAsset* asset(const std::string& id) const;

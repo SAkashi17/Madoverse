@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import struct
 import threading
+import zlib
 from pathlib import Path
 
 from .tools import Runner, ToolError
@@ -100,6 +101,48 @@ def synthetic_depth(width: int = 480, height: int = 270, near_m: float = 3.0, fa
     return values
 
 
+def image_size(path: Path) -> tuple[int, int]:
+    """Width and height of a PNG or JPEG from its header."""
+    data = Path(path).read_bytes()
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack(">II", data[16:24])
+    i = 2
+    while data[:2] == b"\xff\xd8" and i + 9 < len(data):
+        marker, length = data[i + 1], struct.unpack(">H", data[i + 2:i + 4])[0]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            h, w = struct.unpack(">HH", data[i + 5:i + 9])
+            return w, h
+        i += 2 + length
+    raise ValueError(f"not a PNG or JPEG: {Path(path).name}")
+
+
+def write_grey_png(path: Path, width: int, height: int, row) -> None:
+    """An 8-bit greyscale PNG; row(y) gives the bytes of one row."""
+    raw = b"".join(b"\x00" + bytes(row(y)) for y in range(height))
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+                           + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+def synthetic_elements(path: Path, width: int, height: int, horizon: float) -> None:
+    """Element map (1 sky, 2 water, 3 plants) matching synthetic_depth: sky above the horizon, water
+    below it, plants in the near bottom-left corner."""
+    top, sea = int(height * horizon), int(height * (horizon + 0.15))
+    plants = bytes([3] * (width // 4) + [0] * (width - width // 4))
+
+    def row(y):
+        if y < top:
+            return bytes([1]) * width
+        if y < sea:
+            return bytes([2]) * width
+        return plants if y >= height * 3 // 4 else bytes(width)
+
+    write_grey_png(path, width, height, row)
+
+
 class MockReconstruct(LocalReconstruct):
     name = "mock"
 
@@ -111,7 +154,7 @@ class MockReconstruct(LocalReconstruct):
         self.near_m, self.far_m = near_m, far_m
 
     def describe(self) -> dict:
-        return {"provider": self.name, "model": "synthetic depth (test)", "runtime": "none", "license": "n/a"}
+        return {"provider": self.name, "model": "synthetic depth and scene elements (test)", "runtime": "none", "license": "n/a"}
 
     def reconstruct(self, job_id: str, request: dict, log: Path | None = None) -> dict:
         with self._lock:
@@ -131,4 +174,12 @@ class MockReconstruct(LocalReconstruct):
             raise ProviderError("failed", "mock: processing failed")
         depth = Path(request["output"]).parent / "mock_depth.tiff"
         write_float_tiff(depth, 480, 270, synthetic_depth(480, 270, self.near_m, self.far_m))
-        return super().reconstruct(job_id, {**request, "depth_input": str(depth)}, log)
+        request = {**request, "depth_input": str(depth)}
+        if "image" in request and not request.get("no_motion"):
+            # Scene elements as the segmentation would give them for the synthetic depth.
+            request.pop("segmentation_model", None)
+            elements = Path(request["output"]).parent / "mock_elements.png"
+            width, height = image_size(request["image"])
+            synthetic_elements(elements, width, height, 0.5 if request.get("equirect") or request.get("cylindrical") else 0.25)
+            request["element_map"] = str(elements)
+        return super().reconstruct(job_id, request, log)

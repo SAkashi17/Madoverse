@@ -12,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -58,6 +59,35 @@ struct SourceSurvey {
     std::vector<std::string> warnings, problems; // problems: the source cannot be imported
 };
 SourceSurvey surveySource(const std::string& path);
+
+// Image checks (SPEC 5.4, phase 1 for imported photos and panoramas; T40 image part). A failed
+// check is reported with its measurement: the user's own material cannot be made again, so
+// Studio asks whether to go on (needs_decision) and the quality keeps the result.
+struct ImageCheck {
+    std::string name, state;         // state: pass | fail | not_run
+    double value = 0, threshold = 0;
+    std::string detail;
+};
+struct ImageInspection {
+    std::vector<ImageCheck> checks;
+    bool pass() const;               // no check failed
+};
+class SegmentationModel;
+// projection: perspective | cylindrical | equirectangular; hfovDeg: the image's horizontal field
+// of view (360 for equirectangular). segmentation: for people near the camera (optional).
+ImageInspection inspectImage(const cv::Mat& bgr, const std::string& projection, double hfovDeg, SegmentationModel* segmentation = nullptr);
+std::string inspectionJson(const ImageInspection&);
+
+// Image-based depth for a wide view (SPEC 5.5 step 1): overlapping square tiles, each estimated on
+// its own by `estimate` (relative inverse depth; the model sees an undistorted aspect), brought to
+// one scale and shift by least squares over each overlap and blended across it. disagreement: the
+// largest, over the overlaps, of the median |difference| relative to the median inverse depth
+// there, after the fit (T41, image-based). Views up to 1.4:1 are one tile.
+// A perspective photo whose horizon rises rollDeg to the right, turned level about its optical
+// axis and enlarged by 1/k so no corner is empty (k returned: the field of view narrows to
+// 2 atan(k tan(hfov/2))). interpolation: cv::INTER_LINEAR for pictures, INTER_NEAREST for labels.
+cv::Mat levelPhoto(const cv::Mat& src, double rollDeg, int interpolation, double& k);
+cv::Mat tiledInverseDepth(const std::function<cv::Mat(const cv::Mat&)>& estimate, const cv::Mat& bgr, double& disagreement, int& tiles);
 std::string surveyJson(const SourceSurvey&);
 
 struct MotionOptions {
@@ -155,6 +185,19 @@ struct ReconstructOptions {
     double frontAzimuthDeg = 0;              // 360x180: azimuth of the front in the clip (0 = centre column, + right)
     std::string provenanceJson;              // provenance.json content from Studio
     int64_t durationNs = 0;                  // timeline length (the clip's loop length when 0)
+    // Photos (SPEC 5.5, 5.6, M9): image-based D2 (manifest v3, GLB layers) with procedural motion
+    // from the scene elements: the ADE20K segmentation model, or a given element map (tests and
+    // manual correction: 8-bit, source image size, 0 none, 1 sky, 2 water, 3 foliage, 4 waterfall).
+    std::string segmentationModelPath, elementMapPath;
+    bool motion = true;
+    // A cylindrical panorama photo (SPEC 5.0 I4, 5.7): hfovDeg x vfovDeg around the horizon. It is
+    // turned into a 360x180 panorama (the rest continued from its edges) and imported like one:
+    // the direction background, with D2 layers from a perspective view of viewHfovDeg in front.
+    bool cylindrical = false;
+    double vfovDeg = 0, viewHfovDeg = 100;
+    // A perspective photo whose horizon rises rollDeg to the right is levelled first (SPEC 5.4:
+    // inspectImage's horizon_tilt), losing the corners: the field of view narrows accordingly.
+    double rollDeg = 0;
 };
 
 struct ReconstructReport {
@@ -165,6 +208,8 @@ struct ReconstructReport {
     int discontinuityTrianglesDropped = 0;   // triangles not built across depth steps (SPEC 5.5)
     std::string discontinuityRule;           // what counted as a step
     std::vector<std::string> approximations;
+    std::map<std::string, double> elements;  // per element: area_ratio (probability > 0.5) and confidence (mean probability there)
+    std::vector<std::string> motionEffects;  // ids written to motion.json
 };
 ReconstructReport reconstructPack(const ReconstructOptions& options);
 std::string reconstructJson(const ReconstructReport&);

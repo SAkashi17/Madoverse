@@ -7,6 +7,7 @@
 #define GL_GLEXT_PROTOTYPES 1
 #include <GL/glcorearb.h>
 
+#include <array>
 #include <map>
 #include <memory>
 #include <string>
@@ -21,9 +22,14 @@ struct ScenePrograms {
     struct NodeUniforms {
         GLint viewProjection, mainTexture, maskTexture, dynamicTexture, hasMain, hasDynamic, mainTurns, dynamicTurns, opaqueNode, coverageMode,
             mainTransform, maskTransform, dynamicTransform, fade;
+        // Procedural motion (SPEC 12.7) and v3 alpha masks.
+        GLint alphaMaskTexture, hasAlphaMask, effectCount, mistNode, effectType, hasEffectMask, effectA, effectB, lightScale,
+            forceDisplacement, forcedDirection;
+        GLint effectMask[4];
     } n{}, nc{};
     struct {
         GLint eye, corner, right, up, viewport, worldToSource, panorama, fade, coverageMode;
+        GLint skyMask, driftActive, lonOffset, driftWarp, lightScale;
     } b{};
     struct {
         GLint raw, matte, hasMatte, transfer;
@@ -37,6 +43,9 @@ struct SurfaceDraw {
     const float* viewProjection = nullptr; // 16 floats, column-major
     Vec3 eye, corner, right, up;           // W: eye; bottom-left corner and edge vectors of the surface
     int width = 0, height = 0;
+    const MotionFrame* motion = nullptr;   // the cycle's procedural motion (same for every surface)
+    bool forceDisplacement = false;        // validation: every displacing effect at its amplitude
+    std::array<float, 2> forcedDirection{1, 0};
 };
 
 class SceneGpu {
@@ -73,6 +82,7 @@ private:
         GLsizei count = 0;
     };
     void drawNode(const PreparedNode& node, const Mesh& mesh, const SurfaceDraw& target, float fade, bool coverage);
+    void drawParticles(const SurfaceDraw& target, float fade);
     GLuint textureOf(const std::string& id) const;
 
     std::shared_ptr<const PreparedScene> scene_;
@@ -83,6 +93,7 @@ private:
     std::map<std::string, std::shared_ptr<const VideoFrame>> held_;
     std::map<std::string, Binding> bindings_;
     std::vector<Mesh> meshes_;                           // parallel to scene_->nodes
+    Mesh particles_;                                     // rebuilt from the motion frame each draw
     size_t buildTexture_ = 0, createdRaw_ = 0, createdBindings_ = 0, createdTextures_ = 0;
     bool meshesCreated_ = false, ready_ = false;
 };

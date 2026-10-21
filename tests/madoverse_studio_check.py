@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Studio checks (SPEC 5.0, 2.3, 7.2; phase-1 parts of T38, T39, T46, T48, T49, T51, T52).
+"""Studio checks (SPEC 5.0, 2.3, 7.2; phase-1 parts of T38, T39, T40, T46, T48, T49, T51, T52).
+
+Photos (M9): the image checks decide (a low-resolution photo asks, a tilted one is levelled),
+cylindrical and 360x180 panoramas ask for their projection and field of view, and photos become
+manifest v3 packs with procedural motion (the mock gives the scene elements).
 
 Synthetic sources only (build/madoverse-make-import-media), private directories (library, state,
 import folder, XDG_RUNTIME_DIR), the mock reconstruction provider unless the depth model is
@@ -292,12 +296,28 @@ class Checks(unittest.TestCase):
                             worst = max(worst, abs(a[y][x * c1 + k] - b[y][x * c2 + k]))
                 self.assertLessEqual(worst, 1, f"T45 on the imported pack, surface {surface}: largest difference {worst}")
             self.assertEqual(sha256(s.dir / "import" / "landscape.mkv"), before)
-            # A photo becomes a static D2 pack.
+            # A photo becomes an image-based D2 pack (manifest v3) that moves: sky, water, plants.
             photo = s.submit(media() / "photo.jpg", title="Synthetic photo")
             job = s.wait(photo, ("preview_ready",))
-            self.assertEqual(job["result"]["kind"], "photo")
+            r = job["result"]
+            self.assertEqual(r["kind"], "photo")
             self.assertEqual(job["stage_results"]["I2"], {"skipped": "photo"})
+            self.assertEqual((r["projection"], r["image_checks"]["pass"], r["image_checks"]["accepted_failures"]), ("perspective", True, []))
+            self.assertEqual({c["name"]: c["state"] for c in r["image_checks"]["checks"]},
+                             {"resolution": "pass", "horizon_tilt": "pass", "sharpness_far": "pass", "sharpness_near": "pass",
+                              "exposure_clipping": "pass", "panorama_seam": "not_run", "near_people": "not_run", "text": "not_run"})
+            self.assertEqual([e.rstrip("0123456789") for e in r["motion_effects"]][:1], ["clouds"])
+            self.assertTrue({"water", "sway"} <= {e.rstrip("0123456789") for e in r["motion_effects"]}, r["motion_effects"])
+            self.assertIn("procedural_motion", r["approximations"])
+            self.assertEqual(r["validation"]["holes_px"], 0)
             self.assertEqual(s.call("POST", f"/jobs/{photo}/approve")[0], 200)
+            photo_pack = s.dir / "library" / r["pack_id"] / "1"
+            manifest = json.loads((photo_pack / "manifest.json").read_text())
+            self.assertEqual((manifest["schema_version"], manifest["representation"], manifest["motion_file"]), (3, "layered_scene_image", "motion.json"))
+            prov = json.loads((photo_pack / "provenance.json").read_text())
+            self.assertEqual(prov["import"]["image_checks"]["pass"], True)
+            self.assertEqual(prov["import"]["scene_elements"]["license"], "n/a", "the mock's elements are recorded as such")
+            self.assertEqual(prov["import"]["motion_effects"], r["motion_effects"])
             packs = {p["pack_id"]: p for p in s.call("GET", "/library")[1]["packs"]}
             self.assertEqual(len(packs), 2)
         finally:
@@ -353,6 +373,66 @@ class Checks(unittest.TestCase):
                     a, b = row[x * channels:x * channels + 3], row[(x + 1) * channels:(x + 1) * channels + 3]
                     worst = max(worst, sum(abs(p - q) for p, q in zip(a, b)))
             self.assertLess(worst, 24, f"a step of {worst} between neighbouring sky pixels (seam?)")
+        finally:
+            s.stop()
+
+    def test_t40_photo_checks_levelling_and_panoramas(self):
+        s = Studio("t40").start()
+        try:
+            # Too few pixels per degree: the user decides, the accepted failure stays in the result.
+            small = s.submit(media() / "photo_small.jpg")
+            job = s.wait(small, ("needs_decision",))
+            self.assertEqual((job["decision"]["question"], [c["name"] for c in job["decision"]["checks"]]), ("image", ["resolution"]))
+            self.assertAlmostEqual(job["decision"]["checks"][0]["value"], 960 / 65, places=3)
+            self.assertEqual(s.call("POST", f"/jobs/{small}/decision", {})[0], 200)
+            job = s.wait(small, ("preview_ready",))
+            self.assertEqual(job["result"]["image_checks"]["accepted_failures"], ["resolution"])
+            # A horizon rising 1.5 degrees is levelled and checked again, without asking.
+            tilted = s.submit(media() / "photo_tilted.jpg")
+            job = s.wait(tilted, ("preview_ready",))
+            i4 = job["stage_results"]["I4"]
+            self.assertAlmostEqual(i4["roll_deg"], 1.5, delta=0.15)
+            self.assertEqual(i4["image_checks"]["levelled_from"]["state"], "fail")
+            self.assertEqual(next(c for c in i4["image_checks"]["checks"] if c["name"] == "horizon_tilt")["state"], "pass")
+            self.assertIn("levelled_horizon", job["result"]["approximations"])
+            self.assertAlmostEqual(job["result"]["quality"]["roll_corrected_deg"], i4["roll_deg"], places=6)
+            # A cylindrical panorama: its field of view is asked, then its low resolution.
+            cyl = s.submit(media() / "panorama_cyl.jpg", projection="cylindrical")
+            job = s.wait(cyl, ("needs_decision",))
+            self.assertEqual((job["decision"]["question"], job["decision"]["fields"]), ("panorama_fov", ["hfov_deg", "vfov_deg"]))
+            self.assertEqual(s.call("POST", f"/jobs/{cyl}/decision", {"hfov_deg": 180, "vfov_deg": 60})[0], 200)
+            job = s.wait(cyl, ("needs_decision",))
+            self.assertEqual([c["name"] for c in job["decision"]["checks"]], ["resolution"])
+            self.assertEqual(s.call("POST", f"/jobs/{cyl}/decision", {})[0], 200)
+            job = s.wait(cyl, ("preview_ready",))
+            r = job["result"]
+            self.assertEqual((r["projection"], r["hfov_deg"]), ("cylindrical", 180))
+            self.assertAlmostEqual(r["quality"]["panorama_captured_ratio"], 1 / 6, delta=0.01)
+            self.assertIn("extrapolated_directions", r["approximations"])
+            self.assertEqual(r["validation"]["holes_px"], 0)
+            # A 2:1 picture: is it a 360x180 panorama? Then the front, and its 360 edges are checked.
+            pano = s.submit(media() / "photo360.jpg")
+            job = s.wait(pano, ("needs_decision",))
+            self.assertEqual((job["decision"]["question"], job["decision"]["defaults"]["projection"]), ("projection", "equirectangular"))
+            self.assertEqual(s.call("POST", f"/jobs/{pano}/decision", {"projection": "equirectangular", "front_azimuth_deg": 30})[0], 200)
+            job = s.wait(pano, ("needs_decision",))
+            self.assertEqual([c["name"] for c in job["decision"]["checks"]], ["resolution"], "the 360 edges pass")
+            self.assertEqual(s.call("POST", f"/jobs/{pano}/decision", {})[0], 200)
+            job = s.wait(pano, ("preview_ready",))
+            r = job["result"]
+            self.assertEqual((r["projection"], job["stage_results"]["I4"]["front_azimuth_deg"]), ("equirectangular", 30))
+            self.assertIn("direction_background_without_parallax", r["approximations"])
+            self.assertEqual(next(c for c in r["image_checks"]["checks"] if c["name"] == "panorama_seam")["state"], "pass")
+            self.assertIn("clouds", r["motion_effects"])
+            # Without motion when asked.
+            still = s.submit(media() / "photo.jpg", title="Still", motion=False)
+            job = s.wait(still, ("preview_ready",))
+            self.assertEqual(job["result"]["motion_effects"], [])
+            manifest = json.loads((s.dir / "library" / ".staging" / still / "pack" / "manifest.json").read_text())
+            self.assertNotIn("motion_file", manifest)
+            status, body = s.call("POST", "/imports", {"candidate": "photo.jpg", "params": {"projection": "fisheye"},
+                                                       "rights": {"confirmed": True, "author": "test", "license": "own"}}, via_window=True)
+            self.assertEqual(status, 400, body)
         finally:
             s.stop()
 
@@ -511,6 +591,19 @@ class Checks(unittest.TestCase):
                   f"layers {job['result']['layer_depths_m']}", file=sys.stderr)
             self.assertIn("relative_depth", job["result"]["approximations"])
             self.assertEqual(job["stage_results"]["I5"]["provider"]["provider"], "midas_small_opencv")
+            # A photo through the local models: MiDaS, and the segmentation when it is installed.
+            photo = s.wait(s.submit(media() / "photo.jpg", auto_accept=True), ("preview_ready",), timeout=1200)
+            r = photo["result"]
+            segmentation = ROOT / "local" / "models" / "ade20k_mobilenetv2dilated_c1.onnx"
+            if segmentation.exists():
+                self.assertIn("segmented_elements", r["approximations"])
+                self.assertIn("near_people", {c["name"] for c in r["image_checks"]["checks"] if c["state"] != "not_run"})
+                self.assertIn("ADE20K", photo["stage_results"]["I5"]["elements"]["model"])
+                print(f"  local segmentation: I5 {photo['timings']['I5'] / 1000:.1f} s, elements {r['elements']}, motion {r['motion_effects']}",
+                      file=sys.stderr)
+            else:
+                print("  local segmentation: not_run (model absent)", file=sys.stderr)
+            self.assertEqual(r["validation"]["holes_px"], 0)
         finally:
             s.stop()
 

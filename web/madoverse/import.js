@@ -1,7 +1,8 @@
 'use strict';
 // Madoverse control page, import part (SPEC 2.1, 5.0, 7.2): candidates in the import folder, the
-// rights confirmation, job progress, decisions (loop length, the front of a 360 video), the
-// preview with its quality display, approval (install, then switch the Window), and the library's
+// rights confirmation, job progress, decisions (loop length, the front of a 360 video, a photo's
+// projection, a photo failing the image checks), the preview with its quality display (image
+// checks and procedural motion included), approval (install, then switch the Window), and the library's
 // trash and favourites. Everything goes through the Window's /studio/api/v1 relay with this page's
 // session token; while the Studio is down the section stays hidden and nothing else is affected.
 (() => {
@@ -19,12 +20,22 @@
     installed: '登録済み', failed: '失敗', cancelled: '取消', discarded: '破棄', rejected: '取り込めません', expired: '期限切れ',
   };
   const stageLabels = { I1: '調査', I2: '区間選択', I3: '正規化', I4: '画角と向き', I5: '奥行き化・補完', I7: '検査・プレビュー' };
-  const fieldLabels = { loop_length_s: 'ループの長さ（秒）', segment_start_s: '開始位置（秒）', front_azimuth_deg: '正面の方位（度、右が+）' };
+  const fieldLabels = {
+    loop_length_s: 'ループの長さ（秒）', segment_start_s: '開始位置（秒）', front_azimuth_deg: '正面の方位（度、右が+）',
+    projection: '写真の種類', hfov_deg: '水平画角（度）', vfov_deg: '垂直画角（度）',
+  };
+  const projectionLabels = { perspective: '普通の写真', cylindrical: '円筒パノラマ', equirectangular: '360度パノラマ' };
+  const checkLabels = {
+    resolution: '解像度（px/度）', horizon_tilt: '地平線の傾き（度）', sharpness_far: '遠景の鮮鋭度', sharpness_near: '近景の鮮鋭度',
+    exposure_clipping: '白飛び・黒つぶれ', panorama_seam: '360度の左右端（SSIM）', near_people: '近くの人物', text: '文字',
+  };
+  const motionLabels = { clouds: '雲', water: '水面', sway: '葉の揺れ' };
   const approximationLabels = {
     relative_depth: '奥行きは推定', assumed_depth_range: '距離の範囲は仮定', given_depth: '奥行きは与えられた値',
     inpainted_disocclusion: '隠れた所を補完', extrapolated_edges: '画面の外を外挿', static_depth: '奥行きは静止',
     extrapolated_directions: '横の窓は外挿', unmeasured_hfov: '画角は推定', direction_background_without_parallax: '横は視差のない方向背景',
-    manual_layers: '層は手で修正',
+    manual_layers: '層は手で修正', procedural_motion: '動きは手続き的に付加', segmented_elements: '空・水・植物は自動の領域分割',
+    given_element_map: '空・水・植物は与えた地図', levelled_horizon: '地平線を水平に補正',
   };
 
   function message(text) {
@@ -105,6 +116,11 @@
     if (chosen.kind !== 'photo') params.loop_length_s = Number($('#loop-length').value || 30);
     if ($('#hfov').value) params.hfov_deg = Number($('#hfov').value);
     if ($('#no-audio').checked) params.audio = 'none';
+    if (chosen.kind === 'photo') {
+      if ($('#projection').value) params.projection = $('#projection').value;
+      if ($('#vfov').value) params.vfov_deg = Number($('#vfov').value);
+      if ($('#no-motion').checked) params.motion = false;
+    }
     const job = await post(`${api}/imports`, {
       candidate: chosen.name, params,
       rights: { confirmed: true, author, url, license, origin: license === '自分で撮影' ? 'own_recording' : 'licensed' },
@@ -123,20 +139,38 @@
     box.className = 'fields';
     box.appendChild(text('span', job.decision.message || ''));
     const inputs = {};
+    const choices = job.decision.choices || {};
     for (const field of job.decision.fields || []) {
       const label = text('label', `${fieldLabels[field] || field} `);
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.step = '0.1';
+      let input;
+      if (choices[field]) {
+        input = document.createElement('select');
+        for (const choice of choices[field]) {
+          const option = text('option', projectionLabels[choice] || choice);
+          option.value = choice;
+          input.appendChild(option);
+        }
+      } else {
+        input = document.createElement('input');
+        input.type = 'number';
+        input.step = '0.1';
+      }
       const d = (job.decision.defaults || {})[field];
       input.value = d === undefined ? '' : String(d);
       label.appendChild(input);
       inputs[field] = input;
       box.appendChild(label);
     }
+    // Failed image checks: what was measured against what, before the user goes on or cancels.
+    if ((job.decision.checks || []).length) {
+      const list = document.createElement('ul');
+      for (const c of job.decision.checks) list.appendChild(text('li', `${checkLabels[c.name] || c.name}: ${Number(c.value).toPrecision(3)}（基準 ${c.threshold}）`));
+      box.appendChild(list);
+    }
     box.appendChild(button('続ける', async () => {
       const values = {};
-      for (const [field, input] of Object.entries(inputs)) if (input.value !== '') values[field] = Number(input.value);
+      for (const [field, input] of Object.entries(inputs))
+        if (input.value !== '') values[field] = choices[field] ? input.value : Number(input.value);
       if (await post(`${api}/jobs/${job.id}/decision`, values)) refresh();
     }));
     return box;
@@ -177,6 +211,19 @@
       `近似: ${(r.approximations || []).map((a) => approximationLabels[a] || a).join('、') || 'なし'}`,
     ];
     if (r.seam_ssim) lines.push(`ループの継ぎ目 SSIM ${Number(r.seam_ssim).toFixed(3)}`);
+    if (r.projection && r.projection !== 'perspective') lines.push(`種類: ${projectionLabels[r.projection] || r.projection}`);
+    // T41 (image): kept for the record; the threshold is decided later on real material.
+    if (q.depth_tiles > 1) lines.push(`奥行きのタイル ${q.depth_tiles} 枚、重なりの食い違い ${percent(q.depth_tile_disagreement)}`);
+    if (r.image_checks) {
+      const failed = (r.image_checks.checks || []).filter((c) => c.state === 'fail');
+      lines.push(failed.length
+        ? `画像の検査: 不合格のまま続行（${failed.map((c) => `${checkLabels[c.name] || c.name} ${Number(c.value).toPrecision(3)}`).join('、')}）`
+        : '画像の検査: 合格');
+    }
+    if (r.motion_effects) {
+      const names = r.motion_effects.map((id) => motionLabels[id.replace(/[0-9]+$/, '')] || id);
+      lines.push(`動き: ${[...new Set(names)].join('、') || 'なし'}`);
+    }
     for (const l of lines) quality.appendChild(text('li', l));
     const grid = $('#preview-images');
     grid.textContent = '';

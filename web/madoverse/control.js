@@ -82,8 +82,10 @@
     if (p) {
       $('#play').textContent = p.playing ? '一時停止' : '再生';
       const now = seconds(p.content_time_ns), total = seconds(p.duration_ns);
-      $('#time').textContent = `${clock(now)} / ${clock(total)}${p.buffering ? '（読み込み中）' : ''}`;
-      if (!seeking && total > 0) $('#seek').value = String(Math.round((now / total) * 1000));
+      // A pack with motion but no video or sound has a clock only: no length to seek in (SPEC F55).
+      $('#seek').hidden = Boolean(p.clock_only);
+      $('#time').textContent = p.clock_only ? '動き（画像の風景）' : `${clock(now)} / ${clock(total)}${p.buffering ? '（読み込み中）' : ''}`;
+      if (!seeking && total > 0 && !p.clock_only) $('#seek').value = String(Math.round((now / total) * 1000));
       $('#loop').checked = p.loop;
       if (p.audio) {
         $('#volume').value = String(p.audio.volume_db);

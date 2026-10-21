@@ -1,4 +1,5 @@
 #include "madoverse/pack.hpp"
+#include "madoverse/motion.hpp"
 
 #include "madoverse/json.hpp"
 #include "madoverse/video.hpp"
@@ -144,21 +145,29 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (!root.isObject()) bad("manifest", "expected an object");
     allowKeys(root, "manifest",
               {"schema_version", "id", "version", "title", "representation", "depth_level", "origin", "world_units", "T_W_S", "source_camera",
-               "supported_eye_volume", "eye_z_mode", "timeline", "assets", "nodes", "quality", "provenance_file"});
+               "supported_eye_volume", "eye_z_mode", "timeline", "assets", "nodes", "quality", "provenance_file", "motion_file",
+               "sound_file"});
     PackManifest p;
     p.directory = directory;
-    if (integer(need(root, "schema_version", "manifest"), "schema_version") != 2) bad("schema_version", "must be 2");
+    const int64_t schema = integer(need(root, "schema_version", "manifest"), "schema_version");
+    if (schema != 2 && schema != 3) bad("schema_version", "must be 2 or 3");
+    p.schemaVersion = int(schema);
+    const bool v3 = schema == 3;
+    auto v3Only = [&](const char* key, const std::string& where) {
+        if (!v3) bad(where, std::string("\"") + key + "\" needs schema_version 3");
+    };
     p.id = identifier(need(root, "id", "manifest"), "id");
     const int64_t version = integer(need(root, "version", "manifest"), "version");
     if (version < 1) bad("version", "must be a positive integer");
     p.version = uint64_t(version);
     if (const Json* t = root.find("title")) p.title = text(*t, "title");
     p.representation = oneOf(need(root, "representation", "manifest"), "representation",
-                             {"planar_video", "panorama_video", "layered_scene_video", "world_scene"});
+                             {"planar_video", "panorama_video", "layered_scene_video", "layered_scene_image", "world_scene"});
+    if (p.representation == "layered_scene_image") v3Only("layered_scene_image", "representation");
     p.depthLevel = oneOf(need(root, "depth_level", "manifest"), "depth_level", {"D0", "D1", "D2", "D3"});
     if (const Json* z = root.find("eye_z_mode")) p.eyeZMode = oneOf(*z, "eye_z_mode", {"fixed", "smoothed", "tracked"});
     const std::map<std::string, std::string> level{
-        {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"world_scene", "D3"}};
+        {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"layered_scene_image", "D2"}, {"world_scene", "D3"}};
     if (level.at(p.representation) != p.depthLevel)
         bad("depth_level", p.depthLevel + " does not match representation " + p.representation + " (" + level.at(p.representation) + ")");
     p.origin = oneOf(need(root, "origin", "manifest"), "origin", {"authored", "imported", "generated"});
@@ -188,7 +197,9 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         allowKeys(*camera, "source_camera", {"hfov_deg", "hfov_source"});
         if (const Json* h = camera->find("hfov_deg")) {
             p.hfovDeg = real(*h, "source_camera.hfov_deg");
-            if (!(*p.hfovDeg > 0 && *p.hfovDeg < 180)) bad("source_camera.hfov_deg", "must be in (0, 180)");
+            // v3: panoramas (cylindrical up to 360 degrees) are sources too.
+            if (p.schemaVersion >= 3 ? !(*p.hfovDeg > 0 && *p.hfovDeg <= 360) : !(*p.hfovDeg > 0 && *p.hfovDeg < 180))
+                bad("source_camera.hfov_deg", p.schemaVersion >= 3 ? "must be in (0, 360]" : "must be in (0, 180)");
         }
         if (const Json* s = camera->find("hfov_source"))
             p.hfovSource = oneOf(*s, "source_camera.hfov_source", {"metadata", "user", "specified", "estimated", "measured"});
@@ -223,7 +234,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         const Json& a = assets.items()[i];
         if (!a.isObject()) bad(where, "expected an object");
         allowKeys(a, where, {"id", "kind", "path", "sha256", "timeline_offset_ns", "alpha", "transfer", "projection", "matrix", "range",
-                             "color_primaries"});
+                             "color_primaries", "hfov_deg", "vfov_deg"});
         PackAsset x;
         x.id = identifier(need(a, "id", where), where + ".id");
         if (!assetIds.insert(x.id).second) bad(where + ".id", "duplicate asset id " + x.id);
@@ -247,9 +258,21 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
             if (x.kind == "image" && x.transfer != "srgb" && x.transfer != "linear") bad(where + ".transfer", "image transfer must be srgb or linear");
         } else if (x.kind == "image") x.transfer = "srgb";
         if (const Json* v = a.find("projection")) {
-            x.projection = oneOf(*v, where + ".projection", {"planar", "equirectangular_360x180"});
+            x.projection = oneOf(*v, where + ".projection", {"planar", "equirectangular_360x180", "cylindrical"});
             if (x.kind == "audio") bad(where + ".projection", "audio has no projection");
+            if (x.projection == "cylindrical") {
+                v3Only("cylindrical", where + ".projection");
+                if (x.kind != "image") bad(where + ".projection", "cylindrical applies to images");
+            }
         }
+        for (const char* key : {"hfov_deg", "vfov_deg"})
+            if (const Json* v = a.find(key)) {
+                if (x.projection != "cylindrical") bad(where + "." + key, "applies to a cylindrical image");
+                const double deg = real(*v, where + "." + key);
+                if (!(deg > 0 && deg <= (std::string(key) == "hfov_deg" ? 360.0 : 180.0))) bad(where + "." + key, "out of range");
+                (std::string(key) == "hfov_deg" ? x.hfovDeg : x.vfovDeg) = deg;
+            }
+        if (x.projection == "cylindrical" && (!x.hfovDeg || !x.vfovDeg)) bad(where, "a cylindrical image needs hfov_deg and vfov_deg");
         if (const Json* v = a.find("matrix")) x.matrix = text(*v, where + ".matrix");
         if (const Json* v = a.find("range")) x.range = oneOf(*v, where + ".range", {"limited", "full"});
         if (const Json* v = a.find("color_primaries")) x.primaries = text(*v, where + ".color_primaries");
@@ -279,7 +302,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         const Json& n = nodes.items()[i];
         if (!n.isObject()) bad(where, "expected an object");
         allowKeys(n, where, {"id", "geometry", "asset_id", "mesh", "corners_m", "uv_space", "uv_rect", "plate_rect_px", "dynamic_mask",
-                             "dynamic_asset_id", "matte_asset_id", "inpaint_mask", "outpaint_mask", "opaque"});
+                             "dynamic_asset_id", "matte_asset_id", "inpaint_mask", "outpaint_mask", "opaque", "alpha_mask"});
         PackNode x;
         x.id = identifier(need(n, "id", where), where + ".id");
         if (!nodeIds.insert(x.id).second) bad(where + ".id", "duplicate node id " + x.id);
@@ -293,6 +316,10 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         if (const Json* v = n.find("inpaint_mask")) x.inpaintMask = relativePath(*v, where + ".inpaint_mask");
         if (const Json* v = n.find("outpaint_mask")) x.outpaintMask = relativePath(*v, where + ".outpaint_mask");
         if (const Json* v = n.find("plate_rect_px")) x.plateRectPx = rect4(*v, where + ".plate_rect_px");
+        if (const Json* v = n.find("alpha_mask")) {
+            v3Only("alpha_mask", where + ".alpha_mask");
+            x.alphaMask = relativePath(*v, where + ".alpha_mask");
+        }
         if (x.geometry == "infinite_direction_background") {
             ++backgrounds;
             const PackAsset& a = assetOf(x.assetId, where + ".asset_id", nullptr);
@@ -318,15 +345,31 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
                 const std::string ext = fs::path(x.mesh).extension().string();
                 if (ext == ".glb") {
                     ++glbs;
-                    if (!x.assetId.empty() || !x.dynamicAssetId.empty() || !x.matteAssetId.empty() || !x.dynamicMask.empty())
-                        bad(where, "a GLB mesh brings its own colours; asset, dynamic and matte references do not apply");
+                    // v2: a GLB brings its own colours. v3: an image-based layer is a GLB whose UVs map
+                    // the main image (SPEC 6.4).
+                    if (!x.dynamicAssetId.empty() || !x.matteAssetId.empty() || !x.dynamicMask.empty())
+                        bad(where, "dynamic and matte references do not apply to a GLB mesh");
+                    if (!x.assetId.empty() && !v3) bad(where + ".asset_id", "a GLB mesh with an image needs schema_version 3");
+                    if (!x.assetId.empty() && x.uvSpace != "unit") bad(where + ".uv_space", "a GLB mesh maps its image in uv_space unit");
                 } else if (ext != ".mesh") bad(where + ".mesh", "expected a .mesh or .glb file");
                 if (n.find("corners_m") || n.find("uv_rect")) bad(where, "corners_m and uv_rect apply to planes");
+            }
+            const bool texturedGlb = !x.mesh.empty() && fs::path(x.mesh).extension() == ".glb" && !x.assetId.empty();
+            if (texturedGlb) {
+                const PackAsset& main = assetOf(x.assetId, where + ".asset_id", "image");
+                if (main.projection == "equirectangular_360x180") bad(where + ".asset_id", "layers use planar or cylindrical images");
+            }
+            if (!x.alphaMask.empty()) {
+                const PackAsset* main = x.assetId.empty() ? nullptr : p.asset(x.assetId);
+                if (!main || main->kind != "image") bad(where + ".alpha_mask", "an alpha mask cuts an image layer");
+                if (x.opaque) bad(where + ".alpha_mask", "a layer with an alpha mask is not opaque");
             }
             if (x.mesh.empty() || fs::path(x.mesh).extension() != ".glb") {
                 const PackAsset& main = assetOf(x.assetId, where + ".asset_id", nullptr);
                 if (main.kind == "audio") bad(where + ".asset_id", "a layer needs an image or a video");
-                if (main.projection != "planar") bad(where + ".asset_id", "layers use planar assets");
+                if (main.projection == "equirectangular_360x180") bad(where + ".asset_id", "layers use planar or cylindrical assets");
+                if (p.representation == "layered_scene_image" && main.kind != "image")
+                    bad(where + ".asset_id", "layered_scene_image layers are images (partial videos are video_patch motions)");
                 if (main.kind == "video" && x.geometry == "plane") ++videoPlanes;
                 if (x.uvSpace == "video") {
                     const bool hasVideo = main.kind == "video" || !x.dynamicAssetId.empty();
@@ -353,7 +396,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         bad("representation", "planar_video (D0) shows video on finite planes and has no meshes");
     if (p.depthLevel == "D1" && finite > 0) bad("representation", "panorama_video (D1) has only a direction background");
     if (p.depthLevel == "D1" && backgrounds == 0) bad("representation", "panorama_video (D1) needs a direction background");
-    if (p.depthLevel == "D2" && finite < 2) bad("representation", "layered_scene_video (D2) needs at least two finite layers");
+    if (p.depthLevel == "D2" && finite < 2) bad("representation", p.representation + " (D2) needs at least two finite layers");
     if (p.depthLevel == "D3" && glbs == 0) bad("representation", "world_scene (D3) needs a world mesh (GLB)");
 
     if (const Json* q = root.find("quality")) {
@@ -371,6 +414,14 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         }
     }
     if (const Json* v = root.find("provenance_file")) p.provenanceFile = relativePath(*v, "provenance_file");
+    if (const Json* v = root.find("motion_file")) {
+        v3Only("motion_file", "motion_file");
+        p.motionFile = relativePath(*v, "motion_file");
+    }
+    if (const Json* v = root.find("sound_file")) {
+        v3Only("sound_file", "sound_file");
+        p.soundFile = relativePath(*v, "sound_file");
+    }
     return p;
 }
 
@@ -406,8 +457,9 @@ void writeMeshFile(const std::string& path, const MeshData& m) {
 
 void writeGlb(const std::string& path, const MeshData& m, const Vec3& translation) {
     const size_t vertices = m.positions.size() / 3;
-    if (vertices == 0 || m.indices.empty() || (!m.colours.empty() && m.colours.size() != vertices * 4))
-        throw std::runtime_error("GLB needs vertices, indices and (optionally) one RGBA colour per vertex");
+    if (vertices == 0 || m.indices.empty() || (!m.colours.empty() && m.colours.size() != vertices * 4) ||
+        (!m.uvs.empty() && m.uvs.size() != vertices * 2))
+        throw std::runtime_error("GLB needs vertices, indices and (optionally) one RGBA colour and one UV per vertex");
     std::string bin;
     auto append = [&](const void* data, size_t bytes) {
         bin.append(static_cast<const char*>(data), bytes);
@@ -419,24 +471,44 @@ void writeGlb(const std::string& path, const MeshData& m, const Vec3& translatio
             lo[size_t(k)] = std::min(lo[size_t(k)], m.positions[3 * v + size_t(k)]);
             hi[size_t(k)] = std::max(hi[size_t(k)], m.positions[3 * v + size_t(k)]);
         }
+    // Buffer views in order: positions, [colours], [uvs], indices; one accessor each.
+    struct View {
+        size_t offset, bytes;
+        int target;
+    };
+    std::vector<View> views;
+    views.push_back({bin.size(), m.positions.size() * 4, 34962});
     append(m.positions.data(), m.positions.size() * 4);
-    const size_t colourOffset = bin.size();
-    if (!m.colours.empty()) append(m.colours.data(), m.colours.size() * 4);
-    const size_t indexOffset = bin.size();
+    int colourAccessor = -1, uvAccessor = -1;
+    if (!m.colours.empty()) {
+        colourAccessor = int(views.size());
+        views.push_back({bin.size(), m.colours.size() * 4, 34962});
+        append(m.colours.data(), m.colours.size() * 4);
+    }
+    if (!m.uvs.empty()) {
+        uvAccessor = int(views.size());
+        views.push_back({bin.size(), m.uvs.size() * 4, 34962});
+        append(m.uvs.data(), m.uvs.size() * 4); // glTF TEXCOORD_0: v = 0 at the image top, as here
+    }
+    const int indexAccessor = int(views.size());
+    views.push_back({bin.size(), m.indices.size() * 4, 34963});
     append(m.indices.data(), m.indices.size() * 4);
     std::ostringstream j;
     j << std::setprecision(9) << "{\"asset\":{\"version\":\"2.0\",\"generator\":\"madoverse\"},\"buffers\":[{\"byteLength\":" << bin.size()
-      << "}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":" << m.positions.size() * 4 << ",\"target\":34962}";
-    if (!m.colours.empty()) j << ",{\"buffer\":0,\"byteOffset\":" << colourOffset << ",\"byteLength\":" << m.colours.size() * 4 << ",\"target\":34962}";
-    j << ",{\"buffer\":0,\"byteOffset\":" << indexOffset << ",\"byteLength\":" << m.indices.size() * 4 << ",\"target\":34963}],\"accessors\":["
-      << "{\"bufferView\":0,\"componentType\":5126,\"count\":" << vertices << ",\"type\":\"VEC3\",\"min\":[" << lo[0] << ',' << lo[1] << ',' << lo[2]
-      << "],\"max\":[" << hi[0] << ',' << hi[1] << ',' << hi[2] << "]}";
-    const int indexView = m.colours.empty() ? 1 : 2;
-    if (!m.colours.empty()) j << ",{\"bufferView\":1,\"componentType\":5126,\"count\":" << vertices << ",\"type\":\"VEC4\"}";
-    j << ",{\"bufferView\":" << indexView << ",\"componentType\":5125,\"count\":" << m.indices.size() << ",\"type\":\"SCALAR\"}],"
-      << "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0" << (m.colours.empty() ? "" : ",\"COLOR_0\":1") << "},\"indices\":" << indexView
-      << "}]}],\"nodes\":[{\"mesh\":0,\"translation\":[" << translation.x << ',' << translation.y << ',' << translation.z
-      << "]}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
+      << "}],\"bufferViews\":[";
+    for (size_t i = 0; i < views.size(); ++i)
+        j << (i ? "," : "") << "{\"buffer\":0,\"byteOffset\":" << views[i].offset << ",\"byteLength\":" << views[i].bytes << ",\"target\":" << views[i].target
+          << '}';
+    j << "],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":" << vertices << ",\"type\":\"VEC3\",\"min\":[" << lo[0] << ','
+      << lo[1] << ',' << lo[2] << "],\"max\":[" << hi[0] << ',' << hi[1] << ',' << hi[2] << "]}";
+    if (colourAccessor >= 0) j << ",{\"bufferView\":" << colourAccessor << ",\"componentType\":5126,\"count\":" << vertices << ",\"type\":\"VEC4\"}";
+    if (uvAccessor >= 0) j << ",{\"bufferView\":" << uvAccessor << ",\"componentType\":5126,\"count\":" << vertices << ",\"type\":\"VEC2\"}";
+    j << ",{\"bufferView\":" << indexAccessor << ",\"componentType\":5125,\"count\":" << m.indices.size() << ",\"type\":\"SCALAR\"}],"
+      << "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0";
+    if (colourAccessor >= 0) j << ",\"COLOR_0\":" << colourAccessor;
+    if (uvAccessor >= 0) j << ",\"TEXCOORD_0\":" << uvAccessor;
+    j << "},\"indices\":" << indexAccessor << "}]}],\"nodes\":[{\"mesh\":0,\"translation\":[" << translation.x << ',' << translation.y << ','
+      << translation.z << "]}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}";
     std::string json = j.str();
     while (json.size() % 4) json.push_back(' ');
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -729,6 +801,13 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                 imageSize[a.id] = {img.width, img.height};
                 if (a.projection == "equirectangular_360x180" && std::abs(img.width - 2 * img.height) > 1)
                     error(where, "equirectangular image must be 2:1 (" + std::to_string(img.width) + "x" + std::to_string(img.height) + ")");
+                if (a.projection == "cylindrical") {
+                    // x is proportional to the angle, y to tan(elevation): w / h = hfov / (2 tan(vfov / 2)).
+                    const double expected = (*a.hfovDeg * M_PI / 180) / (2 * std::tan(*a.vfovDeg * M_PI / 360));
+                    if (std::abs(double(img.width) / img.height / expected - 1) > 0.02)
+                        warn(where, "cylindrical image " + std::to_string(img.width) + "x" + std::to_string(img.height) +
+                                        " does not match hfov/vfov (expected aspect " + std::to_string(expected) + ")");
+                }
                 if (a.alpha == "premultiplied") {
                     // Colour above alpha means the data is not premultiplied: it would show bright or dark fringes.
                     const cv::Mat raw = cv::imread(file(a.path), cv::IMREAD_UNCHANGED);
@@ -835,13 +914,14 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
             }
         }
         for (const auto& [kind, path] : {std::pair{"dynamic_mask", n.dynamicMask}, std::pair{"inpaint_mask", n.inpaintMask},
-                                         std::pair{"outpaint_mask", n.outpaintMask}}) {
+                                         std::pair{"outpaint_mask", n.outpaintMask}, std::pair{"alpha_mask", n.alphaMask}}) {
             if (path.empty() || !exists(path, where)) continue;
             try {
                 const LinearImage m = loadMaskImage(file(path));
                 if (plate != imageSize.end() && (m.width != plate->second.first || m.height != plate->second.second))
                     error(where, std::string(kind) + " size differs from the plate");
                 const bool weighted = visible.size() == m.pixels.size();
+                if (std::string(kind) == "alpha_mask") continue;
                 if (std::string(kind) != "dynamic_mask") {
                     double sum = 0;
                     for (size_t k = 0; k < m.pixels.size(); ++k) sum += weighted && !visible[k] ? 0 : m.pixels[k];
@@ -893,6 +973,32 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                 error("quality." + std::string(k), "declared " + std::to_string(q->second) + " but the masks give " + std::to_string(r.measured[k]));
         }
     }
+    // Motion (SPEC 6.5, 6.7): the file, its references, its masks (the plate's size) and the patch rectangles.
+    if (!p.motionFile.empty() && exists(p.motionFile, "motion_file")) {
+        try {
+            const MotionSpec motion = loadMotion(file(p.motionFile));
+            checkMotionReferences(motion, p);
+            for (const auto& e : motion.effects) {
+                const std::string where = "motion " + e.id;
+                std::string plateId;
+                for (const auto& n : p.nodes)
+                    if (n.id == e.node) plateId = n.assetId;
+                const auto plate = imageSize.find(plateId);
+                if (!e.mask.empty() && exists(e.mask, where)) {
+                    const LinearImage m = loadMaskImage(file(e.mask));
+                    if (plate != imageSize.end() && (m.width != plate->second.first || m.height != plate->second.second))
+                        error(where, "mask size differs from the plate of node " + e.node);
+                }
+                if (e.type == MotionType::videoPatch && plate != imageSize.end() &&
+                    (e.rectPx[2] > plate->second.first || e.rectPx[3] > plate->second.second))
+                    error(where, "rect_px reaches outside the plate");
+            }
+            r.measured["motion_effects"] = double(motion.effects.size());
+        } catch (const std::exception& e) {
+            error("motion_file", e.what());
+        }
+    }
+    if (!p.soundFile.empty()) exists(p.soundFile, "sound_file"); // contents checked with the mixer (M10)
     // Provenance (SPEC 15.5, F47): imported and generated packs must say where the material came from.
     if (p.origin != "authored") {
         if (p.provenanceFile.empty()) error("provenance_file", "required for " + p.origin + " packs");

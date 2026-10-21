@@ -37,6 +37,9 @@ class StudioConfig:
     import_tool: Path = REPO_ROOT / "build" / "madoverse-import"
     window_tool: Path = REPO_ROOT / "build" / "madoverse-window"
     model_path: Path | None = None     # default: the import tool's (local/models/midas_v21_small.onnx)
+    # Scene elements for the procedural motion of photos (SPEC 5.6; ADE20K-trained, personal use
+    # only: docs/dependencies.md). Default: local/models/ade20k_mobilenetv2dilated_c1.onnx when present.
+    segmentation_model_path: Path | None = None
     quota_bytes: int = 8 * 2**30       # library plus unapproved packs (library_quota_gb 8)
     min_free_bytes: int = 3 * 2**30    # never start an import that would leave less free (min_free_disk_gb 3)
     nice: int = 10                     # SPEC 3.2: the Studio's work yields to the Window
@@ -56,6 +59,10 @@ class StudioConfig:
     retry_backoff_s: float = 5.0
     max_attempts: int = 3              # 1 + max_auto_retries (2)
     preview_env: dict = field(default_factory=dict)  # extra environment for the renderer (tests: software GL)
+
+    def segmentation_model(self) -> Path | None:
+        path = self.segmentation_model_path or REPO_ROOT / "local" / "models" / "ade20k_mobilenetv2dilated_c1.onnx"
+        return path if path.is_file() else None
 
     @property
     def jobs_db(self) -> Path:
@@ -128,7 +135,7 @@ def load_config(path: str | None = None) -> StudioConfig:
             continue
         elif hasattr(cfg, key) and not key.startswith("_"):
             current = getattr(cfg, key)
-            if isinstance(current, Path) or key == "model_path":
+            if isinstance(current, Path) or key in ("model_path", "segmentation_model_path"):
                 value = Path(os.path.expanduser(value)) if value else None
             setattr(cfg, key, value)
         else:

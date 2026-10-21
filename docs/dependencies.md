@@ -31,6 +31,18 @@ SPEC 3.3節の記録。版は2026-10-19に表示ホスト（Ubuntu 24.04.3 LTS�
 | MiDaS v2.1 small `midas_v21_small.onnx` | isl-org/MiDaS リリース `v2_1`（タグ `94afff70…`）の `model-small.onnx`、SHA-256 `2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58`、66764249バイト | MIT（`local/models/MIDAS_LICENSE`、SHA-256 `99ec0b9f…`） | 相対逆深度（256×256）。`scripts/fetch-depth-model.sh` で明示的に一度だけ取得し、ハッシュを確かめる（通常の起動では取得しない）。`madoverse-import` は使う前にハッシュを確かめる。詳細は [model-manifest.md](model-manifest.md) |
 | Studio（Python 3.12.3、標準ライブラリのみ） | `local/studio-venv`（`make studio-venv`、`python3 -m venv --without-pip`） | PSF | ジョブ（sqlite3）、API（http.server）、取込の段、ライブラリ。外部パッケージなし |
 
+## 使用中（M9で追加、取込経路の領域分割）
+
+| 依存 | 版 | ライセンス | 用途 |
+|---|---|---|---|
+| 領域分割 `ade20k_mobilenetv2dilated_c1.onnx` | CSAILVision/semantic-segmentation-pytorch（コミット `8f27c9b9…`、2020-10-31）の学習済み重み MobileNetV2dilated + C1_deepsup（`encoder_epoch_20.pth` SHA-256 `f9271676…`、`decoder_epoch_20.pth` SHA-256 `23acb59a…`）を `scripts/convert-segmentation-model.py` でONNXにしたもの（SHA-256 `6e612914…`、8175053バイト） | **重み・コード：BSD-3-Clause**（`local/models/segmentation/CSAIL_SEGMENTATION_LICENSE`、SHA-256 `c745c9e0…`）。**学習データ：ADE20K**（MIT CSAILは画像の著作権を持たず、利用は「非営利の研究・教育目的」に限る。https://ade20k.csail.mit.edu/terms/ 、2026-10-21確認） | 写真・パノラマの空・水・植物等の領域（ADE20Kの150クラス）。**利用者の判断（2026-10-21）で、個人利用に限り採用**。重みとデータセットの両方が商用利用可という基準（SPEC 3.3）を学習データが満たさないため、Web版・iPad版などで配布する前に、両方が商用可のモデルへ差し替える。詳細は [model-manifest.md](model-manifest.md) |
+
+領域分割の候補と判断（2026-10-21）：ADE20Kで学習したモデルはどれも学習データの条件（非営利の研究・教育のみ）を満たさない。
+COCO系は画像ごとのFlickrのライセンスに従い、商用可とは言えない。利用者に (1) 学習モデルを使わない規則による検出、
+(2) 個人利用に限りADE20Kを使う、(3) 商用可のモデルを探し続ける、を示し、(2) が選ばれた。重みのライセンスがBSD-3で、
+OpenCV 4.6で確実に動く単純なCNN（MobileNetV2＋C1、ADE20K val mIoU 34.8%）として上のものを選んだ
+（SegFormerは重みがNVIDIAの非商用ライセンス、TopFormerはONNXの入手元がGoogle Driveのみ）。
+
 採用しなかったもの（2026-10-20）：`ffmpeg` コマンドと `python3-venv`（上のとおり不要）、PyTorchとVideo Depth Anything Small
 （利用者の選択でMiDaS small＋OpenCV DNNにした。時間的な安定性を上げる候補として残す。Base・LargeはCC-BY-NC-4.0）。
 

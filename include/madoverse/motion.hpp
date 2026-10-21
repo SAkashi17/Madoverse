@@ -1,0 +1,103 @@
+#pragma once
+
+// Procedural motion (SPEC 5.6, 6.7, 12.7, F55): motion.json says which region moves how, the
+// Window draws it. Every effect is a function of the content time, the wind and the seed only:
+// no state, so every surface, a replay and a preview show the same picture. Time-dependent
+// values are evaluated here in double precision and wrapped to their own periods (noise lattices
+// repeat every 256 units), so the shaders only see small numbers however long a scene runs.
+#include "madoverse/geometry.hpp"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace madoverse {
+
+struct PackManifest;
+
+enum class MotionType { skyDrift, cloudShadow, waterRipple, foliageSway, mist, particles, lightDrift, videoPatch };
+const char* toString(MotionType);
+
+struct MotionWind {
+    double directionDeg = 0;          // where the wind blows to: W -Z (into the window) 0, +X 90
+    double speed = 0.3;               // 0 (still) .. 1 (strong)
+    double gustStrength = 0.2;        // 0 .. 1
+    uint64_t seed = 1;
+};
+
+struct MotionEffect {
+    std::string id;
+    MotionType type = MotionType::skyDrift;
+    bool enabled = true;
+    std::string node, mask, assetId;  // node-bound effects; mask: coverage (sway: root 0 .. tip 1)
+    std::array<std::string, 2> between; // mist: the farther and the nearer layer
+    double speedDegPerMin = 1.5;      // sky_drift on a direction background
+    double amplitudePx = 2;           // sky_drift (finite layer), water_ripple, foliage_sway: source pixels
+    double strength = 0.15;           // cloud_shadow
+    double wavelengthPx = 24, glint = 0.5; // water_ripple
+    std::optional<double> flowDeg;    // water_ripple: flow direction in the image (0 right, 90 up); default from the wind
+    double frequencyHz = 0.4;         // foliage_sway
+    double density = 0.12;            // mist
+    std::string kind = "birds", path = "soaring"; // particles
+    int count = 6;
+    std::array<double, 2> depthM{20, 80};
+    double periodMin = 30, amplitude = 0.05; // light_drift
+    std::array<double, 4> rectPx{};   // video_patch: x0 y0 x1 y1 of the plate the video covers
+};
+
+struct MotionSpec {
+    MotionWind wind;
+    std::vector<MotionEffect> effects;
+    const MotionEffect* find(const std::string& id) const;
+};
+
+// Parses and range-checks motion.json (SPEC 6.7). Unknown types and keys are errors, never ignored.
+MotionSpec parseMotion(const std::string& jsonText);
+MotionSpec loadMotion(const std::string& path);
+// References against the pack: nodes exist and fit the effect, assets are videos (video_patch),
+// at most four node-bound effects per node, one light_drift, particle total within the limit.
+void checkMotionReferences(const MotionSpec& motion, const PackManifest& pack);
+constexpr int kMaxEffectsPerNode = 4;
+constexpr int kMaxParticles = 500;
+
+// One node-bound effect at one content time, packed for the shader (layout in scene_gl.cpp).
+struct EffectUniform {
+    int type = 0;                     // 1 water, 2 foliage, 3 sky drift (finite), 4 cloud shadow, 5 mist
+    std::array<float, 4> a{}, b{};
+};
+struct BackgroundDrift {
+    bool active = false;
+    float lonOffset = 0;              // fraction of 360 degrees (wrapped)
+    std::array<float, 4> warp{};      // amplitude (uv), noise offset x, y, unused
+};
+struct Particle {
+    Vec3 positionW;
+    float size = 0.1f;                // metres
+    std::array<float, 4> colour{0, 0, 0, 1}; // sRGB-coded, straight alpha
+    float stretch = 1;                // rain: streak length factor along -Y
+};
+
+// Everything time-dependent for one cycle (enabled effects only).
+struct NodeEffect {
+    std::string effectId, node;       // mist: node "mist:<effect id>"
+    EffectUniform uniform;
+};
+struct MotionFrame {
+    double timeS = 0, gust = 0;
+    std::array<float, 3> lightScale{1, 1, 1};
+    std::vector<NodeEffect> nodeEffects;
+    BackgroundDrift background;       // sky_drift on the direction background
+    std::vector<Particle> particles;
+};
+// timeNs: continuous content time (loop index x timeline + content time, so loops have no seam).
+// origin: where particles are placed around (the pack's S origin, the reference eye).
+// backgroundNodeId: the direction background's node (its sky_drift drifts in longitude).
+MotionFrame evaluateMotion(const MotionSpec& motion, int64_t timeNs, const Vec3& origin, const std::string& backgroundNodeId = "");
+
+// The largest UV displacement an effect can produce on its node, in source pixels (SPEC 6.5:
+// the extra inpainted margin must cover it). 0 for effects that do not displace.
+double maxDisplacementPx(const MotionEffect& effect);
+
+} // namespace madoverse

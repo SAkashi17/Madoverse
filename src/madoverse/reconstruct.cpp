@@ -6,6 +6,7 @@
 #include "madoverse/audio.hpp"
 #include "madoverse/http.hpp"
 #include "madoverse/pack.hpp"
+#include "madoverse/segmentation.hpp"
 #include "madoverse/video.hpp"
 
 #include <opencv2/dnn.hpp>
@@ -243,6 +244,117 @@ cv::Mat DepthModel::inverseDepth(const cv::Mat& bgr) {
     return resized;
 }
 
+cv::Mat tiledInverseDepth(const std::function<cv::Mat(const cv::Mat&)>& estimate, const cv::Mat& bgr, double& disagreement, int& tiles) {
+    const int W = bgr.cols, H = bgr.rows;
+    disagreement = 0;
+    tiles = 1;
+    if (W <= int(1.4 * H)) return estimate(bgr);
+    const int T = H, n = int(std::ceil(double(W - T) / (0.6 * T))) + 1;
+    tiles = n;
+    cv::Mat merged(H, W, CV_32F, cv::Scalar(0)), weight(H, W, CV_32F, cv::Scalar(0));
+    int previousEnd = 0;
+    for (int i = 0; i < n; ++i) {
+        const int x0 = int(std::lround(double(i) * (W - T) / (n - 1)));
+        cv::Mat tile = estimate(bgr(cv::Rect(x0, 0, T, H)).clone());
+        if (i > 0) {
+            // Overlap with what is merged so far: columns x0 .. previousEnd.
+            double sxx = 0, sx = 0, sxy = 0, sy = 0, cnt = 0;
+            for (int y = 0; y < H; y += 2)
+                for (int x = x0; x < previousEnd; x += 2) {
+                    const double a = tile.at<float>(y, x - x0), b = merged.at<float>(y, x) / weight.at<float>(y, x);
+                    sxx += a * a, sx += a, sxy += a * b, sy += b, cnt += 1;
+                }
+            const double det = cnt * sxx - sx * sx;
+            const double scale = std::abs(det) > 1e-12 ? (cnt * sxy - sx * sy) / det : 1, shift = cnt > 0 ? (sy - scale * sx) / cnt : 0;
+            tile = tile * scale + shift;
+            std::vector<float> diff, level;
+            for (int y = 0; y < H; y += 2)
+                for (int x = x0; x < previousEnd; x += 2) {
+                    const float b = merged.at<float>(y, x) / weight.at<float>(y, x);
+                    diff.push_back(std::abs(tile.at<float>(y, x - x0) - b));
+                    level.push_back(std::abs(b));
+                }
+            if (!diff.empty()) {
+                std::nth_element(diff.begin(), diff.begin() + long(diff.size() / 2), diff.end());
+                std::nth_element(level.begin(), level.begin() + long(level.size() / 2), level.end());
+                disagreement = std::max(disagreement, double(diff[diff.size() / 2]) / std::max(1e-6, double(level[level.size() / 2])));
+            }
+        }
+        // Weight rising from the tile's edges, so overlaps blend without a seam.
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < T; ++x) {
+                const float w = float(std::min({x + 1, T - x, 64}) / 64.0);
+                merged.at<float>(y, x0 + x) += w * tile.at<float>(y, x);
+                weight.at<float>(y, x0 + x) += w;
+            }
+        previousEnd = x0 + T;
+    }
+    return merged / weight;
+}
+
+namespace {
+
+// A cylindrical panorama (x proportional to the azimuth, y to the tangent of the elevation) as a
+// 360x180 panorama at the same pixels per radian. Outside the photo the edge rows and columns
+// carry on, blurred and graded to the mean colours above and below the horizon (SPEC 5.7: no
+// black holes; the quality says these directions are extrapolated). captured: 255 inside the photo.
+struct CylindricalMaps {
+    cv::Mat x, y, captured, away; // away: distance outside the photo, 0 .. 1 at 0.5 rad
+};
+CylindricalMaps cylindricalMaps(cv::Size src, double hfovDeg, double vfovDeg) {
+    const double hfov = hfovDeg * kPi / 180, halfV = vfovDeg * kPi / 360;
+    const double fx = src.width / hfov, fy = (src.height / 2.0) / std::tan(halfV);
+    const int Wp = std::min(8192, int(std::lround(2 * kPi * fx)) & ~1); // the sampling below follows the angles, any width
+    const int Hp = Wp / 2;
+    CylindricalMaps m{cv::Mat(Hp, Wp, CV_32F), cv::Mat(Hp, Wp, CV_32F), cv::Mat::zeros(Hp, Wp, CV_8U), cv::Mat(Hp, Wp, CV_32F)};
+    for (int y = 0; y < Hp; ++y)
+        for (int x = 0; x < Wp; ++x) {
+            const double lon = ((x + 0.5) / Wp - 0.5) * 2 * kPi, lat = (0.5 - (y + 0.5) / Hp) * kPi;
+            const double sx = src.width / 2.0 + lon * fx, sy = src.height / 2.0 - std::tan(std::clamp(lat, -1.45, 1.45)) * fy;
+            m.x.at<float>(y, x) = float(std::clamp(sx, 0.0, src.width - 1.0));
+            m.y.at<float>(y, x) = float(std::clamp(sy, 0.0, src.height - 1.0));
+            const bool in = std::abs(lon) <= hfov / 2 && std::abs(lat) <= halfV && sx >= 0 && sx < src.width && sy >= 0 && sy < src.height;
+            if (in) m.captured.at<uint8_t>(y, x) = 255;
+            const double dLon = std::max(0.0, std::abs(lon) - hfov / 2), dLat = std::max(0.0, std::abs(lat) - halfV);
+            m.away.at<float>(y, x) = float(std::clamp(std::hypot(dLon, dLat) / 0.5, 0.0, 1.0));
+        }
+    return m;
+}
+
+cv::Mat cylindricalToEquirect(const cv::Mat& src, double hfovDeg, double vfovDeg, cv::Mat& captured) {
+    const CylindricalMaps maps = cylindricalMaps(src.size(), hfovDeg, vfovDeg);
+    const cv::Mat& away = maps.away;
+    captured = maps.captured;
+    const int Wp = away.cols, Hp = away.rows;
+    cv::Mat pano;
+    cv::remap(src, pano, maps.x, maps.y, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+    cv::Mat soft;
+    cv::GaussianBlur(pano, soft, {0, 0}, 6);
+    const cv::Scalar above = cv::mean(src.rowRange(0, std::max(1, src.rows / 10))), below = cv::mean(src.rowRange(src.rows - std::max(1, src.rows / 10), src.rows));
+    for (int y = 0; y < Hp; ++y)
+        for (int x = 0; x < Wp; ++x) {
+            if (captured.at<uint8_t>(y, x)) continue;
+            const double a = away.at<float>(y, x);
+            const cv::Scalar& g = y < Hp / 2 ? above : below;
+            cv::Vec3b& p = pano.at<cv::Vec3b>(y, x);
+            const cv::Vec3b q = soft.at<cv::Vec3b>(y, x);
+            for (int c = 0; c < 3; ++c) p[c] = uint8_t(std::lround(q[c] * (1 - a) + g[c] * a));
+        }
+    return pano;
+}
+
+
+} // namespace
+
+cv::Mat levelPhoto(const cv::Mat& src, double rollDeg, int interpolation, double& k) {
+    const double a = std::abs(rollDeg) * kPi / 180, w = src.cols, h = src.rows;
+    k = std::min(w / (w * std::cos(a) + h * std::sin(a)), h / (w * std::sin(a) + h * std::cos(a)));
+    const cv::Mat r = cv::getRotationMatrix2D({float(w / 2 - 0.5), float(h / 2 - 0.5)}, -rollDeg, 1 / k);
+    cv::Mat out;
+    cv::warpAffine(src, out, r, src.size(), interpolation, cv::BORDER_REPLICATE);
+    return out;
+}
+
 // ---- reconstruction ---------------------------------------------------------------------------
 
 ReconstructReport reconstructPack(const ReconstructOptions& o) {
@@ -260,11 +372,54 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                                             : EyeBox{screens.layout.referenceEye - Vec3{0.2, 0.15, 0.3}, screens.layout.referenceEye + Vec3{0.2, 0.15, 0.3}};
     if (!(volume.min.x < volume.max.x && volume.min.y < volume.max.y && volume.min.z < volume.max.z)) throw std::invalid_argument("eye volume must have min below max");
     const bool video = !o.clipPath.empty();
+    if (o.cylindrical && (video || o.equirectangular || !(o.vfovDeg > 0 && o.vfovDeg < 170) || !(o.hfovDeg > 0 && o.hfovDeg <= 360)))
+        throw std::invalid_argument("a cylindrical panorama is a photo with hfov 0..360 and vfov 0..170 degrees");
+    if (o.rollDeg != 0 && (video || o.equirectangular || o.cylindrical || std::abs(o.rollDeg) > 10))
+        throw std::invalid_argument("a roll correction is for perspective photos, within 10 degrees");
+    // A cylindrical panorama is imported as the 360x180 panorama made from it (SPEC 5.7); a tilted
+    // photo, levelled (SPEC 5.4). A given element map goes through the same transform.
+    std::string imagePath = o.imagePath;
+    cv::Mat givenElements;
+    if (!o.elementMapPath.empty()) {
+        givenElements = cv::imread(o.elementMapPath, cv::IMREAD_GRAYSCALE);
+        if (givenElements.empty()) throw std::runtime_error("cannot read " + o.elementMapPath);
+    }
+    double viewHfovDeg = o.cylindrical ? std::min(o.viewHfovDeg, o.hfovDeg) : o.hfovDeg;
+    if (o.cylindrical || o.rollDeg != 0) {
+        fs::create_directories(fs::path(o.outputDir) / "media");
+        const cv::Mat photo = cv::imread(o.imagePath, cv::IMREAD_COLOR);
+        if (photo.empty()) throw std::runtime_error("cannot read " + o.imagePath);
+        if (!givenElements.empty() && givenElements.size() != photo.size()) throw std::runtime_error("the element map must be an 8-bit image of the photo's size");
+        if (o.cylindrical) {
+            cv::Mat captured;
+            imagePath = (fs::path(o.outputDir) / "media/background.png").string();
+            writePng(imagePath, cylindricalToEquirect(photo, o.hfovDeg, o.vfovDeg, captured));
+            report.quality["panorama_captured_ratio"] = cv::countNonZero(captured) / double(captured.total());
+            report.approximations.push_back("extrapolated_directions");
+            if (!givenElements.empty()) {
+                const CylindricalMaps maps = cylindricalMaps(photo.size(), o.hfovDeg, o.vfovDeg);
+                cv::Mat pano;
+                cv::remap(givenElements, pano, maps.x, maps.y, cv::INTER_NEAREST, cv::BORDER_REPLICATE);
+                givenElements = pano;
+            }
+        } else {
+            double k = 1;
+            // An intermediate, not part of the pack: kept in the debug directory, else removed at the end.
+            if (!o.debugDir.empty()) fs::create_directories(o.debugDir);
+            imagePath = (o.debugDir.empty() ? fs::path(o.outputDir) / ".levelled_source.png" : fs::path(o.debugDir) / "source_levelled.png").string();
+            writePng(imagePath, levelPhoto(photo, o.rollDeg, cv::INTER_LINEAR, k));
+            if (!givenElements.empty()) givenElements = levelPhoto(givenElements, o.rollDeg, cv::INTER_NEAREST, k);
+            viewHfovDeg = 2 * std::atan(k * std::tan(o.hfovDeg * kPi / 360)) * 180 / kPi;
+            report.quality["roll_corrected_deg"] = o.rollDeg;
+            report.approximations.push_back("levelled_horizon");
+        }
+    }
+    const bool equirect = o.equirectangular || o.cylindrical;
 
     // 1. Samples of the source at the processing size, in the view C.
     auto t0 = clock::now();
     View view;
-    view.equirect = o.equirectangular;
+    view.equirect = equirect;
     view.azimuthRad = o.frontAzimuthDeg * kPi / 180;
     std::vector<cv::Mat> samples;
     int64_t durationNs = o.durationNs;
@@ -283,14 +438,14 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         view.sourceW = reader.width();
         view.sourceH = reader.height();
     } else {
-        const cv::Mat img = cv::imread(o.imagePath, cv::IMREAD_COLOR);
-        if (img.empty()) throw std::runtime_error("cannot read " + o.imagePath);
+        const cv::Mat img = cv::imread(imagePath, cv::IMREAD_COLOR);
+        if (img.empty()) throw std::runtime_error("cannot read " + imagePath);
         view.sourceW = img.cols;
         view.sourceH = img.rows;
     }
     if (view.equirect && std::abs(view.sourceW - 2 * view.sourceH) > 1) throw std::invalid_argument("a 360x180 source must be 2:1");
     H = view.equirect ? (int(std::lround(W * 9.0 / 16)) & ~1) : std::max(2, int(std::lround(double(W) * view.sourceH / view.sourceW)) & ~1);
-    view.camera = SourceCamera{W, H, o.hfovDeg};
+    view.camera = SourceCamera{W, H, viewHfovDeg};
     if (video) {
         // Decoded at the processing width (360: as many pixels per degree as the view).
         const int readW = view.equirect ? std::min(view.sourceW, int(std::ceil(2 * kPi * view.camera.focalPx())) & ~1) : W;
@@ -304,7 +459,7 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                 nextSample += every;
             }
     } else {
-        samples.push_back(toView(cv::imread(o.imagePath, cv::IMREAD_COLOR)));
+        samples.push_back(toView(cv::imread(imagePath, cv::IMREAD_COLOR)));
     }
     if (samples.empty()) throw std::runtime_error("no frames decoded");
     const cv::Mat plate = samples.size() > 2 ? medianOf(samples) : samples.front().clone();
@@ -328,6 +483,38 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     }
     report.timingsMs["plate"] = msSince(t0);
 
+    // Scene elements for procedural motion (photos, SPEC 5.6): probabilities in C, and in the source
+    // frame for a 360x180 photo (its direction background is the photo itself).
+    t0 = clock::now();
+    std::array<cv::Mat, kSceneElements> elementC, elementSource;
+    const bool elements = !video && o.motion && (!o.elementMapPath.empty() || !o.segmentationModelPath.empty());
+    if (elements) {
+        const cv::Mat source = cv::imread(imagePath, cv::IMREAD_COLOR);
+        if (!givenElements.empty()) {
+            if (givenElements.size() != source.size()) throw std::runtime_error("the element map must be an 8-bit image of the photo's size");
+            for (int e = 0; e < kSceneElements; ++e) {
+                cv::Mat m = givenElements == (e + 1);
+                m.convertTo(elementSource[size_t(e)], CV_32F, 1 / 255.0);
+                cv::GaussianBlur(elementSource[size_t(e)], elementSource[size_t(e)], {0, 0}, 1.0);
+            }
+            report.approximations.push_back("given_element_map");
+        } else {
+            SegmentationModel model(o.segmentationModelPath);
+            const ElementMaps maps = view.equirect ? model.segmentEquirect(source, source.cols, source.rows) : model.segment(source);
+            elementSource = maps.probability;
+            report.approximations.push_back("segmented_elements");
+        }
+        for (int e = 0; e < kSceneElements; ++e) {
+            if (view.equirect) elementC[size_t(e)] = perspectiveOf(elementSource[size_t(e)], view);
+            else cv::resize(elementSource[size_t(e)], elementC[size_t(e)], {W, H}, 0, 0, cv::INTER_AREA);
+            const cv::Mat present = elementC[size_t(e)] > 0.5;
+            const double area = cv::countNonZero(present) / double(W * H);
+            report.elements[std::string(toString(SceneElement(e))) + "_area_ratio"] = area;
+            report.elements[std::string(toString(SceneElement(e))) + "_confidence"] = area > 0 ? cv::mean(elementC[size_t(e)], present)[0] : 0;
+        }
+        report.timingsMs["elements"] = msSince(t0);
+    }
+
     // 2. Depth in metres along C's axis, and the sky (infinitely far: the direction background).
     t0 = clock::now();
     cv::Mat depth(H, W, CV_32F), sky = cv::Mat::zeros(H, W, CV_8U);
@@ -347,7 +534,15 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         if (o.modelPath.empty()) throw std::runtime_error("no depth model (scripts/fetch-depth-model.sh)");
         DepthModel model(o.modelPath);
         std::vector<cv::Mat> inv;
-        for (const auto& s : samples) inv.push_back(model.inverseDepth(s));
+        if (video)
+            for (const auto& s : samples) inv.push_back(model.inverseDepth(s));
+        else {
+            double disagreement = 0;
+            int tiles = 1;
+            inv.push_back(tiledInverseDepth([&](const cv::Mat& m) { return model.inverseDepth(m); }, samples.front(), disagreement, tiles));
+            report.quality["depth_tiles"] = tiles;
+            if (tiles > 1) report.quality["depth_tile_disagreement"] = disagreement;
+        }
         // Static depth: the temporal median removes the flicker of single estimates (SPEC 5.5 step 1).
         const cv::Mat inverse = inv.size() > 2 ? medianOf(inv) : inv.front();
         std::vector<float> values(inverse.begin<float>(), inverse.end<float>());
@@ -363,6 +558,18 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         for (int y = 0; y < H; ++y)
             for (int x = 0; x < W; ++x)
                 if (farthest.at<uint8_t>(y, x) && top[size_t(labels.at<int>(y, x))]) sky.at<uint8_t>(y, x) = 255;
+        if (elements) {
+            // The segmented sky joins where it touches the top edge (depth alone misses bright clouds).
+            const cv::Mat seg = elementC[size_t(SceneElement::sky)] > 0.5;
+            cv::Mat segLabels;
+            const int ns = cv::connectedComponents(seg, segLabels, 8, CV_32S);
+            std::vector<bool> segTop(size_t(ns), false);
+            for (int x = 0; x < W; ++x)
+                if (seg.at<uint8_t>(0, x)) segTop[size_t(segLabels.at<int>(0, x))] = true;
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x)
+                    if (seg.at<uint8_t>(y, x) && segTop[size_t(segLabels.at<int>(y, x))]) sky.at<uint8_t>(y, x) = 255;
+        }
         if (inv.size() > 2) {
             // T41: flicker of the single estimates in static regions (sky excluded). Each frame is first fitted to
             // the median by scale and shift (relative depth has neither), then the per-pixel
@@ -530,6 +737,10 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     fs::create_directories(out / "layers");
     double visibleSum = 0, inpaintSum = 0, outpaintSum = 0;
     std::ostringstream nodes, plateAssets;
+    std::vector<std::string> effects;              // motion.json entries (SPEC 6.7)
+    // Restrained defaults (SPEC 5.6): noticed in the first seconds, not watched.
+    constexpr double kWaterAmplitudePx = 1.5, kWaterWavelengthPx = 24, kSwayAmplitudePx = 3;
+    const double maxAmplitude = elements ? std::max(kWaterAmplitudePx, kSwayAmplitudePx) : 0;
     // Depth steps (SPEC 5.5 step 4): a triangle is not built when, seen from the farthest eye of
     // the supported volume, its two ends would part by more than 3 source pixels (the rubber
     // sheet that would otherwise cover what was never seen). Continuous slopes such as ground
@@ -553,7 +764,10 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         cv::GaussianBlur(member, member, {0, 0}, 2.0);
         // Colour: the plate; under nearer layers, filled from the surroundings (step 5).
         cv::Mat nearer = cls < k;
-        cv::dilate(nearer, nearer, cv::getStructuringElement(cv::MORPH_ELLIPSE, {7, 7}));
+        // Swaying and rippling regions move by up to their amplitude: what lies under nearer layers is
+        // filled that much wider (SPEC 5.5 step 4).
+        const int reach = std::max(7, 2 * int(std::ceil(maxAmplitude)) + 5);
+        cv::dilate(nearer, nearer, cv::getStructuringElement(cv::MORPH_ELLIPSE, {reach, reach}));
         nearer &= (cls <= k);
         cv::Mat colour = plate.clone();
         if (cv::countNonZero(nearer)) cv::inpaint(plate, nearer, colour, 8, cv::INPAINT_TELEA);
@@ -607,6 +821,41 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         cv::merge(ch, bgra);
         const cv::Mat plateInpaint = sp.resample(inpaint, cv::INTER_NEAREST), plateOutpaint = sp.resample(outpaint, cv::INTER_NEAREST);
         const cv::Mat visible = plateAlpha > 0;
+        // Motion masks of this layer, in plate pixels (SPEC 5.6): water where the layer shows water;
+        // a sway weight per plant region, 0 at its lowest point (root) to 1 at its top, reaching
+        // past the silhouette by the amplitude so the edge moves too.
+        std::vector<std::pair<std::string, cv::Mat>> layerMasks;
+        if (elements) {
+            const cv::Mat own = cls == k;
+            auto toPlate = [&](const cv::Mat& cSpace) {
+                cv::Mat ext;
+                cv::copyMakeBorder(cSpace, ext, top, bottom, left, right, cv::BORDER_CONSTANT, cv::Scalar(0));
+                cv::Mat p = sp.resample(ext, cv::INTER_LINEAR), out;
+                p.convertTo(out, CV_8U, 255.0);
+                return out;
+            };
+            cv::Mat water = elementC[size_t(SceneElement::water)].clone();
+            water.setTo(0, ~own);
+            const cv::Mat waterPlate = toPlate(water);
+            if (cv::countNonZero(waterPlate > 128) > 0.002 * cv::countNonZero(visible)) layerMasks.emplace_back("water", waterPlate);
+            const cv::Mat plants = (elementC[size_t(SceneElement::foliage)] > 0.5) & own;
+            if (cv::countNonZero(plants) > 0.002 * W * H) {
+                cv::Mat labels, stats, centroids, weight = cv::Mat::zeros(H, W, CV_32F);
+                cv::connectedComponentsWithStats(plants, labels, stats, centroids, 8, CV_32S);
+                for (int y = 0; y < H; ++y)
+                    for (int x = 0; x < W; ++x) {
+                        const int l = labels.at<int>(y, x);
+                        if (l <= 0) continue;
+                        const int topY = stats.at<int>(l, cv::CC_STAT_TOP), bottomY = topY + stats.at<int>(l, cv::CC_STAT_HEIGHT) - 1;
+                        const double up = bottomY > topY ? double(bottomY - y) / (bottomY - topY) : 0;
+                        weight.at<float>(y, x) = float(up * up);
+                    }
+                const int grow = 2 * int(std::ceil(kSwayAmplitudePx)) + 1;
+                cv::dilate(weight, weight, cv::getStructuringElement(cv::MORPH_ELLIPSE, {grow, grow}));
+                cv::GaussianBlur(weight, weight, {0, 0}, 1.5);
+                layerMasks.emplace_back("foliage", toPlate(weight));
+            }
+        }
         // Mesh: a grid displaced to the layer depth, in S (step 7).
         MeshData mesh;
         const int step = 8, gw = (PW - 1) / step + 2, gh = (PH - 1) / step + 2;
@@ -653,9 +902,25 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         writePng(out / (base + "_inpaint.png"), plateInpaint);
         writePng(out / (base + "_outpaint.png"), plateOutpaint);
         if (hasDynamic) writePng(out / (base + "_dynamic.png"), sp.resample(dyn, cv::INTER_LINEAR));
-        writeMeshFile((out / (base + ".mesh")).string(), mesh);
+        // Photos: an image-based layer is a GLB whose UVs map the plate (manifest v3, SPEC 6.2, 6.4).
+        const std::string meshFile = video ? base + ".mesh" : base + ".glb";
+        if (video) writeMeshFile((out / meshFile).string(), mesh);
+        else writeGlb((out / meshFile).string(), mesh, {0, 0, 0});
+        for (const auto& [kind, mask] : layerMasks) {
+            const std::string path = base + "_" + kind + ".png";
+            writePng(out / path, mask);
+            std::ostringstream e;
+            if (kind == "water")
+                e << "{\"id\":\"water" << k << "\",\"type\":\"water_ripple\",\"node\":\"layer" << k << "\",\"mask\":\"" << path
+                  << "\",\"amplitude_px\":" << kWaterAmplitudePx << ",\"wavelength_px\":" << kWaterWavelengthPx << ",\"glint\":0.5}";
+            else
+                e << "{\"id\":\"sway" << k << "\",\"type\":\"foliage_sway\",\"node\":\"layer" << k << "\",\"mask\":\"" << path
+                  << "\",\"amplitude_px\":" << kSwayAmplitudePx << ",\"frequency_hz\":0.4}";
+            effects.push_back(e.str());
+            report.motionEffects.push_back((kind == "water" ? "water" : "sway") + std::to_string(k));
+        }
         plateAssets << ",\n {\"id\":\"plate" << k << "\",\"kind\":\"image\",\"path\":\"" << base << "_plate.png\",\"alpha\":\"straight\",\"transfer\":\"srgb\"}";
-        nodes << ",\n {\"id\":\"layer" << k << "\",\"geometry\":\"mesh\",\"mesh\":\"" << base << ".mesh\",\"asset_id\":\"plate" << k << "\",\"uv_space\":";
+        nodes << ",\n {\"id\":\"layer" << k << "\",\"geometry\":\"mesh\",\"mesh\":\"" << meshFile << "\",\"asset_id\":\"plate" << k << "\",\"uv_space\":";
         if (videoUv)
             nodes << "\"video\",\"plate_rect_px\":[" << num(sp.rect[0]) << ',' << num(sp.rect[1]) << ',' << num(sp.rect[2]) << ',' << num(sp.rect[3])
                   << "],\"dynamic_mask\":\"" << base << "_dynamic.png\",\"dynamic_asset_id\":\"clip\"";
@@ -672,19 +937,32 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     if (view.equirect) {
         if (video) backgroundAsset = "clip";
         else {
-            const std::string name = "media/background" + fs::path(o.imagePath).extension().string();
-            fs::copy_file(o.imagePath, out / name);
+            const std::string name = o.cylindrical ? "media/background.png" : "media/background" + fs::path(o.imagePath).extension().string();
+            if (!o.cylindrical) fs::copy_file(o.imagePath, out / name);
+            if (elements) {
+                cv::Mat skyMask;
+                elementSource[size_t(SceneElement::sky)].convertTo(skyMask, CV_8U, 255.0);
+                writePng(out / "media/background_sky.png", skyMask);
+            }
             backgroundAsset = " {\"id\":\"background\",\"kind\":\"image\",\"path\":\"" + name + "\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}";
         }
     } else {
         const int PWb = 2048, PHb = 1024;
-        cv::Mat pano(PHb, PWb, CV_8UC3), captured(PHb, PWb, CV_8U, cv::Scalar(0));
+        cv::Mat pano(PHb, PWb, CV_8UC3), captured(PHb, PWb, CV_8U, cv::Scalar(0)), skyPano(PHb, PWb, CV_8U, cv::Scalar(0));
+        // The sky beyond the frame: the segmented sky carried out from the frame's edges, graded to
+        // the top rows' sky fraction above the horizon (SPEC 5.6: the sky drifts all around).
+        cv::Mat wideSky;
+        double topSky = 0;
+        if (elements) {
+            wideSky = extendEdges(elementC[size_t(SceneElement::sky)], W, H / 2, W, H / 2);
+            topSky = cv::mean(elementC[size_t(SceneElement::sky)].rowRange(0, std::max(1, H / 20)))[0];
+        }
         cv::Mat topRow, bottomRow;
         cv::reduce(plate.rowRange(0, std::max(1, H / 20)), topRow, 0, cv::REDUCE_AVG, CV_32F);
         cv::reduce(plate.rowRange(H - std::max(1, H / 20), H), bottomRow, 0, cv::REDUCE_AVG, CV_32F);
         const cv::Scalar skyColour = cv::mean(topRow), groundColour = cv::mean(bottomRow);
         const cv::Mat wide = extendEdges(plate, W, H / 2, W, H / 2);
-        const double f = view.camera.focalPx(), halfFov = o.hfovDeg * kPi / 360;
+        const double f = view.camera.focalPx(), halfFov = viewHfovDeg * kPi / 360;
         for (int y = 0; y < PHb; ++y)
             for (int x = 0; x < PWb; ++x) {
                 const double lon = ((x + 0.5) / PWb - 0.5) * 2 * kPi, lat = (0.5 - (y + 0.5) / PHb) * kPi;
@@ -694,6 +972,7 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                 if (px && (*px)[0] >= 0 && (*px)[0] < W && (*px)[1] >= 0 && (*px)[1] < H) {
                     c = plate.at<cv::Vec3b>(int((*px)[1]), int((*px)[0]));
                     captured.at<uint8_t>(y, x) = 255;
+                    if (elements) skyPano.at<uint8_t>(y, x) = uint8_t(std::lround(255 * elementC[size_t(SceneElement::sky)].at<float>(int((*px)[1]), int((*px)[0]))));
                 } else {
                     const double cu = W / 2.0 + f * std::tan(std::clamp(lon, -1.45, 1.45)), cv_ = H / 2.0 - f * std::tan(std::clamp(lat, -1.2, 1.2));
                     const int wx = std::clamp(int(cu) + W, 0, wide.cols - 1), wy = std::clamp(int(cv_) + H / 2, 0, wide.rows - 1);
@@ -701,6 +980,10 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                     const cv::Scalar g = lat >= 0 ? skyColour : groundColour;
                     const double away = std::clamp((std::abs(lon) - halfFov) / 0.6, 0.0, 1.0);
                     for (int i = 0; i < 3; ++i) c[i] = uint8_t(std::lround(e[i] * (1 - away) + g[i] * away));
+                    if (elements) {
+                        const double extended = wideSky.at<float>(wy, wx), graded = lat >= 0 ? topSky : 0;
+                        skyPano.at<uint8_t>(y, x) = uint8_t(std::lround(255 * std::clamp(extended * (1 - away) + graded * away, 0.0, 1.0)));
+                    }
                 }
                 pano.at<cv::Vec3b>(y, x) = c;
             }
@@ -708,9 +991,25 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         cv::GaussianBlur(pano, soft, {0, 0}, 3);
         soft.copyTo(pano, captured == 0);
         writePng(out / "media/background.png", pano);
+        if (elements) {
+            cv::GaussianBlur(skyPano, skyPano, {0, 0}, 2);
+            writePng(out / "media/background_sky.png", skyPano);
+        }
         backgroundAsset = " {\"id\":\"background\",\"kind\":\"image\",\"path\":\"media/background.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}";
     }
     report.timingsMs["background"] = msSince(t0);
+    if (elements && report.elements["sky_area_ratio"] >= 0.02) {
+        effects.insert(effects.begin(), "{\"id\":\"clouds\",\"type\":\"sky_drift\",\"node\":\"background\",\"mask\":\"media/background_sky.png\",\"speed_deg_per_min\":1.5}");
+        report.motionEffects.insert(report.motionEffects.begin(), "clouds");
+    }
+    if (!effects.empty()) {
+        // One gentle wind for every effect (SPEC 5.9 phase 1: no wind cues from the image yet).
+        std::ofstream m(out / "motion.json");
+        m << "{\"schema_version\":1,\"wind\":{\"direction_deg\":90,\"speed\":0.3,\"gust_strength\":0.2,\"seed\":1},\"effects\":[\n";
+        for (size_t i = 0; i < effects.size(); ++i) m << ' ' << effects[i] << (i + 1 < effects.size() ? ",\n" : "\n");
+        m << "]}\n";
+        report.approximations.push_back("procedural_motion");
+    }
 
     // 7. Media, provenance, quality and the manifest.
     if (video) fs::copy_file(o.clipPath, out / "media/clip.mp4");
@@ -728,8 +1027,10 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     else if (!report.coverage.deficientSurfaces.empty()) report.approximations.push_back("extrapolated_directions");
     if (o.hfovSource != "metadata" && o.hfovSource != "measured" && o.hfovSource != "specified") report.approximations.push_back("unmeasured_hfov");
     std::ostringstream m;
-    m << "{\n\"schema_version\":2,\"id\":" << jsonQuote(o.packId) << ",\"version\":" << o.version << ",\"title\":" << jsonQuote(o.title.empty() ? o.packId : o.title)
-      << ",\n\"representation\":\"layered_scene_video\",\"depth_level\":\"D2\",\"origin\":\"imported\",\"world_units\":\"meters\",\n\"T_W_S\":[";
+    // Clips stay manifest v2 (layered_scene_video); photos are image-based D2 (v3, SPEC 6.1, 6.4).
+    m << "{\n\"schema_version\":" << (video ? 2 : 3) << ",\"id\":" << jsonQuote(o.packId) << ",\"version\":" << o.version
+      << ",\"title\":" << jsonQuote(o.title.empty() ? o.packId : o.title) << ",\n\"representation\":\""
+      << (video ? "layered_scene_video" : "layered_scene_image") << "\",\"depth_level\":\"D2\",\"origin\":\"imported\",\"world_units\":\"meters\",\n\"T_W_S\":[";
     for (int r = 0; r < 4; ++r) {
         m << (r ? "," : "") << '[';
         for (int c = 0; c < 4; ++c) m << (c ? "," : "") << num(tws[size_t(r * 4 + c)]);
@@ -760,9 +1061,10 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
       << "\"quality\":{\"coverage_ratio\":" << num(report.quality["coverage_ratio"]) << ",\"inpainted_ratio\":" << num(report.quality["inpainted_ratio"])
       << ",\"outpainted_ratio\":" << num(report.quality["outpainted_ratio"]) << ",\"scale_source\":\"estimated\",\"approximations\":[";
     for (size_t i = 0; i < report.approximations.size(); ++i) m << (i ? "," : "") << jsonQuote(report.approximations[i]);
-    m << "]},\n\"provenance_file\":\"provenance.json\"\n}\n";
+    m << "]},\n" << (effects.empty() ? "" : "\"motion_file\":\"motion.json\",\n") << "\"provenance_file\":\"provenance.json\"\n}\n";
     std::ofstream(out / "manifest.json") << m.str();
     loadPackManifest(out.string()); // never hand over a manifest the Window cannot read
+    if (o.rollDeg != 0 && o.debugDir.empty()) fs::remove(imagePath);
     return report;
 }
 
@@ -800,6 +1102,14 @@ std::string reconstructJson(const ReconstructReport& r) {
     }
     o << "},\"approximations\":[";
     for (size_t i = 0; i < r.approximations.size(); ++i) o << (i ? "," : "") << jsonQuote(r.approximations[i]);
+    o << "],\"elements\":{";
+    first = true;
+    for (const auto& [k, v] : r.elements) {
+        o << (first ? "" : ",") << jsonQuote(k) << ':' << v;
+        first = false;
+    }
+    o << "},\"motion_effects\":[";
+    for (size_t i = 0; i < r.motionEffects.size(); ++i) o << (i ? "," : "") << jsonQuote(r.motionEffects[i]);
     o << "]}";
     return o.str();
 }

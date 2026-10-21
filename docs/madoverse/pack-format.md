@@ -1,8 +1,10 @@
-# 風景パック形式（manifest v2）
+# 風景パック形式（manifest v2・v3）
 
 WindowとStudioの唯一のデータ契約（SPEC 第6章）。手作り・取込・生成のどのパックも同じ規則で読み、検査し、表示する。
-この文書は表示コア（`madoverse-window`）が実装している規則そのもので、JSON Schemaは [schemas/manifest-v2.schema.json](../../schemas/manifest-v2.schema.json)。
-読込の実装は `src/madoverse/pack.cpp`（`parsePackManifest`、`checkPackContent`）、描画は `src/madoverse/scene.cpp`・`scene_gl.cpp`。
+この文書は表示コア（`madoverse-window`）が実装している規則そのもので、JSON Schemaは [schemas/manifest-v2.schema.json](../../schemas/manifest-v2.schema.json)
+と [schemas/manifest-v3.schema.json](../../schemas/manifest-v3.schema.json)（v3で増えたものは2.5節）、動きは [schemas/motion.schema.json](../../schemas/motion.schema.json)（9章）。
+読込の実装は `src/madoverse/pack.cpp`（`parsePackManifest`、`checkPackContent`）と `motion.cpp`、描画は `src/madoverse/scene.cpp`・`scene_gl.cpp`。
+Windowはv2とv3の両方を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3を書く。
 
 ## 1. ライブラリの配置（SPEC 7.2）
 
@@ -29,7 +31,7 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 
 | キー | 型 | 必須 | 内容 |
 |---|---|---|---|
-| `schema_version` | 整数 | ○ | `2` |
+| `schema_version` | 整数 | ○ | `2` か `3`（v3だけのキー・値は2.5節。v2に書けば拒否） |
 | `id` | 文字列 | ○ | `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}` |
 | `version` | 整数 | ○ | 1以上 |
 | `title` | 文字列 | | 表示名 |
@@ -99,6 +101,25 @@ D0・D1は表示できるが、状態とコントロールページで「奥行�
 - RGBとマットなど対で使う動画は、フレームの開始・終了時刻（共通の時刻）が全フレームで一致すること。生のPTSが同じだけでは一致とみなさない。
 - 1つの巡回では、全動画が同じ時刻の新しい画像にそろって変わるか、そろって前の画像のまま（SPEC 11.2）。
 - 音声は48kHzステレオへ変換して再生する。`duration_ns` より短ければループの終わりまで無音（警告）。
+- 動画も音もないパック（写真起点のv3）にもWindowの時計がある（100日の時間軸で進み、一時停止・再開できる。`status` の `playback.clock_only`）。
+  動きは「ループ番号×ループ長＋素材時刻」の連続した時刻 `motion_time_ns` の関数なので、部分動画がループしても動きに継ぎ目がない。
+
+### 2.5 manifest v3（SPEC 6.4、M9）
+
+v2のすべてに加えて：
+
+| キー・値 | 内容 |
+|---|---|
+| `representation: layered_scene_image` | 画像起点のD2（`depth_level: D2`）。レイヤーは画像（部分動画は `video_patch` の動きとして載せる） |
+| `motion_file` | `motion.json`（9章）。手続き的な動き |
+| `sound_file` | `sound.json`（SPEC 6.8、M10で実装） |
+| `source_camera.hfov_deg` | 0〜360（円筒パノラマの素材も書ける。v2は0〜180） |
+| asset `projection: cylindrical` | 画像だけ。`hfov_deg`（0〜360）と `vfov_deg`（0〜180）が必須。xが方位に、yが仰角の正接に比例する。縦横比が画角と合わなければ警告 |
+| node `alpha_mask` | 主素材（画像）の被覆率を別のマスクで与える（1枚の画像を層に切り分ける）。`opaque: false` であること |
+| GLBの `asset_id` | `.glb` のレイヤーが画像を貼る（UVは `TEXCOORD_0`、`uv_space: unit`）。v2ではGLBは自分の色だけ |
+
+取込（`madoverse-import reconstruct --image`）は写真をv3で書く：各層 `layers/layerK.glb`（UV付き）とその画像プレート、
+空・水・植物のマスク（`layers/layerK_water.png`・`_foliage.png`、方向背景の空 `media/background_sky.png`）と `motion.json`。
 
 ## 3. `.mesh`（簡単なメッシュ）
 
@@ -118,6 +139,7 @@ uint32   添字 [I]（三角形。表は反時計回り）
 ## 4. GLB（最小）
 
 - 二進glTF 2.0（`.glb`）。三角形のプリミティブだけ。`POSITION`、任意で `TEXCOORD_0`、`COLOR_0`、`baseColorFactor` と、GLBに埋め込んだ基本色テクスチャ。
+  v3でノードが `asset_id` を持てば、その画像を `TEXCOORD_0` で貼る（色・埋め込みテクスチャより優先）。
 - ノードの変換は合成して頂点に適用し、その後 `T_W_S`。色は照明なしの自発光（SPEC 12.4）。供給元の衝突用メッシュは表示に使わない。
 - 読込は cgltf 1.15（[third_party/cgltf](../../third_party/cgltf/SOURCE.md)）。
 
@@ -176,3 +198,51 @@ Windowと同じ投影・描画器で、P7（既定）か指定した眼から全
 | `ambience` | 221.3 Hzの連続音と各秒＋0.5秒の2 kHzの時刻コード音（48 kHz） |
 
 L字2面・正面左右の3面・床を含む4面のサンプル配置で、P15からの穴・端・裏面が0件。
+
+`make window-lab` は動きの基準パック `motion_lab`（v3、動画なし）も作る：
+
+| ノード | 内容 |
+|---|---|
+| `sky` | 正距円筒の空。`clouds`（`sky_drift`、空のマスク） |
+| `far` | z = −30 m の平面画像。海のマスクに `sea`（`water_ripple`）、陸のマスクに `hill_shade`（`cloud_shadow`） |
+| `mid` | z = −6 m、木の形のGLB（UV付き）に画像を貼る。根元0〜梢1の重みで `trees`（`foliage_sway`） |
+| `near` | z = −1.2 m の枠。1枚の画像を `alpha_mask` で切り抜く |
+| 全体 | `far` と `mid` の間の `haze`（`mist`）、`gulls`（`particles`、鳥8羽）、`day`（`light_drift`、2分周期） |
+
+`--validate-pack` は動きのあるパックで、P15を通常の時刻と、全変位を振幅いっぱいに8方向へ強制した場合で描き、穴・端・裏面が0件であることを確かめる
+（T56）。動きの費用（動きあり・なしの描画時間の差の中央値）を `motion_cost` に出し、実機GPUでだけ `runtime.json` の `motion.max_cost_ms`（既定4 ms）と比べる。
+
+## 9. motion.json（SPEC 6.7、F55）
+
+どの領域がどう動くかの宣言。Windowが描画時に時刻・風・乱数の種だけから計算する（状態を持たないので、全画面・記録再生・プレビューで同じ絵になる）。
+JSON Schemaは [schemas/motion.schema.json](../../schemas/motion.schema.json)、読込は `src/madoverse/motion.cpp`。未知の種類・キーは誤りとして拒否する（黙って無視しない）。
+
+```json
+{"schema_version": 1,
+ "wind": {"direction_deg": 90, "speed": 0.3, "gust_strength": 0.2, "seed": 1},
+ "effects": [
+  {"id": "clouds", "type": "sky_drift", "node": "background", "mask": "media/background_sky.png", "speed_deg_per_min": 1.5},
+  {"id": "water1", "type": "water_ripple", "node": "layer1", "mask": "layers/layer1_water.png", "amplitude_px": 1.5, "wavelength_px": 24, "glint": 0.5},
+  {"id": "sway0", "type": "foliage_sway", "node": "layer0", "mask": "layers/layer0_foliage.png", "amplitude_px": 3, "frequency_hz": 0.4}]}
+```
+
+- `wind`：`direction_deg`（風の行き先。0がWの奥 −Z、90が右 +X）、`speed`（0〜1）、`gust_strength`（0〜1）、`seed`（0以上10^15未満の整数）。
+  突風はすべての動きで共通（揺れの振幅と粒子に効く）。
+- 各効果の共通キー：`id`（重複不可）、`type`、`enabled`（既定true）。`mask` はそのノードの画像と同じ大きさの1チャンネル画像で、値が効き方の重み。
+
+| `type` | 必須 | 任意（範囲、既定） | 動き |
+|---|---|---|---|
+| `sky_drift` | `node`、`mask` | `speed_deg_per_min`（0〜30、1.5）、`amplitude_px`（0〜16、2） | 方向背景なら空のマスクの部分が風の横成分の向きへ方位でゆっくり流れ、雲の形がわずかにゆらぐ。有限の層ならUVのゆらぎ |
+| `cloud_shadow` | `node` | `mask`、`strength`（0〜0.5、0.15） | 雲の影が風で流れ、明るさを最大 `strength` だけ下げる |
+| `water_ripple` | `node`、`mask` | `amplitude_px`（0〜8、1.5）、`wavelength_px`（4〜256、24）、`glint`（0〜1、0.5）、`flow_deg`（画像内の流れの向き。既定は風） | 水面の波（UVの変位）ときらめき |
+| `foliage_sway` | `node`、`mask` | `amplitude_px`（0〜12、3）、`frequency_hz`（0.05〜3、0.4） | 葉・枝の揺れ。マスクは根元0〜先端1の重み。突風で大きくなる |
+| `mist` | `between`（[奥の層, 手前の層]） | `density`（0〜0.5、0.12） | 2層の間（平均の深さ、±70°×±40°）に流れる霧の板 |
+| `particles` | `kind`（`birds`・`snow`・`rain`・`petals`・`fireflies`）、`depth_m`（[近, 遠]、0.5〜1000） | `count`（1〜500、6）、`path`（鳥は `soaring`・`gliding`、他は `falling`・`drifting`） | 眼の基準位置の周りの粒子（ビルボード）。不透明な層の後に描く |
+| `light_drift` | なし | `period_min`（1〜240、30）、`amplitude`（0〜0.2、0.05） | 全体の明るさ・色温度のゆっくりした変化（場面に1つまで） |
+| `video_patch` | `node`、`mask`、`asset_id`（動画）、`rect_px`（[x0, y0, x1, y1]、プレートの画素） | なし | 画像プレートの一部に部分動画をマスクで混ぜる（滝・焚き火など）。ノードに1つまで |
+
+- 参照の規則（`checkPackContent`）：ノードと資産があること、変位する効果は画像の層（`sky_drift` は方向背景にも）、ノードあたり4効果まで、
+  粒子は全体で500まで、マスクはプレートと同じ大きさ、`rect_px` はプレートの中。
+- 時刻に依存する値はCPUで倍精度で計算し、それぞれの周期（ノイズの格子は256単位）で巻き戻してからシェーダーへ渡す。100日以上動かしても精度が落ちない。
+- 変位の最大値（`amplitude_px`）は、取込の補完が手前の層の裏をその分だけ広く埋める量でもある（SPEC 6.5、T42）。
+

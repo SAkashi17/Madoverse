@@ -3,8 +3,13 @@
 Each stage's result is stored with the job when the stage completes; a stage that was running
 when the Studio stopped starts again from scratch (its outputs are rewritten), so a restart
 resumes at the first unfinished stage (SPEC 2.3, T38). Decisions the user must take (a shorter
-loop than asked, the front of a 360 video) stop the job in needs_decision; the answer continues
-it at the same stage.
+loop than asked, the front of a 360 video, a photo's projection, a photo that fails the image
+checks) stop the job in needs_decision; the answer continues it at the same stage.
+
+Photos (M9): I4 settles the projection (perspective, cylindrical, 360x180) and runs the image
+checks (SPEC 5.4); a tilted horizon is levelled and checked again, other failures are the user's
+call, and what was accepted stays in the result and the provenance. I5 gives the reconstruction
+the scene elements (the local segmentation model) for procedural motion (SPEC 5.6, motion.json).
 """
 
 from __future__ import annotations
@@ -27,6 +32,10 @@ from .tools import Runner, ToolError
 NS = 1_000_000_000
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts"}
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+PROJECTIONS = ("perspective", "cylindrical", "equirectangular")
+CHECK_LABELS = {"resolution": "pixels per degree", "horizon_tilt": "horizon tilt (degrees)", "sharpness_far": "sharpness, far half",
+                "sharpness_near": "sharpness, near half", "exposure_clipping": "clipped pixels", "panorama_seam": "0/360 seam SSIM",
+                "near_people": "people near the camera"}
 
 
 class StageFailure(Exception):
@@ -97,7 +106,8 @@ class Importer:
             raise ValueError("give the author or a URL of the material")
         if not rights.get("license"):
             raise ValueError("give the licence or terms (e.g. own recording)")
-        allowed = {"title", "loop_length_s", "segment_start_s", "hfov_deg", "front_azimuth_deg", "audio", "auto_accept", "layers"}
+        allowed = {"title", "loop_length_s", "segment_start_s", "hfov_deg", "front_azimuth_deg", "audio", "auto_accept", "layers",
+                   "projection", "vfov_deg", "motion"}
         unknown = set(params) - allowed
         if unknown:
             raise ValueError(f"unknown parameters: {', '.join(sorted(unknown))}")
@@ -105,6 +115,10 @@ class Importer:
             raise ValueError("loop length must be 10..120 s")
         if params.get("audio", "source") not in ("source", "none"):
             raise ValueError("audio must be source or none")
+        if params.get("projection", "perspective") not in PROJECTIONS:
+            raise ValueError("projection must be perspective, cylindrical or equirectangular")
+        if not isinstance(params.get("motion", True), bool):
+            raise ValueError("motion must be true or false")
         source = {"path": str(path), "name": path.name, "size_bytes": path.stat().st_size,
                   "rights": {"confirmed": True, "author": rights.get("author", ""), "url": rights.get("url", ""),
                              "license": rights["license"], "note": rights.get("note", ""),
@@ -388,6 +402,8 @@ class Importer:
         params = job["params"]
         kind = job["stage_results"]["I1"]["kind"]
         survey = job["stage_results"]["I1"]["survey"]
+        if kind == "photo":
+            return self._I4_photo(job, work, survey)
         if kind == "360":
             if "front_azimuth_deg" not in params and not params.get("auto_accept"):
                 raise NeedsDecision({"question": "front", "fields": ["front_azimuth_deg"],
@@ -412,6 +428,76 @@ class Importer:
             hfov = math.degrees(2 * math.atan(math.tan(math.radians(hfov) / 2) * scale))
         return {"hfov_deg": hfov, "hfov_source": source, "front_azimuth_deg": None}
 
+    def _I4_photo(self, job: dict, work: Path, survey: dict) -> dict:
+        """Projection, field of view and the image checks of a photo or panorama (SPEC 5.0 I4, 5.4)."""
+        params = job["params"]
+        auto = params.get("auto_accept")
+        width, height = int(survey.get("width", 0)), int(survey.get("height", 0))
+        projection = params.get("projection")
+        if projection is None:
+            wide = bool(survey.get("equirectangular")) or (height > 0 and width / height >= 2.5)
+            if wide and not auto and not params.get("decided_projection"):
+                raise NeedsDecision({"question": "projection", "fields": ["projection", "hfov_deg", "vfov_deg", "front_azimuth_deg"],
+                                     "message": "Is this picture a 360x180 panorama (equirectangular), a cylindrical panorama "
+                                                "(give its horizontal and vertical field of view) or an ordinary photo (perspective)?",
+                                     "choices": {"projection": list(PROJECTIONS)},
+                                     "defaults": {"projection": "equirectangular" if survey.get("equirectangular") else "cylindrical",
+                                                  "hfov_deg": 180, "vfov_deg": round(180 * height / max(width, 1), 1), "front_azimuth_deg": 0}})
+            projection = "equirectangular" if survey.get("equirectangular") else "perspective"
+        if projection not in PROJECTIONS:
+            raise StageFailure(f"unknown projection {projection}")
+        result = {"projection": projection, "front_azimuth_deg": None, "vfov_deg": None, "roll_deg": 0.0}
+        if projection == "equirectangular":
+            if abs(width - 2 * height) > 1:
+                raise StageFailure(f"a 360x180 panorama is 2:1, this picture is {width}x{height}")
+            azimuth = float(params.get("front_azimuth_deg", 0))
+            if not -180 <= azimuth <= 180:
+                raise StageFailure("the front azimuth must be within +-180 degrees")
+            result.update(hfov_deg=self.cfg.crop_hfov_360_deg, hfov_source="specified", front_azimuth_deg=azimuth)
+        elif projection == "cylindrical":
+            if "hfov_deg" not in params or "vfov_deg" not in params:
+                if auto or params.get("decided_panorama_fov"):
+                    raise StageFailure("a cylindrical panorama needs its horizontal and vertical field of view (hfov_deg, vfov_deg)")
+                raise NeedsDecision({"question": "panorama_fov", "fields": ["hfov_deg", "vfov_deg"],
+                                     "message": "Give the panorama's horizontal and vertical field of view in degrees.",
+                                     "defaults": {"hfov_deg": 180, "vfov_deg": round(180 * height / max(width, 1), 1)}})
+            hfov, vfov = float(params["hfov_deg"]), float(params["vfov_deg"])
+            if not (30 <= hfov <= 360 and 10 <= vfov <= 160):
+                raise StageFailure(f"a cylindrical panorama of {hfov:.0f} x {vfov:.0f} degrees is not plausible (30..360 x 10..160)")
+            result.update(hfov_deg=hfov, hfov_source="user", vfov_deg=vfov)
+        else:
+            if survey.get("hfov_from_metadata"):
+                hfov, source = float(survey["hfov_from_metadata"]), "metadata"
+            elif "hfov_deg" in params:
+                hfov, source = float(params["hfov_deg"]), "user"
+            else:
+                hfov, source = self.cfg.default_hfov_deg, "estimated"
+            if not 10 <= hfov <= 150:
+                raise StageFailure(f"field of view {hfov:.1f} degrees is not plausible")
+            result.update(hfov_deg=hfov, hfov_source=source)
+        # SPEC 5.4: resolution, horizon, sharpness, exposure, 360 edges, people (with the model).
+        args = ["inspect", job["source"]["path"], "--projection", projection, "--hfov", 360 if projection == "equirectangular" else result["hfov_deg"]]
+        model = self.cfg.segmentation_model()
+        if model and self.cfg.depth_adapter != "mock":
+            args += ["--segmentation-model", model]
+        checks = self._tool(job, args, work)
+        before = None
+        tilt = next((c for c in checks["checks"] if c["name"] == "horizon_tilt"), None)
+        if projection == "perspective" and tilt and tilt["state"] == "fail" and abs(tilt["value"]) <= 10:
+            # Levelled, then checked again (the reconstruction levels the same way).
+            before, result["roll_deg"] = checks, float(tilt["value"])
+            checks = self._tool(job, [*args, "--roll-deg", tilt["value"]], work)
+        failed = [c for c in checks["checks"] if c["state"] == "fail"]
+        result["image_checks"] = {"pass": checks["pass"], "checks": checks["checks"],
+                                  "levelled_from": before and next(c for c in before["checks"] if c["name"] == "horizon_tilt")}
+        if failed and not auto and not params.get("decided_image"):
+            described = "; ".join(f"{CHECK_LABELS.get(c['name'], c['name'])} {c['value']:.3g} (limit {c['threshold']:.3g})" for c in failed)
+            raise NeedsDecision({"question": "image", "fields": [], "checks": failed,
+                                 "message": f"The picture does not pass the image checks: {described}. Continue anyway (the result keeps "
+                                            "these measurements) or cancel."})
+        result["image_checks"]["accepted_failures"] = [c["name"] for c in failed]
+        return result
+
     # ---- I5 (and I6): depth, layers, fill, extrapolation, meshes ----
     def _I5(self, job: dict, work: Path) -> dict:
         r = job["stage_results"]
@@ -428,8 +514,24 @@ class Importer:
         request = {"output": out, "id": pack_id, "title": title, "version": version, "screens": self.cfg.screens_path,
                    "hfov": r["I4"]["hfov_deg"], "hfov_source": r["I4"]["hfov_source"], "layers": int(job["params"].get("layers", self.cfg.layers)),
                    "near": self.cfg.near_m, "far": self.cfg.far_m, "debug_dir": debug}
+        segmentation = None
         if kind == "photo":
             request["image"] = job["source"]["path"]
+            i4 = r["I4"]
+            if i4.get("projection") == "equirectangular":
+                request["equirect"] = True
+                request["front_azimuth"] = i4["front_azimuth_deg"]
+            elif i4.get("projection") == "cylindrical":
+                request["cylindrical"] = True
+                request["vfov"] = i4["vfov_deg"]
+                request["view_hfov"] = self.cfg.crop_hfov_360_deg
+            if i4.get("roll_deg"):
+                request["roll_deg"] = i4["roll_deg"]
+            if job["params"].get("motion", True) is False:
+                request["no_motion"] = True
+            elif self.cfg.segmentation_model():
+                segmentation = self.cfg.segmentation_model()
+                request["segmentation_model"] = segmentation
         else:
             request["clip"] = r["I3"]["clip"]
             if r["I3"]["audio"]:
@@ -440,10 +542,18 @@ class Importer:
         report = self.provider.reconstruct(job["id"], request, log=work / "tools.log")
         if not (out / "manifest.json").exists():
             raise ProviderError("invalid_response", "the provider reported success but wrote no manifest")
-        self._write_provenance(job, out, report)
-        return {"pack_id": pack_id, "version": version, "report": report, "provider": self.provider.describe()}
+        used = "given_element_map" if "given_element_map" in report.get("approximations", []) else (
+            "segmented_elements" if "segmented_elements" in report.get("approximations", []) else None)
+        elements = None
+        if used == "segmented_elements":
+            elements = {"model": "ADE20K MobileNetV2dilated-C1 (CSAILVision semantic-segmentation-pytorch)", "runtime": "OpenCV DNN (CPU)",
+                        "license": "weights BSD-3-Clause; trained on ADE20K (non-commercial research and education terms): personal use only"}
+        elif used:
+            elements = {"model": self.provider.describe()["model"], "runtime": "none", "license": "n/a"}
+        self._write_provenance(job, out, report, elements)
+        return {"pack_id": pack_id, "version": version, "report": report, "provider": self.provider.describe(), "elements": elements}
 
-    def _write_provenance(self, job: dict, pack: Path, report: dict):
+    def _write_provenance(self, job: dict, pack: Path, report: dict, elements: dict | None = None):
         """SPEC 15.5, F47: where the material came from and what was made up (T42: fill and extrapolation recorded)."""
         r = job["stage_results"]
         rights = job["source"]["rights"]
@@ -464,8 +574,12 @@ class Importer:
                 "studio_version": VERSION, "job_id": job["id"], "kind": r["I1"]["kind"],
                 "segment": {k: r.get("I2", {}).get(k) for k in ("start_ns", "length_ns", "crossfade_ns", "stabilize", "seam_similarity")},
                 "normalised": {k: r.get("I3", {}).get("report", {}).get(k) for k in ("width", "height", "fps", "duration_ns", "seam_ssim")},
-                "field_of_view": r["I4"],
-                "depth": self.provider.describe(),
+                "field_of_view": {k: v for k, v in r["I4"].items() if k != "image_checks"},
+                "image_checks": r["I4"].get("image_checks"),
+                "scene_elements": elements,
+                "motion_effects": report.get("motion_effects", []),
+                "depth": {**self.provider.describe(), **{k: report.get("quality", {}).get(k) for k in ("depth_tiles", "depth_tile_disagreement")
+                                                          if k in report.get("quality", {})}},
                 "scale_source": "estimated",
             },
             "generated_pixels": {
@@ -519,4 +633,6 @@ class Importer:
                 "coverage": {k: report.get("coverage", {}).get(k) for k in ("captured_ratio", "deficient_surfaces", "azimuth_deg")},
                 "loop_s": (r.get("I2", {}).get("length_ns") or 0) / NS, "seam_ssim": r.get("I3", {}).get("seam_ssim"),
                 "hfov_deg": r["I4"]["hfov_deg"], "hfov_source": r["I4"]["hfov_source"], "previews": r["I7"]["previews"],
+                "projection": r["I4"].get("projection"), "image_checks": r["I4"].get("image_checks"),
+                "motion_effects": report.get("motion_effects", []), "elements": report.get("elements", {}),
                 "validation": r["I7"]["validation"], "timings_ms": job["timings"]}

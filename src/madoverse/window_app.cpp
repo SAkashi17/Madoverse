@@ -112,6 +112,10 @@ struct RateWindow {
     }
 };
 
+// The timeline of a pack whose only time-dependent content is procedural motion: 100 days, so the
+// clock does not wrap in practice (motion phases are evaluated in double precision, SPEC 12.7).
+constexpr int64_t kClockOnlyTimelineNs = 100LL * 86400 * 1'000'000'000;
+
 // What to show next: the built-in scene, a library pack, a pack directory, or a single video.
 struct SceneRequest {
     enum Kind { builtin, library, path, video } kind = builtin;
@@ -446,7 +450,13 @@ struct WindowApp::Impl {
         o.durationNs = pack->durationNs;
         o.loop = pack->loop && options.loop;
         o.loopTrimLastFrame = pack->loopTrimLastFrame;
-        if (!o.videos.empty() || !o.audioPath.empty()) {
+        // A pack with procedural motion and no media still needs a running clock (SPEC F55).
+        const bool clockOnly = o.videos.empty() && o.audioPath.empty() && !pack->motionFile.empty();
+        if (clockOnly && o.durationNs <= 0) {
+            o.durationNs = kClockOnlyTimelineNs;
+            o.loop = true;
+        }
+        if (!o.videos.empty() || !o.audioPath.empty() || clockOnly) {
             in->playback = std::make_shared<PlaybackSession>(o);
             if (!in->playback->waitFirstFrames(5000)) throw std::runtime_error("the first pictures of " + pack->id + " were not decoded");
         }
@@ -895,6 +905,8 @@ struct WindowApp::Impl {
             family.mediaActive = true;
             family.contentTimeNs = media.contentTimeNs;
             family.loopIndex = media.loopIndex;
+            // Motion time runs on across loops (SPEC 6.7: procedural motion has no loop seam).
+            if (playback) family.motionTimeNs = int64_t(media.loopIndex) * playback->durationNs() + media.contentTimeNs;
             family.playing = media.playing;
             family.buffering = media.buffering;
             family.assets = media.assets;

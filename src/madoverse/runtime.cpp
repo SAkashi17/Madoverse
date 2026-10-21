@@ -67,6 +67,7 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
             "viewpoint.render_time_extrapolation_ms must be 0..200");
     for (double g : c.viewpointGain) require(std::isfinite(g) && g >= 0.5 && g <= 3, "viewpoint.gain must be 0.5..3 per axis");
     require(std::isfinite(c.edgeDim) && c.edgeDim >= 0 && c.edgeDim <= 1, "viewpoint.edge_dim must be 0..1");
+    require(std::isfinite(c.motionMaxCostMs) && c.motionMaxCostMs > 0 && c.motionMaxCostMs <= 100, "motion.max_cost_ms must be in (0, 100]");
 }
 
 RuntimeConfig loadRuntimeConfig(const std::string& path) {
@@ -85,7 +86,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
                                           "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
-                                          "studio_port", "viewpoint"};
+                                          "studio_port", "viewpoint", "motion"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -158,6 +159,12 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             }
             if (!v["edge_dim"].empty()) c.edgeDim = number(v["edge_dim"], "viewpoint.edge_dim");
         }
+        if (!root["motion"].empty()) {
+            const auto mo = root["motion"];
+            require(mo.isMap(), "runtime motion must be an object");
+            for (const auto& n : mo) require(n.name() == "max_cost_ms", "unknown runtime key: motion." + n.name());
+            if (!mo["max_cost_ms"].empty()) c.motionMaxCostMs = number(mo["max_cost_ms"], "motion.max_cost_ms");
+        }
         if (!root["audio"].empty()) {
             const auto audio = root["audio"];
             require(audio.isMap(), "runtime audio must be an object");
@@ -206,7 +213,7 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << ",\n  \"studio_port\": " << c.studioPort
         << ",\n  \"viewpoint\": {\"eye_z_mode\": " << q(c.eyeZMode) << ", \"render_time_extrapolation_ms\": " << c.renderTimeExtrapolationMs
         << ", \"gain\": [" << c.viewpointGain[0] << ", " << c.viewpointGain[1] << ", " << c.viewpointGain[2] << "], \"edge_dim\": " << c.edgeDim
-        << "}\n}\n";
+        << "},\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();
 }
 
