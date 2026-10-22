@@ -92,11 +92,16 @@ ZAxisMode zModeForDistance(double distanceM) {
     return ZAxisMode::tracked;
 }
 
-ZModeChoice chooseZMode(const PackManifest* pack, const PreparedScene* scene, const Screens& screens) {
+ZModeChoice chooseZMode(const PackManifest* pack, const PreparedScene* scene, const Screens& screens, std::optional<ZAxisMode> modeDefault) {
     ZModeChoice c;
     if (pack && pack->eyeZMode) {
         c.mode = zAxisModeFromString(*pack->eyeZMode);
         c.source = "pack";
+        return c;
+    }
+    if (pack && modeDefault) {
+        c.mode = *modeDefault;
+        c.source = "mode";
         return c;
     }
     if (!scene) {

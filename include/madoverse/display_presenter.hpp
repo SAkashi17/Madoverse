@@ -35,6 +35,10 @@ public:
     Info attach(void* nativeContext, double surfaceAspect = 0);
     // Render thread: put what was drawn on the screen (waits for the display refresh).
     void flush();
+    // Any thread, once the Window's API listens: the app's own controls (menu bar item, library
+    // and import window, control strip; docs/madoverse/app-ui.md) call that loopback API on this
+    // port with this session token (SPEC 7.2). The token stays inside this process.
+    void setControl(int port, const std::string& sessionToken);
 
 private:
     DisplayPresenter();

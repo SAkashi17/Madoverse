@@ -11,6 +11,7 @@
 #include "madoverse/runtime.hpp"
 #include "madoverse/scene.hpp"
 #include "madoverse/studio_relay.hpp"
+#include "madoverse/thumbnails.hpp"
 #include "madoverse/tracking.hpp"
 #include "madoverse/viewpoint.hpp"
 #include "portal/capture.hpp"
@@ -193,6 +194,9 @@ struct WindowApp::Impl {
     std::unique_ptr<LandmarkLog> landmarkLog;
     int64_t startedNs = 0, lastSnapshotNs = 0;
     std::string encoderCpusText, sessionToken, libraryDir;
+    // Library thumbnails for the app's library window, made on first request (thumbnails.hpp).
+    std::mutex thumbnailMutex;
+    std::unique_ptr<Thumbnailer> thumbnailer;
     static std::string cpuText(const std::vector<int>& cpus) {
         std::string out;
         for (size_t i = 0; i < cpus.size(); ++i) out += (i ? "," : "") + std::to_string(cpus[i]);
@@ -260,6 +264,9 @@ struct WindowApp::Impl {
 #endif
     std::shared_ptr<const PreparedScene> activeScene;  // null: foundation_lab
     ZModeChoice sceneZ{ZAxisMode::tracked, "builtin"}; // the active scene's depth-axis mode (render thread)
+    // The active pack's viewpoint profile (docs/madoverse/modes.md; "" for the built-in lab: "viewpoint"
+    // alone). Written by the render thread under sceneMutex, with activePack.
+    std::string activeProfile;
     std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
     SceneRequest activeRequest;
     uint64_t sceneCommits = 0, contentEpochBase = 0, lastContentEpoch = 1;
@@ -297,6 +304,7 @@ struct WindowApp::Impl {
     std::string statusJson = "{}", rendererJson = "{}";
     std::set<std::string> knownSurfaces;
     Screens screensForChecks;
+    std::atomic<int> surfaceCount{0}; // of screensForChecks, for the status without the shared lock
     std::optional<std::pair<double, double>> mouse;
     // POST /api/v1/viewpoint, applied by the render thread.
     struct ViewpointChange {
@@ -375,44 +383,62 @@ struct WindowApp::Impl {
         knownSurfaces.clear();
         for (const auto& s : screens.layout.surfaces) knownSurfaces.insert(s.id);
         screensForChecks = screens;
+        surfaceCount.store(int(screens.layout.surfaces.size()));
     }
 
     // SPEC 10.6: the runtime setting wins over the scene; auto follows the scene.
     ZAxisMode effectiveZMode() const { return runtime.eyeZMode == "auto" ? sceneZ.mode : zAxisModeFromString(runtime.eyeZMode); }
 
+    static std::string profileOf(const PackManifest* pack) { return pack ? pack->experience.axes.viewpointProfile : std::string(); }
+    // The eye_z_mode of the pack's profile, when it names one: the mode's default (chooseZMode).
+    std::optional<ZAxisMode> modeZDefault(const PackManifest* pack) const {
+        if (!pack) return std::nullopt;
+        const std::string z = runtime.viewpointFor(profileOf(pack)).eyeZMode;
+        return z == "auto" ? std::nullopt : std::optional<ZAxisMode>(zAxisModeFromString(z));
+    }
+    // The user's change (POST /api/v1/viewpoint) of one key: "viewpoint", and the profile when it sets the key.
+    template <class Set>
+    static void setViewpointKey(RuntimeConfig& c, const std::string& profile, const std::string& key, Set set) {
+        set(static_cast<ViewpointSettings&>(c));
+        const auto keys = c.viewpointProfileKeys.find(profile);
+        if (keys != c.viewpointProfileKeys.end() && std::find(keys->second.begin(), keys->second.end(), key) != keys->second.end())
+            set(c.viewpointProfiles[profile]);
+    }
+
     void makeProvider() {
+        const ViewpointSettings vp = runtime.viewpointFor(activeProfile);
         EyeProviderConfig config;
         config.tracking = trackingConfig;
         config.zMode = effectiveZMode();
         config.eyeZRefM = viewerZRef;
-        config.gain = runtime.viewpointGain;
-        config.edgeDim = runtime.edgeDim;
+        config.gain = vp.viewpointGain;
+        config.edgeDim = vp.edgeDim;
         if (trackingRange) config.trackingRange = trackingRange->box;
-        config.extrapolationCapNs = int64_t(std::llround(runtime.renderTimeExtrapolationMs * 1e6));
-        config.predictToDisplay = runtime.prediction == "display";
-        config.displayLatencyNs = int64_t(std::llround(runtime.displayLatencyMs * 1e6));
-        config.displaySmoothingNs = int64_t(std::llround(runtime.displaySmoothingMs * 1e6));
-        config.kalman = runtime.estimator == "kalman" || runtime.estimator == "imm";
-        config.imm = runtime.estimator == "imm";
-        config.immStillMps = runtime.immStillMps;
-        config.immSwitchS = runtime.immSwitchS;
-        for (size_t i = 0; i < 3; ++i) config.kalmanNoiseM[i] = runtime.kalmanNoiseMm[i] * 1e-3;
-        config.kalmanAccel = runtime.kalmanAccel;
-        config.zSmoothedGain = runtime.zSmoothedGain;
-        config.zSmoothing.minCutoffHz = runtime.zSmoothingHz;
-        config.zSmoothing.beta = runtime.zSmoothingBeta;
-        config.zSmoothingKalman = runtime.zSmoothing == "kalman";
-        config.zSmoothingAdaptive = runtime.zSmoothing == "adaptive";
-        config.zAdaptiveMaxHz = runtime.zSmoothingMaxHz;
-        config.zAdaptiveSlowMps = runtime.zSpeedSlowMps;
-        config.zAdaptiveFastMps = runtime.zSpeedFastMps;
-        config.zKalmanNoiseM = runtime.zKalmanNoiseMm * 1e-3;
-        config.zKalmanAccel = runtime.zKalmanAccel;
-        config.kalmanGateSigma = runtime.kalmanGateSigma;
-        config.zStepLimitM = runtime.zStepLimitMm * 1e-3;
-        config.edgeExtrapolationNs = int64_t(std::llround(runtime.edgeExtrapolationMs * 1e6));
-        config.extrapolationRestMps = runtime.predictionRestMps;
-        config.extrapolationFullMps = runtime.predictionFullMps;
+        config.extrapolationCapNs = int64_t(std::llround(vp.renderTimeExtrapolationMs * 1e6));
+        config.predictToDisplay = vp.prediction == "display";
+        config.displayLatencyNs = int64_t(std::llround(vp.displayLatencyMs * 1e6));
+        config.displaySmoothingNs = int64_t(std::llround(vp.displaySmoothingMs * 1e6));
+        config.kalman = vp.estimator == "kalman" || vp.estimator == "imm";
+        config.imm = vp.estimator == "imm";
+        config.immStillMps = vp.immStillMps;
+        config.immSwitchS = vp.immSwitchS;
+        for (size_t i = 0; i < 3; ++i) config.kalmanNoiseM[i] = vp.kalmanNoiseMm[i] * 1e-3;
+        config.kalmanAccel = vp.kalmanAccel;
+        config.zSmoothedGain = vp.zSmoothedGain;
+        config.zSmoothing.minCutoffHz = vp.zSmoothingHz;
+        config.zSmoothing.beta = vp.zSmoothingBeta;
+        config.zSmoothingKalman = vp.zSmoothing == "kalman";
+        config.zSmoothingAdaptive = vp.zSmoothing == "adaptive";
+        config.zAdaptiveMaxHz = vp.zSmoothingMaxHz;
+        config.zAdaptiveSlowMps = vp.zSpeedSlowMps;
+        config.zAdaptiveFastMps = vp.zSpeedFastMps;
+        config.zKalmanNoiseM = vp.zKalmanNoiseMm * 1e-3;
+        config.zKalmanAccel = vp.zKalmanAccel;
+        config.kalmanGateSigma = vp.kalmanGateSigma;
+        config.zStepLimitM = vp.zStepLimitMm * 1e-3;
+        config.edgeExtrapolationNs = int64_t(std::llround(vp.edgeExtrapolationMs * 1e6));
+        config.extrapolationRestMps = vp.predictionRestMps;
+        config.extrapolationFullMps = vp.predictionFullMps;
         provider = std::make_unique<EyeProvider>(screens, config);
         if (activePack) provider->setMaterialVolumes({activePack->supportedEyeVolume});
     }
@@ -718,7 +744,7 @@ struct WindowApp::Impl {
                         std::lock_guard<std::mutex> lock(shared);
                         checkScreens = screensForChecks;
                     }
-                    result->zChoice = chooseZMode(result->pack.get(), result->scene.get(), checkScreens);
+                    result->zChoice = chooseZMode(result->pack.get(), result->scene.get(), checkScreens, modeZDefault(result->pack.get()));
                 } catch (const std::exception& e) {
                     failure = e.what();
                 }
@@ -833,6 +859,7 @@ struct WindowApp::Impl {
         collect(true); // publish what is in flight before the old scene's resources go
         renderer->commitScene();
         std::shared_ptr<PlaybackSession> old;
+        bool profileChanged = false;
         {
             std::lock_guard<std::mutex> lock(sceneMutex);
             old = std::move(playback);
@@ -841,6 +868,8 @@ struct WindowApp::Impl {
             activeScene = incoming->scene;
             activeRequest = incoming->request;
             activeWarnings = incoming->warnings;
+            profileChanged = profileOf(activePack.get()) != activeProfile;
+            activeProfile = profileOf(activePack.get());
             ++sceneCommits;
             pendingDescription.clear();
             lastActivationError.clear();
@@ -851,6 +880,7 @@ struct WindowApp::Impl {
         provider->setMaterialVolumes(activePack ? std::vector<EyeBox>{activePack->supportedEyeVolume} : std::vector<EyeBox>{});
         // The new scene's depth-axis mode: at once while the picture is black, else over 0.5 s.
         sceneZ = incoming->zChoice;
+        if (profileChanged) makeProvider(); // another mode's viewpoint settings (filters start again)
         provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
         if (playback) playback->setAudioTransition(0, 0);
         if (playback) playback->setAudioTransition(1, fadeNs() / 1e6);
@@ -1065,12 +1095,14 @@ struct WindowApp::Impl {
                 provider->setZMode(effectiveZMode(), now, false); // the user's change: z moves over 0.5 s
             }
             if (change->gain) {
-                runtime.viewpointGain = *change->gain;
-                provider->setGain(runtime.viewpointGain);
+                std::lock_guard<std::mutex> lock(sceneMutex); // the HTTP thread reads the profiles
+                setViewpointKey(runtime, activeProfile, "gain", [&](ViewpointSettings& v) { v.viewpointGain = *change->gain; });
+                provider->setGain(*change->gain);
             }
             if (change->edgeDim) {
-                runtime.edgeDim = *change->edgeDim;
-                provider->setEdgeDim(runtime.edgeDim);
+                std::lock_guard<std::mutex> lock(sceneMutex);
+                setViewpointKey(runtime, activeProfile, "edge_dim", [&](ViewpointSettings& v) { v.edgeDim = *change->edgeDim; });
+                provider->setEdgeDim(*change->edgeDim);
             }
         }
         if (options.mode == "replay") {
@@ -1516,7 +1548,7 @@ struct WindowApp::Impl {
             surfaceSetGeneration = generation;
             ++layoutGeneration;
             if (screens.hasObservationVolume) manualVolume = screens.observationVolume;
-            if (sceneZ.source == "geometry") sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens);
+            if (sceneZ.source == "geometry") sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens, modeZDefault(activePack.get()));
             makeProvider();
             rememberSurfaces();
             ++reloadsOk;
@@ -1570,6 +1602,12 @@ struct WindowApp::Impl {
             << ",\"representation\":" << jsonQuote(p ? p->representation : "foundation") << ",\"depth_level\":" << jsonQuote(p ? p->depthLevel : "")
             // F14: a planar video or a panorama is shown, but never counted as a depth window.
             << ",\"depth_window\":" << (p && p->depthWindow() ? "true" : "false") << ",\"origin\":" << jsonQuote(p ? p->origin : "authored");
+        // The experience mode (docs/madoverse/modes.md); surfaces_ok: enough surfaces for it.
+        if (p)
+            out << ",\"experience\":{\"mode\":" << jsonQuote(p->experience.mode) << ",\"source\":" << jsonQuote(p->experience.source)
+                << ",\"axes\":" << experienceAxesJson(p->experience.axes) << ",\"surfaces_ok\":"
+                << (surfaceCount.load() >= p->experience.axes.minSurfaces ? "true" : "false") << '}';
+        else out << ",\"experience\":null";
         if (p) {
             // The user's On/Off from library.json, applied over the pack (SPEC 5.9).
             out << ",\"switches\":{";
@@ -1620,8 +1658,16 @@ struct WindowApp::Impl {
         std::set<std::string> required(screens.requiredSurfaceIds.begin(), screens.requiredSurfaceIds.end());
         const int64_t now = nowNs();
         const std::string scene = sceneJson();
+        std::string profile;
+        ViewpointSettings vp;
+        {
+            std::lock_guard<std::mutex> lock(sceneMutex);
+            profile = activeProfile;
+            vp = runtime.viewpointFor(profile);
+        }
         const auto session = activePlayback();
         out << "{\"app\":\"madoverse-window\",\"version\":\"0.8.0-m8\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
+            << ",\"experience_modes\":" << experienceModesJson()
             << ",\"server_epoch\":" << jsonQuote(publisher->epoch()) << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
             << ",\"eye\":{\"state\":" << jsonQuote(lastEye.state) << ",\"source\":" << jsonQuote(toString(lastEye.source))
             << ",\"selection\":" << jsonQuote(lastEye.selection) << ",\"render_eye_world_m\":" << vec(lastEye.renderEyeWorldM)
@@ -1632,18 +1678,18 @@ struct WindowApp::Impl {
             << ",\"observation_age_ms\":" << (lastEye.observedNs > 0 ? double(lastEye.renderNs - lastEye.observedNs) / 1e6 : -1.0)
             << ",\"real_world_m\":" << vec(lastEye.realWorldM) << ",\"edge_dim\":{\"direction\":" << vec(lastEye.edgeDimDirection)
             << ",\"strength\":" << lastEye.edgeDimStrength << "}}"
-            << ",\"viewpoint\":{\"eye_z_mode_setting\":" << jsonQuote(runtime.eyeZMode) << ",\"scene_z_mode\":" << jsonQuote(toString(sceneZ.mode))
+            << ",\"viewpoint\":{\"eye_z_mode_setting\":" << jsonQuote(runtime.eyeZMode) << ",\"profile\":" << jsonQuote(profile) << ",\"profile_eye_z_mode\":" << jsonQuote(vp.eyeZMode) << ",\"scene_z_mode\":" << jsonQuote(toString(sceneZ.mode))
             << ",\"scene_z_mode_source\":" << jsonQuote(sceneZ.source) << ",\"scene_window_distance_m\":"
             << (std::isfinite(sceneZ.distanceM) ? std::to_string(sceneZ.distanceM) : std::string("null"))
             << ",\"eye_z_ref_m\":" << (provider ? provider->eyeZRefM() : screens.layout.referenceEye.z)
-            << ",\"render_time_extrapolation_ms\":" << runtime.renderTimeExtrapolationMs << ",\"prediction\":" << jsonQuote(runtime.prediction)
-            << ",\"display_latency_ms\":" << runtime.displayLatencyMs << ",\"display_smoothing_ms\":" << runtime.displaySmoothingMs << ",\"estimator\":" << jsonQuote(runtime.estimator)
-            << ",\"z_smoothed_gain\":" << runtime.zSmoothedGain << ",\"z_smoothing_hz\":" << runtime.zSmoothingHz << ",\"z_smoothing_beta\":" << runtime.zSmoothingBeta << ",\"z_smoothing\":" << jsonQuote(runtime.zSmoothing)
-            << ",\"z_kalman_noise_mm\":" << runtime.zKalmanNoiseMm
-            << ",\"kalman_gate_sigma\":" << runtime.kalmanGateSigma << ",\"z_step_limit_mm\":" << runtime.zStepLimitMm
-            << ",\"edge_extrapolation_ms\":" << runtime.edgeExtrapolationMs << ",\"prediction_rest_mps\":" << runtime.predictionRestMps
-            << ",\"prediction_full_mps\":" << runtime.predictionFullMps << ",\"gain\":[" << runtime.viewpointGain[0] << ','
-            << runtime.viewpointGain[1] << ',' << runtime.viewpointGain[2] << "],\"edge_dim\":" << runtime.edgeDim << ",\"tracking_range\":"
+            << ",\"render_time_extrapolation_ms\":" << vp.renderTimeExtrapolationMs << ",\"prediction\":" << jsonQuote(vp.prediction)
+            << ",\"display_latency_ms\":" << vp.displayLatencyMs << ",\"display_smoothing_ms\":" << vp.displaySmoothingMs << ",\"estimator\":" << jsonQuote(vp.estimator)
+            << ",\"z_smoothed_gain\":" << vp.zSmoothedGain << ",\"z_smoothing_hz\":" << vp.zSmoothingHz << ",\"z_smoothing_beta\":" << vp.zSmoothingBeta << ",\"z_smoothing\":" << jsonQuote(vp.zSmoothing)
+            << ",\"z_kalman_noise_mm\":" << vp.zKalmanNoiseMm
+            << ",\"kalman_gate_sigma\":" << vp.kalmanGateSigma << ",\"z_step_limit_mm\":" << vp.zStepLimitMm
+            << ",\"edge_extrapolation_ms\":" << vp.edgeExtrapolationMs << ",\"prediction_rest_mps\":" << vp.predictionRestMps
+            << ",\"prediction_full_mps\":" << vp.predictionFullMps << ",\"gain\":[" << vp.viewpointGain[0] << ','
+            << vp.viewpointGain[1] << ',' << vp.viewpointGain[2] << "],\"edge_dim\":" << vp.edgeDim << ",\"tracking_range\":"
             << (trackingRange ? "{\"cameras\":" + jsonQuote(trackingRange->cameras) + ",\"min_m\":" + vec(trackingRange->box.min) +
                                     ",\"max_m\":" + vec(trackingRange->box.max) + ",\"observations\":" + std::to_string(trackingRange->observations) + "}"
                               : std::string("null"))
@@ -1878,8 +1924,13 @@ struct WindowApp::Impl {
             try {
                 RuntimeConfig saved = loadRuntimeConfig(options.runtimePath);
                 if (change.zMode) saved.eyeZMode = *change.zMode;
-                if (change.gain) saved.viewpointGain = *change.gain;
-                if (change.edgeDim) saved.edgeDim = *change.edgeDim;
+                std::string profile;
+                {
+                    std::lock_guard<std::mutex> lock(sceneMutex);
+                    profile = activeProfile;
+                }
+                if (change.gain) setViewpointKey(saved, profile, "gain", [&](ViewpointSettings& v) { v.viewpointGain = *change.gain; });
+                if (change.edgeDim) setViewpointKey(saved, profile, "edge_dim", [&](ViewpointSettings& v) { v.edgeDim = *change.edgeDim; });
                 saveRuntimeConfig(saved, options.runtimePath);
                 ++runtimeSaves;
                 runtimeSaveError.clear();
@@ -1956,6 +2007,36 @@ struct WindowApp::Impl {
         req.packId = req.kind == SceneRequest::builtin ? "foundation_lab" : req.packId;
         const uint64_t requestId = request(req);
         return json(202, "{\"request_id\":" + big(requestId) + ",\"pack_id\":" + jsonQuote(req.packId) + ",\"version\":" + big(req.version) + "}");
+    }
+
+    // GET /api/v1/scenes/thumbnail?pack_id=ID&version=N: a small JPEG of a library pack (the app's
+    // library window); 202 while it is being rendered, 422 when it cannot be.
+    HttpResponse handleThumbnail(const HttpRequest& r) {
+        const auto id = r.params.find("pack_id");
+        if (id == r.params.end() || id->second.empty()) return error(400, "pack_id required");
+        uint64_t version = 0;
+        if (const auto v = r.params.find("version"); v != r.params.end()) {
+            try {
+                version = std::stoull(v->second);
+            } catch (...) {
+                return error(400, "version must be a positive integer");
+            }
+        }
+        const auto entry = findLibraryPack(libraryDir, id->second, version);
+        if (!entry) return error(404, "no pack " + id->second + " in the library");
+        if (!entry->problem.empty()) return error(422, entry->problem);
+        Thumbnailer* t = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(thumbnailMutex);
+            if (!thumbnailer)
+                thumbnailer = std::make_unique<Thumbnailer>(currentExecutable(), options.screensPath, options.runtimePath, screens.layout.referenceEye,
+                                                            screens.anchorSurfaceId, thumbnailCacheDir());
+            t = thumbnailer.get();
+        }
+        const Thumbnailer::Result got = t->get(entry->packId, entry->version, entry->directory);
+        if (got.state == Thumbnailer::Result::ready) return {200, "image/jpeg", got.jpeg, {{"Cache-Control", "no-store"}}};
+        if (got.state == Thumbnailer::Result::failed) return error(422, got.error);
+        return json(202, "{\"state\":\"pending\"}");
     }
 
     HttpResponse handle(const HttpRequest& r) {
@@ -2046,6 +2127,36 @@ struct WindowApp::Impl {
             return json(200, rendererJson);
         }
         if (path == "/api/v1/scenes" && r.method == "GET") return json(200, scenesJson());
+        if (path == "/api/v1/scenes/thumbnail" && r.method == "GET") return handleThumbnail(r);
+        if (path == "/api/v1/scenes/step" && r.method == "POST") {
+            // The next (+1) or previous (-1) usable scene of the library, as N / P on the display.
+            if (options.mode == "replay") return error(409, "scenes follow the recording during a replay");
+            try {
+                const Json body = Json::parse(r.body);
+                const Json* st = body.isObject() ? body.find("step") : nullptr;
+                if (!st || !st->isNumber() || body.members().size() != 1 || (st->number() != 1 && st->number() != -1))
+                    return error(400, "{\"step\": 1|-1} required");
+                gSceneStep.fetch_add(int(st->number()));
+            } catch (const std::exception& ex) {
+                return error(400, ex.what());
+            }
+            return json(202, "{}");
+        }
+        if (path == "/api/v1/alignment" && r.method == "POST") {
+            // The start-up alignment (the app's menu; the keys R and Space on the display).
+            if (options.mode != "camera") return error(409, "the alignment is only available in camera mode");
+            try {
+                const Json body = Json::parse(r.body);
+                const Json* a = body.isObject() ? body.find("action") : nullptr;
+                if (!a || !a->isString() || body.members().size() != 1 || (a->string() != "restart" && a->string() != "skip"))
+                    return error(400, "{\"action\": \"restart\"|\"skip\"} required");
+                if (a->string() == "restart") gAlignRestart.store(true);
+                else gAlignSkip.store(true);
+            } catch (const std::exception& ex) {
+                return error(400, ex.what());
+            }
+            return {204, "application/json", "", {}};
+        }
         if (path == "/api/v1/scenes/activate" && r.method == "POST") return handleActivate(r);
         if (path == "/api/v1/eye" && r.method == "POST") {
             if (options.mode != "mouse") return error(409, "mouse input is only accepted in mouse mode");
@@ -2179,6 +2290,9 @@ struct WindowApp::Impl {
             http->start(uint16_t(runtime.port));
             std::cout << "madoverse-window: listening on http://127.0.0.1:" << http->port() << "/ (mode " << options.mode << ", "
                       << rendererName << ")" << std::endl;
+            // The app's own controls (menu bar, library window, control strip) use the same API with
+            // the session token, handed over inside this process (SPEC 7.2).
+            if (options.presenter) options.presenter->setControl(http->port(), sessionToken);
         }
         // With a local display the loop runs at the display refresh (the flush waits for it).
         const int64_t period = options.presenter ? int64_t(1e9 / presentInfo.refreshHz) : runtime.renderPeriodNs();

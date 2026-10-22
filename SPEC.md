@@ -988,6 +988,29 @@ point_sources:                # 点音源：種と時刻で鳴る時刻を決め
 
 ---
 
+### 6.9 体験モード（manifest v4の `experience`、2026-10-23）
+
+利用者「madoverseで選べるモードを整備しよう」（2026-10-23）。モードは「見せ方の軸の組み合わせ」のプリセットとする（設計と根拠は
+docs/madoverse/modes.md、形式は docs/madoverse/pack-format.md の2.6節）。
+
+| 軸 | 値（実装済みのもの） | 何が変わるか |
+|---|---|---|
+| 枠 `frame` | `window`・`box` | 内容が画面のどこにあるか（箱は壁・床を `screen_clipped` で手前まで延ばす） |
+| 奥行き `depth` | `far`・`near`・`mixed` | `eye_z_mode` の既定、範囲の検査（6.3節） |
+| 大きさ `scale` | `life`・`miniature` | 作り方の記録（Windowの描画は変えない） |
+| 画面の向き `orientation` | `upright`・`gravity` | `turn_with_lid` と蓋の角度の使い方（10.5.1節）。`upright` は回さない |
+| 入力 `inputs` | `head`・`hand`・`face` の組 | 手・顔の特徴点を使うか（今は状態に出すだけ） |
+| 面の数 `surfaces` | 最小・推奨の面数 | 足りないモードはUIで選べない |
+| 視点の調整 `viewpoint_profile` | `far`・`near`・`exact` | 16.2節の `viewpoint_profiles` のどれを重ねるか |
+
+- プリセットはWindowに組み込む（`src/madoverse/mode.cpp`）：`door`（どこでもドア：window・mixed・life・upright・head・far）、`peek`（ミニチュア：box・near・miniature・gravity・head＋hand・near）、
+  `surround`（まわり込み、2面以上）、`trick`（トリックアート）。名前は仮で、利用者が決める（20.2節）。`surround` は両眼視差ではなく、複数の面を通した運動視差で物をまわり込んで見るモードで、0章の「左右眼別の立体視は対象外」は変わらない。
+- パックは manifest schema_version 4 の `experience`（`mode` と、軸の一部だけを変える `overrides`）でモードを名指しする。`eye_z_mode`・`turn_with_lid`・`screen_tilt_deg` は残し、
+  書いてあれば軸から出る既定より優先する。schema_version 2・3のパックは形から推定する（`turn_with_lid: false` で遠景あり → door、`screen_clipped` の箱あり → peek、それ以外 → door）。
+  `madoverse-make-miniature` は `experience` を書き、Studioの取込は door とする。
+- 状態は `/api/v1/status` の `scene.experience`（`mode`・`source`：`pack`／`inferred`・`axes`・`surfaces_ok`）と `experience_modes`（組み込みの一覧）。
+- 体験の部品（手・顔で起きることの定義、`interaction.json`）は次の段で6.10節として足す（modes.md の4章・7章）。
+
 ## 7. 共通表示基盤とデータ契約
 
 Windowは、眼・素材・配置を1巡に一度だけ確定し、全対象面へ同じ不変スナップショットを渡す。Studioとはファイル（パック）とローカルHTTPだけでつながり、描画ループへ直接触れない。
@@ -1346,6 +1369,9 @@ PnPのtvecや2D顔矩形の中心を、そのまま世界の眼位置としな�
 - `eye_z_ref_m` は利用者の普段の視聴距離として校正時に保存する（`viewer.json`、初期値0.8m。未設定ならscreens設定の基準眼位置のz）。
 - モードは全画面共通であり、面ごとに変えない。切替は風景交換の暗転中に行い、暗転なしの場合はzを0.5sかけて新モードの値へ補間する。
 - 設定画面で利用者が上書きできる（runtime設定）。実物との幾何一致の受入（18.3節）は `tracked` かつ視点増幅gain=1.0で判定する。
+- 体験モード（6.9節、2026-10-23）を入れてからの決まる順：`viewpoint.eye_z_mode`（auto以外＝利用者の上書き）→ パックの `eye_z_mode` → 表示中のモードの
+  視点の調整（`viewpoint_profiles`）の `eye_z_mode` → 上の形状からの判定。調整値（平滑化・ゲインなど）は `viewpoint` の上に、そのプロファイルが書いたキーだけを重ねる。
+  プロファイルが変わる切替では、暗転の中で眼の推定を新しい設定で作り直す。
 - 観察範囲（6.3節）の判定は、描画に使う眼位置で行う。ログには、推定した生zと、描画に使ったzの両方を残す。マウス・自動軌跡・記録再生の入力でも同じ規則を通し、記録再生は描画に使った値を再現する。
 
 実装（M7）：
@@ -1587,6 +1613,12 @@ Studio（Window経由で `/studio` を前に付けて呼ぶ）：
 
 追跡Offは共通の基準眼位置を使う。カメラを見ていない利用者へ、校正値を勝手に書き換える「再中心化」は行わない。
 
+macOSのアプリ（Madoverse.app、利用者の決定 2026-10-22、試作 2026-10-23、docs/madoverse/app-ui.md）では、窓は「風景のみ」を
+「呼んだ時だけの操作帯」まで広げる：マウス・クリック・Tabで下の中央に操作帯（前・次、風景名と奥行きレベル、一時停止、音量、ライブラリ）が出て、
+3秒触らなければ消える。追跡の印（右上）は操作帯の表示中と顔を見失った時だけ。コントロールの内容はメニューバーの項目と、
+ネイティブのライブラリと取込の窓に分ける。どちらもロジックを持たず、Windowの `/api/v1/...` とStudioのAPI（Windowの中継）だけを、
+同じプロセスの中で受け渡したセッショントークンで呼ぶ（7.2節）。Studioはアプリの子プロセスとして一緒に起動・停止する。設定・診断はブラウザの `/control` に残す。
+
 ### 14.2 音声で使える即時操作（フェーズ2）
 
 フェーズ1では、同じ操作をコントロールページのボタンで行う。意図解析は、生成依頼より先に次の即時操作かどうかを判定する（F32）。即時操作は課金せず、確認も不要とし、ジョブを作らない。
@@ -1777,6 +1809,10 @@ viewpoint:                        # 10.4〜10.6節
   render_time_extrapolation_ms: 100   # 描画時刻での外挿の上限。0で無効
   gain: [1.0, 1.0, 1.0]           # 軸ごとの視点増幅。幾何の受入は1.0
   edge_dim: 0.15                  # 追跡範囲外の方向の画面端を暗くする強さ（0で無効）
+viewpoint_profiles:               # 体験モードごとの視点の調整（6.9節、10.6節）。書いたキーだけ viewpoint に重ねる。組み込みの既定は空（下は例）
+  far:   {eye_z_mode: fixed}
+  near:  {eye_z_mode: smoothed, z_smoothed_gain: 1, z_smoothing_hz: 0.5, z_smoothing: kalman}
+  exact: {eye_z_mode: tracked, gain: [1, 1, 1]}
 motion:
   max_cost_ms: 4                  # 手続き的な動きの描画費用の上限（巡回あたり、全面合計）
 ```
@@ -2117,6 +2153,9 @@ auto_approve_below: 0
 - iPadで使うか（利用者、2026-10-22）。iPadのアプリにはXcode（このMacに27.1がある）とApple IDでの署名が要る。追跡・景色・手の操作のC++は使い回せ、
   描画はMetalへの移植、傾きは加速度センサーから取れる。配布するなら先にADE20Kの領域分割を置き換える（AGENTS.md）。
 - 覗き込みモードの名前と、そのアイコンのデザイン（利用者「あとでちゃんとデザインを考える」、2026-10-22）。
+- 体験モード（6.9節、docs/madoverse/modes.md の8章）：どこでもドア以外のモードの名前（特に「立体視」は両眼の立体視と誤解されやすい）、
+  パックとモードの関係（1つのパックは1つのモードに属するか、複数のモードで見られるか）、最初に作る新しいモード（案は覗き込み探しと曇りガラス）、
+  トリックアートで見せたい題材。
 - 3.3節のライセンスの基準（重みと学習データセットの両方が商用利用可能）を、既に使うモデル（MiDaS v2.1 small、YuNet）にも当てはめるか。当てはめる場合は学習データセットのライセンスを確認して記録し、満たさないモデルは置き換える。
 
 実測・取得で決まること：

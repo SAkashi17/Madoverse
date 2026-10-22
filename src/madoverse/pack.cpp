@@ -1,4 +1,5 @@
 #include "madoverse/pack.hpp"
+#include "madoverse/mode.hpp"
 #include "madoverse/motion.hpp"
 #include "madoverse/sound.hpp"
 
@@ -146,14 +147,14 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (!root.isObject()) bad("manifest", "expected an object");
     allowKeys(root, "manifest",
               {"schema_version", "id", "version", "title", "representation", "depth_level", "origin", "world_units", "T_W_S", "source_camera",
-               "supported_eye_volume", "eye_z_mode", "screen_tilt_deg", "turn_with_lid", "timeline", "assets", "nodes", "quality", "provenance_file", "motion_file",
+               "supported_eye_volume", "experience", "eye_z_mode", "screen_tilt_deg", "turn_with_lid", "timeline", "assets", "nodes", "quality", "provenance_file", "motion_file",
                "sound_file"});
     PackManifest p;
     p.directory = directory;
     const int64_t schema = integer(need(root, "schema_version", "manifest"), "schema_version");
-    if (schema != 2 && schema != 3) bad("schema_version", "must be 2 or 3");
+    if (schema < 2 || schema > 4) bad("schema_version", "must be 2, 3 or 4");
     p.schemaVersion = int(schema);
-    const bool v3 = schema == 3;
+    const bool v3 = schema >= 3; // 4 is 3 with the experience mode (docs/madoverse/modes.md)
     auto v3Only = [&](const char* key, const std::string& where) {
         if (!v3) bad(where, std::string("\"") + key + "\" needs schema_version 3");
     };
@@ -171,7 +172,16 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         p.screenTiltDeg = real(*t, "screen_tilt_deg");
         if (!(p.screenTiltDeg >= -30 && p.screenTiltDeg <= 60)) bad("screen_tilt_deg", "must be -30..60");
     }
-    if (const Json* t = root.find("turn_with_lid")) p.turnWithLid = flag(*t, "turn_with_lid");
+    const Json* turnWithLid = root.find("turn_with_lid");
+    if (turnWithLid) p.turnWithLid = flag(*turnWithLid, "turn_with_lid");
+    const Json* experience = root.find("experience");
+    if (experience && schema < 4) bad("experience", "\"experience\" needs schema_version 4");
+    if (schema == 4 && !experience) bad("manifest", "missing \"experience\" (schema_version 4)");
+    if (experience) {
+        p.experience = parsePackExperience(*experience);
+        // The mode's orientation gives turn_with_lid; the manifest's own key wins.
+        if (!turnWithLid) p.turnWithLid = p.experience.axes.orientation != "upright";
+    }
     const std::map<std::string, std::string> level{
         {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"layered_scene_image", "D2"}, {"world_scene", "D3"}};
     if (level.at(p.representation) != p.depthLevel)
@@ -435,6 +445,11 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (const Json* v = root.find("sound_file")) {
         v3Only("sound_file", "sound_file");
         p.soundFile = relativePath(*v, "sound_file");
+    }
+    if (!experience) {
+        bool clipped = false, grabbable = false;
+        for (const auto& n : p.nodes) clipped |= n.screenClipped, grabbable |= n.grabbable;
+        p.experience = inferPackExperience(p.turnWithLid, clipped, grabbable);
     }
     return p;
 }

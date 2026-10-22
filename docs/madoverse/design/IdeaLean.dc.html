@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>近づいて見つける</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" onMouseLeave="{{onLeave}}" onWheel="{{onWheel}}" style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: #EEF0F5; color: #141414; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif">
+  <div aria-hidden="true" style="position: absolute; inset: 0; transform-origin: {{origin}}; transform: {{zoomT}}">
+    <div style="position: absolute; left: 50%; top: 8%; width: 760px; height: 600px; margin-left: -300px; border-radius: 50%; background: {{accent}}; opacity: 0.5; filter: blur(90px); transform: {{L.blob}}"></div>
+    <div style="position: absolute; left: 860px; top: 130px; width: 360px; height: 60px; border-radius: 40px; background: #FFFFFF; opacity: 0.85; filter: blur(6px); transform: {{L.cloud}}"></div>
+    <div style="position: absolute; left: 1010px; top: 112px; width: 180px; height: 50px; border-radius: 40px; background: #FFFFFF; opacity: 0.85; filter: blur(6px); transform: {{L.cloud}}"></div>
+    <div style="position: absolute; left: 290px; top: 210px; width: 18px; height: 8px; border-radius: 50% 50% 0 0; border-top: 2px solid #141414; transform: {{L.bird}}"></div>
+    <div style="position: absolute; inset: -60px; background: #C3C8E6; clip-path: polygon(0% 76%, 16% 66%, 32% 58%, 50% 30%, 68% 58%, 84% 64%, 100% 70%, 100% 100%, 0% 100%); transform: {{L.far}}"></div>
+    <div style="position: absolute; left: 700px; top: 268px; width: 112px; height: 40px; background: #FFFFFF; clip-path: polygon(50% 0%, 100% 100%, 0% 100%); transform: {{L.far}}"></div>
+    <div style="position: absolute; inset: -60px; background: #6A73DA; clip-path: polygon(0% 80%, 22% 72%, 45% 79%, 70% 70%, 100% 77%, 100% 100%, 0% 100%); transform: {{L.mid}}"></div>
+    <div style="position: absolute; left: 260px; top: 730px; width: 340px; height: 4px; border-radius: 2px; background: #FFFFFF; opacity: {{ripple}}; transform: {{L.mid}}"></div>
+    <div style="position: absolute; left: 330px; top: 752px; width: 220px; height: 3px; border-radius: 2px; background: #FFFFFF; opacity: {{ripple2}}; transform: {{L.mid}}"></div>
+    <div style="position: absolute; inset: -60px; background: #121A8F; clip-path: polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%); transform: {{L.near}}"></div>
+    <div style="position: absolute; left: 1250px; top: 720px; width: 120px; height: 160px; border-radius: 50% 50% 40% 40%; background: #0D137A; transform: {{treeT}}; transform-origin: 50% 100%"></div>
+  </div>
+
+  <sc-for list="{{marks}}" as="mk" hint-placeholder-count="0">
+    <sc-if value="{{mk.hidden}}" hint-placeholder-val="{{ false }}">
+      <span aria-hidden="true" style="position: absolute; left: {{mk.x}}; top: {{mk.y}}; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 2px solid #FFFFFF; opacity: {{mk.o}}; transform: scale({{mk.pulse}})"></span>
+    </sc-if>
+    <sc-if value="{{mk.found}}" hint-placeholder-val="{{ false }}">
+      <span aria-hidden="true" style="position: absolute; left: {{mk.x}}; top: {{mk.y}}; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: {{accent}}; box-shadow: 0 0 0 4px #FFFFFF"></span>
+      <span style="position: absolute; left: {{mk.lx}}; top: {{mk.ly}}; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 12px; background: rgba(250, 250, 248, 0.96); box-shadow: 0 10px 30px rgba(16, 24, 110, 0.18); opacity: {{mk.lo}}; white-space: nowrap">
+        <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 14px; font-weight: 700">{{mk.name}}</span>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{mk.what}}</span>
+      </span>
+    </sc-if>
+  </sc-for>
+
+  <div style="position: absolute; left: 48px; top: 40px; display: flex; flex-direction: column; gap: 8px">
+    <span style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em; text-shadow: {{caText}}">Madoverse</span>
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #3E3E4A">Idea E — 近づいて見つける</span>
+  </div>
+
+  <div style="position: absolute; right: 48px; top: 120px; width: 96px; height: 560px; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 0; box-sizing: border-box; border-radius: 999px; background: rgba(250, 250, 248, 0.94); box-shadow: 0 16px 40px rgba(16, 24, 110, 0.14)">
+    <button type="button" onClick="{{closer}}" aria-label="近づく" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: #141414; color: #FAFAF8; font-size: 20px; cursor: pointer">+</button>
+    <div style="position: relative; flex: 1; width: 2px; background: rgba(20, 20, 20, 0.14)">
+      <span style="position: absolute; left: 50%; top: {{gaugeY}}; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: {{accent}}; box-shadow: 0 0 0 6px rgba(31, 43, 224, 0.15); transition: top 0.2s ease"></span>
+    </div>
+    <button type="button" onClick="{{farther}}" aria-label="離れる" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: transparent; color: #141414; font-size: 20px; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(20, 20, 20, 0.2)">−</button>
+    <span style="font-family: 'Inter Tight', sans-serif; font-size: 20px; font-weight: 800">{{distText}}</span>
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">顔の距離</span>
+  </div>
+
+  <div style="position: absolute; left: 48px; bottom: 40px; width: 560px; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; box-sizing: border-box; border-radius: 20px; background: rgba(250, 250, 248, 0.95); box-shadow: 0 16px 40px rgba(16, 24, 110, 0.14)">
+    <div style="display: flex; align-items: baseline; justify-content: space-between">
+      <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 16px; font-weight: 700">見つけたもの</span>
+      <span style="font-family: 'Inter Tight', sans-serif; font-size: 22px; font-weight: 800">{{foundCount}}<span style="font-size: 14px; color: #5E5E5A"> / {{total}}</span></span>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+      <sc-for list="{{chips}}" as="ch" hint-placeholder-count="5">
+        <span style="height: 30px; padding: 0 12px; display: flex; align-items: center; gap: 6px; border-radius: 999px; background: {{ch.bg}}; color: {{ch.fg}}; font-family: 'Noto Sans JP', sans-serif; font-size: 12px">{{ch.label}}</span>
+      </sc-for>
+    </div>
+    <p style="margin: 0; font-family: 'Noto Sans JP', sans-serif; font-size: 12px; line-height: 1.7; color: #5E5E5A">顔を近づけると、見ている所が大きくなり、Madoverseが取込で見つけた要素（空・水・植物・音の出どころ）が浮かび上がります。白い輪に視線を合わせて近づくと見つかります。</p>
+  </div>
+
+  <div role="status" style="position: absolute; left: 50%; top: 40px; transform: translateX(-50%); height: 40px; padding: 0 18px; display: flex; align-items: center; gap: 10px; border-radius: 999px; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; opacity: {{toastO}}; transition: opacity 0.4s ease; pointer-events: none"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{accent}}"></span>{{toastText}}</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#E8743B"]},"$preview":{"width":1512,"height":982}}'>
+var PTS = [
+  { name: '雲', what: '空 · 流れる（動き）', x: 1040, y: 150, k: -8 },
+  { name: '山の雪', what: '遠景 · 動かない', x: 756, y: 290, k: -16 },
+  { name: '水面', what: '水 · 揺れる（動き）', x: 430, y: 740, k: -36 },
+  { name: '木', what: '植物 · そよぐ（動き）', x: 1310, y: 800, k: -70 },
+  { name: '鳥の声', what: '点音源 · 左の上から（音）', x: 300, y: 214, k: -10 }
+];
+function zoomOf(d) { return 1 + Math.max(0, 65 - d) / 35 * 0.9; }
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { t: 0, tx: 0, ty: 0, cx: 0, cy: 0, ca: 1, dist: 62, mx: 756, my: 491, fx: 756, fy: 491, found: { '2': true }, toastAt: -10, toastText: '' };
+    this.iv = null;
+  }
+  pos(st, i) {
+    var p = PTS[i], z = zoomOf(st.dist);
+    var px = p.x + st.cx * p.k, py = p.y + st.cy * p.k * 0.5;
+    return { x: st.fx + (px - st.fx) * z, y: st.fy + (py - st.fy) * z };
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var dx = 0.3 * Math.sin(t * 0.63) + 0.16 * Math.sin(t * 1.71 + 1.3);
+      var dy = 0.2 * Math.sin(t * 0.47 + 2.0) + 0.1 * Math.sin(t * 1.33 + 0.7);
+      var cx = st.cx + (st.tx + dx * 0.4 - st.cx) * 0.08;
+      var cy = st.cy + (st.ty + dy * 0.4 - st.cy) * 0.08;
+      var hv = Math.sqrt((cx - st.cx) * (cx - st.cx) + (cy - st.cy) * (cy - st.cy));
+      var upd = { t: t, cx: cx, cy: cy, ca: Math.min(10, 0.8 + hv * 260), fx: st.fx + (st.mx - st.fx) * 0.06, fy: st.fy + (st.my - st.fy) * 0.06 };
+      if (st.dist <= 50) {
+        for (var i = 0; i < PTS.length; i++) {
+          if (st.found[i]) continue;
+          var q = self.pos(st, i);
+          if (Math.abs(q.x - st.mx) + Math.abs(q.y - st.my) < 170) {
+            var f = Object.assign({}, st.found); f[i] = true;
+            upd.found = f; upd.toastAt = t; upd.toastText = '見つけた：' + PTS[i].name;
+            break;
+          }
+        }
+      }
+      self.setState(upd);
+    }, 33);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var z = zoomOf(st.dist);
+    var tr = function (k) { return 'translate(' + (st.cx * k).toFixed(1) + 'px, ' + (st.cy * k * 0.5).toFixed(1) + 'px)'; };
+    var reveal = Math.max(0, Math.min(1, (z - 1.12) / 0.3));
+    var n = Object.keys(st.found).length;
+    var ca = st.ca;
+    return {
+      accent: accent,
+      origin: st.fx.toFixed(0) + 'px ' + st.fy.toFixed(0) + 'px',
+      zoomT: 'scale(' + z.toFixed(3) + ')',
+      L: { blob: tr(-6), cloud: 'translate(' + (st.cx * -8 + Math.sin(st.t * 0.2) * 40).toFixed(1) + 'px, ' + (st.cy * -4).toFixed(1) + 'px)', bird: 'translate(' + (st.cx * -10 + Math.sin(st.t * 0.9) * 12).toFixed(1) + 'px, ' + (st.cy * -5 + Math.sin(st.t * 1.7) * 4).toFixed(1) + 'px)', far: tr(-16), mid: tr(-36), near: tr(-70) },
+      treeT: tr(-70) + ' rotate(' + (Math.sin(st.t * 1.3) * 2).toFixed(2) + 'deg)',
+      ripple: (0.4 + 0.3 * Math.sin(st.t * 2)).toFixed(2),
+      ripple2: (0.4 + 0.3 * Math.sin(st.t * 2 + 1.5)).toFixed(2),
+      caText: (ca * 0.5).toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.6), ' + (-ca * 0.5).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.6)',
+      marks: PTS.map(function (p, i) {
+        var q = self.pos(st, i);
+        var f = !!st.found[i];
+        return { name: p.name, what: p.what, x: q.x.toFixed(0) + 'px', y: q.y.toFixed(0) + 'px', lx: (q.x + 18).toFixed(0) + 'px', ly: (q.y - 54).toFixed(0) + 'px',
+          hidden: !f && reveal > 0, found: f, o: (reveal * (0.5 + 0.4 * Math.sin(st.t * 3 + i))).toFixed(2), pulse: (1 + 0.15 * Math.sin(st.t * 3 + i)).toFixed(2), lo: Math.max(0.35, reveal).toFixed(2) };
+      }),
+      gaugeY: ((st.dist - 30) / 60 * 100).toFixed(1) + '%',
+      distText: Math.round(st.dist) + ' cm',
+      closer: function () { self.setState({ dist: Math.max(30, self.state.dist - 6) }); },
+      farther: function () { self.setState({ dist: Math.min(90, self.state.dist + 6) }); },
+      foundCount: n, total: PTS.length,
+      chips: PTS.map(function (p, i) { var f = !!st.found[i]; return { label: f ? p.name : '？', bg: f ? '#141414' : 'rgba(20,20,20,0.06)', fg: f ? '#FAFAF8' : '#5E5E5A' }; }),
+      toastO: st.t - st.toastAt < 2.4 ? 1 : 0,
+      toastText: st.toastText || ' ',
+      onWheel: function (e) { self.setState({ dist: Math.max(30, Math.min(90, self.state.dist + e.deltaY * 0.03)) }); },
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        var x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+        self.setState({ tx: x * 2 - 1, ty: y * 2 - 1, mx: x * 1512, my: y * 982 });
+      },
+      onLeave: function () { self.setState({ tx: 0, ty: 0 }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

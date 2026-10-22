@@ -14,10 +14,12 @@
 #include <opencv2/core/version.hpp>
 #include <opencv2/imgcodecs.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -26,7 +28,15 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+extern char** environ;
 
 namespace {
 
@@ -249,6 +259,67 @@ int diagnoseGeometry(const std::string& path, const std::string& outputDir, cons
 // written by scripts/install-app.sh), writes its output to ~/Library/Logs/Madoverse/madoverse-window.log
 // and shows failures in a message box.
 bool gAppMode = false;
+std::vector<std::string> gStudioCommand; // app.json "studio" (docs/madoverse/app-ui.md)
+
+// The Studio started with the app (docs/madoverse/app-ui.md, 2026-10-23): app.json "studio" is its
+// command, its output goes to ~/Library/Logs/Madoverse/madoverse-studio.log. It runs in its own
+// process group, knows this process (MADOVERSE_PARENT_PID: it stops by itself when the app is
+// gone) and is stopped with the app: SIGTERM, then SIGKILL after 5 s. The Window never waits for
+// it; while it is down, display, switching and tracking go on (SPEC 14.4, 14.5).
+class StudioChild {
+public:
+    ~StudioChild() { stop(); }
+    void start(const std::vector<std::string>& command, const std::string& log) {
+        if (command.empty() || pid_ > 0) return;
+        std::vector<std::string> args = command;
+        std::vector<char*> argv;
+        for (auto& a : args) argv.push_back(a.data());
+        argv.push_back(nullptr);
+        std::vector<std::string> env;
+        for (char** e = environ; e && *e; ++e)
+            if (std::string(*e).rfind("MADOVERSE_PARENT_PID=", 0) != 0) env.push_back(*e);
+        env.push_back("MADOVERSE_PARENT_PID=" + std::to_string(getpid()));
+        std::vector<char*> envp;
+        for (auto& e : env) envp.push_back(e.data());
+        envp.push_back(nullptr);
+        posix_spawn_file_actions_t files;
+        posix_spawn_file_actions_init(&files);
+        posix_spawn_file_actions_addopen(&files, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_addopen(&files, 1, log.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+        posix_spawn_file_actions_adddup2(&files, 1, 2);
+        posix_spawnattr_t attributes;
+        posix_spawnattr_init(&attributes);
+        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&attributes, 0);
+        const int failed = posix_spawn(&pid_, argv[0], &files, &attributes, argv.data(), envp.data());
+        posix_spawn_file_actions_destroy(&files);
+        posix_spawnattr_destroy(&attributes);
+        if (failed) {
+            pid_ = 0;
+            std::cerr << "madoverse-window: the Studio did not start (" << args[0] << ": " << std::strerror(failed) << "); import is unavailable\n";
+        } else
+            std::cout << "madoverse-window: started the Studio (pid " << pid_ << ", log " << log << ")" << std::endl;
+    }
+    void stop() {
+        if (pid_ <= 0) return;
+        kill(-pid_, SIGTERM);
+        int status = 0;
+        bool done = false;
+        for (int i = 0; i < 50 && !done; ++i) {
+            done = waitpid(pid_, &status, WNOHANG) == pid_;
+            if (!done) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (!done) {
+            kill(-pid_, SIGKILL);
+            waitpid(pid_, &status, 0);
+        }
+        std::cout << "madoverse-window: stopped the Studio" << (done ? "" : " (killed after 5 s)") << std::endl;
+        pid_ = 0;
+    }
+
+private:
+    pid_t pid_ = 0;
+};
 
 std::vector<std::string> appArguments(const std::string& executable) {
     const char* home = std::getenv("HOME");
@@ -272,6 +343,13 @@ std::vector<std::string> appArguments(const std::string& executable) {
     for (const auto& a : list->items()) {
         if (!a.isString()) throw std::runtime_error(config.string() + " の \"args\" は文字列の配列にしてください。");
         out.push_back(a.string());
+    }
+    if (const madoverse::Json* studio = root.find("studio")) {
+        if (!studio->isArray()) throw std::runtime_error(config.string() + " の \"studio\" は文字列の配列（Studioを起動するコマンド）にしてください。");
+        for (const auto& a : studio->items()) {
+            if (!a.isString()) throw std::runtime_error(config.string() + " の \"studio\" は文字列の配列にしてください。");
+            gStudioCommand.push_back(a.string());
+        }
     }
     return out;
 }
@@ -375,6 +453,11 @@ int main(int argc, char** argv) {
         std::signal(SIGPIPE, SIG_IGN);
         try {
             if (present) {
+                StudioChild studio;
+                if (gAppMode && !gStudioCommand.empty()) {
+                    const char* home = std::getenv("HOME");
+                    studio.start(gStudioCommand, (std::filesystem::path(home ? home : "/tmp") / "Library/Logs/Madoverse/madoverse-studio.log").string());
+                }
                 // macOS: the application loop on this (main) thread, the Window on a worker.
                 return madoverse::DisplayPresenter::run([&](madoverse::DisplayPresenter& presenter) {
                     o.presenter = &presenter;

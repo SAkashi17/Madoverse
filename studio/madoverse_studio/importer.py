@@ -210,6 +210,7 @@ class Importer:
         for stage in IMPORT_STAGES:
             job = self.store.get(job_id)
             if job["state"] != "running":
+                self._after_stop(job_id)
                 return
             if stage in job["stage_results"]:
                 continue
@@ -231,6 +232,7 @@ class Importer:
                 return
             except ToolError as e:
                 if e.kind == "cancelled" or self.runner.cancelled(job_id):
+                    self._after_stop(job_id)
                     return
                 self._fail(job_id, f"{stage}: {e}")
                 return
@@ -239,12 +241,21 @@ class Importer:
                 return
             job = self.store.get(job_id)
             if job["state"] != "running":
+                self._after_stop(job_id)
                 return  # cancelled meanwhile
             timings = {**job["timings"], stage: round((time.monotonic() - started) * 1000)}
             self.store.update(job_id, stage_results={**job["stage_results"], stage: result}, timings=timings, message=f"{stage} done")
         job = self.store.get(job_id)
         summary = self._summary(job)
         self._safe_transition(job_id, "preview_ready", result=summary, message=f"preview ready: {summary['pack_id']}@{summary['version']}")
+
+    def _after_stop(self, job_id: str):
+        """The job left `running` while this worker ran a stage. A cancel cleaned up at once (cancel()),
+        but the stage or its tool, killed then, may have written more before it ended: clean up again
+        now that it has (a cancelled job leaves nothing behind)."""
+        job = self.store.get(job_id)
+        if job and job["state"] == "cancelled":
+            self._cleanup(job_id, keep_previews=False)
 
     def _safe_transition(self, job_id: str, to_state: str, **fields):
         try:

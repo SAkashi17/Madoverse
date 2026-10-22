@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>窓と操作帯</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#141414}a:hover{color:#1F2BE0}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: {{s.sky}}; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif; color: {{s.ink}}; transition: background 0.8s ease">
+  <div aria-hidden="true" style="position: absolute; left: 50%; top: 12%; width: 680px; height: 560px; margin-left: -260px; border-radius: 50%; background: {{s.blob}}; opacity: {{s.blobOpacity}}; filter: blur(70px); transform: {{blobT}}; transition: background 0.8s ease, transform 0.25s ease-out"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: {{s.far}}; clip-path: {{s.farClip}}; filter: blur(1.5px); transform: {{farT}}; transition: background 0.8s ease, transform 0.25s ease-out"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: {{s.mid}}; clip-path: {{s.midClip}}; transform: {{midT}}; transition: background 0.8s ease, transform 0.25s ease-out"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: #FF2D6F; opacity: 0.7; clip-path: {{s.nearClip}}; transform: {{nearR}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: #00B4FF; opacity: 0.7; clip-path: {{s.nearClip}}; transform: {{nearC}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: {{s.near}}; clip-path: {{s.nearClip}}; transform: {{nearT}}; transition: background 0.8s ease, transform 0.25s ease-out"></div>
+
+  <div style="position: absolute; inset: 0; opacity: {{uiOpacity}}; transition: opacity 0.5s ease; pointer-events: {{uiEvents}}">
+    <div style="position: absolute; top: 36px; left: 44px; display: flex; flex-direction: column; gap: 6px">
+      <div style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em; text-shadow: {{caText}}">Madoverse</div>
+      <div style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{s.inkMuted}}">#{{s.id}} — {{s.kind}}</div>
+    </div>
+    <div style="position: absolute; top: 36px; right: 44px; display: flex; align-items: center; gap: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{s.inkMuted}}">
+      <span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{trackDot}}"></span>
+      <span>{{trackLabel}}</span>
+    </div>
+    <div style="position: absolute; left: 44px; bottom: 40px; display: flex; gap: 18px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{s.inkMuted}}">
+      <span>← → 風景</span><span>space 再生</span><span>R 顔合わせ</span><span>esc 終了</span>
+    </div>
+    <div style="position: absolute; right: 44px; bottom: 40px; text-align: right; font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 1.7; color: {{s.inkMuted}}">
+      <div>動き：{{s.motion}}</div>
+      <div>音：{{s.sound}}</div>
+    </div>
+
+    <div style="position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px; background: rgba(250, 250, 248, 0.94); border: 1px solid rgba(20, 20, 20, 0.08); border-radius: 999px; color: #141414">
+      <button type="button" aria-label="前の風景" onClick="{{prev}}" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: transparent; color: #141414; cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"></path></svg>
+      </button>
+      <div style="display: flex; flex-direction: column; gap: 6px; padding: 0 14px; min-width: 220px">
+        <div style="display: flex; align-items: center; justify-content: space-between; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">
+          <span>{{s.id}} / 04</span>
+          <span style="display: flex; gap: 4px">
+            <sc-for list="{{dots}}" as="d" hint-placeholder-count="4">
+              <span style="width: {{d.w}}; height: 3px; border-radius: 2px; background: {{d.c}}; transition: width 0.3s ease"></span>
+            </sc-for>
+          </span>
+        </div>
+        <div style="font-family: 'Noto Sans JP', sans-serif; font-size: 15px; font-weight: 500">{{s.title}}</div>
+      </div>
+      <button type="button" aria-label="次の風景" onClick="{{next}}" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: transparent; color: #141414; cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+      </button>
+      <span aria-hidden="true" style="width: 1px; height: 24px; background: rgba(20, 20, 20, 0.12); margin: 0 6px"></span>
+      <button type="button" aria-label="{{playLabel}}" onClick="{{togglePlay}}" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: #141414; color: #FAFAF8; cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <sc-if value="{{playing}}" hint-placeholder-val="{{ true }}">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6v12M15 6v12"></path></svg>
+        </sc-if>
+        <sc-if value="{{paused}}" hint-placeholder-val="{{ false }}">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"></path></svg>
+        </sc-if>
+      </button>
+      <label style="display: flex; align-items: center; gap: 10px; padding: 0 12px 0 10px; height: 44px; cursor: pointer">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path d="M16 9a4 4 0 0 1 0 6"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">音量</span>
+        <input type="range" min="0" max="100" step="1" value="{{volume}}" onChange="{{onVolume}}" style="width: 96px; accent-color: #141414">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A; width: 28px">{{volume}}</span>
+      </label>
+      <span aria-hidden="true" style="width: 1px; height: 24px; background: rgba(20, 20, 20, 0.12); margin: 0 6px 0 0"></span>
+      <button type="button" aria-label="{{trackButton}}" onClick="{{toggleTrack}}" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: transparent; color: {{trackIcon}}; cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"></path></svg>
+      </button>
+      <a href="Library.dc.html" aria-label="ライブラリを開く" style="width: 44px; height: 44px; border-radius: 50%; color: #141414; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect></svg>
+      </a>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#D2492A"]},"$preview":{"width":1512,"height":982}}'>
+var SCENES = [
+  { id: '01', title: '富士の見える湖', kind: '写真 · D2', motion: '空 · 水面 · 木', sound: '湖の波 · 鳥',
+    sky: '#EEF0F5', blob: '#3B46E6', blobOpacity: 0.5, far: '#C3C8E6', mid: '#6A73DA', near: '#121A8F', ink: '#141414', inkMuted: '#4A4A55',
+    farClip: 'polygon(0% 76%, 16% 66%, 32% 58%, 50% 30%, 68% 58%, 84% 64%, 100% 70%, 100% 100%, 0% 100%)',
+    midClip: 'polygon(0% 80%, 22% 72%, 45% 79%, 70% 70%, 100% 77%, 100% 100%, 0% 100%)',
+    nearClip: 'polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%)' },
+  { id: '02', title: '浮かぶ島', kind: 'ミニチュア · D3', motion: '雲 · 水面', sound: '波 · 風',
+    sky: '#F3F3F0', blob: '#C9C9C2', blobOpacity: 0.8, far: '#2E2E2C', mid: '#CFCFCA', near: '#8E8E89', ink: '#141414', inkMuted: '#55554F',
+    farClip: 'polygon(30% 62%, 40% 50%, 52% 46%, 64% 50%, 72% 60%, 66% 70%, 36% 70%)',
+    midClip: 'polygon(0% 68%, 100% 68%, 100% 100%, 0% 100%)',
+    nearClip: 'polygon(0% 90%, 100% 85%, 100% 100%, 0% 100%)' },
+  { id: '03', title: '小さな惑星', kind: 'ミニチュア · D3', motion: '自転 · 星', sound: '低い風',
+    sky: '#0B0B12', blob: '#1F2BE0', blobOpacity: 0.85, far: '#2B35D6', mid: '#D9DBF5', near: '#16161F', ink: '#F2F2F0', inkMuted: '#A9A9B8',
+    farClip: 'circle(17% at 55% 44%)',
+    midClip: 'circle(2.6% at 28% 26%)',
+    nearClip: 'polygon(0% 92%, 100% 86%, 100% 100%, 0% 100%)' },
+  { id: '04', title: '水槽', kind: 'ミニチュア · D3', motion: '水草 · 光', sound: '泡',
+    sky: '#DDE5EC', blob: '#FFFFFF', blobOpacity: 0.9, far: '#B7C6D3', mid: '#4F6B83', near: '#1E3244', ink: '#141414', inkMuted: '#3E4C58',
+    farClip: 'polygon(0% 62%, 100% 54%, 100% 100%, 0% 100%)',
+    midClip: 'polygon(12% 100%, 15% 56%, 18% 100%, 22% 100%, 25% 66%, 28% 100%, 70% 100%, 74% 48%, 78% 100%)',
+    nearClip: 'polygon(0% 87%, 40% 82%, 100% 89%, 100% 100%, 0% 100%)' }
+];
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { i: 0, tx: 0, ty: 0, cx: 0, cy: 0, t: 0, ca: 1.2, burst: 0, ui: true, playing: true, volume: 62, tracking: true };
+    this.timer = null;
+    this.iv = null;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var on = st.tracking ? 1 : 0;
+      var dx = 0.3 * Math.sin(t * 0.63) + 0.16 * Math.sin(t * 1.71 + 1.3) + 0.06 * Math.sin(t * 4.1 + 0.4);
+      var dy = 0.2 * Math.sin(t * 0.47 + 2.0) + 0.1 * Math.sin(t * 1.33 + 0.7) + 0.04 * Math.sin(t * 3.3);
+      var gx = on * (st.tx + dx * 0.45);
+      var gy = on * (st.ty + dy * 0.45);
+      var cx = st.cx + (gx - st.cx) * 0.08;
+      var cy = st.cy + (gy - st.cy) * 0.08;
+      var v = Math.sqrt((cx - st.cx) * (cx - st.cx) + (cy - st.cy) * (cy - st.cy));
+      var burst = st.burst * 0.88;
+      if (on && Math.random() < 0.005) burst = 1;
+      self.setState({ t: t, cx: cx, cy: cy, burst: burst, ca: Math.min(14, on * 1.0 + v * 300 + burst * 8) });
+    }, 33);
+  }
+  componentWillUnmount() { if (this.timer) clearTimeout(this.timer); if (this.iv) clearInterval(this.iv); }
+  renderVals() {
+    var st = this.state;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var s = SCENES[st.i];
+    var nx = st.cx;
+    var ny = st.cy;
+    var t = function (k, off) { return 'translate(' + (nx * k + (off || 0)).toFixed(1) + 'px, ' + (ny * k * 0.5).toFixed(1) + 'px)'; };
+    var self = this;
+    var ca = st.ca;
+    return {
+      s: s,
+      blobT: t(-4), farT: t(-10), midT: t(-26), nearT: t(-54), nearR: t(-54, ca), nearC: t(-54, -ca),
+      caText: (ca * 0.6).toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.65), ' + (-ca * 0.6).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.65)',
+      uiOpacity: st.ui ? 1 : 0,
+      uiEvents: st.ui ? 'auto' : 'none',
+      dots: SCENES.map(function (x, k) { return { w: k === st.i ? '18px' : '6px', c: k === st.i ? accent : 'rgba(20,20,20,0.18)' }; }),
+      playing: st.playing, paused: !st.playing,
+      playLabel: st.playing ? '一時停止' : '再生',
+      volume: st.volume,
+      trackDot: st.tracking ? accent : '#9A9A94',
+      trackLabel: st.tracking ? '頭の追跡 · On' : '頭の追跡 · Off（基準の眼）',
+      trackButton: st.tracking ? '頭の追跡を切る' : '頭の追跡を入れる',
+      trackIcon: st.tracking ? accent : '#8A8A85',
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        var x = ((e.clientX - r.left) / r.width) * 2 - 1;
+        var y = ((e.clientY - r.top) / r.height) * 2 - 1;
+        self.setState({ tx: x, ty: y, ui: true });
+        if (self.timer) clearTimeout(self.timer);
+        self.timer = setTimeout(function () { self.setState({ ui: false }); }, 3000);
+      },
+      prev: function () { self.setState({ i: (st.i + SCENES.length - 1) % SCENES.length }); },
+      next: function () { self.setState({ i: (st.i + 1) % SCENES.length }); },
+      togglePlay: function () { self.setState({ playing: !st.playing }); },
+      toggleTrack: function () { self.setState({ tracking: !st.tracking }); },
+      onVolume: function (e) { self.setState({ volume: Number(e.target.value) }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

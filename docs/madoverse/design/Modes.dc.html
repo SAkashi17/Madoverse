@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>モードを選ぶ</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#141414;text-decoration:none}a:hover{color:#141414}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" onMouseLeave="{{onLeave}}" style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: #EEF0F5; color: #141414; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif">
+  <div aria-hidden="true" style="position: absolute; left: 860px; top: 80px; width: 760px; height: 640px; border-radius: 50%; background: {{accent}}; opacity: 0.26; filter: blur(120px); transform: {{blobT}}"></div>
+
+  <div style="position: absolute; left: 64px; top: 40px; right: 64px; display: flex; align-items: center; justify-content: space-between">
+    <a href="Home.dc.html" style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em; text-shadow: {{caText}}">Madoverse</a>
+    <span style="display: flex; align-items: center; gap: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #3E3E4A"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{accent}}"></span>顔を追跡中 · eye x {{ex}} mm</span>
+  </div>
+
+  <div style="position: absolute; left: 64px; top: 116px; width: 560px; display: flex; flex-direction: column; gap: 14px">
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #4A4A55">Modes — {{countText}} 種類</span>
+    <h1 style="margin: 0; font-size: 96px; line-height: 0.88; font-weight: 800; letter-spacing: -0.05em; white-space: pre-line; text-shadow: {{caTextSoft}}">Choose
+a view.</h1>
+  </div>
+
+  <div role="listbox" aria-label="モード" style="position: absolute; left: 52px; top: 336px; width: 584px; height: 560px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 12px; box-sizing: border-box">
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="4">
+      <button type="button" role="option" aria-selected="{{r.selected}}" onClick="{{r.pick}}" onMouseEnter="{{r.enter}}" onMouseLeave="{{r.leave}}" style="flex: none; display: flex; align-items: center; gap: 18px; min-height: 76px; padding: 0 20px; border: none; border-radius: 16px; background: {{r.bg}}; box-shadow: {{r.shadow}}; color: #141414; text-align: left; cursor: pointer; font-family: 'Noto Sans JP', sans-serif; transform: {{r.shift}}; transition: background 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: {{r.nC}}; width: 22px">{{r.n}}</span>
+        <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+          <span style="font-size: 20px; font-weight: 700; letter-spacing: -0.01em; color: {{r.titleC}}">{{r.title}}</span>
+          <span style="font-family: 'Inter Tight', sans-serif; font-size: 12px; font-weight: 500; color: #5E5E5A">{{r.en}}</span>
+        </span>
+        <span style="display: flex; gap: 4px">
+          <sc-for list="{{r.caps}}" as="cp" hint-placeholder-count="2">
+            <span style="height: 22px; padding: 0 8px; display: flex; align-items: center; border-radius: 999px; background: {{cp.bg}}; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{cp.fg}}">{{cp.label}}</span>
+          </sc-for>
+        </span>
+      </button>
+    </sc-for>
+  </div>
+
+  <div style="position: absolute; left: 700px; top: 116px; width: 748px; height: 790px; perspective: 1600px; perspective-origin: {{po}}">
+    <div style="width: 748px; height: 790px; display: flex; flex-direction: column; gap: 22px; padding: 20px; box-sizing: border-box; border-radius: 26px; background: #FAFAF8; box-shadow: 0 40px 90px rgba(16, 24, 110, 0.16), 0 6px 18px rgba(16, 24, 110, 0.06); transform: {{panelT}}">
+      <div style="position: relative; height: 420px; border-radius: 16px; overflow: hidden; background: {{p.sky}}; filter: {{p.filt}}">
+        <div aria-hidden="true" style="position: absolute; left: 40%; top: 2%; width: 58%; height: 80%; border-radius: 50%; background: {{p.blob}}; opacity: {{p.bo}}; filter: blur(50px); transform: {{p.tb}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -60px; background: {{p.far}}; clip-path: {{p.farClip}}; transform: {{p.tf}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -60px; background: {{p.mid}}; clip-path: {{p.midClip}}; transform: {{p.tm}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -60px; background: {{p.near}}; clip-path: {{p.nearClip}}; transform: {{p.tn}}"></div>
+        <span style="position: absolute; left: 16px; top: 14px; height: 24px; padding: 0 10px; display: flex; align-items: center; border-radius: 999px; background: rgba(250, 250, 248, 0.92); font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #141414">{{p.n}} · プレビュー</span>
+        <sc-if value="{{p.placeholder}}" hint-placeholder-val="{{ false }}">
+          <span style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #3E3E4A">[ モードのプレビュー映像 ]</span>
+        </sc-if>
+      </div>
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 20px">
+        <div style="display: flex; flex-direction: column; gap: 6px; min-width: 0">
+          <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 40px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1">{{p.title}}</span>
+          <span style="font-family: 'Inter Tight', sans-serif; font-size: 15px; font-weight: 500; color: #5E5E5A">{{p.en}}</span>
+        </div>
+        <sc-if value="{{p.ready}}" hint-placeholder-val="{{ true }}">
+          <a href="ModeShell.dc.html" style="flex: none; height: 52px; padding: 0 28px; display: flex; align-items: center; gap: 12px; border-radius: 999px; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 15px">始める<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #B5B5B0">↵</span></a>
+        </sc-if>
+        <sc-if value="{{p.blocked}}" hint-placeholder-val="{{ false }}">
+          <a href="#setup" style="flex: none; height: 52px; padding: 0 24px; display: flex; align-items: center; border-radius: 999px; border: 1px solid rgba(20, 20, 20, 0.22); color: #141414; font-family: 'Noto Sans JP', sans-serif; font-size: 15px">{{p.fixLabel}}</a>
+        </sc-if>
+      </div>
+      <p style="margin: 0; font-family: 'Noto Sans JP', sans-serif; font-size: 15px; line-height: 1.8; color: #3A3A37">{{p.desc}}</p>
+      <div style="display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid rgba(20, 20, 20, 0.08)">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">必要なもの — このMacの状態</span>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <sc-for list="{{p.needs}}" as="nd" hint-placeholder-count="3">
+            <span style="height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 999px; border: 1px solid {{nd.border}}; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; color: #141414">
+              <span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{nd.dot}}"></span>{{nd.label}}<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{nd.stateC}}">{{nd.state}}</span>
+            </span>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="position: absolute; left: 64px; right: 64px; bottom: 34px; display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #4A4A55">
+    <span>モードの数は増減します · 一覧はスクロールします</span>
+    <span style="display: flex; gap: 22px"><a href="Library.dc.html" style="color: #4A4A55">ライブラリ</a><a href="Home.dc.html" style="color: #4A4A55">メインメニューへ</a></span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#D2492A"]},"modeCount":{"editor":"int","default":4,"min":1,"max":9,"step":1},"screens":{"editor":"int","default":1,"min":1,"max":4,"step":1},"aberration":{"editor":"range","default":1,"min":0,"max":2,"step":0.1},"$preview":{"width":1512,"height":982}}'>
+var SHAPES = {
+  mount: ['polygon(0% 76%, 16% 66%, 32% 58%, 50% 30%, 68% 58%, 84% 64%, 100% 70%, 100% 100%, 0% 100%)', 'polygon(0% 80%, 22% 72%, 45% 79%, 70% 70%, 100% 77%, 100% 100%, 0% 100%)', 'polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%)'],
+  orb: ['circle(20% at 55% 44%)', 'circle(3.5% at 26% 28%)', 'polygon(0% 92%, 100% 86%, 100% 100%, 0% 100%)'],
+  city: ['polygon(0% 100%, 0% 60%, 10% 60%, 10% 44%, 20% 44%, 20% 56%, 32% 56%, 32% 36%, 42% 36%, 42% 62%, 56% 62%, 56% 48%, 68% 48%, 68% 30%, 76% 30%, 76% 58%, 90% 58%, 90% 50%, 100% 50%, 100% 100%)', 'polygon(0% 82%, 100% 78%, 100% 100%, 0% 100%)', 'polygon(0% 94%, 100% 90%, 100% 100%, 0% 100%)'],
+  ring: ['circle(24% at 50% 48%)', 'circle(17% at 50% 48%)', 'circle(6% at 58% 40%)'],
+  blank: ['polygon(0% 70%, 100% 64%, 100% 100%, 0% 100%)', 'polygon(0% 82%, 100% 78%, 100% 100%, 0% 100%)', 'polygon(0% 94%, 100% 90%, 100% 100%, 0% 100%)']
+};
+var KNOWN = [
+  { n: '01', title: 'どこでもドア', en: 'Doorway', desc: '窓の向こうに、実物大の風景が広がる。頭を動かすと、窓枠の外に隠れていた景色が見えてきます。', needs: { screens: 1, face: true }, shape: 'mount', sky: '#EEF0F5', blob: '#3B46E6', bo: 0.5, far: '#C3C8E6', mid: '#6A73DA', near: '#121A8F' },
+  { n: '02', title: 'ミニチュア', en: 'Miniature', desc: '机の上の箱を覗き込むように、小さな世界を見る。中のものは手で掴んで動かせます。', needs: { screens: 1, face: true, hand: true, lid: true }, shape: 'orb', sky: '#0B0B12', blob: '#1F2BE0', bo: 0.85, far: '#2B35D6', mid: '#D9DBF5', near: '#16161F' },
+  { n: '03', title: '立体視', en: 'Multiscreen', desc: '複数の画面をひとつの空間の窓としてつなぎ、境目をまたいで立体を囲んで見る。', needs: { screens: 2, face: true }, shape: 'city', sky: '#D9DDE8', blob: '#FFFFFF', bo: 0.7, far: '#8E95B5', mid: '#5A6188', near: '#2B2F48' },
+  { n: '04', title: 'トリックアート', en: 'Trick art', desc: '手で回し、頭を動かして、ばらばらの形がぴたりと揃う一点を探す。', needs: { screens: 1, face: true, hand: true }, shape: 'ring', sky: '#0E0F1A', blob: '#1F2BE0', bo: 0.6, far: '#FFFFFF', mid: '#0E0F1A', near: '#1F2BE0' }
+];
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { t: 0, tx: 0, ty: 0, cx: 0, cy: 0, ca: 1, burst: 0, sel: 0, hover: -1 };
+    this.iv = null;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var dx = 0.3 * Math.sin(t * 0.63) + 0.16 * Math.sin(t * 1.71 + 1.3) + 0.06 * Math.sin(t * 4.1 + 0.4);
+      var dy = 0.2 * Math.sin(t * 0.47 + 2.0) + 0.1 * Math.sin(t * 1.33 + 0.7) + 0.04 * Math.sin(t * 3.3);
+      var cx = st.cx + (st.tx + dx * 0.5 - st.cx) * 0.08;
+      var cy = st.cy + (st.ty + dy * 0.5 - st.cy) * 0.08;
+      var hv = Math.sqrt((cx - st.cx) * (cx - st.cx) + (cy - st.cy) * (cy - st.cy));
+      var burst = st.burst * 0.88;
+      if (Math.random() < 0.004) burst = 1;
+      self.setState({ t: t, cx: cx, cy: cy, burst: burst, ca: Math.min(14, 1 + hv * 300 + burst * 9) });
+    }, 33);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); }
+  modes() {
+    var count = Math.max(1, Math.min(9, this.props.modeCount ?? 4));
+    var list = [];
+    for (var i = 0; i < count; i++) {
+      if (i < KNOWN.length) list.push(KNOWN[i]);
+      else list.push({ n: '0' + (i + 1), title: '[新しいモード]', en: '[Mode name]', desc: '[このモードの説明。覗き込みで何が見えるか、1〜2文で。]', needs: { screens: 1, face: true }, shape: 'blank', sky: '#E4E7EF', blob: '#FFFFFF', bo: 0.6, far: '#D3D7E4', mid: '#C2C7D8', near: '#B0B6CB', placeholder: true });
+    }
+    return list;
+  }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var screens = this.props.screens ?? 1;
+    var ca = st.ca * (this.props.aberration ?? 1);
+    var list = this.modes();
+    var sel = Math.min(st.sel, list.length - 1);
+    var showI = st.hover >= 0 && st.hover < list.length ? st.hover : sel;
+    var m = list[showI];
+    var tr = function (k) { return 'translate(' + (st.cx * k).toFixed(1) + 'px, ' + (st.cy * k * 0.5).toFixed(1) + 'px)'; };
+    var needsOf = function (x) {
+      var out = [];
+      var nScr = x.needs.screens || 1;
+      out.push({ label: nScr > 1 ? '画面 ' + nScr + '枚以上' : '画面 1枚', ok: screens >= nScr, state: 'いま ' + screens + '枚' });
+      if (x.needs.face) out.push({ label: '顔の追跡', ok: true, state: '追跡中' });
+      if (x.needs.hand) out.push({ label: '手の追跡', ok: true, state: '使える' });
+      if (x.needs.lid) out.push({ label: '蓋の角度', ok: true, state: '読めている' });
+      return out;
+    };
+    var needs = needsOf(m);
+    var blocked = needs.some(function (nd) { return !nd.ok; }) || !!m.placeholder;
+    var sh = SHAPES[m.shape];
+    return {
+      accent: accent,
+      countText: list.length < 10 ? '0' + list.length : String(list.length),
+      blobT: tr(-30),
+      po: (374 + st.cx * 420).toFixed(0) + 'px ' + (395 + st.cy * 260).toFixed(0) + 'px',
+      panelT: 'rotateY(' + (-st.cx * 5).toFixed(2) + 'deg) rotateX(' + (st.cy * 3).toFixed(2) + 'deg)',
+      caText: (ca * 0.6).toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.65), ' + (-ca * 0.6).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.65)',
+      caTextSoft: ca.toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.6), ' + (-ca).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.6)',
+      ex: (st.cx >= 0 ? '+' : '') + Math.round(st.cx * 120),
+      rows: list.map(function (x, i) {
+        var on = i === sel;
+        var hov = i === st.hover;
+        var caps = needsOf(x).filter(function (nd) { return nd.label.indexOf('画面') === 0 ? (x.needs.screens || 1) > 1 : true; }).slice(0, 3).map(function (nd) {
+          var short = nd.label.replace('の追跡', '').replace('枚以上', '+').replace('画面 ', '画面');
+          return { label: short, bg: nd.ok ? 'rgba(20,20,20,0.06)' : '#FCE8E6', fg: nd.ok ? '#3E3E4A' : '#9A2A1C' };
+        });
+        return {
+          n: x.n, title: x.title, en: x.en, caps: caps,
+          selected: on ? 'true' : 'false',
+          bg: on ? '#FFFFFF' : (hov ? 'rgba(255,255,255,0.55)' : 'transparent'),
+          shadow: on ? '0 16px 36px rgba(16, 24, 110, 0.12)' : 'none',
+          shift: hov || on ? 'translateX(6px)' : 'translateX(0px)',
+          nC: on ? accent : '#5E5E5A',
+          titleC: x.placeholder ? '#5E5E5A' : '#141414',
+          pick: function () { self.setState({ sel: i, burst: 0.9 }); },
+          enter: function () { self.setState({ hover: i, burst: 0.5 }); },
+          leave: function () { self.setState({ hover: -1 }); }
+        };
+      }),
+      p: {
+        n: m.n, title: m.title, en: m.en, desc: m.desc, placeholder: !!m.placeholder,
+        sky: m.sky, blob: m.blob, bo: m.bo, far: m.far, mid: m.mid, near: m.near,
+        farClip: sh[0], midClip: sh[1], nearClip: sh[2],
+        tb: tr(-8), tf: tr(-18), tm: tr(-40), tn: tr(-80),
+        filt: 'drop-shadow(' + (ca * 0.7).toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.4)) drop-shadow(' + (-ca * 0.7).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.4))',
+        ready: !blocked, blocked: blocked,
+        fixLabel: m.placeholder ? '準備中' : '画面をつなぐ方法',
+        needs: needs.map(function (nd) {
+          return { label: nd.label, state: nd.state, dot: nd.ok ? accent : '#C2410C', stateC: nd.ok ? '#5E5E5A' : '#9A2A1C', border: nd.ok ? 'rgba(20,20,20,0.14)' : '#E9B8AE' };
+        })
+      },
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        self.setState({ tx: ((e.clientX - r.left) / r.width) * 2 - 1, ty: ((e.clientY - r.top) / r.height) * 2 - 1 });
+      },
+      onLeave: function () { self.setState({ tx: 0, ty: 0, hover: -1 }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

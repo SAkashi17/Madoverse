@@ -1037,10 +1037,15 @@ void t53ZModes() {
         panorama.nodes.push_back(background);
         const ZModeChoice p = chooseZMode(&pack, &panorama, screens);
         expect(p.mode == ZAxisMode::fixed && !std::isfinite(p.distanceM), "T53 a panorama alone: fixed");
+        // The mode's viewpoint profile (docs/madoverse/modes.md) names a mode: it comes before the geometry.
+        const ZModeChoice byMode = chooseZMode(&pack, &panorama, screens, ZAxisMode::smoothed);
+        expect(byMode.mode == ZAxisMode::smoothed && byMode.source == "mode", "modes: the profile's eye_z_mode before the geometry");
         pack.eyeZMode = "tracked";
         const PreparedScene far = wall(5);
         expect(chooseZMode(&pack, &far, screens).mode == ZAxisMode::tracked && chooseZMode(&pack, &far, screens).source == "pack",
                "T53 the pack's eye_z_mode wins");
+        expect(chooseZMode(&pack, &far, screens, ZAxisMode::fixed).source == "pack", "modes: the pack's eye_z_mode wins over the profile's");
+        expect(chooseZMode(nullptr, nullptr, screens, ZAxisMode::fixed).source == "builtin", "modes: no profile for the built-in lab");
         const ZModeChoice builtin = chooseZMode(nullptr, nullptr, screens);
         expect(builtin.mode == ZAxisMode::tracked && builtin.source == "builtin", "T53 foundation_lab: tracked");
         expect(zModeForDistance(1.5) == ZAxisMode::fixed && zModeForDistance(0.5) == ZAxisMode::smoothed, "T53 thresholds inclusive");

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>一日のリズム</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: #F4F4F2; color: #141414; font-family: 'Noto Sans JP', 'Inter Tight', sans-serif">
+  <div style="position: absolute; left: 64px; right: 64px; top: 40px; display: flex; align-items: center; justify-content: space-between">
+    <span style="display: flex; align-items: baseline; gap: 20px">
+      <span style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em">Madoverse</span>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">設定 › 一日のリズム</span>
+    </span>
+    <span style="display: flex; align-items: center; gap: 10px">
+      <span id="rt-on" style="font-size: 13px">一日のリズムを使う</span>
+      <button type="button" role="switch" aria-checked="{{onAria}}" aria-labelledby="rt-on" onClick="{{toggleOn}}" style="position: relative; width: 40px; height: 24px; border-radius: 999px; border: none; background: {{onBg}}; cursor: pointer"><span style="position: absolute; top: 3px; left: {{onKnob}}; width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; transition: left 0.2s ease"></span></button>
+    </span>
+  </div>
+
+  <div style="position: absolute; left: 64px; top: 110px; display: flex; align-items: flex-end; justify-content: space-between; width: 1384px">
+    <div style="display: flex; flex-direction: column; gap: 12px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">Idea D — 一日のリズム</span>
+      <h1 style="margin: 0; font-family: 'Inter Tight', sans-serif; font-size: 84px; line-height: 0.9; font-weight: 800; letter-spacing: -0.045em">A day, framed.</h1>
+    </div>
+    <p style="margin: 0; width: 470px; font-size: 14px; line-height: 1.8; color: #3A3A37">起きる時間に窓をつけ、夕方は夕方の風景に、夜は暗く、眠るときは音だけに。予定はこのMacの中だけで動きます。</p>
+  </div>
+
+  <div style="position: absolute; left: 64px; top: 268px; width: 1384px; height: 120px">
+    <sc-for list="{{pins}}" as="p" hint-placeholder-count="6">
+      <button type="button" onClick="{{p.pick}}" aria-label="{{p.aria}}" style="position: absolute; left: {{p.x}}; top: {{p.y}}; transform: translateX(-50%); height: 30px; padding: 0 10px; display: flex; align-items: center; gap: 6px; border-radius: 999px; border: none; background: {{p.bg}}; color: {{p.fg}}; font-family: 'IBM Plex Mono', monospace; font-size: 11px; cursor: pointer; box-shadow: 0 4px 12px rgba(16, 24, 110, 0.1); white-space: nowrap">{{p.time}} {{p.short}}</button>
+      <span aria-hidden="true" style="position: absolute; left: {{p.x}}; top: {{p.stemY}}; width: 1px; height: {{p.stemH}}; background: {{p.stem}}"></span>
+    </sc-for>
+    <div aria-hidden="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 28px; display: flex; border-radius: 8px; overflow: hidden">
+      <sc-for list="{{hours}}" as="hr" hint-placeholder-count="24">
+        <span style="flex: 1; background: {{hr.c}}; opacity: {{hr.o}}"></span>
+      </sc-for>
+    </div>
+    <div aria-hidden="true" style="position: absolute; left: {{nowX}}; bottom: -10px; width: 2px; height: 48px; background: {{accent}}"></div>
+  </div>
+  <div style="position: absolute; left: 64px; top: 396px; width: 1384px; display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">
+    <span>0:00</span><span>3:00</span><span>6:00</span><span>9:00</span><span>12:00</span><span>15:00</span><span>18:00</span><span>21:00</span><span>24:00</span>
+  </div>
+  <span style="position: absolute; left: {{nowLabelX}}; top: 420px; transform: translateX(-50%); font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{accent}}">いま 18:24</span>
+
+  <div style="position: absolute; left: 64px; top: 470px; width: 660px; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid rgba(20, 20, 20, 0.08)">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">予定 — {{count}} 件</span>
+      <button type="button" onClick="{{add}}" style="height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(20, 20, 20, 0.2); background: transparent; color: #141414; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; cursor: pointer">＋ 予定を足す</button>
+    </div>
+    <div style="max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px">
+      <sc-for list="{{rows}}" as="r" hint-placeholder-count="6">
+        <button type="button" onClick="{{r.pick}}" aria-pressed="{{r.pressed}}" style="display: flex; align-items: center; gap: 16px; min-height: 56px; padding: 0 14px; border: none; border-radius: 12px; background: {{r.bg}}; box-shadow: {{r.shadow}}; color: #141414; text-align: left; cursor: pointer; font-family: 'Noto Sans JP', sans-serif">
+          <span style="font-family: 'Inter Tight', sans-serif; font-size: 20px; font-weight: 700; width: 64px; color: {{r.timeC}}">{{r.time}}</span>
+          <span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 14px; font-weight: 500">{{r.title}}</span><span style="font-size: 12px; color: #5E5E5A">{{r.sub}}</span></span>
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{r.days}}</span>
+        </button>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="position: absolute; left: 780px; top: 470px; width: 668px; height: 460px; display: flex; gap: 22px; padding: 20px; box-sizing: border-box; border-radius: 22px; background: #FFFFFF; box-shadow: 0 24px 60px rgba(16, 24, 110, 0.1)">
+    <div style="flex: none; width: 220px; display: flex; flex-direction: column; gap: 10px">
+      <div aria-hidden="true" style="position: relative; width: 220px; height: 300px; border-radius: 14px; overflow: hidden; background: {{pv.sky}}; box-shadow: 0 0 0 6px #141414">
+        <div style="position: absolute; left: 30%; top: 4%; width: 90%; height: 60%; border-radius: 50%; background: {{pv.blob}}; opacity: 0.55; filter: blur(30px)"></div>
+        <div style="position: absolute; inset: 0; background: {{pv.far}}; clip-path: polygon(0% 70%, 30% 56%, 50% 36%, 70% 56%, 100% 64%, 100% 100%, 0% 100%)"></div>
+        <div style="position: absolute; inset: 0; background: {{pv.near}}; clip-path: polygon(0% 86%, 50% 80%, 100% 84%, 100% 100%, 0% 100%)"></div>
+        <div style="position: absolute; inset: 0; background: #000000; opacity: {{pv.dim}}; transition: opacity 0.3s ease"></div>
+        <sc-if value="{{pv.soundOnly}}" hint-placeholder-val="{{ false }}">
+          <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 4px">
+            <sc-for list="{{wave}}" as="w" hint-placeholder-count="9">
+              <span style="width: 4px; height: {{w.h}}; border-radius: 2px; background: #8F96E8"></span>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A; text-align: center">{{pv.caption}}</span>
+    </div>
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; align-items: center; gap: 12px">
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5E5E5A">時刻
+          <input type="time" value="{{e.time}}" onChange="{{onTimeInput}}" style="height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(20, 20, 20, 0.18); font-family: 'Inter Tight', sans-serif; font-size: 18px; font-weight: 700; color: #141414; background: #FFFFFF">
+        </label>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-size: 12px; color: #5E5E5A">すること</span>
+        <div role="group" aria-label="すること" style="display: flex; padding: 3px; border-radius: 999px; background: rgba(20, 20, 20, 0.06)">
+          <sc-for list="{{kinds}}" as="k" hint-placeholder-count="5">
+            <button type="button" onClick="{{k.pick}}" aria-pressed="{{k.pressed}}" style="flex: 1; height: 34px; border: none; border-radius: 999px; background: {{k.bg}}; color: {{k.fg}}; box-shadow: {{k.shadow}}; font-family: 'Noto Sans JP', sans-serif; font-size: 12px; cursor: pointer">{{k.label}}</button>
+          </sc-for>
+        </div>
+      </div>
+      <sc-if value="{{e.hasScene}}" hint-placeholder-val="{{ true }}">
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5E5E5A">風景
+          <select value="{{e.scene}}" onChange="{{onScene}}" style="height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(20, 20, 20, 0.18); background: #FFFFFF; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; color: #141414">
+            <option value="おまかせ（時間に合わせる）">おまかせ（時間に合わせる）</option>
+            <option value="富士の見える湖">富士の見える湖</option>
+            <option value="夕方の港">夕方の港</option>
+            <option value="夜の海">夜の海</option>
+            <option value="雨の街">雨の街</option>
+          </select>
+        </label>
+      </sc-if>
+      <sc-if value="{{e.hasLevel}}" hint-placeholder-val="{{ false }}">
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5E5E5A">
+          <span style="display: flex; justify-content: space-between">明るさ<span style="font-family: 'IBM Plex Mono', monospace; color: #5E5E5A">{{e.level}}%</span></span>
+          <input type="range" min="5" max="100" step="5" value="{{e.level}}" onChange="{{onLevel}}" style="width: 100%; accent-color: {{accent}}">
+        </label>
+      </sc-if>
+      <sc-if value="{{e.hasSound}}" hint-placeholder-val="{{ false }}">
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #5E5E5A">流す音
+          <select value="{{e.sound}}" onChange="{{onSound}}" style="height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(20, 20, 20, 0.18); background: #FFFFFF; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; color: #141414">
+            <option value="雨">雨</option><option value="波">波</option><option value="森の風">森の風</option>
+          </select>
+        </label>
+      </sc-if>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-size: 12px; color: #5E5E5A">曜日</span>
+        <div role="group" aria-label="曜日" style="display: flex; gap: 6px">
+          <sc-for list="{{days}}" as="dy" hint-placeholder-count="7">
+            <button type="button" onClick="{{dy.toggle}}" aria-pressed="{{dy.pressed}}" style="width: 44px; height: 44px; border-radius: 50%; border: 1px solid {{dy.border}}; background: {{dy.bg}}; color: {{dy.fg}}; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; cursor: pointer">{{dy.label}}</button>
+          </sc-for>
+        </div>
+      </div>
+      <div style="margin-top: auto; display: flex; justify-content: flex-end">
+        <button type="button" onClick="{{remove}}" style="height: 36px; padding: 0 14px; border-radius: 999px; border: none; background: transparent; color: #9A2A1C; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; cursor: pointer">この予定を消す</button>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#E8743B"]},"$preview":{"width":1512,"height":982}}'>
+var KINDS = [['on', 'つける'], ['scene', '風景'], ['dim', '暗く'], ['sound', '音だけ'], ['off', '消す']];
+var DAYS = ['月', '火', '水', '木', '金', '土', '日'];
+var SKY = { night: ['#0B0E24', '#232A5C', '#070A1E', '#3B46E6'], dawn: ['#F3D6C4', '#BBA8C8', '#2A2366', '#F08A4B'], day: ['#EEF0F5', '#C3C8E6', '#121A8F', '#3B46E6'], dusk: ['#F0B089', '#9C85B6', '#1A1550', '#E8743B'] };
+function band(h) { return h < 5 || h >= 20 ? 'night' : h < 8 ? 'dawn' : h < 17 ? 'day' : 'dusk'; }
+function toH(s) { var p = s.split(':'); return Number(p[0]) + Number(p[1]) / 60; }
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      on: true, sel: 1, nextId: 7,
+      ev: [
+        { id: 1, time: '07:00', kind: 'on', scene: '富士の見える湖', level: 100, sound: '森の風', days: [1, 1, 1, 1, 1, 0, 0] },
+        { id: 2, time: '12:00', kind: 'scene', scene: 'おまかせ（時間に合わせる）', level: 100, sound: '波', days: [1, 1, 1, 1, 1, 1, 1] },
+        { id: 3, time: '18:00', kind: 'scene', scene: '夕方の港', level: 100, sound: '波', days: [1, 1, 1, 1, 1, 1, 1] },
+        { id: 4, time: '22:00', kind: 'dim', scene: '夜の海', level: 30, sound: '波', days: [1, 1, 1, 1, 1, 1, 1] },
+        { id: 5, time: '23:30', kind: 'sound', scene: '雨の街', level: 0, sound: '雨', days: [1, 1, 1, 1, 1, 1, 1] },
+        { id: 6, time: '01:00', kind: 'off', scene: '', level: 0, sound: '雨', days: [1, 1, 1, 1, 1, 1, 1] }
+      ]
+    };
+  }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var evs = st.ev.slice().sort(function (a, b) { return toH(a.time) - toH(b.time); });
+    var cur = st.ev.filter(function (x) { return x.id === st.sel; })[0] || evs[0];
+    var upd = function (patch) { self.setState({ ev: self.state.ev.map(function (x) { return x.id === cur.id ? Object.assign({}, x, patch) : x; }) }); };
+    var label = function (x) {
+      if (x.kind === 'on') return { t: '窓をつける', s: x.scene + ' · 鳥の声で知らせる', short: 'つける' };
+      if (x.kind === 'scene') return { t: '風景を変える', s: x.scene, short: '風景' };
+      if (x.kind === 'dim') return { t: '暗くする', s: '明るさ ' + x.level + '%', short: '暗く' };
+      if (x.kind === 'sound') return { t: '音だけにする', s: x.sound + 'の音 · 画面は消える', short: '音だけ' };
+      return { t: '消す', s: '音も止める', short: '消す' };
+    };
+    var dayText = function (d) { var n = d.filter(Boolean).length; if (n === 7) return '毎日'; if (n === 5 && d[5] === 0 && d[6] === 0) return '平日'; return DAYS.filter(function (_, i) { return d[i]; }).join(''); };
+    var b = SKY[band(toH(cur.time))];
+    var level = cur.kind === 'dim' ? cur.level : (cur.kind === 'sound' || cur.kind === 'off' ? 0 : 100);
+    var tog = { aria: st.on ? 'true' : 'false', bg: st.on ? accent : '#B8B8B2', knob: st.on ? '19px' : '3px' };
+    return {
+      accent: accent,
+      onAria: tog.aria, onBg: tog.bg, onKnob: tog.knob,
+      toggleOn: function () { self.setState({ on: !st.on }); },
+      hours: Array.from({ length: 24 }, function (_, i) { return { c: SKY[band(i + 0.5)][0], o: st.on ? 1 : 0.4 }; }),
+      nowX: (18.4 / 24 * 1384).toFixed(0) + 'px',
+      nowLabelX: (64 + 18.4 / 24 * 1384).toFixed(0) + 'px',
+      pins: evs.map(function (x, i) {
+        var on = x.id === cur.id;
+        var px = toH(x.time) / 24 * 1384;
+        var lane = i % 2;
+        return { x: px.toFixed(0) + 'px', y: (lane ? 36 : 0) + 'px', stemY: (lane ? 66 : 30) + 'px', stemH: (lane ? 26 : 62) + 'px', stem: on ? accent : 'rgba(20,20,20,0.2)',
+          time: x.time, short: label(x).short, aria: x.time + ' ' + label(x).t,
+          bg: on ? accent : '#FFFFFF', fg: on ? '#FFFFFF' : '#141414',
+          pick: function () { self.setState({ sel: x.id }); } };
+      }),
+      count: evs.length,
+      rows: evs.map(function (x) {
+        var on = x.id === cur.id;
+        var l = label(x);
+        return { time: x.time, title: l.t, sub: l.s, days: dayText(x.days), pressed: on ? 'true' : 'false',
+          bg: on ? '#FFFFFF' : 'transparent', shadow: on ? '0 10px 26px rgba(16, 24, 110, 0.1)' : 'none', timeC: on ? accent : '#141414',
+          pick: function () { self.setState({ sel: x.id }); } };
+      }),
+      add: function () { var id = st.nextId; self.setState({ nextId: id + 1, sel: id, ev: st.ev.concat([{ id: id, time: '15:00', kind: 'scene', scene: 'おまかせ（時間に合わせる）', level: 100, sound: '波', days: [1, 1, 1, 1, 1, 1, 1] }]) }); },
+      remove: function () { var rest = st.ev.filter(function (x) { return x.id !== cur.id; }); if (rest.length) self.setState({ ev: rest, sel: rest[0].id }); },
+      e: { time: cur.time, scene: cur.scene, level: cur.level, sound: cur.sound, hasScene: cur.kind === 'on' || cur.kind === 'scene', hasLevel: cur.kind === 'dim', hasSound: cur.kind === 'sound' },
+      onTimeInput: function (ev) { if (ev.target.value) upd({ time: ev.target.value }); },
+      onScene: function (ev) { upd({ scene: ev.target.value }); },
+      onLevel: function (ev) { upd({ level: Number(ev.target.value) }); },
+      onSound: function (ev) { upd({ sound: ev.target.value }); },
+      kinds: KINDS.map(function (k) {
+        var on = k[0] === cur.kind;
+        return { label: k[1], pressed: on ? 'true' : 'false', bg: on ? '#FFFFFF' : 'transparent', fg: on ? '#141414' : '#5E5E5A', shadow: on ? '0 2px 8px rgba(16,24,110,0.12)' : 'none',
+          pick: function () { upd({ kind: k[0] }); } };
+      }),
+      days: DAYS.map(function (d, i) {
+        var on = !!cur.days[i];
+        return { label: d, pressed: on ? 'true' : 'false', bg: on ? '#141414' : '#FFFFFF', fg: on ? '#FAFAF8' : '#141414', border: on ? '#141414' : 'rgba(20,20,20,0.2)',
+          toggle: function () { var nd = cur.days.slice(); nd[i] = on ? 0 : 1; upd({ days: nd }); } };
+      }),
+      pv: {
+        sky: cur.kind === 'sound' || cur.kind === 'off' ? '#05060F' : b[0], far: cur.kind === 'sound' || cur.kind === 'off' ? '#05060F' : b[1], near: cur.kind === 'sound' || cur.kind === 'off' ? '#05060F' : b[2], blob: b[3],
+        dim: ((100 - level) / 100 * 0.75).toFixed(2), soundOnly: cur.kind === 'sound',
+        caption: cur.time + ' の窓' + (cur.kind === 'off' ? ' · 消えている' : '')
+      },
+      wave: [10, 22, 34, 18, 40, 26, 14, 30, 12].map(function (h) { return { h: h + 'px' }; })
+    };
+  }
+}
+</script>
+</body>
+</html>

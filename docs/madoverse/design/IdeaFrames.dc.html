@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>奥行きのある窓枠</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" onMouseLeave="{{onLeave}}" style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: #EEF0F5; color: #141414; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif">
+  <div aria-hidden="true" style="position: absolute; left: 50%; top: 8%; width: 760px; height: 600px; margin-left: -200px; border-radius: 50%; background: {{accent}}; opacity: 0.5; filter: blur(90px); transform: {{L.blob}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: #C3C8E6; clip-path: polygon(0% 76%, 16% 66%, 32% 58%, 56% 30%, 72% 58%, 86% 64%, 100% 70%, 100% 100%, 0% 100%); transform: {{L.far}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: #6A73DA; clip-path: polygon(0% 80%, 22% 72%, 45% 79%, 70% 70%, 100% 77%, 100% 100%, 0% 100%); transform: {{L.mid}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -60px; background: #121A8F; clip-path: polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%); transform: {{L.near}}"></div>
+  <sc-for list="{{flakes}}" as="fl" hint-placeholder-count="0">
+    <div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: {{fl.s}}; height: {{fl.s}}; border-radius: 50%; background: #FFFFFF; opacity: {{fl.o}}; transform: {{fl.t}}"></div>
+  </sc-for>
+
+  <div aria-hidden="true" style="position: absolute; left: {{hole.l}}; top: {{hole.t}}; width: {{hole.w}}; height: {{hole.h}}; border-radius: {{hole.r}}; box-shadow: 0 0 0 3000px {{f.depth}}; transform: {{backT}}"></div>
+  <div aria-hidden="true" style="position: absolute; left: {{hole.l}}; top: {{hole.t}}; width: {{hole.w}}; height: {{hole.h}}; border-radius: {{hole.r}}; box-shadow: 0 0 0 3000px {{f.front}}, inset 0 0 0 1px rgba(16, 24, 110, 0.1)"></div>
+  <sc-if value="{{f.bars}}" hint-placeholder-val="{{ false }}">
+    <div aria-hidden="true" style="position: absolute; left: {{hole.l}}; top: {{hole.t}}; width: {{hole.w}}; height: {{hole.h}}; display: grid; grid-template-columns: repeat({{f.cols}}, minmax(0, 1fr)); grid-template-rows: repeat({{f.rows}}, minmax(0, 1fr)); gap: {{f.bar}}">
+      <sc-for list="{{f.cells}}" as="cell" hint-placeholder-count="4">
+        <div style="box-shadow: 0 0 0 {{f.half}} {{f.front}}"></div>
+      </sc-for>
+    </div>
+  </sc-if>
+  <sc-if value="{{f.bolts}}" hint-placeholder-val="{{ false }}">
+    <sc-for list="{{bolts}}" as="b" hint-placeholder-count="12">
+      <div aria-hidden="true" style="position: absolute; left: {{b.x}}; top: {{b.y}}; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #4A5180; box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.3)"></div>
+    </sc-for>
+  </sc-if>
+  <sc-if value="{{sill}}" hint-placeholder-val="{{ false }}">
+    <div aria-hidden="true" style="position: absolute; left: {{s.l}}; top: {{s.topY}}; width: {{s.w}}; height: {{s.topH}}; background: {{f.depth}}; opacity: 0.9"></div>
+    <div aria-hidden="true" style="position: absolute; left: {{s.l}}; top: {{s.y}}; width: {{s.w}}; height: 22px; background: {{f.front}}; box-shadow: 0 10px 24px rgba(16, 24, 110, 0.16)"></div>
+    <div aria-hidden="true" style="position: absolute; left: {{s.potX}}; top: {{s.potY}}; width: 46px; height: 52px; border-radius: 6px 6px 14px 14px; background: #F4F4F2; box-shadow: inset -8px 0 0 rgba(16, 24, 110, 0.08)"></div>
+    <div aria-hidden="true" style="position: absolute; left: {{s.leafX}}; top: {{s.leafY}}; width: 70px; height: 70px; border-radius: 50% 0 50% 0; background: #2F7A5B"></div>
+  </sc-if>
+
+  <aside aria-label="窓枠" style="position: absolute; left: 36px; top: 36px; width: 288px; display: flex; flex-direction: column; gap: 14px; padding: 18px; box-sizing: border-box; border-radius: 20px; background: rgba(250, 250, 248, 0.97); box-shadow: 0 20px 60px rgba(16, 24, 110, 0.16)">
+    <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">Idea B — 窓枠</span><span style="font-family: 'Noto Sans JP', sans-serif; font-size: 20px; font-weight: 700">窓枠をかける</span></span>
+    <div role="group" aria-label="窓枠の種類" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+      <sc-for list="{{styles}}" as="st" hint-placeholder-count="6">
+        <button type="button" onClick="{{st.pick}}" aria-pressed="{{st.pressed}}" style="display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 6px 10px; border-radius: 12px; border: 1.5px solid {{st.border}}; background: #FFFFFF; color: #141414; cursor: pointer; font-family: 'Noto Sans JP', sans-serif; font-size: 12px">
+          <span aria-hidden="true" style="width: 54px; height: 40px; display: flex; align-items: center; justify-content: center; background: {{st.front}}; border-radius: 4px">
+            <span style="width: {{st.iw}}; height: {{st.ih}}; border-radius: {{st.ir}}; background: #C3C8E6"></span>
+          </span>{{st.label}}
+        </button>
+      </sc-for>
+    </div>
+    <label style="display: flex; flex-direction: column; gap: 6px; font-family: 'Noto Sans JP', sans-serif; font-size: 13px">
+      <span style="display: flex; justify-content: space-between">枠の厚み<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{depthText}}</span></span>
+      <input type="range" min="0" max="80" step="1" value="{{depth}}" onChange="{{onDepth}}" style="width: 100%; accent-color: {{accent}}">
+    </label>
+    <div style="display: flex; flex-direction: column">
+      <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px; border-top: 1px solid rgba(20, 20, 20, 0.08)">
+        <span id="snow-l" style="font-family: 'Noto Sans JP', sans-serif; font-size: 13px">雪を降らせる</span>
+        <button type="button" role="switch" aria-checked="{{snowAria}}" aria-labelledby="snow-l" onClick="{{toggleSnow}}" style="position: relative; width: 40px; height: 24px; border-radius: 999px; border: none; background: {{snowBg}}; cursor: pointer"><span style="position: absolute; top: 3px; left: {{snowKnob}}; width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; transition: left 0.2s ease"></span></button>
+      </div>
+      <div style="display: flex; align-items: center; justify-content: space-between; min-height: 44px; border-top: 1px solid rgba(20, 20, 20, 0.08)">
+        <span id="sill-l" style="font-family: 'Noto Sans JP', sans-serif; font-size: 13px">窓辺に鉢を置く</span>
+        <button type="button" role="switch" aria-checked="{{sillAria}}" aria-labelledby="sill-l" onClick="{{toggleSill}}" style="position: relative; width: 40px; height: 24px; border-radius: 999px; border: none; background: {{sillBg}}; cursor: pointer"><span style="position: absolute; top: 3px; left: {{sillKnob}}; width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; transition: left 0.2s ease"></span></button>
+      </div>
+    </div>
+    <p style="margin: 0; font-family: 'Noto Sans JP', sans-serif; font-size: 12px; line-height: 1.7; color: #5E5E5A">枠は画面の手前、景色は奥。頭を動かすと、枠の厚みと内側の面が見えます。</p>
+  </aside>
+
+  <span style="position: absolute; right: 40px; bottom: 34px; font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em; color: {{f.ink}}">Madoverse</span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#E8743B"]},"$preview":{"width":1512,"height":982}}'>
+var CX = 920, CY = 450;
+var STYLES = [
+  { id: 'none', label: 'なし', w: 1600, h: 1100, r: '0px', front: '#EEF0F5', depth: '#EEF0F5', ink: '#141414', iw: '54px', ih: '40px', ir: '0px' },
+  { id: 'wood', label: '木の窓', w: 980, h: 640, r: '6px', front: '#C49A6C', depth: '#8C6440', ink: '#3A2614', bars: true, cols: 2, rows: 2, bar: 16, iw: '40px', ih: '28px', ir: '2px' },
+  { id: 'round', label: '丸窓', w: 640, h: 640, r: '50%', front: '#ECEEF5', depth: '#C5CBE0', ink: '#141414', iw: '30px', ih: '30px', ir: '50%' },
+  { id: 'port', label: '舷窓', w: 540, h: 540, r: '50%', front: '#1E2238', depth: '#3A4170', ink: '#F2F2F0', bolts: true, iw: '26px', ih: '26px', ir: '50%' },
+  { id: 'arch', label: 'アーチ', w: 620, h: 760, r: '310px 310px 8px 8px', front: '#F4F1EA', depth: '#D8D3C6', ink: '#141414', iw: '24px', ih: '32px', ir: '12px 12px 2px 2px' },
+  { id: 'lattice', label: '格子', w: 1020, h: 640, r: '4px', front: '#2A2A2E', depth: '#141416', ink: '#F2F2F0', bars: true, cols: 4, rows: 3, bar: 8, iw: '42px', ih: '28px', ir: '1px' }
+];
+var FLAKES = [];
+for (var i = 0; i < 60; i++) {
+  var a = Math.sin(i * 12.9898) * 43758.5453, b = Math.sin(i * 78.233) * 12345.678, c = Math.sin(i * 3.7) * 999.1;
+  FLAKES.push({ x: a - Math.floor(a), y: b - Math.floor(b), z: c - Math.floor(c), ph: i });
+}
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { t: 0, tx: 0, ty: 0, cx: 0, cy: 0, style: 2, depth: 46, snow: true, sill: true };
+    this.iv = null;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var dx = 0.3 * Math.sin(t * 0.63) + 0.16 * Math.sin(t * 1.71 + 1.3);
+      var dy = 0.2 * Math.sin(t * 0.47 + 2.0) + 0.1 * Math.sin(t * 1.33 + 0.7);
+      self.setState({ t: t, cx: st.cx + (st.tx + dx * 0.45 - st.cx) * 0.08, cy: st.cy + (st.ty + dy * 0.45 - st.cy) * 0.08 });
+    }, 33);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var f = STYLES[st.style];
+    var tr = function (k) { return 'translate(' + (st.cx * k).toFixed(1) + 'px, ' + (st.cy * k * 0.5).toFixed(1) + 'px)'; };
+    var hole = { l: (CX - f.w / 2) + 'px', t: (CY - f.h / 2) + 'px', w: f.w + 'px', h: f.h + 'px', r: f.r };
+    var D = f.id === 'none' ? 0 : st.depth;
+    var cells = [];
+    for (var k = 0; k < (f.cols || 1) * (f.rows || 1); k++) cells.push({ k: k });
+    var bolts = [];
+    for (var j = 0; j < 12; j++) { var an = j / 12 * Math.PI * 2; bolts.push({ x: (CX + Math.cos(an) * (f.w / 2 + 34)).toFixed(0) + 'px', y: (CY + Math.sin(an) * (f.h / 2 + 34)).toFixed(0) + 'px' }); }
+    var sillW = Math.min(f.w + 120, 1300);
+    var sillY = CY + f.h / 2;
+    var topH = Math.max(4, 10 - st.cy * 26);
+    var tog = function (on) { return { aria: on ? 'true' : 'false', bg: on ? accent : '#B8B8B2', knob: on ? '19px' : '3px' }; };
+    var sn = tog(st.snow), sl = tog(st.sill);
+    return {
+      accent: accent,
+      f: Object.assign({}, f, { bars: !!f.bars, bolts: !!f.bolts, cells: cells, half: ((f.bar || 0) / 2) + 'px', bar: (f.bar || 0) + 'px' }),
+      hole: hole,
+      bolts: bolts,
+      backT: 'translate(' + (-st.cx * D).toFixed(1) + 'px, ' + (-st.cy * D * 0.6).toFixed(1) + 'px)',
+      L: { blob: tr(-8), far: tr(-16), mid: tr(-36), near: tr(-70) },
+      flakes: st.snow ? FLAKES.map(function (q) {
+        var y = ((q.y + st.t * (0.03 + q.z * 0.05)) % 1.1) * 1080 - 60;
+        var x = q.x * 1600 - 40 + Math.sin(st.t * 0.8 + q.ph) * 18 - st.cx * (8 + q.z * 40);
+        return { s: (2 + q.z * 5).toFixed(1) + 'px', o: (0.5 + q.z * 0.5).toFixed(2), t: 'translate(' + x.toFixed(1) + 'px, ' + y.toFixed(1) + 'px)' };
+      }) : [],
+      sill: st.sill && f.id !== 'none',
+      s: {
+        l: (CX - sillW / 2) + 'px', w: sillW + 'px', y: sillY + 'px',
+        topY: (sillY - topH) + 'px', topH: topH.toFixed(1) + 'px',
+        potX: (CX + f.w / 2 - 150) + 'px', potY: (sillY - 52) + 'px',
+        leafX: (CX + f.w / 2 - 162) + 'px', leafY: (sillY - 112) + 'px'
+      },
+      styles: STYLES.map(function (x, i) {
+        var on = i === st.style;
+        return { label: x.label, front: x.id === 'none' ? '#FFFFFF' : x.front, iw: x.iw, ih: x.ih, ir: x.ir, pressed: on ? 'true' : 'false', border: on ? accent : 'rgba(20,20,20,0.1)',
+          pick: function () { self.setState({ style: i }); } };
+      }),
+      depth: st.depth,
+      depthText: st.depth + ' mm',
+      onDepth: function (e) { self.setState({ depth: Number(e.target.value) }); },
+      snowAria: sn.aria, snowBg: sn.bg, snowKnob: sn.knob,
+      sillAria: sl.aria, sillBg: sl.bg, sillKnob: sl.knob,
+      toggleSnow: function () { self.setState({ snow: !st.snow }); },
+      toggleSill: function () { self.setState({ sill: !st.sill }); },
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        self.setState({ tx: ((e.clientX - r.left) / r.width) * 2 - 1, ty: ((e.clientY - r.top) / r.height) * 2 - 1 });
+      },
+      onLeave: function () { self.setState({ tx: 0, ty: 0 }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

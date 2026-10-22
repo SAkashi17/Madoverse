@@ -316,6 +316,9 @@ make install-app      # build/Madoverse.app を作り、~/Applications に入れ
   `local/mac-calibration/cameras-mesh-full.json`（カメラの `T_W_C` を3.2 mm下げた `tracking-half-mesh-full.yml`、較正の世代3）を使う。
   ミニチュアはこの画面で作り直す（箱の天井が新しい上端に合う）。
 - Webの部品（`/control` など）はビルド時のリポジトリの場所から読む（`PORTAL_RESOURCE_ROOT`）。リポジトリを動かしたら作り直す。アイコンは未定（利用者、あとでデザインを考える）。
+- アプリの操作（2026-10-23の試作、[app-ui.md](app-ui.md)）：メニューバーの項目、⌘のショートカット（⌘L ライブラリと取込、⌘O 窓、⌘T 追跡、⌘R 顔合わせ、⌘, 設定・診断）、
+  マウス・Tabで出る操作帯、ライブラリと取込の窓、Dockのアイコンへのドロップ。Studioはアプリと一緒に起動・停止する（`app.json` の `"studio"`、
+  ログ `~/Library/Logs/Madoverse/madoverse-studio.log`）。`MADOVERSE_UI_SHOW=strip,library` で操作帯とライブラリの窓を出したまま起動できる（見た目の確認用）。
 
 ### どこでもドアモード（2026-10-23、利用者「風景がめっちゃ遠くにあるように」「手すりだけ覗き込みモードと同じ挙動に」「地中海のバルコニーも」）
 

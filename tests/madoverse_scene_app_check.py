@@ -336,6 +336,36 @@ class SceneWindow(unittest.TestCase):
         finally:
             self.assertEqual(server.stop()[0], 0)
 
+    def test_app_controls_api(self):
+        """The app's own controls (docs/madoverse/app-ui.md): library thumbnails rendered once and cached,
+        the next/previous scene, and the start-up alignment (camera mode only)."""
+        cache = Path(self.directory) / "cache"
+        self.env["XDG_CACHE_HOME"] = str(cache)
+        server = self.server("screens-one.json")
+        try:
+            self.assertEqual(server.request("/api/v1/scenes/thumbnail?pack_id=nothing_here")[0], 404)
+            self.assertEqual(server.request("/api/v1/scenes/thumbnail")[0], 400)
+            broken = server.wait_for(lambda: (lambda r: r if r[0] != 202 else None)(server.request("/api/v1/scenes/thumbnail?pack_id=broken_lab")), 60)
+            self.assertEqual(broken[0], 422, "a pack that cannot be rendered has no thumbnail (and the Window goes on)")
+            got = server.wait_for(lambda: (lambda r: r if r[0] != 202 else None)(server.request("/api/v1/scenes/thumbnail?pack_id=still_lab&version=1")), 60)
+            self.assertEqual((got[0], got[1].get("Content-Type")), (200, "image/jpeg"), got[2][:200])
+            self.assertEqual(got[2][:2], b"\xff\xd8")
+            self.assertEqual(len(list((cache / "madoverse" / "thumbnails").glob("still_lab-1-*.jpg"))), 1, "kept in the cache directory")
+            self.assertEqual(server.request("/api/v1/scenes/thumbnail?pack_id=still_lab")[0], 200, "the second time from the cache")
+            # Scene steps: refused without the token, one step through the library's usable scenes.
+            self.assertEqual(server.request("/api/v1/scenes/step", "POST", body={"step": 1}, token=False)[0], 403)
+            self.assertEqual(server.request("/api/v1/scenes/step", "POST", body={"step": 2})[0], 400)
+            usable = [s["pack_id"] for s in server.json("/api/v1/scenes")["scenes"] if not s["problem"] and not s["builtin"]]
+            self.assertEqual(self.activate(server, "still_lab")[0], 202)
+            self.assertTrue(self.wait_scene(server, "still_lab"))
+            after = usable[(usable.index("still_lab") + 1) % len(usable)]
+            self.assertNotEqual(after, "broken_lab", "the library's order puts a loadable pack after still_lab")
+            self.assertEqual(server.request("/api/v1/scenes/step", "POST", body={"step": 1})[0], 202)
+            self.assertTrue(self.wait_scene(server, after), f"the next usable library scene after still_lab ({after})")
+            self.assertEqual(server.request("/api/v1/alignment", "POST", body={"action": "restart"})[0], 409, "no alignment without the camera")
+        finally:
+            self.assertEqual(server.stop()[0], 0)
+
     def test_startup_scene(self):
         server = self.server("screens-one.json")
         try:

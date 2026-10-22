@@ -1,11 +1,12 @@
-# 風景パック形式（manifest v2・v3）
+# 風景パック形式（manifest v2・v3・v4）
 
 WindowとStudioの唯一のデータ契約（SPEC 第6章）。手作り・取込・生成のどのパックも同じ規則で読み、検査し、表示する。
 この文書は表示コア（`madoverse-window`）が実装している規則そのもので、JSON Schemaは [schemas/manifest-v2.schema.json](../../schemas/manifest-v2.schema.json)
-と [schemas/manifest-v3.schema.json](../../schemas/manifest-v3.schema.json)（v3で増えたものは2.5節）、動きは [schemas/motion.schema.json](../../schemas/motion.schema.json)（9章）、
+と [schemas/manifest-v3.schema.json](../../schemas/manifest-v3.schema.json)（v3で増えたものは2.5節）、
+[schemas/manifest-v4.schema.json](../../schemas/manifest-v4.schema.json)（v4で増えたものは2.6節）、動きは [schemas/motion.schema.json](../../schemas/motion.schema.json)（9章）、
 音は [schemas/sound.schema.json](../../schemas/sound.schema.json)（10章）。
 読込の実装は `src/madoverse/pack.cpp`（`parsePackManifest`、`checkPackContent`）と `motion.cpp`、描画は `src/madoverse/scene.cpp`・`scene_gl.cpp`。
-Windowはv2とv3の両方を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3を書く。
+Windowはv2・v3・v4を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3、手続き生成のミニチュアと扉（`madoverse-make-miniature`）はv4を書く。
 
 ## 1. ライブラリの配置（SPEC 7.2）
 
@@ -35,7 +36,7 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 
 | キー | 型 | 必須 | 内容 |
 |---|---|---|---|
-| `schema_version` | 整数 | ○ | `2` か `3`（v3だけのキー・値は2.5節。v2に書けば拒否） |
+| `schema_version` | 整数 | ○ | `2`、`3` か `4`（v3だけのキー・値は2.5節、v4の `experience` は2.6節。古い版に書けば拒否） |
 | `id` | 文字列 | ○ | `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}` |
 | `version` | 整数 | ○ | 1以上 |
 | `title` | 文字列 | | 表示名 |
@@ -128,6 +129,25 @@ v2のすべてに加えて：
 
 取込（`madoverse-import reconstruct --image`）は写真をv3で書く：各層 `layers/layerK.glb`（UV付き）とその画像プレート、
 空・水・植物のマスク（`layers/layerK_water.png`・`_foliage.png`、方向背景の空 `media/background_sky.png`）と `motion.json`。
+
+### 2.6 manifest v4（体験モード、2026-10-23、[modes.md](modes.md)）
+
+v3のすべてに加えて、`experience`（v4では必須、v2・v3には書けない）：
+
+```json
+"experience": {"mode": "peek", "overrides": {"inputs": ["head", "hand", "face"]}}
+```
+
+| キー | 内容 |
+|---|---|
+| `mode` | Windowに組み込みのモード（`src/madoverse/mode.cpp`）：`door`（どこでもドア）、`peek`（ミニチュア）、`surround`（まわり込み、2面以上）、`trick`（トリックアート） |
+| `overrides` | 軸の一部の上書き：`frame`（`window`・`box`）、`depth`（`far`・`near`・`mixed`）、`scale`（`life`・`miniature`）、`orientation`（`upright`・`gravity`）、`inputs`（`head`・`hand`・`face`、`head` は必須）、`surfaces`（`min`・`recommended`、1〜4）、`viewpoint_profile`（`far`・`near`・`exact`） |
+
+- `orientation` は `turn_with_lid` の既定になる（`upright` → false、`gravity` → true）。manifestに `turn_with_lid` があればそちらが勝つ。
+- `viewpoint_profile` は実行設定 `viewpoint_profiles` のどれを使うか。そのプロファイルの `eye_z_mode` は、manifestに `eye_z_mode` がないときの既定（形状からの判定より先）。
+- v2・v3のパックはモードを形から推定する：`turn_with_lid` がtrueで、`screen_clipped` か `grabbable` の部品があれば `peek`、それ以外は `door`。
+- 状態は `/api/v1/status` の `scene.experience`（`mode`・`source`：`pack`／`inferred`・`axes`・`surfaces_ok`）と `experience_modes`（組み込みの一覧）、
+  `madoverse-window --validate-pack` の `experience`・`turn_with_lid`。
 
 ## 3. `.mesh`（簡単なメッシュ）
 

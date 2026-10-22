@@ -205,7 +205,9 @@ int validatePack(const OfflineOptions& o) {
         pass = check.ok();
         out << std::setprecision(6) << "{\"pack_id\":" << jsonQuote(pack.id) << ",\"version\":\"" << pack.version
             << "\",\"representation\":" << jsonQuote(pack.representation) << ",\"depth_level\":" << jsonQuote(pack.depthLevel)
-            << ",\"depth_window\":" << (pack.depthWindow() ? "true" : "false") << ",\"issues\":[";
+            << ",\"depth_window\":" << (pack.depthWindow() ? "true" : "false") << ",\"experience\":{\"mode\":" << jsonQuote(pack.experience.mode)
+            << ",\"source\":" << jsonQuote(pack.experience.source) << ",\"axes\":" << experienceAxesJson(pack.experience.axes)
+            << "},\"turn_with_lid\":" << (pack.turnWithLid ? "true" : "false") << ",\"issues\":[";
         for (size_t i = 0; i < check.issues.size(); ++i) {
             const auto& is = check.issues[i];
             out << (i ? "," : "") << "{\"severity\":" << jsonQuote(is.severity) << ",\"where\":" << jsonQuote(is.where) << ",\"message\":" << jsonQuote(is.message)

@@ -266,9 +266,11 @@ std::string manifestJson(const std::string& id, const std::string& title, double
     const double turn = door ? door->pitchDeg : tiltDeg;
     const double c = std::cos(turn * kPi / 180), s = std::sin(turn * kPi / 180);
     std::ostringstream m;
-    m << std::setprecision(10) << "{\n\"schema_version\":2,\"id\":\"" << id << "\",\"version\":1,\"title\":\"" << title << "\",\n"
+    // The experience mode (docs/madoverse/modes.md) gives turn_with_lid and the viewpoint profile,
+    // whose eye_z_mode applies (the pack names none).
+    m << std::setprecision(10) << "{\n\"schema_version\":4,\"id\":\"" << id << "\",\"version\":1,\"title\":\"" << title << "\",\n"
       << "\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
-      << "\"eye_z_mode\":\"tracked\",\"screen_tilt_deg\":" << (door ? 0.0 : tiltDeg) << (door ? ",\"turn_with_lid\":false" : "")
+      << "\"experience\":{\"mode\":\"" << (door ? "door" : "peek") << "\"},\"screen_tilt_deg\":" << (door ? 0.0 : tiltDeg)
       << ",\"T_W_S\":[[1,0,0,0],[0," << c << ',' << -s << ",0],[0," << s << ',' << c
       << ",0],[0,0,0,1]],\n"
       << "\"supported_eye_volume\":{\"min_m\":[" << vmin.x << ',' << vmin.y << ',' << vmin.z << "],\"max_m\":[" << vmax.x << ',' << vmax.y << ','
@@ -1267,7 +1269,9 @@ int main(int argc, char** argv) {
         if (title.empty()) {
             std::ostringstream o;
             if (doorKind) o << (kind == "door-fuji" ? "どこでもドア：富士山の夜明け" : "どこでもドア：地中海のバルコニー");
-            else o << (kind == "island" ? "ミニチュアの島の町" : kind == "space" ? "ミニチュアの宇宙" : "ミニチュアの水槽") << "（画面の傾き" << tilt << "°）";
+            // No tilt in the name (the user, 2026-10-23): it is only the tilt the scene was built for, and the
+            // Window turns it by the lid's change (runtime screen_tilt); provenance.json keeps tilt_deg.
+            else o << (kind == "island" ? "ミニチュアの島の町" : kind == "space" ? "ミニチュアの宇宙" : "ミニチュアの水槽");
             title = o.str();
         }
         const fs::path out = output.empty() ? fs::path(library) / id / "1" : fs::path(output);

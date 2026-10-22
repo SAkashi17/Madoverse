@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ライブラリ（奥行き）</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#E7EBF4}
+a{color:#141414;text-decoration:none}a:hover{color:#1F2BE0}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" onMouseDown="{{onDown}}" onMouseUp="{{onUp}}" onMouseLeave="{{onLeave}}" onWheel="{{onWheel}}" style="position: relative; width: 100%; height: 100vh; min-height: 760px; overflow: hidden; background: #E7EBF4; color: #141414; font-family: 'Noto Sans JP', 'Inter Tight', sans-serif; cursor: grab; user-select: none">
+
+  <div aria-hidden="true" style="position: absolute; left: 50%; top: 50%; width: 900px; height: 700px; margin-left: -420px; margin-top: -420px; border-radius: 50%; background: {{accent}}; opacity: 0.16; filter: blur(110px); transform: {{bgBlobT}}"></div>
+  <svg aria-hidden="true" viewBox="-1400 -900 2800 1800" style="position: absolute; left: 50%; top: 50%; width: 2800px; height: 1800px; margin-left: -1400px; margin-top: -900px; transform: {{bgT}}">
+    <path d="{{contourD}}" fill="none" stroke="#FFFFFF" stroke-width="1.3" stroke-linejoin="round"></path>
+    <path d="{{contourAccentD}}" fill="none" stroke="#B9C1EC" stroke-width="1.1" stroke-linejoin="round"></path>
+  </svg>
+
+  <sc-for list="{{cards}}" as="c" hint-placeholder-count="10">
+    <button type="button" onClick="{{c.pick}}" onMouseEnter="{{c.enter}}" onMouseLeave="{{c.leave}}" aria-label="{{c.aria}}" style="position: absolute; left: 50%; top: 50%; width: 280px; padding: 8px 8px 0; border: none; border-radius: 4px; background: #FFFFFF; color: #141414; text-align: left; cursor: pointer; font-family: 'Noto Sans JP', sans-serif; transform: {{c.tr}}; z-index: {{c.zi}}; opacity: {{c.op}}; filter: {{c.filt}}; box-shadow: {{c.shadow}}; transition: opacity 0.45s ease, box-shadow 0.3s ease, transform 0.12s linear">
+      <div style="position: relative; width: 264px; height: 170px; overflow: hidden; background: {{c.sky}}">
+        <div aria-hidden="true" style="position: absolute; left: 36%; top: 0; width: 64%; height: 82%; border-radius: 50%; background: {{c.blob}}; opacity: {{c.bo}}; filter: blur(26px)"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -12px; background: {{c.far}}; clip-path: {{c.farClip}}; transform: {{c.pf}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -12px; background: {{c.mid}}; clip-path: {{c.midClip}}; transform: {{c.pm}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -12px; background: {{c.near}}; clip-path: {{c.nearClip}}; transform: {{c.pn}}"></div>
+        <sc-if value="{{c.showing}}" hint-placeholder-val="{{ false }}">
+          <span style="position: absolute; left: 8px; top: 8px; height: 22px; padding: 0 8px; display: flex; align-items: center; gap: 6px; border-radius: 999px; background: #FFFFFF; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #141414"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{accent}}"></span>表示中</span>
+        </sc-if>
+        <sc-if value="{{c.isNew}}" hint-placeholder-val="{{ false }}">
+          <span style="position: absolute; left: 8px; top: 8px; height: 22px; padding: 0 8px; display: flex; align-items: center; border-radius: 999px; background: {{accent}}; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #FFFFFF">新しい</span>
+        </sc-if>
+      </div>
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 40px; padding: 0 2px">
+        <span style="font-size: 13px; font-weight: 500">{{c.title}}</span>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5A5F78">#{{c.id}} · {{c.type}}</span>
+      </div>
+    </button>
+  </sc-for>
+
+  <div onMouseDown="{{stop}}" style="position: absolute; left: 36px; top: 30px; z-index: 400; display: flex; flex-direction: column; gap: 10px; cursor: default">
+    <div style="display: flex; align-items: center; gap: 18px">
+      <span style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em; text-shadow: {{caText}}">Madoverse</span>
+      <div role="group" aria-label="表示の切り替え" style="display: flex; padding: 3px; border-radius: 999px; background: rgba(255, 255, 255, 0.7)">
+        <a href="Library.dc.html" style="height: 30px; padding: 0 14px; display: flex; align-items: center; border-radius: 999px; font-size: 12px; color: #3A3F58">グリッド</a>
+        <a href="#depth" aria-current="page" style="height: 30px; padding: 0 14px; display: flex; align-items: center; border-radius: 999px; background: #141414; color: #FAFAF8; font-size: 12px">奥行き</a>
+      </div>
+    </div>
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #4A5070">Library — {{countText}} 風景</span>
+  </div>
+
+  <div onMouseDown="{{stop}}" role="group" aria-label="絞り込み" style="position: absolute; right: 36px; top: 30px; z-index: 400; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 640px; cursor: default">
+    <sc-for list="{{filters}}" as="f" hint-placeholder-count="6">
+      <button type="button" onClick="{{f.pick}}" aria-pressed="{{f.pressed}}" style="height: 36px; padding: 0 16px; border-radius: 999px; border: none; background: {{f.bg}}; color: {{f.fg}}; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; cursor: pointer; box-shadow: 0 6px 18px rgba(16, 24, 110, 0.08)">{{f.label}}</button>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{hasSel}}" hint-placeholder-val="{{ false }}">
+    <aside onMouseDown="{{stop}}" aria-label="選んだ風景" style="position: absolute; right: 36px; top: 96px; z-index: 450; width: 348px; display: flex; flex-direction: column; gap: 18px; padding: 18px; box-sizing: border-box; border-radius: 18px; background: rgba(255, 255, 255, 0.96); box-shadow: 0 30px 80px rgba(16, 24, 110, 0.18), 0 4px 14px rgba(16, 24, 110, 0.06); cursor: default">
+      <div style="display: flex; align-items: center; justify-content: space-between">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5A5F78">#{{d.id}} · {{d.kind}}</span>
+        <button type="button" onClick="{{close}}" aria-label="閉じる" style="width: 36px; height: 36px; border: none; border-radius: 50%; background: rgba(20, 20, 20, 0.05); color: #141414; cursor: pointer; display: flex; align-items: center; justify-content: center">
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+      <div style="position: relative; height: 190px; border-radius: 10px; overflow: hidden; background: {{d.sky}}">
+        <div aria-hidden="true" style="position: absolute; left: 36%; top: 0; width: 64%; height: 82%; border-radius: 50%; background: {{d.blob}}; opacity: {{d.bo}}; filter: blur(30px); transform: {{pv.b}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -30px; background: {{d.far}}; clip-path: {{d.farClip}}; transform: {{pv.f}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -30px; background: {{d.mid}}; clip-path: {{d.midClip}}; transform: {{pv.m}}"></div>
+        <div aria-hidden="true" style="position: absolute; inset: -30px; background: {{d.near}}; clip-path: {{d.nearClip}}; transform: {{pv.n}}"></div>
+      </div>
+      <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 24px; font-weight: 700; letter-spacing: -0.01em">{{d.title}}</span>
+      <div style="display: flex; flex-direction: column">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5A5F78; padding-bottom: 6px; border-bottom: 1px solid rgba(20, 20, 20, 0.08)">要素 — 動きと音</span>
+        <sc-for list="{{elems}}" as="el" hint-placeholder-count="3">
+          <div style="display: flex; align-items: center; justify-content: space-between; min-height: 46px; border-bottom: 1px solid rgba(20, 20, 20, 0.06)">
+            <span style="display: flex; align-items: center; gap: 10px">
+              <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5A5F78; width: 28px">{{el.kind}}</span>
+              <span id="{{el.labelId}}" style="font-size: 14px">{{el.name}}</span>
+            </span>
+            <button type="button" role="switch" aria-checked="{{el.aria}}" aria-labelledby="{{el.labelId}}" onClick="{{el.toggle}}" style="position: relative; width: 40px; height: 24px; border-radius: 999px; border: none; background: {{el.bg}}; cursor: pointer; transition: background 0.2s ease">
+              <span style="position: absolute; top: 3px; left: {{el.knob}}; width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; transition: left 0.2s ease"></span>
+            </button>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: flex; gap: 8px">
+        <button type="button" onClick="{{show}}" style="flex: 1; height: 44px; border-radius: 999px; border: none; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">{{showLabel}}</button>
+        <button type="button" onClick="{{fav}}" aria-pressed="{{favPressed}}" aria-label="お気に入り" style="width: 44px; height: 44px; border-radius: 50%; border: 1px solid rgba(20, 20, 20, 0.18); background: transparent; color: {{favC}}; cursor: pointer; display: flex; align-items: center; justify-content: center">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="{{favFill}}" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"></path></svg>
+        </button>
+      </div>
+    </aside>
+  </sc-if>
+
+  <div style="position: absolute; left: 36px; bottom: 30px; z-index: 400; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #4A5070; pointer-events: none">ドラッグで移動 · スクロールで拡大 · 頭を動かすと奥行きが動く · eye x {{ex}} mm</div>
+
+  <div onMouseDown="{{stop}}" style="position: absolute; right: 36px; bottom: 26px; z-index: 400; display: flex; align-items: center; gap: 10px; cursor: default">
+    <a href="Import.dc.html" style="height: 44px; padding: 0 20px; display: flex; align-items: center; gap: 8px; border-radius: 999px; background: #141414; color: #FAFAF8; font-size: 13px; box-shadow: 0 10px 24px rgba(16, 24, 110, 0.16)">
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg>取り込む
+    </a>
+    <div style="display: flex; align-items: center; height: 44px; padding: 0 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.9); box-shadow: 0 10px 24px rgba(16, 24, 110, 0.1)">
+      <button type="button" onClick="{{zoomOut}}" aria-label="縮小" style="width: 36px; height: 36px; border: none; border-radius: 50%; background: transparent; color: #141414; font-size: 18px; cursor: pointer">−</button>
+      <button type="button" onClick="{{resetView}}" aria-label="表示を元に戻す" style="height: 36px; padding: 0 8px; border: none; border-radius: 999px; background: transparent; color: #141414; font-family: 'IBM Plex Mono', monospace; font-size: 11px; cursor: pointer">{{zoomText}}</button>
+      <button type="button" onClick="{{zoomIn}}" aria-label="拡大" style="width: 36px; height: 36px; border: none; border-radius: 50%; background: transparent; color: #141414; font-size: 18px; cursor: pointer">+</button>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#D2492A"]},"aberration":{"editor":"range","default":1,"min":0,"max":2,"step":0.1},"$preview":{"width":1320,"height":900}}'>
+var TPL = {
+  mount: ['polygon(0% 76%, 16% 66%, 32% 58%, 50% 30%, 68% 58%, 84% 64%, 100% 70%, 100% 100%, 0% 100%)', 'polygon(0% 80%, 22% 72%, 45% 79%, 70% 70%, 100% 77%, 100% 100%, 0% 100%)', 'polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%)'],
+  island: ['polygon(30% 62%, 40% 48%, 52% 44%, 64% 48%, 72% 60%, 66% 70%, 36% 70%)', 'polygon(0% 68%, 100% 68%, 100% 100%, 0% 100%)', 'polygon(0% 90%, 100% 85%, 100% 100%, 0% 100%)'],
+  orb: ['circle(20% at 55% 44%)', 'circle(3.5% at 26% 28%)', 'polygon(0% 92%, 100% 86%, 100% 100%, 0% 100%)'],
+  tank: ['polygon(0% 62%, 100% 54%, 100% 100%, 0% 100%)', 'polygon(12% 100%, 15% 56%, 18% 100%, 22% 100%, 25% 66%, 28% 100%, 70% 100%, 74% 48%, 78% 100%)', 'polygon(0% 87%, 40% 82%, 100% 89%, 100% 100%, 0% 100%)'],
+  harbor: ['polygon(0% 58%, 20% 52%, 24% 38%, 28% 52%, 100% 56%, 100% 100%, 0% 100%)', 'polygon(0% 70%, 100% 66%, 100% 100%, 0% 100%)', 'polygon(48% 68%, 68% 68%, 64% 78%, 52% 78%)'],
+  forest: ['polygon(0% 70%, 8% 40%, 16% 70%, 24% 36%, 32% 70%, 40% 44%, 48% 70%, 56% 34%, 64% 70%, 72% 42%, 80% 70%, 88% 38%, 96% 70%, 100% 100%, 0% 100%)', 'polygon(0% 78%, 100% 74%, 100% 100%, 0% 100%)', 'polygon(0% 100%, 6% 30%, 12% 100%, 84% 100%, 90% 24%, 96% 100%)'],
+  sea: ['circle(9% at 70% 28%)', 'polygon(0% 62%, 100% 60%, 100% 100%, 0% 100%)', 'polygon(0% 86%, 100% 80%, 100% 100%, 0% 100%)'],
+  dunes: ['polygon(0% 70%, 30% 56%, 60% 64%, 100% 52%, 100% 100%, 0% 100%)', 'polygon(0% 80%, 40% 66%, 75% 78%, 100% 72%, 100% 100%, 0% 100%)', 'polygon(0% 92%, 50% 82%, 100% 94%, 100% 100%, 0% 100%)'],
+  city: ['polygon(0% 100%, 0% 60%, 10% 60%, 10% 44%, 20% 44%, 20% 56%, 32% 56%, 32% 36%, 42% 36%, 42% 62%, 56% 62%, 56% 48%, 68% 48%, 68% 30%, 76% 30%, 76% 58%, 90% 58%, 90% 50%, 100% 50%, 100% 100%)', 'polygon(0% 82%, 100% 78%, 100% 100%, 0% 100%)', 'polygon(0% 94%, 100% 90%, 100% 100%, 0% 100%)']
+};
+var SCENES = [
+  { id: '01', title: '富士の見える湖', type: '写真', kind: '写真 · D2', tpl: 'mount', sky: '#EEF0F5', blob: '#3B46E6', bo: 0.5, far: '#C3C8E6', mid: '#6A73DA', near: '#121A8F', x: -430, y: -170, z: 0.04, elems: [['動き', '空が流れる'], ['動き', '水面が揺れる'], ['動き', '木がそよぐ'], ['音', '湖の波'], ['音', '鳥']] },
+  { id: '02', title: '浮かぶ島', type: 'ミニチュア', kind: 'ミニチュア', tpl: 'island', sky: '#F3F3F0', blob: '#C9C9C2', bo: 0.8, far: '#2E2E2C', mid: '#CFCFCA', near: '#8E8E89', x: 140, y: -270, z: 0.36, elems: [['動き', '雲'], ['動き', '水面'], ['音', '波']] },
+  { id: '03', title: '小さな惑星', type: 'ミニチュア', kind: 'ミニチュア · 手で掴める', tpl: 'orb', sky: '#0B0B12', blob: '#1F2BE0', bo: 0.85, far: '#2B35D6', mid: '#D9DBF5', near: '#16161F', x: 540, y: -40, z: 0.1, elems: [['動き', '自転'], ['動き', '星のまたたき'], ['音', '低い風']] },
+  { id: '04', title: '水槽', type: 'ミニチュア', kind: 'ミニチュア', tpl: 'tank', sky: '#DDE5EC', blob: '#FFFFFF', bo: 0.9, far: '#B7C6D3', mid: '#4F6B83', near: '#1E3244', x: -60, y: 130, z: 0.0, elems: [['動き', '水草'], ['動き', '光の揺らぎ'], ['音', '泡']] },
+  { id: '05', title: '夕方の港', type: '写真', kind: '写真 · D2', tpl: 'harbor', sky: '#EDEFF4', blob: '#1F2BE0', bo: 0.4, far: '#9AA0C8', mid: '#2A3290', near: '#141414', x: -640, y: 250, z: 0.42, isNew: true, elems: [['動き', '雲が流れる'], ['動き', '水面が揺れる'], ['音', '港の波'], ['音', '遠くの街']] },
+  { id: '06', title: '雪の森', type: '写真', kind: '写真 · D2', tpl: 'forest', sky: '#F2F4F8', blob: '#FFFFFF', bo: 0.9, far: '#C9D0E4', mid: '#E8EBF3', near: '#3A4170', x: 380, y: 300, z: 0.55, elems: [['動き', '雪'], ['音', '風']] },
+  { id: '07', title: '夜の海', type: 'パノラマ', kind: '360度パノラマ · D2', tpl: 'sea', sky: '#0E1030', blob: '#1F2BE0', bo: 0.6, far: '#E9EBFA', mid: '#1B2263', near: '#0A0C22', x: 800, y: -330, z: 0.7, elems: [['動き', '水面が揺れる'], ['音', '波']] },
+  { id: '08', title: '砂丘', type: '写真', kind: '写真 · D2', tpl: 'dunes', sky: '#EEF0F5', blob: '#8F96E8', bo: 0.5, far: '#CDD1EC', mid: '#9BA2DE', near: '#4B53B8', x: -930, y: -330, z: 0.8, elems: [['動き', '砂が流れる'], ['音', '風']] },
+  { id: '09', title: '雨の街', type: '動画', kind: '動画 · D2', tpl: 'city', sky: '#D9DDE8', blob: '#FFFFFF', bo: 0.7, far: '#8E95B5', mid: '#5A6188', near: '#2B2F48', x: 880, y: 320, z: 0.3, elems: [['音', '雨'], ['音', '街']] },
+  { id: '10', title: '青い湾', type: '動画', kind: '動画 · D2', tpl: 'mount', sky: '#E4E8F6', blob: '#3B46E6', bo: 0.35, far: '#A7B0E8', mid: '#3C47D0', near: '#0D137A', x: -310, y: 440, z: 0.74, elems: [['音', '波']] }
+];
+var FILTERS = ['すべて', '写真', '動画', 'パノラマ', 'ミニチュア', 'お気に入り'];
+
+function ringPath(cx, cy, r, ph, k) {
+  var pts = [];
+  for (var j = 0; j < 44; j++) {
+    var a = (j / 44) * Math.PI * 2;
+    var rr = r * (1 + 0.16 * Math.sin(3 * a + ph + k * 0.15) + 0.09 * Math.sin(5 * a - ph * 1.3 + k * 0.1) + 0.05 * Math.sin(2 * a + ph * 2));
+    pts.push((cx + rr * Math.cos(a) * 1.3).toFixed(0) + ' ' + (cy + rr * Math.sin(a)).toFixed(0));
+  }
+  return 'M' + pts.join(' L') + ' Z';
+}
+var CENTERS = [[-760, -320, 10, 48, 0.3], [520, -460, 8, 54, 1.7], [180, 360, 11, 46, 2.6], [-480, 460, 7, 52, 4.1], [1000, 260, 9, 50, 5.2], [-1180, 180, 6, 56, 3.3]];
+var CONTOUR = '', CONTOUR_ACCENT = '';
+CENTERS.forEach(function (c) {
+  for (var k = 1; k <= c[2]; k++) {
+    var p = ringPath(c[0], c[1], c[3] * k, c[4], k);
+    if (k % 4 === 0) CONTOUR_ACCENT += p + ' '; else CONTOUR += p + ' ';
+  }
+});
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { t: 0, tx: 0, ty: 0, cx: 0, cy: 0, camX: 0, camY: 0, tcamX: 0, tcamY: 0, zoom: 1, tzoom: 1, ca: 1, burst: 0,
+      sel: -1, hover: -1, filter: 'すべて', showing: 0, favs: { '0': true, '6': true }, off: {} };
+    this.iv = null;
+    this.drag = null;
+    this.lastMoved = false;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var dx = 0.3 * Math.sin(t * 0.63) + 0.16 * Math.sin(t * 1.71 + 1.3) + 0.06 * Math.sin(t * 4.1 + 0.4);
+      var dy = 0.2 * Math.sin(t * 0.47 + 2.0) + 0.1 * Math.sin(t * 1.33 + 0.7) + 0.04 * Math.sin(t * 3.3);
+      var cx = st.cx + (st.tx + dx * 0.5 - st.cx) * 0.08;
+      var cy = st.cy + (st.ty + dy * 0.5 - st.cy) * 0.08;
+      var camX = st.camX + (st.tcamX - st.camX) * 0.18;
+      var camY = st.camY + (st.tcamY - st.camY) * 0.18;
+      var zoom = st.zoom + (st.tzoom - st.zoom) * 0.15;
+      var v = Math.abs(camX - st.camX) + Math.abs(camY - st.camY) + Math.abs(zoom - st.zoom) * 400;
+      var hv = Math.sqrt((cx - st.cx) * (cx - st.cx) + (cy - st.cy) * (cy - st.cy));
+      var burst = st.burst * 0.88;
+      if (Math.random() < 0.004) burst = 1;
+      var ca = Math.min(12, 0.6 + v * 0.12 + hv * 260 + burst * 7);
+      self.setState({ t: t, cx: cx, cy: cy, camX: camX, camY: camY, zoom: zoom, ca: ca, burst: burst });
+    }, 33);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var abk = this.props.aberration ?? 1;
+    var match = function (i) {
+      if (st.filter === 'すべて') return true;
+      if (st.filter === 'お気に入り') return !!st.favs[i];
+      return SCENES[i].type === st.filter;
+    };
+    var count = SCENES.filter(function (s, i) { return match(i); }).length;
+    var tr = function (k) { return 'translate(' + (st.cx * k).toFixed(1) + 'px, ' + (st.cy * k * 0.5).toFixed(1) + 'px)'; };
+    var cards = SCENES.map(function (s, i) {
+      var on = match(i);
+      var sel = i === st.sel;
+      var hov = i === st.hover;
+      var z = sel ? -0.12 : (hov ? s.z - 0.07 : s.z);
+      if (!on) z = Math.max(z, 0.9);
+      var ds = 1 / (1 + z * 1.3);
+      var sc = st.zoom * ds;
+      var near = Math.max(0, 1 - z);
+      var X = (s.x - st.camX) * sc - st.cx * 70 * near;
+      var Y = (s.y - st.camY) * sc - st.cy * 40 * near;
+      var blur = on ? Math.max(0, z) * 3.2 : 4;
+      var ca = st.ca * abk * near;
+      var lift = hov || sel ? 1.4 : 1;
+      var c = TPL[s.tpl];
+      return {
+        id: s.id, title: s.title, type: s.type, sky: s.sky, blob: s.blob, bo: s.bo, far: s.far, mid: s.mid, near: s.near,
+        farClip: c[0], midClip: c[1], nearClip: c[2],
+        pf: tr(-3 * near), pm: tr(-7 * near), pn: tr(-14 * near),
+        aria: s.title + '（' + s.kind + '）',
+        showing: i === st.showing && !s.isNew,
+        isNew: !!s.isNew,
+        tr: 'translate(-50%, -50%) translate(' + X.toFixed(1) + 'px, ' + Y.toFixed(1) + 'px) scale(' + sc.toFixed(3) + ')',
+        zi: String(300 - Math.round(z * 100)),
+        op: (on ? 1 - Math.max(0, z) * 0.55 : 0.14).toFixed(2),
+        filt: 'blur(' + blur.toFixed(1) + 'px) drop-shadow(' + ca.toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.5)) drop-shadow(' + (-ca).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.5))',
+        shadow: '0 ' + ((6 + near * 18) * lift).toFixed(0) + 'px ' + ((18 + near * 40) * lift).toFixed(0) + 'px rgba(16, 24, 110, ' + (0.06 + near * 0.12 * lift).toFixed(2) + ')',
+        pick: function () {
+          if (self.lastMoved) { self.lastMoved = false; return; }
+          self.setState({ sel: i, tcamX: s.x + 170, tcamY: s.y, tzoom: Math.max(self.state.tzoom, 1.1), burst: 0.7 });
+        },
+        enter: function () { self.setState({ hover: i }); },
+        leave: function () { self.setState({ hover: -1 }); }
+      };
+    });
+    var d0 = SCENES[st.sel >= 0 ? st.sel : 0];
+    var dt = TPL[d0.tpl];
+    var fav = !!st.favs[st.sel];
+    var ca = st.ca * abk;
+    return {
+      accent: accent,
+      cards: cards,
+      countText: count < 10 ? '0' + count : String(count),
+      contourD: CONTOUR,
+      contourAccentD: CONTOUR_ACCENT,
+      bgT: 'translate(' + (-st.camX * 0.12 * st.zoom - st.cx * 10).toFixed(1) + 'px, ' + (-st.camY * 0.12 * st.zoom - st.cy * 6).toFixed(1) + 'px)',
+      bgBlobT: 'translate(' + (-st.camX * 0.2 - st.cx * 24).toFixed(1) + 'px, ' + (-st.camY * 0.2 - st.cy * 14).toFixed(1) + 'px)',
+      caText: (ca * 0.6).toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.65), ' + (-ca * 0.6).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.65)',
+      ex: (st.cx >= 0 ? '+' : '') + Math.round(st.cx * 120),
+      filters: FILTERS.map(function (f) {
+        var on = f === st.filter;
+        return { label: f, pressed: on ? 'true' : 'false', bg: on ? '#141414' : 'rgba(255,255,255,0.88)', fg: on ? '#FAFAF8' : '#141414',
+          pick: function () { self.setState({ filter: f, burst: 0.8 }); } };
+      }),
+      hasSel: st.sel >= 0,
+      d: Object.assign({}, d0, { farClip: dt[0], midClip: dt[1], nearClip: dt[2] }),
+      pv: { b: tr(-4), f: tr(-10), m: tr(-22), n: tr(-42) },
+      elems: d0.elems.map(function (e, j) {
+        var key = st.sel + '-' + j;
+        var on = !st.off[key];
+        return { kind: e[0], name: e[1], labelId: 'dep-el-' + key, aria: on ? 'true' : 'false', bg: on ? accent : '#B8B8B2', knob: on ? '19px' : '3px',
+          toggle: function () { var o = Object.assign({}, st.off); o[key] = on; self.setState({ off: o }); } };
+      }),
+      showLabel: st.sel === st.showing ? '窓に表示中' : '窓に表示',
+      show: function () { self.setState({ showing: st.sel, burst: 1 }); },
+      favPressed: fav ? 'true' : 'false',
+      favC: fav ? accent : '#141414',
+      favFill: fav ? accent : 'none',
+      fav: function () { var f = Object.assign({}, st.favs); f[st.sel] = !fav; self.setState({ favs: f }); },
+      close: function () { self.setState({ sel: -1, tzoom: 1 }); },
+      stop: function (e) { e.stopPropagation(); },
+      onDown: function (e) {
+        self.drag = { x: e.clientX, y: e.clientY, cx0: self.state.tcamX, cy0: self.state.tcamY, moved: false };
+      },
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        var upd = { tx: ((e.clientX - r.left) / r.width) * 2 - 1, ty: ((e.clientY - r.top) / r.height) * 2 - 1 };
+        if (self.drag) {
+          var ddx = e.clientX - self.drag.x;
+          var ddy = e.clientY - self.drag.y;
+          if (Math.abs(ddx) + Math.abs(ddy) > 4) self.drag.moved = true;
+          upd.tcamX = self.drag.cx0 - ddx / self.state.zoom;
+          upd.tcamY = self.drag.cy0 - ddy / self.state.zoom;
+        }
+        self.setState(upd);
+      },
+      onUp: function () { self.lastMoved = !!(self.drag && self.drag.moved); self.drag = null; },
+      onLeave: function () { self.drag = null; self.setState({ tx: 0, ty: 0, hover: -1 }); },
+      onWheel: function (e) {
+        var z = self.state.tzoom * Math.exp(-e.deltaY * 0.0015);
+        self.setState({ tzoom: Math.max(0.55, Math.min(2, z)) });
+      },
+      zoomText: Math.round(st.zoom * 100) + '%',
+      zoomIn: function () { self.setState({ tzoom: Math.min(2, self.state.tzoom * 1.2) }); },
+      zoomOut: function () { self.setState({ tzoom: Math.max(0.55, self.state.tzoom / 1.2) }); },
+      resetView: function () { self.setState({ tcamX: 0, tcamY: 0, tzoom: 1, sel: -1 }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

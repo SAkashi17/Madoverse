@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>メインメニュー</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#141414;text-decoration:none}a:hover{color:#141414}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" onMouseLeave="{{onLeave}}" style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: #EEF0F5; color: #141414; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif">
+  <div aria-hidden="true" style="position: absolute; left: 50%; top: 10%; width: 720px; height: 600px; margin-left: -300px; border-radius: 50%; background: {{accent}}; opacity: 0.5; filter: blur(80px); transform: {{L.blob}}"></div>
+
+  <div aria-hidden="true" style="position: absolute; inset: -80px; background: #FF2D6F; opacity: 0.45; mix-blend-mode: multiply; clip-path: polygon(0% 76%, 16% 66%, 32% 58%, 50% 30%, 68% 58%, 84% 64%, 100% 70%, 100% 100%, 0% 100%); transform: {{L.farR}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -80px; background: #00B4FF; opacity: 0.45; mix-blend-mode: multiply; clip-path: polygon(0% 76%, 16% 66%, 32% 58%, 50% 30%, 68% 58%, 84% 64%, 100% 70%, 100% 100%, 0% 100%); transform: {{L.farC}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -80px; background: #C3C8E6; clip-path: polygon(0% 76%, 16% 66%, 32% 58%, 50% 30%, 68% 58%, 84% 64%, 100% 70%, 100% 100%, 0% 100%); transform: {{L.far}}"></div>
+
+  <div aria-hidden="true" style="position: absolute; inset: -80px; background: #6A73DA; clip-path: polygon(0% 80%, 22% 72%, 45% 79%, 70% 70%, 100% 77%, 100% 100%, 0% 100%); transform: {{L.mid}}"></div>
+
+  <div aria-hidden="true" style="position: absolute; inset: -80px; background: #FF2D6F; opacity: 0.7; clip-path: polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%); transform: {{L.nearR}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -80px; background: #00B4FF; opacity: 0.7; clip-path: polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%); transform: {{L.nearC}}"></div>
+  <div aria-hidden="true" style="position: absolute; inset: -80px; background: #121A8F; clip-path: polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%); transform: {{L.near}}"></div>
+
+  <div style="position: absolute; left: 64px; top: 44px; right: 64px; display: flex; justify-content: space-between; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #3E3E4A">
+    <span>v1 · phase 1</span>
+    <span style="display: flex; align-items: center; gap: 8px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: {{accent}}; opacity: {{pulse}}"></span>顔を追跡中 · eye x {{ex}} mm · y {{ey}} mm</span>
+  </div>
+
+  <div style="position: absolute; left: 64px; top: 104px; display: flex; flex-direction: column; gap: 22px; transform: {{L.word}}">
+    <h1 style="margin: 0; font-family: 'Inter Tight', sans-serif; font-size: 176px; line-height: 0.86; font-weight: 800; letter-spacing: -0.055em; color: #141414; text-shadow: {{caText}}">Madoverse</h1>
+    <div style="display: flex; align-items: baseline; gap: 18px; padding-left: 8px">
+      <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 18px; font-weight: 500">頭を動かすと、窓の向こうが動く。</span>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #3E3E4A">/mado · universe/</span>
+    </div>
+  </div>
+
+  <nav aria-label="メインメニュー" style="position: absolute; right: 64px; top: 128px; width: 400px; display: flex; flex-direction: column; background: rgba(250, 250, 248, 0.9); border-radius: 18px; padding: 10px; border: 1px solid rgba(20, 20, 20, 0.06)">
+    <sc-for list="{{items}}" as="it" hint-placeholder-count="5">
+      <a href="{{it.href}}" onMouseEnter="{{it.enter}}" onMouseLeave="{{it.leave}}" style="display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 0 16px; border-radius: 12px; background: {{it.bg}}; color: #141414; transition: background 0.2s ease">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{it.nC}}; width: 20px">{{it.n}}</span>
+        <span style="flex: 1; display: flex; flex-direction: column; gap: 2px; transform: {{it.shift}}; transition: transform 0.25s ease">
+          <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 20px; font-weight: 700; letter-spacing: -0.01em">{{it.label}}</span>
+          <span style="font-size: 12px; color: #5E5E5A">{{it.sub}}</span>
+        </span>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A; border: 1px solid rgba(20, 20, 20, 0.16); border-radius: 6px; padding: 3px 7px">{{it.key}}</span>
+      </a>
+    </sc-for>
+  </nav>
+
+  <div style="position: absolute; left: 64px; right: 64px; bottom: 44px; display: flex; justify-content: space-between; align-items: flex-end; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #DADCF2">
+    <div style="display: flex; flex-direction: column; gap: 6px">
+      <span>前回の風景</span>
+      <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 15px; font-weight: 500; color: #FFFFFF">#01 富士の見える湖</span>
+    </div>
+    <div style="display: flex; gap: 22px">
+      <span>Window ●</span><span>Studio ●</span><span>esc 終了</span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#D2492A"]},"aberration":{"editor":"range","default":1,"min":0,"max":2,"step":0.1},"$preview":{"width":1512,"height":982}}'>
+var ITEMS = [
+  { n: '01', label: '窓をひらく', sub: 'モードを選び、顔を合わせて始める', key: '↵', href: 'Modes.dc.html' },
+  { n: '02', label: '顔合わせ', sub: '目の位置を合わせてから追跡', key: 'R', href: 'Align.dc.html' },
+  { n: '03', label: 'ライブラリ', sub: '風景を選ぶ', key: 'L', href: 'Library.dc.html' },
+  { n: '04', label: '取り込む', sub: '写真・動画・パノラマ', key: 'I', href: 'Import.dc.html' },
+  { n: '05', label: '設定・診断', sub: '校正・カメラ・画面', key: ',', href: '#settings' }
+];
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { tx: 0, ty: 0, cx: 0, cy: 0, t: 0, ca: 1.5, burst: 0, hover: -1 };
+    this.iv = null;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var dx = 0.32 * Math.sin(t * 0.63) + 0.18 * Math.sin(t * 1.71 + 1.3) + 0.07 * Math.sin(t * 4.1 + 0.4);
+      var dy = 0.22 * Math.sin(t * 0.47 + 2.0) + 0.12 * Math.sin(t * 1.33 + 0.7) + 0.05 * Math.sin(t * 3.3);
+      var gx = st.tx + dx * 0.55;
+      var gy = st.ty + dy * 0.55;
+      var cx = st.cx + (gx - st.cx) * 0.08;
+      var cy = st.cy + (gy - st.cy) * 0.08;
+      var v = Math.sqrt((cx - st.cx) * (cx - st.cx) + (cy - st.cy) * (cy - st.cy));
+      var burst = st.burst * 0.88;
+      if (Math.random() < 0.006) burst = 1;
+      var ca = Math.min(16, 1.2 + v * 320 + burst * 10);
+      self.setState({ t: t, cx: cx, cy: cy, ca: ca, burst: burst });
+    }, 33);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var k = this.props.aberration ?? 1;
+    var ca = st.ca * k;
+    var tr = function (m, off) { return 'translate(' + (st.cx * m + (off || 0)).toFixed(1) + 'px, ' + (st.cy * m * 0.5).toFixed(1) + 'px)'; };
+    return {
+      accent: accent,
+      L: {
+        blob: tr(-6), far: tr(-14), farR: tr(-14, ca * 0.8), farC: tr(-14, -ca * 0.8),
+        mid: tr(-32), near: tr(-64), nearR: tr(-64, ca), nearC: tr(-64, -ca), word: tr(5)
+      },
+      caText: ca.toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.7), ' + (-ca).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.7)',
+      ex: (st.cx >= 0 ? '+' : '') + Math.round(st.cx * 120),
+      ey: (st.cy >= 0 ? '+' : '') + Math.round(-st.cy * 80),
+      pulse: (0.55 + 0.45 * Math.sin(st.t * 4)).toFixed(2),
+      items: ITEMS.map(function (it, i) {
+        var on = i === st.hover;
+        return Object.assign({}, it, {
+          bg: on ? 'rgba(20,20,20,0.06)' : 'transparent',
+          nC: on ? accent : '#5E5E5A',
+          shift: on ? 'translateX(6px)' : 'translateX(0px)',
+          enter: function () { self.setState({ hover: i, burst: 0.6 }); },
+          leave: function () { self.setState({ hover: -1 }); }
+        });
+      }),
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        self.setState({ tx: ((e.clientX - r.left) / r.width) * 2 - 1, ty: ((e.clientY - r.top) / r.height) * 2 - 1 });
+      },
+      onLeave: function () { self.setState({ tx: 0, ty: 0 }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

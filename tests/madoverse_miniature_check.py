@@ -55,6 +55,10 @@ class Miniature(unittest.TestCase):
         report = json.loads(check.stdout)
         self.assertEqual(check.returncode, 0, report)
         self.assertEqual(report["coverage_totals"], {"holes_px": 0, "layer_edge_px": 0, "back_face_px": 0})
+        # The peek mode (manifest v4): level for the lid, the near viewpoint profile, no eye_z_mode of its own.
+        self.assertEqual((manifest["schema_version"], manifest["experience"]), (4, {"mode": "peek"}))
+        self.assertNotIn("eye_z_mode", manifest)
+        self.assertEqual((report["experience"]["mode"], report["turn_with_lid"], report["experience"]["axes"]["viewpoint_profile"]), ("peek", True, "near"))
 
     def test_tilt_turns_the_level_scene(self):
         pack = self.make("t20", "--tilt-deg", "20", "--id", "tilted")
@@ -79,7 +83,10 @@ class Miniature(unittest.TestCase):
             pack = self.make(kind, "--kind", kind, "--far", str(far), "--sky", str(sky), "--far-hfov", "80", "--far-turn", "-2,0", "--horizon-drop", "3")
             manifest = json.loads((pack / "manifest.json").read_text())
             self.assertEqual(manifest["id"], kind.replace("-", "_"))
-            self.assertFalse(manifest["turn_with_lid"])
+            # The door mode (manifest v4, docs/madoverse/modes.md) gives turn_with_lid false and the far profile.
+            self.assertEqual((manifest["schema_version"], manifest["experience"]), (4, {"mode": "door"}))
+            self.assertNotIn("turn_with_lid", manifest)
+            self.assertNotIn("eye_z_mode", manifest)
             self.assertEqual(manifest["screen_tilt_deg"], 0)
             c, s = math.cos(math.radians(-3)), math.sin(math.radians(-3))
             for row, want in zip(manifest["T_W_S"], [[1, 0, 0, 0], [0, c, -s, 0], [0, s, c, 0], [0, 0, 0, 1]]):
@@ -95,7 +102,10 @@ class Miniature(unittest.TestCase):
                 self.assertTrue((pack / path).is_file(), path)
             check = subprocess.run([str(WINDOW), "--validate-pack", str(pack), "--screens", str(SCREENS)], capture_output=True, text=True, timeout=300)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-            self.assertEqual(json.loads(check.stdout)["issues"], [])
+            report = json.loads(check.stdout)
+            self.assertEqual(report["issues"], [])
+            self.assertEqual((report["experience"]["mode"], report["experience"]["source"], report["turn_with_lid"]), ("door", "pack", False))
+            self.assertEqual(report["experience"]["axes"]["viewpoint_profile"], "far")
         run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "nofar"), "--kind", "door-sea"],
                              capture_output=True, text=True, timeout=60)
         self.assertNotEqual(run.returncode, 0, "a door pack needs --far and --sky")

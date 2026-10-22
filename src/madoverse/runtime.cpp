@@ -1,9 +1,11 @@
 #include "madoverse/runtime.hpp"
 
+#include "madoverse/mode.hpp"
 #include "portal/geometry.hpp"
 
 #include <opencv2/core.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -20,6 +22,118 @@ void require(bool ok, const std::string& message) {
     if (!ok) throw std::runtime_error(message);
 }
 
+// The keys of "viewpoint" (and of each viewpoint_profiles entry), in the order they are written.
+const std::vector<std::string> kViewpointKeys{"eye_z_mode", "render_time_extrapolation_ms", "prediction", "display_latency_ms", "display_smoothing_ms", "estimator", "kalman_noise_mm", "kalman_accel", "z_smoothed_gain", "z_smoothing_hz", "z_smoothing_beta", "z_smoothing", "z_kalman_noise_mm", "z_kalman_accel", "z_smoothing_max_hz", "z_speed_slow_mps", "z_speed_fast_mps", "kalman_gate_sigma", "z_step_limit_mm", "edge_extrapolation_ms", "prediction_rest_mps", "prediction_full_mps", "imm_still_mps", "imm_switch_s", "gain", "edge_dim"};
+
+double number(const cv::FileNode& n, const std::string& key) {
+    require(n.isInt() || n.isReal(), "runtime: expected number " + key);
+    const double v = static_cast<double>(n);
+    require(std::isfinite(v), "runtime: nonfinite " + key);
+    return v;
+}
+
+// Reads the keys present in v over c; returns them. Messages name viewpoint.KEY.
+std::vector<std::string> readViewpoint(const cv::FileNode& v, ViewpointSettings& c) {
+    std::vector<std::string> present;
+    for (const auto& n : v) {
+        require(std::find(kViewpointKeys.begin(), kViewpointKeys.end(), n.name()) != kViewpointKeys.end(), "unknown runtime key: viewpoint." + n.name());
+        present.push_back(n.name());
+    }
+    if (!v["eye_z_mode"].empty()) {
+        require(v["eye_z_mode"].isString(), "runtime: viewpoint.eye_z_mode must be a string");
+        c.eyeZMode = static_cast<std::string>(v["eye_z_mode"]);
+    }
+    if (!v["render_time_extrapolation_ms"].empty())
+        c.renderTimeExtrapolationMs = number(v["render_time_extrapolation_ms"], "viewpoint.render_time_extrapolation_ms");
+    if (!v["prediction"].empty()) {
+        require(v["prediction"].isString(), "runtime: viewpoint.prediction must be a string");
+        c.prediction = static_cast<std::string>(v["prediction"]);
+    }
+    if (!v["display_latency_ms"].empty()) c.displayLatencyMs = number(v["display_latency_ms"], "viewpoint.display_latency_ms");
+    if (!v["display_smoothing_ms"].empty()) c.displaySmoothingMs = number(v["display_smoothing_ms"], "viewpoint.display_smoothing_ms");
+    if (!v["z_smoothing"].empty()) {
+        require(v["z_smoothing"].isString(), "runtime: viewpoint.z_smoothing must be a string");
+        c.zSmoothing = static_cast<std::string>(v["z_smoothing"]);
+    }
+    if (!v["estimator"].empty()) {
+        require(v["estimator"].isString(), "runtime: viewpoint.estimator must be a string");
+        c.estimator = static_cast<std::string>(v["estimator"]);
+    }
+    if (!v["kalman_noise_mm"].empty()) {
+        const auto n = v["kalman_noise_mm"];
+        require(n.isSeq() && n.size() == 3, "runtime: viewpoint.kalman_noise_mm must be three numbers");
+        for (int i = 0; i < 3; ++i) c.kalmanNoiseMm[size_t(i)] = number(n[i], "viewpoint.kalman_noise_mm");
+    }
+    if (!v["kalman_accel"].empty()) c.kalmanAccel = number(v["kalman_accel"], "viewpoint.kalman_accel");
+    if (!v["z_smoothed_gain"].empty()) c.zSmoothedGain = number(v["z_smoothed_gain"], "viewpoint.z_smoothed_gain");
+    if (!v["z_smoothing_hz"].empty()) c.zSmoothingHz = number(v["z_smoothing_hz"], "viewpoint.z_smoothing_hz");
+    if (!v["z_smoothing_beta"].empty()) c.zSmoothingBeta = number(v["z_smoothing_beta"], "viewpoint.z_smoothing_beta");
+    if (!v["z_kalman_noise_mm"].empty()) c.zKalmanNoiseMm = number(v["z_kalman_noise_mm"], "viewpoint.z_kalman_noise_mm");
+    if (!v["z_kalman_accel"].empty()) c.zKalmanAccel = number(v["z_kalman_accel"], "viewpoint.z_kalman_accel");
+    if (!v["z_smoothing_max_hz"].empty()) c.zSmoothingMaxHz = number(v["z_smoothing_max_hz"], "viewpoint.z_smoothing_max_hz");
+    if (!v["z_speed_slow_mps"].empty()) c.zSpeedSlowMps = number(v["z_speed_slow_mps"], "viewpoint.z_speed_slow_mps");
+    if (!v["z_speed_fast_mps"].empty()) c.zSpeedFastMps = number(v["z_speed_fast_mps"], "viewpoint.z_speed_fast_mps");
+    if (!v["kalman_gate_sigma"].empty()) c.kalmanGateSigma = number(v["kalman_gate_sigma"], "viewpoint.kalman_gate_sigma");
+    if (!v["z_step_limit_mm"].empty()) c.zStepLimitMm = number(v["z_step_limit_mm"], "viewpoint.z_step_limit_mm");
+    if (!v["edge_extrapolation_ms"].empty()) c.edgeExtrapolationMs = number(v["edge_extrapolation_ms"], "viewpoint.edge_extrapolation_ms");
+    if (!v["prediction_rest_mps"].empty()) c.predictionRestMps = number(v["prediction_rest_mps"], "viewpoint.prediction_rest_mps");
+    if (!v["prediction_full_mps"].empty()) c.predictionFullMps = number(v["prediction_full_mps"], "viewpoint.prediction_full_mps");
+    if (!v["imm_still_mps"].empty()) c.immStillMps = number(v["imm_still_mps"], "viewpoint.imm_still_mps");
+    if (!v["imm_switch_s"].empty()) c.immSwitchS = number(v["imm_switch_s"], "viewpoint.imm_switch_s");
+    if (!v["gain"].empty()) {
+        const auto g = v["gain"];
+        require(g.isSeq() && g.size() == 3, "runtime: viewpoint.gain must be three numbers");
+        for (int i = 0; i < 3; ++i) c.viewpointGain[size_t(i)] = number(g[i], "viewpoint.gain");
+    }
+    if (!v["edge_dim"].empty()) c.edgeDim = number(v["edge_dim"], "viewpoint.edge_dim");
+    return present;
+}
+
+// The given keys of v as a JSON object.
+std::string viewpointJson(const ViewpointSettings& c, const std::vector<std::string>& keys) {
+    std::ostringstream out;
+    out << std::setprecision(10);
+    auto q = [](const std::string& v) { return '"' + v + '"'; };
+    auto triple = [](const std::array<double, 3>& a) {
+        std::ostringstream t;
+        t << std::setprecision(10) << '[' << a[0] << ", " << a[1] << ", " << a[2] << ']';
+        return t.str();
+    };
+    out << '{';
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const std::string& k = keys[i];
+        out << (i ? ", " : "") << q(k) << ": ";
+        if (k == "eye_z_mode") out << q(c.eyeZMode);
+        else if (k == "render_time_extrapolation_ms") out << c.renderTimeExtrapolationMs;
+        else if (k == "prediction") out << q(c.prediction);
+        else if (k == "display_latency_ms") out << c.displayLatencyMs;
+        else if (k == "display_smoothing_ms") out << c.displaySmoothingMs;
+        else if (k == "estimator") out << q(c.estimator);
+        else if (k == "kalman_noise_mm") out << triple(c.kalmanNoiseMm);
+        else if (k == "kalman_accel") out << c.kalmanAccel;
+        else if (k == "z_smoothed_gain") out << c.zSmoothedGain;
+        else if (k == "z_smoothing_hz") out << c.zSmoothingHz;
+        else if (k == "z_smoothing_beta") out << c.zSmoothingBeta;
+        else if (k == "z_smoothing") out << q(c.zSmoothing);
+        else if (k == "z_kalman_noise_mm") out << c.zKalmanNoiseMm;
+        else if (k == "z_kalman_accel") out << c.zKalmanAccel;
+        else if (k == "z_smoothing_max_hz") out << c.zSmoothingMaxHz;
+        else if (k == "z_speed_slow_mps") out << c.zSpeedSlowMps;
+        else if (k == "z_speed_fast_mps") out << c.zSpeedFastMps;
+        else if (k == "kalman_gate_sigma") out << c.kalmanGateSigma;
+        else if (k == "z_step_limit_mm") out << c.zStepLimitMm;
+        else if (k == "edge_extrapolation_ms") out << c.edgeExtrapolationMs;
+        else if (k == "prediction_rest_mps") out << c.predictionRestMps;
+        else if (k == "prediction_full_mps") out << c.predictionFullMps;
+        else if (k == "imm_still_mps") out << c.immStillMps;
+        else if (k == "imm_switch_s") out << c.immSwitchS;
+        else if (k == "gain") out << triple(c.viewpointGain);
+        else if (k == "edge_dim") out << c.edgeDim;
+        else throw std::logic_error("viewpointJson: " + k);
+    }
+    out << '}';
+    return out.str();
+}
 } // namespace
 
 int64_t RuntimeConfig::renderPeriodNs() const { return static_cast<int64_t>(std::llround(1e9 / renderTargetHz)); }
@@ -96,6 +210,22 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     for (double g : c.viewpointGain) require(std::isfinite(g) && g >= 0.5 && g <= 3, "viewpoint.gain must be 0.5..3 per axis");
     require(std::isfinite(c.edgeDim) && c.edgeDim >= 0 && c.edgeDim <= 1, "viewpoint.edge_dim must be 0..1");
     require(std::isfinite(c.motionMaxCostMs) && c.motionMaxCostMs > 0 && c.motionMaxCostMs <= 100, "motion.max_cost_ms must be in (0, 100]");
+    for (const auto& [name, profile] : c.viewpointProfiles) {
+        require(isViewpointProfile(name), "viewpoint_profiles." + name + ": not a profile (far, near or exact)");
+        RuntimeConfig with = c;
+        static_cast<ViewpointSettings&>(with) = profile;
+        with.viewpointProfiles.clear();
+        try {
+            validateRuntimeConfig(with);
+        } catch (const std::exception& e) {
+            throw std::runtime_error("viewpoint_profiles." + name + ": " + e.what());
+        }
+    }
+}
+
+ViewpointSettings RuntimeConfig::viewpointFor(const std::string& profile) const {
+    const auto p = viewpointProfiles.find(profile);
+    return p == viewpointProfiles.end() ? static_cast<const ViewpointSettings&>(*this) : p->second;
 }
 
 RuntimeConfig loadRuntimeConfig(const std::string& path) {
@@ -114,7 +244,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
                                           "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
-                                          "studio_port", "viewpoint", "motion", "screen_tilt", "startup_alignment"};
+                                          "studio_port", "viewpoint", "viewpoint_profiles", "motion", "screen_tilt", "startup_alignment"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -186,57 +316,23 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
         textKey("startup_scene", c.startupScene);
         textKey("scene_transition", c.sceneTransition);
         if (!root["viewpoint"].empty()) {
-            const auto v = root["viewpoint"];
-            require(v.isMap(), "runtime viewpoint must be an object");
-            const std::set<std::string> keys{"eye_z_mode", "render_time_extrapolation_ms", "prediction", "display_latency_ms", "display_smoothing_ms", "estimator", "kalman_noise_mm", "kalman_accel", "z_smoothed_gain", "z_smoothing_hz", "z_smoothing_beta", "z_smoothing", "z_kalman_noise_mm", "z_kalman_accel", "z_smoothing_max_hz", "z_speed_slow_mps", "z_speed_fast_mps", "kalman_gate_sigma", "z_step_limit_mm", "edge_extrapolation_ms", "prediction_rest_mps", "prediction_full_mps", "imm_still_mps", "imm_switch_s", "gain", "edge_dim"};
-            for (const auto& n : v) require(keys.count(n.name()) > 0, "unknown runtime key: viewpoint." + n.name());
-            if (!v["eye_z_mode"].empty()) {
-                require(v["eye_z_mode"].isString(), "runtime: viewpoint.eye_z_mode must be a string");
-                c.eyeZMode = static_cast<std::string>(v["eye_z_mode"]);
+            require(root["viewpoint"].isMap(), "runtime viewpoint must be an object");
+            readViewpoint(root["viewpoint"], c);
+        }
+        if (!root["viewpoint_profiles"].empty()) {
+            const auto profiles = root["viewpoint_profiles"];
+            require(profiles.isMap(), "runtime viewpoint_profiles must be an object");
+            for (const auto& n : profiles) {
+                require(isViewpointProfile(n.name()), "unknown runtime key: viewpoint_profiles." + n.name() + " (far, near or exact)");
+                require(n.isMap(), "runtime viewpoint_profiles." + n.name() + " must be an object");
+                ViewpointSettings profile = c; // over "viewpoint" (read above)
+                try {
+                    c.viewpointProfileKeys[n.name()] = readViewpoint(n, profile);
+                } catch (const std::exception& e) {
+                    throw std::runtime_error("viewpoint_profiles." + n.name() + ": " + e.what());
+                }
+                c.viewpointProfiles[n.name()] = profile;
             }
-            if (!v["render_time_extrapolation_ms"].empty())
-                c.renderTimeExtrapolationMs = number(v["render_time_extrapolation_ms"], "viewpoint.render_time_extrapolation_ms");
-            if (!v["prediction"].empty()) {
-                require(v["prediction"].isString(), "runtime: viewpoint.prediction must be a string");
-                c.prediction = static_cast<std::string>(v["prediction"]);
-            }
-            if (!v["display_latency_ms"].empty()) c.displayLatencyMs = number(v["display_latency_ms"], "viewpoint.display_latency_ms");
-            if (!v["display_smoothing_ms"].empty()) c.displaySmoothingMs = number(v["display_smoothing_ms"], "viewpoint.display_smoothing_ms");
-            if (!v["z_smoothing"].empty()) {
-                require(v["z_smoothing"].isString(), "runtime: viewpoint.z_smoothing must be a string");
-                c.zSmoothing = static_cast<std::string>(v["z_smoothing"]);
-            }
-            if (!v["estimator"].empty()) {
-                require(v["estimator"].isString(), "runtime: viewpoint.estimator must be a string");
-                c.estimator = static_cast<std::string>(v["estimator"]);
-            }
-            if (!v["kalman_noise_mm"].empty()) {
-                const auto n = v["kalman_noise_mm"];
-                require(n.isSeq() && n.size() == 3, "runtime: viewpoint.kalman_noise_mm must be three numbers");
-                for (int i = 0; i < 3; ++i) c.kalmanNoiseMm[size_t(i)] = number(n[i], "viewpoint.kalman_noise_mm");
-            }
-            if (!v["kalman_accel"].empty()) c.kalmanAccel = number(v["kalman_accel"], "viewpoint.kalman_accel");
-            if (!v["z_smoothed_gain"].empty()) c.zSmoothedGain = number(v["z_smoothed_gain"], "viewpoint.z_smoothed_gain");
-            if (!v["z_smoothing_hz"].empty()) c.zSmoothingHz = number(v["z_smoothing_hz"], "viewpoint.z_smoothing_hz");
-            if (!v["z_smoothing_beta"].empty()) c.zSmoothingBeta = number(v["z_smoothing_beta"], "viewpoint.z_smoothing_beta");
-            if (!v["z_kalman_noise_mm"].empty()) c.zKalmanNoiseMm = number(v["z_kalman_noise_mm"], "viewpoint.z_kalman_noise_mm");
-            if (!v["z_kalman_accel"].empty()) c.zKalmanAccel = number(v["z_kalman_accel"], "viewpoint.z_kalman_accel");
-            if (!v["z_smoothing_max_hz"].empty()) c.zSmoothingMaxHz = number(v["z_smoothing_max_hz"], "viewpoint.z_smoothing_max_hz");
-            if (!v["z_speed_slow_mps"].empty()) c.zSpeedSlowMps = number(v["z_speed_slow_mps"], "viewpoint.z_speed_slow_mps");
-            if (!v["z_speed_fast_mps"].empty()) c.zSpeedFastMps = number(v["z_speed_fast_mps"], "viewpoint.z_speed_fast_mps");
-            if (!v["kalman_gate_sigma"].empty()) c.kalmanGateSigma = number(v["kalman_gate_sigma"], "viewpoint.kalman_gate_sigma");
-            if (!v["z_step_limit_mm"].empty()) c.zStepLimitMm = number(v["z_step_limit_mm"], "viewpoint.z_step_limit_mm");
-            if (!v["edge_extrapolation_ms"].empty()) c.edgeExtrapolationMs = number(v["edge_extrapolation_ms"], "viewpoint.edge_extrapolation_ms");
-            if (!v["prediction_rest_mps"].empty()) c.predictionRestMps = number(v["prediction_rest_mps"], "viewpoint.prediction_rest_mps");
-            if (!v["prediction_full_mps"].empty()) c.predictionFullMps = number(v["prediction_full_mps"], "viewpoint.prediction_full_mps");
-            if (!v["imm_still_mps"].empty()) c.immStillMps = number(v["imm_still_mps"], "viewpoint.imm_still_mps");
-            if (!v["imm_switch_s"].empty()) c.immSwitchS = number(v["imm_switch_s"], "viewpoint.imm_switch_s");
-            if (!v["gain"].empty()) {
-                const auto g = v["gain"];
-                require(g.isSeq() && g.size() == 3, "runtime: viewpoint.gain must be three numbers");
-                for (int i = 0; i < 3; ++i) c.viewpointGain[size_t(i)] = number(g[i], "viewpoint.gain");
-            }
-            if (!v["edge_dim"].empty()) c.edgeDim = number(v["edge_dim"], "viewpoint.edge_dim");
         }
         if (!root["motion"].empty()) {
             const auto mo = root["motion"];
@@ -292,18 +388,18 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << ",\n  \"studio_port\": " << c.studioPort
         << ",\n  \"startup_alignment\": " << (c.startupAlignment ? "true" : "false")
         << ",\n  \"screen_tilt\": " << (c.screenTilt == "fixed" ? [&] { std::ostringstream n; n << c.screenTiltFixedDeg; return n.str(); }() : q(c.screenTilt))
-        << ",\n  \"viewpoint\": {\"eye_z_mode\": " << q(c.eyeZMode) << ", \"render_time_extrapolation_ms\": " << c.renderTimeExtrapolationMs
-        << ", \"prediction\": " << q(c.prediction) << ", \"display_latency_ms\": " << c.displayLatencyMs
-        << ", \"display_smoothing_ms\": " << c.displaySmoothingMs << ", \"estimator\": " << q(c.estimator) << ", \"kalman_noise_mm\": ["
-        << c.kalmanNoiseMm[0] << ", " << c.kalmanNoiseMm[1] << ", " << c.kalmanNoiseMm[2] << "], \"kalman_accel\": " << c.kalmanAccel
-        << ", \"z_smoothed_gain\": " << c.zSmoothedGain << ", \"z_smoothing_hz\": " << c.zSmoothingHz << ", \"z_smoothing_beta\": " << c.zSmoothingBeta << ", \"z_smoothing\": " << q(c.zSmoothing)
-        << ", \"z_kalman_noise_mm\": " << c.zKalmanNoiseMm << ", \"z_kalman_accel\": " << c.zKalmanAccel
-        << ", \"z_smoothing_max_hz\": " << c.zSmoothingMaxHz << ", \"z_speed_slow_mps\": " << c.zSpeedSlowMps << ", \"z_speed_fast_mps\": " << c.zSpeedFastMps
-        << ", \"kalman_gate_sigma\": " << c.kalmanGateSigma << ", \"z_step_limit_mm\": " << c.zStepLimitMm
-        << ", \"edge_extrapolation_ms\": " << c.edgeExtrapolationMs << ", \"prediction_rest_mps\": " << c.predictionRestMps
-        << ", \"prediction_full_mps\": " << c.predictionFullMps << ", \"imm_still_mps\": " << c.immStillMps << ", \"imm_switch_s\": " << c.immSwitchS
-        << ", \"gain\": [" << c.viewpointGain[0] << ", " << c.viewpointGain[1] << ", " << c.viewpointGain[2] << "], \"edge_dim\": " << c.edgeDim
-        << "},\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
+        << ",\n  \"viewpoint\": " << viewpointJson(c, kViewpointKeys);
+    if (!c.viewpointProfiles.empty()) {
+        out << ",\n  \"viewpoint_profiles\": {";
+        bool first = true;
+        for (const auto& [name, profile] : c.viewpointProfiles) {
+            const auto keys = c.viewpointProfileKeys.find(name);
+            out << (first ? "" : ", ") << q(name) << ": " << viewpointJson(profile, keys == c.viewpointProfileKeys.end() ? kViewpointKeys : keys->second);
+            first = false;
+        }
+        out << '}';
+    }
+    out << ",\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();
 }
 

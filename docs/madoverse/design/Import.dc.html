@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>取込</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#F4F4F2}
+a{color:#141414;text-decoration:none}a:hover{color:#1F2BE0}
+</style>
+</helmet>
+<div style="min-height: 900px; background: #F4F4F2; color: #141414; font-family: 'Noto Sans JP', 'Inter Tight', sans-serif">
+  <div style="max-width: 1320px; margin: 0 auto; padding: 28px 44px 56px; box-sizing: border-box">
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+      <div style="display: flex; align-items: center; gap: 32px; flex-wrap: wrap">
+        <span style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em">Madoverse</span>
+        <nav aria-label="セクション" style="display: flex; gap: 4px">
+          <a href="Library.dc.html" style="height: 36px; padding: 0 14px; display: flex; align-items: center; border-radius: 999px; font-size: 13px">ライブラリ</a>
+          <a href="#import" aria-current="page" style="height: 36px; padding: 0 14px; display: flex; align-items: center; border-radius: 999px; background: #141414; color: #FAFAF8; font-size: 13px">取込</a>
+          <a href="#trash" style="height: 36px; padding: 0 14px; display: flex; align-items: center; border-radius: 999px; font-size: 13px">ゴミ箱</a>
+        </nav>
+      </div>
+      <div style="display: flex; align-items: center; gap: 6px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{accent}}"></span>Studio 稼働中 · 外部に送りません</div>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px; margin: 64px 0 36px">
+      <div style="display: flex; flex-direction: column; gap: 10px">
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #5E5E5A">02 — 取込</div>
+        <h1 style="margin: 0; font-family: 'Inter Tight', sans-serif; font-size: 96px; line-height: 0.9; font-weight: 800; letter-spacing: -0.04em">{{headline}}</h1>
+      </div>
+      <ol aria-label="手順" style="list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px">
+        <sc-for list="{{steps}}" as="sp" hint-placeholder-count="5">
+          <li aria-current="{{sp.current}}" style="display: flex; flex-direction: column; gap: 8px; width: 112px">
+            <span style="height: 3px; border-radius: 2px; background: {{sp.bar}}; transition: background 0.3s ease"></span>
+            <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{sp.fg}}">{{sp.n}} {{sp.label}}</span>
+          </li>
+        </sc-for>
+      </ol>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start">
+      <div style="flex: 999 1 560px; min-width: 0; background: #FAFAF8; border-radius: 16px; border: 1px solid rgba(20, 20, 20, 0.06); padding: 32px; box-sizing: border-box">
+
+        <sc-if value="{{s1}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; flex-direction: column; gap: 28px">
+            <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: center">
+              <div aria-hidden="true" style="position: relative; width: 240px; height: 160px; border-radius: 10px; overflow: hidden; background: #EDEFF4">
+                <div style="position: absolute; left: 30%; top: 0; width: 70%; height: 80%; border-radius: 50%; background: {{accent}}; opacity: 0.4; filter: blur(26px)"></div>
+                <div style="position: absolute; inset: 0; background: #9AA0C8; clip-path: polygon(0% 58%, 20% 52%, 24% 40%, 28% 52%, 100% 56%, 100% 100%, 0% 100%)"></div>
+                <div style="position: absolute; inset: 0; background: #2A3290; clip-path: polygon(0% 70%, 100% 66%, 100% 100%, 0% 100%)"></div>
+                <div style="position: absolute; inset: 0; background: #141414; clip-path: polygon(52% 68%, 70% 68%, 66% 76%, 55% 76%)"></div>
+              </div>
+              <div style="display: flex; flex-direction: column; gap: 6px">
+                <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">ドロップされた素材</span>
+                <span style="font-size: 20px; font-weight: 700">夕方の港.jpg</span>
+                <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">写真 · [解像度]</span>
+              </div>
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 10px">
+              <span style="font-size: 14px; font-weight: 500">写真の種類</span>
+              <div role="group" aria-label="写真の種類" style="display: flex; flex-wrap: wrap; gap: 6px">
+                <sc-for list="{{projs}}" as="p" hint-placeholder-count="4">
+                  <button type="button" onClick="{{p.pick}}" aria-pressed="{{p.pressed}}" style="height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid {{p.border}}; background: {{p.bg}}; color: {{p.fg}}; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; cursor: pointer">{{p.label}}</button>
+                </sc-for>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid rgba(20, 20, 20, 0.08); border-bottom: 1px solid rgba(20, 20, 20, 0.08)">
+              <div style="display: flex; flex-direction: column; gap: 4px">
+                <span id="mot-label" style="font-size: 14px; font-weight: 500">動きと音を自動で付ける</span>
+                <span style="font-size: 13px; color: #5E5E5A">空・水・植物などを見つけて、雲の流れや水面の揺れ、環境音を割り当てます。</span>
+              </div>
+              <button type="button" role="switch" aria-checked="{{motionAria}}" aria-labelledby="mot-label" onClick="{{toggleMotion}}" style="position: relative; flex: none; width: 40px; height: 24px; border-radius: 999px; border: none; background: {{motionBg}}; cursor: pointer">
+                <span style="position: absolute; top: 3px; left: {{motionKnob}}; width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; transition: left 0.2s ease"></span>
+              </button>
+            </div>
+            <div style="display: flex; justify-content: flex-end"><button type="button" onClick="{{toStep2}}" style="height: 44px; padding: 0 28px; border-radius: 999px; border: none; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">次へ</button></div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{s2}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 22px; max-width: 560px">
+            <label style="display: flex; gap: 12px; align-items: flex-start; font-size: 15px; cursor: pointer">
+              <input type="checkbox" checked="{{rights}}" onChange="{{onRights}}" style="width: 20px; height: 20px; margin: 2px 0 0; accent-color: {{accent}}">
+              <span>自分で撮影した、または利用が許諾されている素材です</span>
+            </label>
+            <sc-if value="{{rightsError}}" hint-placeholder-val="{{ false }}">
+              <span role="alert" style="font-size: 13px; color: #B3261E">素材の権利を確かめて、上の項目にチェックを入れてください。</span>
+            </sc-if>
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #3A3A37">撮影者・作者
+              <input type="text" placeholder="あなたの名前" style="height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(20, 20, 20, 0.18); background: #FFFFFF; font-family: 'Noto Sans JP', sans-serif; font-size: 15px; color: #141414">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #3A3A37">利用条件
+              <input type="text" value="自分で撮影" style="height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(20, 20, 20, 0.18); background: #FFFFFF; font-family: 'Noto Sans JP', sans-serif; font-size: 15px; color: #141414">
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: #3A3A37">題名（任意）
+              <input type="text" placeholder="夕方の港" style="height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid rgba(20, 20, 20, 0.18); background: #FFFFFF; font-family: 'Noto Sans JP', sans-serif; font-size: 15px; color: #141414">
+            </label>
+            <div style="display: flex; justify-content: space-between; gap: 8px; margin-top: 8px">
+              <button type="button" onClick="{{toStep1}}" style="height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid rgba(20, 20, 20, 0.2); background: transparent; color: #141414; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">戻る</button>
+              <button type="button" onClick="{{toStep3}}" style="height: 44px; padding: 0 28px; border-radius: 999px; border: none; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">取り込む</button>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{s3}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 24px">
+            <div style="display: flex; align-items: baseline; justify-content: space-between">
+              <span style="font-family: 'Inter Tight', sans-serif; font-size: 64px; font-weight: 800; letter-spacing: -0.03em">{{totalText}}</span>
+              <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">このMacの中で処理しています</span>
+            </div>
+            <div style="height: 3px; background: rgba(20, 20, 20, 0.1); border-radius: 2px; overflow: hidden"><div style="width: {{totalW}}; height: 3px; background: {{accent}}; transition: width 0.1s linear"></div></div>
+            <ol style="list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column">
+              <sc-for list="{{stages}}" as="g" hint-placeholder-count="5">
+                <li style="display: flex; align-items: center; justify-content: space-between; height: 48px; border-bottom: 1px solid rgba(20, 20, 20, 0.06)">
+                  <span style="display: flex; align-items: center; gap: 14px; font-size: 14px; color: {{g.fg}}">
+                    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A; width: 18px">{{g.n}}</span>{{g.label}}
+                  </span>
+                  <span style="display: flex; align-items: center; gap: 8px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{g.stateC}}">
+                    <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{g.dot}}"></span>{{g.state}}
+                  </span>
+                </li>
+              </sc-for>
+            </ol>
+            <sc-if value="{{procDone}}" hint-placeholder-val="{{ false }}">
+              <div style="display: flex; justify-content: flex-end"><button type="button" onClick="{{toStep4}}" style="height: 44px; padding: 0 28px; border-radius: 999px; border: none; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">プレビューを見る</button></div>
+            </sc-if>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{s4}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 24px">
+            <div style="position: relative; height: 340px; border-radius: 12px; overflow: hidden; background: #EDEFF4">
+              <div aria-hidden="true" style="position: absolute; left: 30%; top: 0; width: 70%; height: 80%; border-radius: 50%; background: {{accent}}; opacity: 0.45; filter: blur(50px); transform: {{pv.b}}"></div>
+              <div aria-hidden="true" style="position: absolute; inset: -40px; background: #9AA0C8; clip-path: polygon(0% 58%, 20% 52%, 24% 38%, 28% 52%, 100% 56%, 100% 100%, 0% 100%); transform: {{pv.f}}"></div>
+              <div aria-hidden="true" style="position: absolute; inset: -40px; background: #2A3290; clip-path: polygon(0% 70%, 100% 66%, 100% 100%, 0% 100%); transform: {{pv.m}}"></div>
+              <div aria-hidden="true" style="position: absolute; inset: -40px; background: #141414; clip-path: polygon(48% 68%, 68% 68%, 64% 78%, 52% 78%); transform: {{pv.n}}"></div>
+              <span style="position: absolute; left: 16px; top: 14px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #141414">プレビュー · 動きを含む</span>
+            </div>
+            <label style="display: flex; align-items: center; gap: 16px; font-size: 13px; color: #3A3A37">視点
+              <input type="range" min="-100" max="100" step="1" value="{{view}}" onChange="{{onView}}" style="flex: 1; accent-color: {{accent}}">
+              <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A; width: 44px; text-align: right">{{viewText}}</span>
+            </label>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+              <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A; width: 100%">見つけた要素</span>
+              <sc-for list="{{found}}" as="fd" hint-placeholder-count="4">
+                <span style="height: 32px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 999px; border: 1px solid rgba(20, 20, 20, 0.14); font-size: 13px">{{fd.name}}<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{fd.what}}</span></span>
+              </sc-for>
+            </div>
+            <div style="display: flex; justify-content: space-between; gap: 8px">
+              <button type="button" onClick="{{discard}}" style="height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid rgba(20, 20, 20, 0.2); background: transparent; color: #141414; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">破棄</button>
+              <button type="button" onClick="{{toStep5}}" style="height: 44px; padding: 0 28px; border-radius: 999px; border: none; background: {{accent}}; color: #FFFFFF; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">承認して窓に表示</button>
+            </div>
+          </div>
+        </sc-if>
+
+        <sc-if value="{{s5}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 20px; padding: 24px 0">
+            <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #5E5E5A">#05 · 写真 · D2</span>
+            <span style="font-family: 'Inter Tight', sans-serif; font-size: 72px; font-weight: 800; letter-spacing: -0.035em; line-height: 0.95">夕方の港</span>
+            <p style="margin: 0; font-size: 15px; line-height: 1.8; color: #3A3A37">ライブラリに登録し、窓を新しい風景に差し替えました。</p>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+              <a href="Library.dc.html" style="height: 44px; padding: 0 24px; display: flex; align-items: center; border-radius: 999px; background: #141414; color: #FAFAF8; font-size: 14px">ライブラリへ</a>
+              <button type="button" onClick="{{restart}}" style="height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid rgba(20, 20, 20, 0.2); background: transparent; color: #141414; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; cursor: pointer">もう1枚取り込む</button>
+            </div>
+          </div>
+        </sc-if>
+      </div>
+
+      <aside aria-label="いまの窓" style="flex: 1 1 280px; min-width: 0; max-width: 360px; display: flex; flex-direction: column; gap: 14px">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">いまの窓</span>
+        <div aria-hidden="true" style="position: relative; height: 170px; border-radius: 12px; overflow: hidden; background: {{nowSky}}">
+          <div style="position: absolute; left: 40%; top: 4%; width: 60%; height: 80%; border-radius: 50%; background: {{nowBlob}}; opacity: 0.5; filter: blur(28px)"></div>
+          <div style="position: absolute; inset: 0; background: {{nowFar}}; clip-path: {{nowFarClip}}"></div>
+          <div style="position: absolute; inset: 0; background: {{nowNear}}; clip-path: polygon(0% 88%, 100% 82%, 100% 100%, 0% 100%)"></div>
+        </div>
+        <span style="font-size: 15px; font-weight: 500">{{nowTitle}}</span>
+        <p style="margin: 0; font-size: 13px; line-height: 1.7; color: #5E5E5A">取込の間も、窓は止まらずに今の風景を映し続けます。承認するまで差し替えません。</p>
+      </aside>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#D2492A"]},"$preview":{"width":1320,"height":900}}'>
+var STEPS = ['素材', '権利', '奥行き化', 'プレビュー', '登録'];
+var STAGES = ['素材の検査', '奥行きの推定', '領域の分割', '動きと音の割り当て', 'パックにまとめる'];
+var PROJS = ['自動', '普通の写真', '円筒パノラマ', '360度パノラマ'];
+var HEAD = ['Drop.', 'Rights.', 'Depth.', 'Look.', 'Added.'];
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { step: 1, proj: '自動', motion: true, rights: false, rightsError: false, prog: 0, view: 0 };
+    this.iv = null;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      if (self.state.step === 3 && self.state.prog < 100) self.setState({ prog: Math.min(100, self.state.prog + 1) });
+    }, 60);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var go = function (n) { return function () { self.setState({ step: n }); }; };
+    var per = 100 / STAGES.length;
+    var v = st.view / 100;
+    var t = function (k) { return 'translateX(' + (v * k).toFixed(1) + 'px)'; };
+    var done = st.step >= 5;
+    return {
+      accent: accent,
+      headline: HEAD[st.step - 1],
+      s1: st.step === 1, s2: st.step === 2, s3: st.step === 3, s4: st.step === 4, s5: st.step === 5,
+      steps: STEPS.map(function (l, k) {
+        var n = k + 1;
+        return { n: '0' + n, label: l, current: n === st.step ? 'step' : 'false',
+          bar: n <= st.step ? (n === st.step ? accent : '#141414') : 'rgba(20,20,20,0.12)',
+          fg: n === st.step ? '#141414' : '#5E5E5A' };
+      }),
+      projs: PROJS.map(function (p) {
+        var on = p === st.proj;
+        return { label: p, pressed: on ? 'true' : 'false', bg: on ? '#141414' : 'transparent', fg: on ? '#FAFAF8' : '#141414', border: on ? '#141414' : 'rgba(20,20,20,0.2)',
+          pick: function () { self.setState({ proj: p }); } };
+      }),
+      motionAria: st.motion ? 'true' : 'false',
+      motionBg: st.motion ? accent : '#B8B8B2',
+      motionKnob: st.motion ? '19px' : '3px',
+      toggleMotion: function () { self.setState({ motion: !st.motion }); },
+      rights: st.rights,
+      rightsError: st.rightsError,
+      onRights: function (e) { self.setState({ rights: e.target.checked, rightsError: false }); },
+      toStep1: go(1), toStep2: go(2), toStep4: go(4), toStep5: go(5),
+      toStep3: function () {
+        if (!self.state.rights) { self.setState({ rightsError: true }); return; }
+        self.setState({ step: 3, prog: 0 });
+      },
+      totalText: st.prog + '%',
+      totalW: st.prog + '%',
+      procDone: st.prog >= 100,
+      stages: STAGES.map(function (l, k) {
+        var lo = k * per, hi = (k + 1) * per;
+        var s = st.prog >= hi ? 'done' : (st.prog > lo ? 'run' : 'wait');
+        var skip = !st.motion && k === 3;
+        return { n: '0' + (k + 1), label: l,
+          state: skip ? '省略' : (s === 'done' ? '完了' : (s === 'run' ? Math.round((st.prog - lo) / per * 100) + '%' : '待機')),
+          dot: skip ? 'transparent' : (s === 'done' ? '#141414' : (s === 'run' ? accent : 'rgba(20,20,20,0.15)')),
+          stateC: s === 'run' ? accent : '#5E5E5A',
+          fg: s === 'wait' ? '#5E5E5A' : '#141414' };
+      }),
+      view: st.view,
+      viewText: (st.view > 0 ? '右 ' : (st.view < 0 ? '左 ' : '')) + Math.abs(st.view),
+      onView: function (e) { self.setState({ view: Number(e.target.value) }); },
+      pv: { b: t(-6), f: t(-16), m: t(-34), n: t(-70) },
+      found: st.motion
+        ? [{ name: '空', what: '雲が流れる' }, { name: '水', what: '水面が揺れる' }, { name: '音', what: '港の波' }, { name: '音', what: '遠くの街' }]
+        : [{ name: '動き', what: 'なし' }],
+      discard: function () { self.setState({ step: 1, prog: 0, rights: false }); },
+      restart: function () { self.setState({ step: 1, prog: 0, rights: false, view: 0 }); },
+      nowSky: done ? '#EDEFF4' : '#EEF0F5',
+      nowBlob: accent,
+      nowFar: done ? '#9AA0C8' : '#6A73DA',
+      nowFarClip: done ? 'polygon(0% 58%, 20% 52%, 24% 38%, 28% 52%, 100% 56%, 100% 100%, 0% 100%)' : 'polygon(0% 76%, 32% 58%, 50% 30%, 68% 58%, 100% 70%, 100% 100%, 0% 100%)',
+      nowNear: done ? '#2A3290' : '#121A8F',
+      nowTitle: done ? '夕方の港' : '富士の見える湖'
+    };
+  }
+}
+</script>
+</body>
+</html>

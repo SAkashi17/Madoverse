@@ -1,0 +1,575 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://madoverse.local/schemas/manifest-v4.schema.json",
+  "title": "Madoverse scene pack manifest v4",
+  "description": "SPEC chapter 6, docs/madoverse/pack-format.md and docs/madoverse/modes.md. v4 is v3 with the experience mode: \"experience\" names one of the Window's built-in modes (door, peek, surround, trick) and may override some of its axes; the mode's orientation gives turn_with_lid when the manifest does not, and its viewpoint profile (runtime viewpoint_profiles) gives eye_z_mode when the manifest does not. The Window's parser (src/madoverse/pack.cpp, src/madoverse/mode.cpp) is the reference.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "version",
+    "representation",
+    "depth_level",
+    "origin",
+    "world_units",
+    "supported_eye_volume",
+    "assets",
+    "nodes",
+    "experience"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 4
+    },
+    "id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "representation": {
+      "enum": [
+        "planar_video",
+        "panorama_video",
+        "layered_scene_video",
+        "layered_scene_image",
+        "world_scene"
+      ]
+    },
+    "depth_level": {
+      "enum": [
+        "D0",
+        "D1",
+        "D2",
+        "D3"
+      ]
+    },
+    "origin": {
+      "enum": [
+        "authored",
+        "imported",
+        "generated"
+      ]
+    },
+    "world_units": {
+      "const": "meters"
+    },
+    "T_W_S": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "items": {
+          "type": "number"
+        }
+      }
+    },
+    "source_camera": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hfov_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 360
+        },
+        "hfov_source": {
+          "enum": [
+            "metadata",
+            "user",
+            "specified",
+            "estimated",
+            "measured"
+          ]
+        }
+      }
+    },
+    "supported_eye_volume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_m",
+        "max_m"
+      ],
+      "properties": {
+        "min_m": {
+          "$ref": "#/$defs/vec3"
+        },
+        "max_m": {
+          "$ref": "#/$defs/vec3"
+        }
+      }
+    },
+    "experience": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "door",
+            "peek",
+            "surround",
+            "trick"
+          ]
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "frame": {
+              "enum": [
+                "window",
+                "box"
+              ]
+            },
+            "depth": {
+              "enum": [
+                "far",
+                "near",
+                "mixed"
+              ]
+            },
+            "scale": {
+              "enum": [
+                "life",
+                "miniature"
+              ]
+            },
+            "orientation": {
+              "enum": [
+                "upright",
+                "gravity"
+              ]
+            },
+            "inputs": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "head",
+                  "hand",
+                  "face"
+                ]
+              },
+              "contains": {
+                "const": "head"
+              }
+            },
+            "surfaces": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "min": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4
+                },
+                "recommended": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 4
+                }
+              }
+            },
+            "viewpoint_profile": {
+              "enum": [
+                "far",
+                "near",
+                "exact"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "eye_z_mode": {
+      "enum": [
+        "fixed",
+        "smoothed",
+        "tracked"
+      ],
+      "description": "SPEC 10.6. Omitted: the Window decides from the nearest geometry seen through a required surface (>= 1.5 m fixed, 0.5-1.5 m smoothed, < 0.5 m tracked)."
+    },
+    "turn_with_lid": {
+      "type": "boolean",
+      "description": "Default true. false: the Window never turns this scene for the lid (runtime screen_tilt): a Door-mode landscape is drawn as through an upright window, its horizon at the eye's height."
+    },
+    "screen_tilt_deg": {
+      "type": "number",
+      "minimum": -30,
+      "maximum": 60,
+      "description": "How far back the anchor screen leaned (degrees from vertical) when T_W_S was made; 0 (default): upright. With runtime screen_tilt lid_sensor (or a number) the Window turns the scene about the anchor screen's horizontal centre line by the difference, so a level scene stays level as the lid moves."
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "duration_ns",
+        "loop"
+      ],
+      "properties": {
+        "duration_ns": {
+          "$ref": "#/$defs/nanoseconds"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "loop_trim_last_frame": {
+          "type": "boolean"
+        },
+        "loop_crossfade_ns": {
+          "const": "0"
+        }
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/asset"
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/node"
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coverage_ratio": {
+          "$ref": "#/$defs/ratio"
+        },
+        "inpainted_ratio": {
+          "$ref": "#/$defs/ratio"
+        },
+        "outpainted_ratio": {
+          "$ref": "#/$defs/ratio"
+        },
+        "scale_source": {
+          "enum": [
+            "measured",
+            "estimated",
+            "authored",
+            "unknown"
+          ]
+        },
+        "approximations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "motion_file": {
+      "$ref": "#/$defs/path",
+      "description": "motion.json (SPEC 6.7, schemas/motion.schema.json)"
+    },
+    "sound_file": {
+      "$ref": "#/$defs/path",
+      "description": "sound.json (SPEC 6.8)"
+    },
+    "provenance_file": {
+      "$ref": "#/$defs/path"
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "pattern": "^/"
+          },
+          {
+            "pattern": "(^|/)\\.\\.(/|$)"
+          }
+        ]
+      }
+    },
+    "vec3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    },
+    "rect": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": {
+        "type": "number"
+      }
+    },
+    "ratio": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "nanoseconds": {
+      "description": "Integer nanoseconds; strings keep values beyond 2^53 exact.",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,18})$"
+        },
+        {
+          "type": "integer",
+          "minimum": 0
+        }
+      ]
+    },
+    "asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "path"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "kind": {
+          "enum": [
+            "video",
+            "audio",
+            "image"
+          ]
+        },
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "timeline_offset_ns": {
+          "const": "0"
+        },
+        "alpha": {
+          "enum": [
+            "none",
+            "straight",
+            "premultiplied"
+          ]
+        },
+        "transfer": {
+          "type": "string"
+        },
+        "projection": {
+          "enum": [
+            "planar",
+            "equirectangular_360x180",
+            "cylindrical"
+          ]
+        },
+        "matrix": {
+          "type": "string"
+        },
+        "range": {
+          "enum": [
+            "limited",
+            "full"
+          ]
+        },
+        "color_primaries": {
+          "type": "string"
+        },
+        "hfov_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 360,
+          "description": "cylindrical images"
+        },
+        "vfov_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 180,
+          "description": "cylindrical images"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "projection": {
+                "const": "cylindrical"
+              }
+            },
+            "required": [
+              "projection"
+            ]
+          },
+          "then": {
+            "required": [
+              "hfov_deg",
+              "vfov_deg"
+            ],
+            "properties": {
+              "kind": {
+                "const": "image"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "geometry"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "geometry": {
+          "enum": [
+            "plane",
+            "mesh",
+            "infinite_direction_background"
+          ]
+        },
+        "asset_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "mesh": {
+          "type": "string",
+          "pattern": "\\.(mesh|glb)$"
+        },
+        "corners_m": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bottom_left",
+            "bottom_right",
+            "top_left"
+          ],
+          "properties": {
+            "bottom_left": {
+              "$ref": "#/$defs/vec3"
+            },
+            "bottom_right": {
+              "$ref": "#/$defs/vec3"
+            },
+            "top_left": {
+              "$ref": "#/$defs/vec3"
+            }
+          }
+        },
+        "uv_space": {
+          "enum": [
+            "unit",
+            "video"
+          ]
+        },
+        "uv_rect": {
+          "$ref": "#/$defs/rect"
+        },
+        "plate_rect_px": {
+          "$ref": "#/$defs/rect"
+        },
+        "dynamic_mask": {
+          "$ref": "#/$defs/path"
+        },
+        "dynamic_asset_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "matte_asset_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "inpaint_mask": {
+          "$ref": "#/$defs/path"
+        },
+        "outpaint_mask": {
+          "$ref": "#/$defs/path"
+        },
+        "opaque": {
+          "type": "boolean"
+        },
+        "screen_clipped": {
+          "type": "boolean",
+          "description": "Continues in front of the screen on purpose and is cut by the screen plane (a miniature's box); the in-front check leaves it out."
+        },
+        "grabbable": {
+          "type": "boolean",
+          "description": "A mesh node the viewer may take hold of with a hand and move (the Window's hand interaction)."
+        },
+        "alpha_mask": {
+          "$ref": "#/$defs/path",
+          "description": "coverage of the main image (a shared plate cut into layers); not opaque"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "geometry": {
+                "const": "plane"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "asset_id",
+              "corners_m"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "geometry": {
+                "const": "mesh"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "mesh"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "geometry": {
+                "const": "infinite_direction_background"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "asset_id"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

@@ -6,6 +6,7 @@
 // the read-only library, and the eye point sets P7 / P15. The format is documented in
 // docs/madoverse/pack-format.md and schemas/manifest-v2.schema.json.
 #include "madoverse/geometry.hpp"
+#include "madoverse/mode.hpp"
 
 #include <array>
 #include <cstdint>
@@ -51,7 +52,7 @@ struct PackNode {
 };
 
 struct PackManifest {
-    int schemaVersion = 2;            // 2 or 3 (SPEC 6.4: 3 adds image-based D2, motion and sound)
+    int schemaVersion = 2;            // 2, 3 or 4 (SPEC 6.4: 3 adds image-based D2, motion and sound; 4 the experience mode)
     std::string id, title;
     uint64_t version = 0;
     std::string representation, depthLevel, origin;
@@ -63,6 +64,8 @@ struct PackManifest {
     std::optional<std::string> eyeZMode; // fixed | smoothed | tracked (SPEC 6.4, 10.6); unset: from the geometry
     double screenTiltDeg = 0;         // how far back the anchor screen leaned for T_W_S (0: upright; runtime screen_tilt)
     bool turnWithLid = true;          // false: never turned for the lid (a Door-mode landscape, drawn as through an upright window)
+    // v4 "experience" (docs/madoverse/modes.md); v2 and v3: inferred from turn_with_lid and the nodes.
+    PackExperience experience;
     bool hasTimeline = false;
     int64_t durationNs = 0;
     bool loop = true, loopTrimLastFrame = false;

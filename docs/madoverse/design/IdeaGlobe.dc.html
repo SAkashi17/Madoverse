@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>地球儀から選ぶ</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" onMouseUp="{{onUp}}" onMouseLeave="{{onLeave}}" style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: #0B0E24; color: #F2F2F0; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif; user-select: none">
+  <sc-for list="{{stars}}" as="s" hint-placeholder-count="0">
+    <div aria-hidden="true" style="position: absolute; left: {{s.x}}; top: {{s.y}}; width: {{s.r}}; height: {{s.r}}; border-radius: 50%; background: #FFFFFF; opacity: {{s.o}}; transform: {{starT}}"></div>
+  </sc-for>
+  <div aria-hidden="true" style="position: absolute; left: 700px; top: 160px; width: 620px; height: 620px; border-radius: 50%; background: {{accent}}; opacity: 0.45; filter: blur(110px); transform: {{glowT}}"></div>
+
+  <div onMouseDown="{{onDown}}" style="position: absolute; left: 650px; top: 170px; width: 660px; height: 660px; border-radius: 50%; background: #141A52; box-shadow: inset -40px -30px 80px rgba(0, 0, 0, 0.45), inset 20px 20px 60px rgba(120, 130, 255, 0.18); cursor: grab; transform: {{globeT}}">
+    <svg aria-hidden="true" viewBox="-330 -330 660 660" width="660" height="660" style="position: absolute; inset: 0">
+      <path d="{{grat}}" fill="none" stroke="rgba(195, 200, 240, 0.32)" stroke-width="1"></path>
+      <path d="{{equator}}" fill="none" stroke="rgba(195, 200, 240, 0.6)" stroke-width="1.2"></path>
+    </svg>
+    <sc-for list="{{pins}}" as="p" hint-placeholder-count="7">
+      <sc-if value="{{p.vis}}" hint-placeholder-val="{{ true }}">
+        <button type="button" onClick="{{p.pick}}" onMouseDown="{{stop}}" onMouseEnter="{{p.enter}}" onMouseLeave="{{p.leave}}" aria-label="{{p.aria}}" style="position: absolute; left: {{p.x}}; top: {{p.y}}; width: 44px; height: 44px; margin: -22px 0 0 -22px; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: {{p.o}}">
+          <span style="width: {{p.size}}; height: {{p.size}}; border-radius: 50%; background: {{p.c}}; box-shadow: 0 0 0 {{p.ring}} rgba(255, 255, 255, 0.25), 0 0 18px {{p.glow}}"></span>
+        </button>
+        <sc-if value="{{p.label}}" hint-placeholder-val="{{ false }}">
+          <span style="position: absolute; left: {{p.lx}}; top: {{p.y}}; transform: translateY(-50%); padding: 4px 10px; border-radius: 999px; background: rgba(250, 250, 248, 0.95); color: #141414; font-family: 'Noto Sans JP', sans-serif; font-size: 12px; white-space: nowrap; pointer-events: none">{{p.title}}</span>
+        </sc-if>
+      </sc-if>
+    </sc-for>
+  </div>
+
+  <div style="position: absolute; left: 64px; top: 56px; display: flex; flex-direction: column; gap: 18px; width: 470px">
+    <span style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em">Madoverse</span>
+    <span style="margin-top: 40px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #B5B8D0">Idea C — 地球儀から選ぶ</span>
+    <h1 style="margin: 0; font-size: 88px; line-height: 0.9; font-weight: 800; letter-spacing: -0.045em; white-space: pre-line">Travel
+by globe.</h1>
+    <p style="margin: 0; font-family: 'Noto Sans JP', sans-serif; font-size: 15px; line-height: 1.8; color: #C9CCE0">取り込んだ風景を、撮った場所に置く。地球儀を回して、ひらきたい窓を選ぶ。</p>
+  </div>
+
+  <div role="listbox" aria-label="場所" style="position: absolute; left: 52px; top: 480px; width: 470px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 12px; box-sizing: border-box">
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="7">
+      <button type="button" role="option" aria-selected="{{r.selected}}" onClick="{{r.pick}}" style="display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 0 12px; border: none; border-radius: 10px; background: {{r.bg}}; color: #F2F2F0; text-align: left; cursor: pointer; font-family: 'Noto Sans JP', sans-serif">
+        <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{r.dot}}"></span>
+        <span style="flex: 1; font-size: 14px">{{r.title}}</span>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #B5B8D0">{{r.coord}}</span>
+      </button>
+    </sc-for>
+  </div>
+  <div style="position: absolute; left: 64px; bottom: 56px; display: flex; flex-direction: column; gap: 10px">
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #B5B8D0">場所のない風景</span>
+    <span style="display: flex; gap: 6px">
+      <span style="height: 30px; padding: 0 12px; display: flex; align-items: center; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.2); font-family: 'Noto Sans JP', sans-serif; font-size: 12px">浮かぶ島</span>
+      <span style="height: 30px; padding: 0 12px; display: flex; align-items: center; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.2); font-family: 'Noto Sans JP', sans-serif; font-size: 12px">小さな惑星</span>
+      <span style="height: 30px; padding: 0 12px; display: flex; align-items: center; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.2); font-family: 'Noto Sans JP', sans-serif; font-size: 12px">水槽</span>
+    </span>
+  </div>
+
+  <sc-if value="{{hasSel}}" hint-placeholder-val="{{ true }}">
+    <div style="position: absolute; left: 1150px; top: 600px; width: 320px; display: flex; flex-direction: column; gap: 14px; padding: 14px; box-sizing: border-box; border-radius: 20px; background: rgba(250, 250, 248, 0.97); color: #141414; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35)">
+      <div aria-hidden="true" style="position: relative; height: 150px; border-radius: 10px; overflow: hidden; background: {{d.sky}}">
+        <div style="position: absolute; left: 40%; top: 0; width: 60%; height: 80%; border-radius: 50%; background: {{d.blob}}; opacity: 0.5; filter: blur(24px)"></div>
+        <div style="position: absolute; inset: -20px; background: {{d.far}}; clip-path: polygon(0% 76%, 32% 58%, 50% 34%, 68% 58%, 100% 70%, 100% 100%, 0% 100%); transform: {{thumbF}}"></div>
+        <div style="position: absolute; inset: -20px; background: {{d.near}}; clip-path: polygon(0% 88%, 40% 82%, 100% 86%, 100% 100%, 0% 100%); transform: {{thumbN}}"></div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 20px; font-weight: 700">{{d.title}}</span>
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{d.coord}} · 場所は{{d.src}}</span>
+      </div>
+      <a href="Main.dc.html" style="height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 999px; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 14px">この窓をひらく</a>
+    </div>
+  </sc-if>
+
+  <span style="position: absolute; right: 48px; top: 56px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #B5B8D0">ドラッグで回す · 点を押すとその場所へ</span>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#3B46E6","#E8743B"]},"$preview":{"width":1512,"height":982}}'>
+var R = 330;
+var PLACES = [
+  { title: '富士の見える湖', lat: 35.4, lon: 138.7, src: '写真の位置情報から', sky: '#EEF0F5', blob: '#3B46E6', far: '#6A73DA', near: '#121A8F' },
+  { title: '夕方の港', lat: 34.68, lon: 135.19, src: '地図で指定', sky: '#F0B089', blob: '#E8743B', far: '#9C85B6', near: '#1A1550' },
+  { title: '雪の森', lat: 43.06, lon: 141.35, src: '写真の位置情報から', sky: '#F2F4F8', blob: '#FFFFFF', far: '#C9D0E4', near: '#3A4170' },
+  { title: '夜の海', lat: 26.21, lon: 127.68, src: '写真の位置情報から', sky: '#0E1030', blob: '#1F2BE0', far: '#1B2263', near: '#0A0C22' },
+  { title: '砂丘', lat: 35.54, lon: 134.23, src: '地図で指定', sky: '#EEF0F5', blob: '#8F96E8', far: '#9BA2DE', near: '#4B53B8' },
+  { title: '雨の街', lat: 35.68, lon: 139.76, src: '写真の位置情報から', sky: '#D9DDE8', blob: '#FFFFFF', far: '#8E95B5', near: '#2B2F48' },
+  { title: '青い湾', lat: 36.39, lon: 25.46, src: '地図で指定', sky: '#E4E8F6', blob: '#3B46E6', far: '#3C47D0', near: '#0D137A' }
+];
+var STARS = [];
+for (var i = 0; i < 70; i++) { var a = Math.sin(i * 12.9898) * 43758.5453, b = Math.sin(i * 78.233) * 12345.678; STARS.push({ x: ((a - Math.floor(a)) * 100).toFixed(1) + '%', y: ((b - Math.floor(b)) * 100).toFixed(1) + '%', r: (1 + (i % 3)) + 'px', ph: i }); }
+var D2R = Math.PI / 180;
+function proj(lat, lon, lat0, lon0) {
+  var p = lat * D2R, l = (lon - lon0) * D2R, p0 = lat0 * D2R;
+  var cosc = Math.sin(p0) * Math.sin(p) + Math.cos(p0) * Math.cos(p) * Math.cos(l);
+  return { x: R * Math.cos(p) * Math.sin(l), y: -R * (Math.cos(p0) * Math.sin(p) - Math.sin(p0) * Math.cos(p) * Math.cos(l)), v: cosc };
+}
+function line(pts, lat0, lon0) {
+  var d = '', pen = false;
+  pts.forEach(function (q) {
+    var s = proj(q[0], q[1], lat0, lon0);
+    if (s.v > 0) { d += (pen ? ' L' : ' M') + s.x.toFixed(1) + ' ' + s.y.toFixed(1); pen = true; } else pen = false;
+  });
+  return d;
+}
+function fmt(lat, lon) { return Math.abs(lat).toFixed(2) + '°' + (lat >= 0 ? 'N' : 'S') + ' ' + Math.abs(lon).toFixed(2) + '°' + (lon >= 0 ? 'E' : 'W'); }
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { t: 0, tx: 0, ty: 0, cx: 0, cy: 0, lon0: 120, tlon0: 120, lat0: 24, tlat0: 24, sel: 0, hover: -1 };
+    this.iv = null;
+    this.drag = null;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var dx = 0.3 * Math.sin(t * 0.63) + 0.16 * Math.sin(t * 1.71 + 1.3);
+      var dy = 0.2 * Math.sin(t * 0.47 + 2.0) + 0.1 * Math.sin(t * 1.33 + 0.7);
+      var tl = st.tlon0 + (self.drag || st.hover >= 0 ? 0 : 0.04);
+      self.setState({ t: t, cx: st.cx + (st.tx + dx * 0.45 - st.cx) * 0.08, cy: st.cy + (st.ty + dy * 0.45 - st.cy) * 0.08,
+        tlon0: tl, lon0: st.lon0 + (tl - st.lon0) * 0.12, lat0: st.lat0 + (st.tlat0 - st.lat0) * 0.12 });
+    }, 33);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var lat0 = st.lat0 + st.cy * -8, lon0 = st.lon0 + st.cx * 6;
+    var grat = '';
+    for (var lo = -180; lo < 180; lo += 20) { var m = []; for (var la = -84; la <= 84; la += 4) m.push([la, lo]); grat += line(m, lat0, lon0); }
+    for (var la2 = -60; la2 <= 60; la2 += 20) { if (la2 === 0) continue; var p = []; for (var lo2 = -180; lo2 <= 180; lo2 += 4) p.push([la2, lo2]); grat += line(p, lat0, lon0); }
+    var eq = []; for (var lo3 = -180; lo3 <= 180; lo3 += 4) eq.push([0, lo3]);
+    var d = PLACES[st.sel >= 0 ? st.sel : 0];
+    var tr = function (k) { return 'translate(' + (st.cx * k).toFixed(1) + 'px, ' + (st.cy * k * 0.5).toFixed(1) + 'px)'; };
+    return {
+      accent: accent,
+      grat: grat,
+      equator: line(eq, lat0, lon0),
+      starT: tr(-4),
+      glowT: tr(-10),
+      globeT: tr(-18),
+      stars: STARS.map(function (s) { return { x: s.x, y: s.y, r: s.r, o: (0.3 + 0.3 * Math.sin(st.t * 1.5 + s.ph)).toFixed(2) }; }),
+      pins: PLACES.map(function (pl, i) {
+        var s = proj(pl.lat, pl.lon, lat0, lon0);
+        var on = i === st.sel, hov = i === st.hover;
+        var big = on || hov;
+        return {
+          vis: s.v > 0.02, x: (330 + s.x).toFixed(1) + 'px', y: (330 + s.y).toFixed(1) + 'px', lx: (330 + s.x + 18).toFixed(1) + 'px',
+          o: (0.4 + s.v * 0.6).toFixed(2), size: big ? '14px' : '9px', ring: big ? '6px' : '3px',
+          c: on ? accent : '#FFFFFF', glow: on ? accent : 'rgba(255,255,255,0.6)', label: big, title: pl.title, aria: pl.title + '（' + fmt(pl.lat, pl.lon) + '）',
+          pick: function () { self.setState({ sel: i, tlon0: pl.lon, tlat0: Math.max(-10, Math.min(55, pl.lat * 0.8)) }); },
+          enter: function () { self.setState({ hover: i }); },
+          leave: function () { self.setState({ hover: -1 }); }
+        };
+      }),
+      rows: PLACES.map(function (pl, i) {
+        var on = i === st.sel;
+        return { title: pl.title, coord: fmt(pl.lat, pl.lon), selected: on ? 'true' : 'false', bg: on ? 'rgba(255,255,255,0.1)' : 'transparent', dot: on ? accent : 'rgba(255,255,255,0.4)',
+          pick: function () { self.setState({ sel: i, tlon0: pl.lon, tlat0: Math.max(-10, Math.min(55, pl.lat * 0.8)) }); } };
+      }),
+      hasSel: st.sel >= 0,
+      d: Object.assign({}, d, { coord: fmt(d.lat, d.lon) }),
+      thumbF: tr(-6), thumbN: tr(-14),
+      stop: function (e) { e.stopPropagation(); },
+      onDown: function (e) { self.drag = { x: e.clientX, y: e.clientY, l0: self.state.tlon0, a0: self.state.tlat0 }; },
+      onUp: function () { self.drag = null; },
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        var upd = { tx: ((e.clientX - r.left) / r.width) * 2 - 1, ty: ((e.clientY - r.top) / r.height) * 2 - 1 };
+        if (self.drag) {
+          upd.tlon0 = self.drag.l0 - (e.clientX - self.drag.x) * 0.3;
+          upd.tlat0 = Math.max(-30, Math.min(70, self.drag.a0 + (e.clientY - self.drag.y) * 0.25));
+        }
+        self.setState(upd);
+      },
+      onLeave: function () { self.drag = null; self.setState({ tx: 0, ty: 0 }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

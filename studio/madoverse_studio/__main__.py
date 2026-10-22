@@ -48,6 +48,25 @@ def _value(text: str):
         return text
 
 
+def _stop_with_parent(stop: threading.Event) -> None:
+    """Started by Madoverse.app (MADOVERSE_PARENT_PID, docs/madoverse/app-ui.md): stop when the app is gone,
+    even if it could not stop us (a crash)."""
+    import os
+    try:
+        parent = int(os.environ.get("MADOVERSE_PARENT_PID", "0"))
+    except ValueError:
+        return
+    if parent <= 1:
+        return
+
+    def watch():
+        while not stop.wait(1.0):
+            if os.getppid() != parent:
+                stop.set()
+
+    threading.Thread(target=watch, name="parent", daemon=True).start()
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="madoverse-studio", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config")
@@ -89,6 +108,7 @@ def main(argv=None) -> int:
         stop = threading.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
             signal.signal(sig, lambda *_: stop.set())
+        _stop_with_parent(stop)
         serve(cfg, stop=stop)
         return 0
     if a.command == "import":

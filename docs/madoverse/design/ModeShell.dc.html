@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>モード中の共通UI</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#141414;text-decoration:none}a:hover{color:#141414}
+</style>
+</helmet>
+<div onMouseMove="{{onMove}}" onMouseLeave="{{onLeave}}" style="position: relative; width: 1512px; height: 982px; overflow: hidden; background: {{m.sky}}; color: #141414; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif; transition: background 0.6s ease">
+  <div aria-hidden="true" style="position: absolute; inset: 0; transform: {{stageT}}; transition: transform 0.6s ease">
+    <div style="position: absolute; left: 50%; top: 10%; width: 720px; height: 600px; margin-left: -260px; border-radius: 50%; background: {{m.blob}}; opacity: {{m.bo}}; filter: blur(80px); transform: {{L.blob}}"></div>
+    <div style="position: absolute; inset: -80px -400px; background: {{m.far}}; clip-path: {{m.farClip}}; transform: {{L.far}}"></div>
+    <div style="position: absolute; inset: -80px -400px; background: {{m.mid}}; clip-path: {{m.midClip}}; transform: {{L.mid}}"></div>
+    <div style="position: absolute; inset: -80px -400px; background: #FF2D6F; opacity: 0.6; clip-path: {{m.nearClip}}; transform: {{L.nearR}}"></div>
+    <div style="position: absolute; inset: -80px -400px; background: #00B4FF; opacity: 0.6; clip-path: {{m.nearClip}}; transform: {{L.nearC}}"></div>
+    <div style="position: absolute; inset: -80px -400px; background: {{m.near}}; clip-path: {{m.nearClip}}; transform: {{L.near}}"></div>
+  </div>
+  <sc-if value="{{fx.frame}}" hint-placeholder-val="{{ false }}">
+    <div aria-hidden="true" style="position: absolute; inset: 0; box-shadow: inset 0 0 0 26px rgba(236, 238, 245, 0.92), inset 0 0 0 27px rgba(16, 24, 110, 0.12); pointer-events: none"></div>
+  </sc-if>
+  <sc-if value="{{fx.seam}}" hint-placeholder-val="{{ false }}">
+    <div aria-hidden="true" style="position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: repeating-linear-gradient(180deg, #FFFFFF 0 10px, transparent 10px 20px); opacity: 0.8; pointer-events: none"></div>
+  </sc-if>
+  <sc-if value="{{fx.hint}}" hint-placeholder-val="{{ false }}">
+    <div aria-hidden="true" style="position: absolute; left: 50%; top: 48%; width: 520px; height: 520px; margin: -260px 0 0 -260px; border-radius: 50%; border: 2px dashed rgba(255, 255, 255, 0.7); pointer-events: none"></div>
+  </sc-if>
+
+  <div style="position: absolute; inset: 0; opacity: {{uiOpacity}}; pointer-events: {{uiEvents}}; transition: opacity 0.5s ease">
+    <div style="position: absolute; left: 40px; top: 32px; display: flex; align-items: center; gap: 16px">
+      <a href="Home.dc.html" style="font-family: 'Inter Tight', sans-serif; font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -0.04em; color: {{m.ink}}; text-shadow: {{caText}}">Madoverse</a>
+      <button type="button" onClick="{{toggleSwitcher}}" aria-expanded="{{switcherAria}}" aria-haspopup="listbox" style="height: 40px; padding: 0 14px 0 16px; display: flex; align-items: center; gap: 10px; border: none; border-radius: 999px; background: rgba(250, 250, 248, 0.92); color: #141414; cursor: pointer; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; font-weight: 500">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{accent}}">{{m.n}}</span>{{m.title}}
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg>
+      </button>
+    </div>
+
+    <sc-if value="{{switcherOpen}}" hint-placeholder-val="{{ false }}">
+      <div role="listbox" aria-label="モードを切り替える" style="position: absolute; left: 200px; top: 82px; width: 320px; max-height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px; box-sizing: border-box; border-radius: 18px; background: rgba(250, 250, 248, 0.97); box-shadow: 0 24px 60px rgba(16, 24, 110, 0.18)">
+        <sc-for list="{{switchRows}}" as="sw" hint-placeholder-count="4">
+          <button type="button" role="option" aria-selected="{{sw.selected}}" onClick="{{sw.pick}}" style="display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 12px; border: none; border-radius: 12px; background: {{sw.bg}}; color: #141414; text-align: left; cursor: pointer; font-family: 'Noto Sans JP', sans-serif">
+            <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{sw.nC}}; width: 20px">{{sw.n}}</span>
+            <span style="flex: 1; display: flex; flex-direction: column; gap: 1px"><span style="font-size: 14px; font-weight: 500">{{sw.title}}</span><span style="font-family: 'Inter Tight', sans-serif; font-size: 11px; color: #5E5E5A">{{sw.en}}</span></span>
+            <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{sw.dot}}"></span>
+          </button>
+        </sc-for>
+        <a href="Modes.dc.html" style="display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 12px; margin-top: 4px; border-top: 1px solid rgba(20, 20, 20, 0.08); font-family: 'Noto Sans JP', sans-serif; font-size: 13px; color: #3A3A37">すべてのモードを見る<span aria-hidden="true">→</span></a>
+      </div>
+    </sc-if>
+
+    <div style="position: absolute; right: 40px; top: 32px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px">
+      <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px">
+        <sc-for list="{{chips}}" as="ch" hint-placeholder-count="2">
+          <span style="height: 30px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 999px; background: {{ch.bg}}; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{ch.fg}}"><span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{ch.dot}}"></span>{{ch.label}}</span>
+        </sc-for>
+      </div>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: {{m.inkMuted}}">{{readout}}</span>
+    </div>
+
+    <sc-if value="{{settingsOpen}}" hint-placeholder-val="{{ false }}">
+      <aside aria-label="モードの設定" style="position: absolute; right: 40px; top: 120px; width: 360px; max-height: 700px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding: 18px; box-sizing: border-box; border-radius: 20px; background: rgba(250, 250, 248, 0.97); box-shadow: 0 30px 80px rgba(16, 24, 110, 0.18)">
+        <div style="display: flex; align-items: center; justify-content: space-between; padding-bottom: 6px">
+          <span style="display: flex; flex-direction: column; gap: 2px"><span style="font-family: 'Noto Sans JP', sans-serif; font-size: 18px; font-weight: 700">モードの設定</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{m.n}} {{m.title}}</span></span>
+          <button type="button" onClick="{{toggleSettings}}" aria-label="閉じる" style="width: 36px; height: 36px; border: none; border-radius: 50%; background: rgba(20, 20, 20, 0.05); color: #141414; cursor: pointer; display: flex; align-items: center; justify-content: center">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+          </button>
+        </div>
+        <sc-for list="{{settings}}" as="s" hint-placeholder-count="5">
+          <sc-if value="{{s.isHead}}" hint-placeholder-val="{{ false }}">
+            <span style="margin-top: 10px; padding-bottom: 6px; border-bottom: 1px solid rgba(20, 20, 20, 0.08); font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{s.label}}</span>
+          </sc-if>
+          <sc-if value="{{s.isToggle}}" hint-placeholder-val="{{ false }}">
+            <div style="display: flex; align-items: center; justify-content: space-between; min-height: 48px">
+              <span id="{{s.id}}" style="font-family: 'Noto Sans JP', sans-serif; font-size: 14px">{{s.label}}</span>
+              <button type="button" role="switch" aria-checked="{{s.aria}}" aria-labelledby="{{s.id}}" onClick="{{s.toggle}}" style="position: relative; width: 40px; height: 24px; border-radius: 999px; border: none; background: {{s.bg}}; cursor: pointer; transition: background 0.2s ease">
+                <span style="position: absolute; top: 3px; left: {{s.knob}}; width: 18px; height: 18px; border-radius: 50%; background: #FFFFFF; transition: left 0.2s ease"></span>
+              </button>
+            </div>
+          </sc-if>
+          <sc-if value="{{s.isSeg}}" hint-placeholder-val="{{ false }}">
+            <div style="display: flex; flex-direction: column; gap: 8px; padding: 8px 0">
+              <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 14px">{{s.label}}</span>
+              <div role="group" aria-label="{{s.label}}" style="display: flex; padding: 3px; border-radius: 999px; background: rgba(20, 20, 20, 0.06)">
+                <sc-for list="{{s.options}}" as="o" hint-placeholder-count="3">
+                  <button type="button" aria-pressed="{{o.pressed}}" onClick="{{o.pick}}" style="flex: 1; height: 34px; border: none; border-radius: 999px; background: {{o.bg}}; color: {{o.fg}}; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; cursor: pointer; box-shadow: {{o.shadow}}">{{o.label}}</button>
+                </sc-for>
+              </div>
+            </div>
+          </sc-if>
+          <sc-if value="{{s.isRange}}" hint-placeholder-val="{{ false }}">
+            <label style="display: flex; flex-direction: column; gap: 6px; padding: 8px 0">
+              <span style="display: flex; justify-content: space-between; font-family: 'Noto Sans JP', sans-serif; font-size: 14px">{{s.label}}<span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{s.valueText}}</span></span>
+              <input type="range" min="{{s.min}}" max="{{s.max}}" step="{{s.step}}" value="{{s.value}}" onChange="{{s.onInput}}" style="width: 100%; accent-color: {{accent}}">
+            </label>
+          </sc-if>
+        </sc-for>
+      </aside>
+    </sc-if>
+
+    <div style="position: absolute; left: 40px; bottom: 40px; max-width: 380px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 1.7; color: {{m.inkMuted}}">{{m.hint}}</div>
+
+    <div style="position: absolute; left: 50%; bottom: 32px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 999px; background: rgba(250, 250, 248, 0.94); border: 1px solid rgba(20, 20, 20, 0.08); color: #141414">
+      <a href="Modes.dc.html" aria-label="モード一覧へ" style="width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #141414">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect></svg>
+      </a>
+      <span aria-hidden="true" style="width: 1px; height: 24px; background: rgba(20, 20, 20, 0.12); margin: 0 4px"></span>
+      <button type="button" aria-label="前の内容" onClick="{{prevItem}}" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: transparent; color: #141414; cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"></path></svg>
+      </button>
+      <div style="display: flex; flex-direction: column; gap: 4px; padding: 0 12px; min-width: 200px">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{m.n}} {{m.title}} · {{itemIndex}}</span>
+        <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 15px; font-weight: 500">{{itemTitle}}</span>
+      </div>
+      <button type="button" aria-label="次の内容" onClick="{{nextItem}}" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: transparent; color: #141414; cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+      </button>
+      <span aria-hidden="true" style="width: 1px; height: 24px; background: rgba(20, 20, 20, 0.12); margin: 0 4px"></span>
+      <button type="button" aria-label="{{playLabel}}" onClick="{{togglePlay}}" style="width: 44px; height: 44px; border: none; border-radius: 50%; background: #141414; color: #FAFAF8; cursor: pointer; display: flex; align-items: center; justify-content: center">
+        <sc-if value="{{playing}}" hint-placeholder-val="{{ true }}">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6v12M15 6v12"></path></svg>
+        </sc-if>
+        <sc-if value="{{paused}}" hint-placeholder-val="{{ false }}">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"></path></svg>
+        </sc-if>
+      </button>
+      <label style="display: flex; align-items: center; gap: 10px; padding: 0 10px; height: 44px; cursor: pointer">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"></path><path d="M16 9a4 4 0 0 1 0 6"></path></svg>
+        <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">音量</span>
+        <input type="range" min="0" max="100" step="1" value="{{volume}}" onChange="{{onVolume}}" style="width: 88px; accent-color: #141414">
+      </label>
+      <button type="button" onClick="{{toggleSettings}}" aria-pressed="{{settingsAria}}" style="height: 44px; padding: 0 16px; display: flex; align-items: center; gap: 8px; border: none; border-radius: 999px; background: {{settingsBg}}; color: {{settingsFg}}; cursor: pointer; font-family: 'Noto Sans JP', sans-serif; font-size: 13px">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg>設定
+      </button>
+    </div>
+  </div>
+
+  <div role="status" style="position: absolute; left: 50%; top: 40px; transform: translateX(-50%); height: 36px; padding: 0 16px; display: flex; align-items: center; gap: 10px; border-radius: 999px; background: #141414; color: #FAFAF8; font-family: 'Noto Sans JP', sans-serif; font-size: 13px; opacity: {{toastOpacity}}; transition: opacity 0.4s ease; pointer-events: none">
+    <span aria-hidden="true" style="width: 6px; height: 6px; border-radius: 50%; background: {{accent}}"></span>{{toastText}}
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1F2BE0","options":["#1F2BE0","#141414","#D2492A"]},"modeCount":{"editor":"int","default":4,"min":1,"max":9,"step":1},"screens":{"editor":"int","default":1,"min":1,"max":4,"step":1},"$preview":{"width":1512,"height":982}}'>
+var SHAPES = {
+  mount: ['polygon(0% 76%, 8% 70%, 16% 66%, 24% 62%, 32% 58%, 41% 44%, 50% 30%, 59% 44%, 68% 58%, 76% 62%, 84% 64%, 92% 60%, 100% 70%, 100% 100%, 0% 100%)', 'polygon(0% 80%, 22% 72%, 45% 79%, 70% 70%, 100% 77%, 100% 100%, 0% 100%)', 'polygon(0% 91%, 30% 85%, 62% 89%, 100% 83%, 100% 100%, 0% 100%)'],
+  orb: ['circle(12% at 52% 44%)', 'circle(2% at 40% 30%)', 'polygon(0% 92%, 100% 86%, 100% 100%, 0% 100%)'],
+  city: ['polygon(0% 100%, 0% 60%, 10% 60%, 10% 44%, 20% 44%, 20% 56%, 32% 56%, 32% 36%, 42% 36%, 42% 62%, 56% 62%, 56% 48%, 68% 48%, 68% 30%, 76% 30%, 76% 58%, 90% 58%, 90% 50%, 100% 50%, 100% 100%)', 'polygon(0% 82%, 100% 78%, 100% 100%, 0% 100%)', 'polygon(0% 94%, 100% 90%, 100% 100%, 0% 100%)'],
+  ring: ['circle(16% at 50% 48%)', 'circle(12% at 50% 48%)', 'circle(4% at 54% 42%)'],
+  blank: ['polygon(0% 70%, 100% 64%, 100% 100%, 0% 100%)', 'polygon(0% 82%, 100% 78%, 100% 100%, 0% 100%)', 'polygon(0% 94%, 100% 90%, 100% 100%, 0% 100%)']
+};
+var KNOWN = [
+  { n: '01', title: 'どこでもドア', en: 'Doorway', needs: { face: true, lid: true }, shape: 'mount', sky: '#EEF0F5', blob: '#3B46E6', bo: 0.5, far: '#C3C8E6', mid: '#6A73DA', near: '#121A8F', ink: '#141414', inkMuted: '#3E3E4A',
+    hint: '頭を左右に動かすと、窓枠の外の景色が見えてきます。', items: ['富士の見える湖', '夕方の港', '青い湾'],
+    settings: [{ type: 'range', label: '向き', min: -180, max: 180, step: 1, def: 0, unit: '°', fx: 'heading' }, { type: 'toggle', label: '水平を保つ', def: true, fx: 'level' }, { type: 'seg', label: '奥行き', options: ['自動', '遠く', '近く'], def: 0 }] },
+  { n: '02', title: 'ミニチュア', en: 'Miniature', needs: { face: true, hand: true, lid: true }, shape: 'orb', sky: '#0B0B12', blob: '#1F2BE0', bo: 0.85, far: '#2B35D6', mid: '#D9DBF5', near: '#16161F', ink: '#F2F2F0', inkMuted: '#A9A9B8',
+    hint: '親指と人差し指でつまむと掴めます。画面から25〜50 cmの空中で。', items: ['小さな惑星', '浮かぶ島', '水槽'],
+    settings: [{ type: 'toggle', label: '箱の壁を見せる', def: true, fx: 'frame' }, { type: 'toggle', label: '蓋の角度に合わせる', def: true, fx: 'level' }, { type: 'range', label: '箱の深さ', min: 10, max: 40, step: 1, def: 30, unit: ' cm' }] },
+  { n: '03', title: '立体視', en: 'Multiscreen', needs: { face: true, screens: 2 }, shape: 'city', sky: '#D9DDE8', blob: '#FFFFFF', bo: 0.7, far: '#8E95B5', mid: '#5A6188', near: '#2B2F48', ink: '#141414', inkMuted: '#3E4458',
+    hint: 'どの画面も同じ眼の位置から描くので、境目をまたいで1つの立体に見えます。', items: ['雨の街', '浮かぶ島'],
+    settings: [{ type: 'seg', label: '画面の並び', options: ['L字', '3面', '4面'], def: 0 }, { type: 'toggle', label: '画面の境目を表示', def: false, fx: 'seam' }] },
+  { n: '04', title: 'トリックアート', en: 'Trick art', needs: { face: true, hand: true }, shape: 'ring', sky: '#0E0F1A', blob: '#1F2BE0', bo: 0.6, far: '#FFFFFF', mid: '#0E0F1A', near: '#1F2BE0', ink: '#F2F2F0', inkMuted: '#A9A9B8',
+    hint: '手で回し、頭を動かして、形がぴたりと揃う一点を探す。', items: ['輪', '[作品 02]', '[作品 03]'],
+    settings: [{ type: 'toggle', label: 'ヒントを出す', def: false, fx: 'hint' }, { type: 'seg', label: '難しさ', options: ['やさしい', 'ふつう', 'むずかしい'], def: 1 }] }
+];
+var COMMON = [{ type: 'toggle', label: '頭の追跡', def: true, fx: 'track' }, { type: 'range', label: '動きの大きさ', min: 50, max: 150, step: 5, def: 100, unit: '%', fx: 'gain' }];
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { t: 0, tx: 0, ty: 0, cx: 0, cy: 0, ca: 1, burst: 0, mode: 1, item: 0, vals: {}, ui: true, sw: false, set: true, playing: true, volume: 62, toastAt: -10, toastText: '' };
+    this.iv = null;
+    this.timer = null;
+  }
+  componentDidMount() {
+    var self = this;
+    this.iv = setInterval(function () {
+      var st = self.state;
+      var t = st.t + 0.033;
+      var on = self.val(st.mode, 'c0', true) ? 1 : 0;
+      var g = self.val(st.mode, 'c1', 100) / 100;
+      var dx = 0.3 * Math.sin(t * 0.63) + 0.16 * Math.sin(t * 1.71 + 1.3) + 0.06 * Math.sin(t * 4.1 + 0.4);
+      var dy = 0.2 * Math.sin(t * 0.47 + 2.0) + 0.1 * Math.sin(t * 1.33 + 0.7) + 0.04 * Math.sin(t * 3.3);
+      var cx = st.cx + (on * g * (st.tx + dx * 0.45) - st.cx) * 0.08;
+      var cy = st.cy + (on * g * (st.ty + dy * 0.45) - st.cy) * 0.08;
+      var hv = Math.sqrt((cx - st.cx) * (cx - st.cx) + (cy - st.cy) * (cy - st.cy));
+      var burst = st.burst * 0.88;
+      if (on && Math.random() < 0.004) burst = 1;
+      self.setState({ t: t, cx: cx, cy: cy, burst: burst, ca: Math.min(14, on * 1 + hv * 300 + burst * 9) });
+    }, 33);
+  }
+  componentWillUnmount() { if (this.iv) clearInterval(this.iv); if (this.timer) clearTimeout(this.timer); }
+  modes() {
+    var count = Math.max(1, Math.min(9, this.props.modeCount ?? 4));
+    var list = [];
+    for (var i = 0; i < count; i++) {
+      if (i < KNOWN.length) list.push(KNOWN[i]);
+      else list.push({ n: '0' + (i + 1), title: '[新しいモード]', en: '[Mode name]', needs: { face: true }, shape: 'blank', sky: '#E4E7EF', blob: '#FFFFFF', bo: 0.6, far: '#D3D7E4', mid: '#C2C7D8', near: '#B0B6CB', ink: '#141414', inkMuted: '#4A4F60',
+        hint: '[このモードの操作のヒント]', items: ['[内容]'], settings: [{ type: 'toggle', label: '[オン・オフの設定]', def: true }, { type: 'seg', label: '[選ぶ設定]', options: ['[A]', '[B]', '[C]'], def: 0 }, { type: 'range', label: '[数値の設定]', min: 0, max: 100, step: 1, def: 50, unit: '' }] });
+    }
+    return list;
+  }
+  val(mi, key, def) {
+    var v = this.state.vals[mi + '-' + key];
+    return v === undefined ? def : v;
+  }
+  renderVals() {
+    var st = this.state;
+    var self = this;
+    var accent = this.props.accent ?? '#1F2BE0';
+    var screens = this.props.screens ?? 1;
+    var list = this.modes();
+    var mi = Math.min(st.mode, list.length - 1);
+    var m = list[mi];
+    var sh = SHAPES[m.shape];
+    var set = function (key, v) { var o = Object.assign({}, self.state.vals); o[mi + '-' + key] = v; self.setState({ vals: o }); };
+    var fx = { heading: 0, level: true, frame: false, seam: false, hint: false };
+    var rows = [{ isHead: true, label: 'このモード' }];
+    var build = function (s, key) {
+      var v = self.val(mi, key, s.def);
+      if (s.fx) fx[s.fx] = v;
+      var id = 'set-' + mi + '-' + key;
+      if (s.type === 'toggle') return { isToggle: true, id: id, label: s.label, aria: v ? 'true' : 'false', bg: v ? accent : '#B8B8B2', knob: v ? '19px' : '3px', toggle: function () { set(key, !v); } };
+      if (s.type === 'seg') return { isSeg: true, id: id, label: s.label, options: s.options.map(function (o, k) { var on = k === v; return { label: o, pressed: on ? 'true' : 'false', bg: on ? '#FFFFFF' : 'transparent', fg: on ? '#141414' : '#5E5E5A', shadow: on ? '0 2px 8px rgba(16,24,110,0.12)' : 'none', pick: function () { set(key, k); } }; }) };
+      return { isRange: true, id: id, label: s.label, min: s.min, max: s.max, step: s.step, value: v, valueText: (s.fx === 'heading' && v > 0 ? '+' : '') + v + s.unit, onInput: function (e) { set(key, Number(e.target.value)); } };
+    };
+    m.settings.forEach(function (s, k) { rows.push(build(s, 'm' + k)); });
+    rows.push({ isHead: true, label: '共通 — すべてのモード' });
+    COMMON.forEach(function (s, k) { rows.push(build(s, 'c' + k)); });
+
+    var chips = [];
+    if (m.needs.face) chips.push({ label: fx.track === false ? '顔 · 追跡オフ' : '顔 · 追跡中', ok: fx.track !== false });
+    if (m.needs.hand) chips.push({ label: '手 · 見えている', ok: true });
+    if (m.needs.lid) chips.push({ label: '蓋 26°', ok: true });
+    if (m.needs.screens) chips.push({ label: '画面 ' + screens + ' / ' + m.needs.screens + ' · もう' + Math.max(0, m.needs.screens - screens) + '枚', ok: screens >= m.needs.screens });
+    chips = chips.map(function (c) {
+      if (c.label.indexOf('画面') === 0 && c.ok) c.label = '画面 ' + screens + '枚 · 同期中';
+      return { label: c.label, bg: c.ok ? 'rgba(250,250,248,0.92)' : '#FCE8E6', fg: c.ok ? '#141414' : '#9A2A1C', dot: c.ok ? accent : '#C2410C' };
+    });
+
+    var ca = st.ca;
+    var head = fx.heading * 8;
+    var tr = function (k, off) { return 'translate(' + (st.cx * k - head + (off || 0)).toFixed(1) + 'px, ' + (st.cy * k * 0.5).toFixed(1) + 'px)'; };
+    var tilt = fx.level ? 0 : 3;
+    var toastOn = st.t - st.toastAt < 2.2;
+    var items = m.items;
+    var ii = st.item % items.length;
+    var reads = { 0: '向き ' + (fx.heading > 0 ? '+' : '') + fx.heading + '° · 地平線を水平に保っています', 1: 'つまむと掴めます · 箱の奥行き ' + self.val(mi, 'm2', 30) + ' cm', 2: '境目をまたいで描画 · 同じ眼・同じ時刻', 3: '一致 ' + Math.max(0, Math.round(100 - Math.abs(st.cx) * 160 - Math.abs(st.cy) * 120)) + '%' };
+    return {
+      accent: accent,
+      m: Object.assign({}, m, { farClip: sh[0], midClip: sh[1], nearClip: sh[2] }),
+      L: { blob: tr(-6), far: tr(-16), mid: tr(-36), near: tr(-70), nearR: tr(-70, ca), nearC: tr(-70, -ca) },
+      stageT: 'rotate(' + tilt + 'deg) scale(' + (tilt ? 1.06 : 1) + ')',
+      fx: fx,
+      caText: (ca * 0.6).toFixed(1) + 'px 0 0 rgba(255, 45, 111, 0.65), ' + (-ca * 0.6).toFixed(1) + 'px 0 0 rgba(0, 180, 255, 0.65)',
+      uiOpacity: st.ui ? 1 : 0,
+      uiEvents: st.ui ? 'auto' : 'none',
+      chips: chips,
+      readout: mi < 4 ? reads[mi] : '[モードの状態表示]',
+      switcherOpen: st.sw,
+      switcherAria: st.sw ? 'true' : 'false',
+      toggleSwitcher: function () { self.setState({ sw: !st.sw }); },
+      switchRows: list.map(function (x, i) {
+        var on = i === mi;
+        return { n: x.n, title: x.title, en: x.en, selected: on ? 'true' : 'false', bg: on ? 'rgba(20,20,20,0.06)' : 'transparent', nC: on ? accent : '#5E5E5A', dot: on ? accent : 'transparent',
+          pick: function () { self.setState({ mode: i, item: 0, sw: false, burst: 1, toastAt: self.state.t, toastText: x.title + ' に切り替えました' }); } };
+      }),
+      settingsOpen: st.set,
+      settingsAria: st.set ? 'true' : 'false',
+      settingsBg: st.set ? '#141414' : 'transparent',
+      settingsFg: st.set ? '#FAFAF8' : '#141414',
+      toggleSettings: function () { self.setState({ set: !st.set }); },
+      settings: rows,
+      itemTitle: items[ii],
+      itemIndex: (ii + 1) + ' / ' + items.length,
+      prevItem: function () { self.setState({ item: (ii + items.length - 1) % items.length, burst: 0.8 }); },
+      nextItem: function () { self.setState({ item: (ii + 1) % items.length, burst: 0.8 }); },
+      playing: st.playing, paused: !st.playing,
+      playLabel: st.playing ? '一時停止' : '再生',
+      togglePlay: function () { self.setState({ playing: !st.playing }); },
+      volume: st.volume,
+      onVolume: function (e) { self.setState({ volume: Number(e.target.value) }); },
+      toastOpacity: toastOn ? 1 : 0,
+      toastText: st.toastText || ' ',
+      onMove: function (e) {
+        var r = e.currentTarget.getBoundingClientRect();
+        self.setState({ tx: ((e.clientX - r.left) / r.width) * 2 - 1, ty: ((e.clientY - r.top) / r.height) * 2 - 1, ui: true });
+        if (self.timer) clearTimeout(self.timer);
+        self.timer = setTimeout(function () { if (!self.state.set && !self.state.sw) self.setState({ ui: false }); }, 3000);
+      },
+      onLeave: function () { self.setState({ tx: 0, ty: 0 }); }
+    };
+  }
+}
+</script>
+</body>
+</html>

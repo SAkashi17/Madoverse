@@ -4,6 +4,10 @@
 # ~/Library/Application Support/Madoverse/app.json with absolute paths into this repository
 # (the Mac's calibration and models in local/, the library local/mac-library). Nothing else is
 # changed: no login item, no Dock entry. Edit app.json to change what the app starts with.
+# The Studio starts and stops with the app (docs/madoverse/app-ui.md, 2026-10-23): app.json
+# "studio" is its command (added to an existing app.json that has none), studio.json next to it its
+# settings (the same library; state, work and the import folder in local/), and its Python is
+# local/studio-venv (made here from python3 3.12+ when missing; the Studio uses the standard library only).
 # usage: scripts/install-app.sh [--rewrite-config]
 set -euo pipefail
 if [ "$(uname -s)" != Darwin ]; then
@@ -19,16 +23,44 @@ mkdir -p "$HOME/Applications" "$support"
 rm -rf "$HOME/Applications/Madoverse.app"
 cp -R "$app" "$HOME/Applications/Madoverse.app"
 echo "installed $HOME/Applications/Madoverse.app"
-if [ -f "$config" ] && [ "${1:-}" != "--rewrite-config" ]; then
-    echo "kept $config (--rewrite-config writes it again)"
-    exit 0
+if [ ! -x "$root/local/studio-venv/bin/python" ]; then
+    if python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+        python3 -I -m venv --without-pip "$root/local/studio-venv" && echo "made $root/local/studio-venv ($(python3 --version))"
+    else
+        echo "install-app: warning, no Python 3.12 or newer as python3: the Studio (import) will not start with the app" >&2
+    fi
 fi
-python3 -I - "$root" "$config" <<'PY'
+python3 -I - "$root" "$config" "${1:-}" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-root, config = Path(sys.argv[1]), Path(sys.argv[2])
+root, config, rewrite = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == '--rewrite-config'
+support = config.parent
+studio_config = support / 'studio.json'
+studio_command = [str(root / 'bin/madoverse-studio'), '--config', str(studio_config), 'serve']
+if rewrite or not studio_config.exists():
+    studio = {
+        'schema_version': 1,
+        'library_dir': str(root / 'local/mac-library'),                # the Window's library (app.json --library)
+        'state_dir': str(root / 'local/mac-studio/state'),
+        'work_dir': str(root / 'local/mac-studio/work'),
+        'import_dir': str(root / 'local/mac-import'),                   # files dropped on the app are copied here
+        'sound_library_dir': str(root / 'local/mac-studio/sounds'),
+        'screens_path': str(root / 'config/sample/madoverse/screens-mbp14-full.json'),
+    }
+    studio_config.write_text(json.dumps(studio, ensure_ascii=False, indent=2) + '\n')
+    print(f'wrote {studio_config}')
+else:
+    print(f'kept {studio_config}')
+if config.exists() and not rewrite:
+    current = json.loads(config.read_text())
+    if 'studio' not in current:
+        current['studio'] = studio_command
+        config.write_text(json.dumps(current, ensure_ascii=False, indent=2) + '\n')
+        print(f'added the Studio to {config}')
+    print(f'kept the arguments in {config} (--rewrite-config writes them again)')
+    sys.exit(0)
 cal, models = root / 'local/mac-calibration', root / 'local/models'
 files = {
     '--screens': root / 'config/sample/madoverse/screens-mbp14-full.json',  # the whole panel, with the notch band
@@ -50,6 +82,6 @@ args = ['--run', '--present', '--serve', '--mode', 'camera']
 for key, path in files.items():
     args += [key, str(path)]
 args += ['--audio-backend', 'none']
-config.write_text(json.dumps({'schema_version': 1, 'args': args}, ensure_ascii=False, indent=2) + '\n')
+config.write_text(json.dumps({'schema_version': 1, 'args': args, 'studio': studio_command}, ensure_ascii=False, indent=2) + '\n')
 print(f'wrote {config}')
 PY

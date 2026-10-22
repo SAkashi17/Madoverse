@@ -1,6 +1,7 @@
 // DisplayPresenter for macOS: AppKit window + the renderer's CGL context (compiled with ARC).
 #include "madoverse/display_presenter.hpp"
 #include "madoverse/window_app.hpp"
+#import "madoverse/app_ui_macos.h"
 
 #define GL_SILENCE_DEPRECATION 1
 // OpenGL in AppKit (NSOpenGLContext, the view's best-resolution surface) is deprecated since
@@ -58,16 +59,27 @@ int DisplayPresenter::run(const std::function<int(DisplayPresenter&)>& body) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-        // Esc or Cmd-Q anywhere in the application stops the Window (it then closes the window).
+        // The app's own controls (menu bar, library window, control strip; app_ui_macos.mm) and
+        // files dropped on the Dock icon.
+        NSApp.delegate = [MVAppUI shared];
+        DisplayPresenter presenter;
+        Impl* impl = presenter.impl_.get();
+        // Keys on the display window. Cmd-Q anywhere stops the Window (it then closes the window);
+        // the library window's keys (text fields, Esc in its sheets) are its own.
         [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                               handler:^NSEvent*(NSEvent* event) {
-                                                  const bool escape = event.keyCode == 53;
                                                   const bool quit = (event.modifierFlags & NSEventModifierFlagCommand) &&
                                                                     [event.charactersIgnoringModifiers isEqualToString:@"q"];
-                                                  if (escape || quit) {
+                                                  if (quit) {
                                                       madoverse::requestWindowStop();
                                                       return nil;
                                                   }
+                                                  if (!impl->window || event.window != impl->window) return event;
+                                                  if (event.keyCode == 53) { // Esc
+                                                      madoverse::requestWindowStop();
+                                                      return nil;
+                                                  }
+                                                  if ([[MVAppUI shared] handleDisplayKey:event]) return nil; // Tab: the control strip
                                                   // The start-up alignment: Space or Return skips it, R starts it again.
                                                   const bool plain = !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
                                                                                              NSEventModifierFlagOption));
@@ -91,8 +103,6 @@ int DisplayPresenter::run(const std::function<int(DisplayPresenter&)>& body) {
                                                   }
                                                   return event;
                                               }];
-        DisplayPresenter presenter;
-        Impl* impl = presenter.impl_.get();
         std::thread worker([&] {
             try {
                 result = body(presenter);
@@ -172,6 +182,7 @@ DisplayPresenter::Info DisplayPresenter::attach(void* nativeContext, double surf
         [NSApp activateIgnoringOtherApps:YES];
         impl->glContext.view = impl->view;
         [impl->glContext update];
+        [[MVAppUI shared] attachDisplayWindow:impl->window];
         const NSRect backing = [impl->view convertRectToBacking:impl->view.bounds];
         info.drawableWidth = int(backing.size.width);
         info.drawableHeight = int(backing.size.height);
@@ -184,6 +195,13 @@ DisplayPresenter::Info DisplayPresenter::attach(void* nativeContext, double surf
     const GLint swapInterval = 1; // one swap per display refresh
     CGLSetParameter(p.cgl, kCGLCPSwapInterval, &swapInterval);
     return info;
+}
+
+void DisplayPresenter::setControl(int port, const std::string& sessionToken) {
+    NSString* token = [NSString stringWithUTF8String:sessionToken.c_str()];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[MVAppUI shared] setPort:port token:token];
+    });
 }
 
 void DisplayPresenter::flush() {

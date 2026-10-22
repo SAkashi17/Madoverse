@@ -8,6 +8,7 @@
 #include "madoverse/tracking.hpp"
 
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace madoverse {
@@ -29,10 +30,13 @@ ZAxisMode zModeForDistance(double distanceM);
 
 struct ZModeChoice {
     ZAxisMode mode = ZAxisMode::tracked;
-    std::string source;               // pack | geometry | builtin
+    std::string source;               // pack | mode | geometry | builtin
     double distanceM = std::numeric_limits<double>::quiet_NaN(); // geometry only
 };
 // pack and scene null: the built-in foundation lab (geometry checks need the estimated z).
-ZModeChoice chooseZMode(const PackManifest* pack, const PreparedScene* scene, const Screens& screens);
+// modeDefault: the eye_z_mode of the pack's viewpoint profile (docs/madoverse/modes.md), used when
+// the pack names none, before the geometry.
+ZModeChoice chooseZMode(const PackManifest* pack, const PreparedScene* scene, const Screens& screens,
+                        std::optional<ZAxisMode> modeDefault = std::nullopt);
 
 } // namespace madoverse

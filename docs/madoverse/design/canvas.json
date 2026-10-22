@@ -1,0 +1,31 @@
+{
+  "v": 3,
+  "createdOnFiles": {"v": 1, "at": "2026-10-22T12:00:00Z"},
+  "title": "Madoverse.app UI",
+  "launch": {"view": "canvas"},
+  "pages": [],
+  "boards": {
+    "Home.dc.html": {"x": 0, "y": -1102, "w": 1512, "h": 982, "title": "0. 起動時のメインメニュー", "is_interactive": true, "radius": 12},
+    "Main.dc.html": {"x": 0, "y": 0, "w": 1512, "h": 982, "title": "A. 窓（全画面）と呼び出す操作帯", "is_interactive": true, "radius": 12},
+    "Align.dc.html": {"x": 1592, "y": 0, "w": 1512, "h": 982, "title": "A'. 起動時の顔合わせ", "is_interactive": true, "radius": 12},
+    "Menu.dc.html": {"x": 0, "y": 1102, "w": 420, "h": 760, "title": "B. メニューバー", "is_interactive": true},
+    "Library.dc.html": {"x": 500, "y": 1102, "w": 1320, "h": 900, "title": "C. ライブラリ", "is_interactive": true, "expand": "fill"},
+    "LibraryDepth.dc.html": {"x": 500, "y": 2122, "w": 1320, "h": 900, "title": "C2. ライブラリ（奥行き・浮遊）", "is_interactive": true, "expand": "fill"},
+    "Modes.dc.html": {"x": 3600, "y": -1102, "w": 1512, "h": 982, "title": "M. モードを選ぶ", "is_interactive": true, "radius": 12},
+    "ModeShell.dc.html": {"x": 3600, "y": 0, "w": 1512, "h": 982, "title": "M'. モード中の共通UI", "is_interactive": true, "radius": 12},
+    "IdeaDaylight.dc.html": {"x": 5592, "y": -1102, "w": 1512, "h": 982, "title": "案A. 時間とともに変わる窓", "is_interactive": true, "radius": 12},
+    "IdeaFrames.dc.html": {"x": 7184, "y": -1102, "w": 1512, "h": 982, "title": "案B. 奥行きのある窓枠", "is_interactive": true, "radius": 12},
+    "IdeaGlobe.dc.html": {"x": 8776, "y": -1102, "w": 1512, "h": 982, "title": "案C. 地球儀から選ぶ", "is_interactive": true, "radius": 12},
+    "IdeaRoutine.dc.html": {"x": 5592, "y": 0, "w": 1512, "h": 982, "title": "案D. 一日のリズム", "is_interactive": true, "radius": 12},
+    "IdeaLean.dc.html": {"x": 7184, "y": 0, "w": 1512, "h": 982, "title": "案E. 近づいて見つける", "is_interactive": true, "radius": 12},
+    "IdeaLayers.dc.html": {"x": 8776, "y": 0, "w": 1512, "h": 982, "title": "案F. 分解して見る", "is_interactive": true, "radius": 12},
+    "Import.dc.html": {"x": 1900, "y": 1102, "w": 1320, "h": 900, "title": "C'. 取込", "is_interactive": true, "expand": "fill"}
+  },
+  "order": ["Home.dc.html", "Main.dc.html", "Align.dc.html", "Menu.dc.html", "Library.dc.html", "LibraryDepth.dc.html", "Import.dc.html", "Modes.dc.html", "ModeShell.dc.html", "IdeaDaylight.dc.html", "IdeaFrames.dc.html", "IdeaGlobe.dc.html", "IdeaRoutine.dc.html", "IdeaLean.dc.html", "IdeaLayers.dc.html"],
+  "notes": {
+    "t1": {"x": 0, "y": -1402, "text": "Madoverse.app — monochrome, one blue light", "kind": "title1", "maxW": 3104},
+    "t2": {"x": 3600, "y": -1402, "text": "Modes — ways to peek", "kind": "title1", "maxW": 1512},
+    "t3": {"x": 5592, "y": -1402, "text": "Ideas — a window that lives in the room", "kind": "title1", "maxW": 4696}
+  },
+  "designSystems": []
+}

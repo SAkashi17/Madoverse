@@ -16,6 +16,7 @@ int DisplayPresenter::run(const std::function<int(DisplayPresenter&)>&) {
 }
 DisplayPresenter::Info DisplayPresenter::attach(void*, double) { throw std::runtime_error("--present is macOS only"); }
 void DisplayPresenter::flush() {}
+void DisplayPresenter::setControl(int, const std::string&) {}
 void DisplayPresenter::alert(const std::string& title, const std::string& message) { std::cerr << title << ": " << message << "\n"; }
 
 } // namespace madoverse
