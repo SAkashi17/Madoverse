@@ -78,16 +78,6 @@ null音声、物理画面なし）。M11の30分の計測でメモリが自前�
 換算の根拠は画像の対応（2回の差は全画素で約2 px、0.5 mで1 mm未満）で、ボードでの4:3の校正（`--decode-scale 2`）をしたときに確かめる。
 4:3の窓では取得29.9 fps・推論29.7・採用25.3回/s（16:9の試験は24〜26回/s）、公開30組/s。
 
-## 6. 試行で見つけた不具合：音のある窓が終わらない（2026-10-21）
-
-**音のある風景を実際の音声装置で鳴らしている窓が、止める合図で終わらない（5章の表の最後の行。修正済み・未コミット）。**
-
-- 症状：音のあるパックを既定の音声（PulseAudio、実体はPipeWire 1.0.5）で出したまま SIGINT／SIGTERM を送ると、HTTPとカメラは閉じるがプロセスが残り、SIGKILLが要った。音のない風景と `--audio-backend null` は終わる。`--frames` で合図なしに終える場合も残るので、合図は関係しない。自動テストはnull音声のため出なかった。
-- 原因（gdbの子として起動し `thread apply all bt`）：主スレッドは `PlaybackSession` の破棄 → `AudioOutput` → `ma_device_uninit` で音声スレッドのjoinを待ち、音声スレッドは `ma_device_data_loop__pulse` → `pa_mainloop_iterate` のpollで眠ったまま。miniaudio 0.11.21 の `ma_device_uninit` は状態を変えてjoinするだけで、pollで待つ音声スレッドを起こさない（PulseAudio・ALSA。起こすのは `ma_device_stop`）。スレッドはサーバーが次のデータを求めれば抜けるが、窓の音声ストリームは止まっていることが多く（状態の `playback.audio.callbacks` が1のまま、下の残り(1)）、求めが来ないのでjoinが終わらない。miniaudioだけの小さなプログラムでも、止まったストリームでは `ma_device_uninit` が返らず、`ma_device_stop` を先に呼ぶと1 msで返った（PulseAudio・ALSAとも）。流れているストリームでは、stopなしでも2 msで返る。
-- 修正：`AudioOutput` の破棄で、`ma_device_uninit` の前に `ma_device_stop` を呼ぶ（`src/madoverse/audio_output.cpp`）。終了・風景の切替（retire）・作成の失敗のどれもここを通る。
-- 確認（手動、実際の音声装置）：`madoverse-window --run --serve --port 18765 --mode mouse --scene sound_lab --audio-backend default`（試験用のライブラリと `XDG_STATE_HOME`、起動4秒後に合図）。SIGINT・SIGTERM を計19回（llvmpipe 14回、実GPU（Mesa Intel）5回。ストリームが流れている回・止まっている回の両方を含む）、すべて0.2〜3.4秒で自ら終了し、終了コードを記録した13回はすべて0。修正前は同じ手順で毎回残った。自動テスト（null音声）：`madoverse-audio-test`・`madoverse-media-test`・`madoverse-sound-test`・`node tests/madoverse_view_client_test.js`・`node tests/madoverse_control_client_test.js`・`madoverse_media_app_check.py`・`madoverse_window_app_check.py`・`madoverse_operations_check.py` がpass。`madoverse_scene_app_check.py` のT18（風景の切替中の描画周期の最大2.0〜2.5 s、llvmpipeの上限1.5 s）と `madoverse_sound_check.py` のT58（sound_labからmotion_labへの切替が30秒で終わらない）はfail。どちらもこの修正を含まないHEAD（6fc07e4、作業中の変更なし）を別の場所に作って同じく失敗するので、この修正によるものではない（このホストの負荷で表に出た既存の問題。7章で修正）。
-- 残り：(1) 窓の音声ストリームが、最初の480フレーム（10 ms）の後、または数十〜百回の呼出しの後に止まる（音が出ない・途切れる）。同じ設定（f32、2 ch、48 kHz、10 ms×3）のminiaudio単体は流れ続けるので、窓側の条件を調べる（別件、未解決）。この試行の途中には内蔵スピーカーのsink自体が進まない時間もあった（`pw-top` でquantum 0）。音の実機判定の前に、`/api/v1/status` の `playback.audio.callbacks` が増え続けることを確かめる。(2) 音声サーバー自体が応えない場合は、stopの往復も返らない（未対処）。
-
 ### 覗き込みで止まる場所（窓の状態を10 Hzで記録、4:3カメラ、2026-10-22）
 
 | | 記録1（面A＋仮の面B、範囲 左右±0.32・上下−0.24〜+0.20 m） | 記録2（面Aだけ、範囲 左右±0.5・上下−0.30〜+0.40・距離0.20〜1.2 m、検出の基準0.85→0.6） |
@@ -103,20 +93,6 @@ null音声、物理画面なし）。M11の30分の計測でメモリが自前�
 顔が画像の中にあるのに採用されなかった28回・10.1秒（理由は `partial_face_without_previous_pose`（光学フローで点を失い、前の姿勢もない）と
 `reprojection_error`（5点の顔の模型との残差が5 pxを超える）。頭を回したり上から覗いたりしたとき）。
 
-## 7. 風景の切替が終わらない・T18の描画周期（2026-10-22）
-
-6章で別件とした自動テストのfail（`madoverse_scene_app_check.py` のT18、`madoverse_sound_check.py` のT58）。**描画の巡回が周期（33.4 ms）を超え続けると、風景の切替が始まらず終わらない既存の不具合だった（修正済み・未コミット）。** 表に出したのはこのホストの負荷（他の作業の窓・取込・ビルドで load 8〜20）。M11以後、窓のコードとMesa（25.2.8、9月8日から）に変更はなく、HEAD（6fc07e4）の写しでも同じく失敗した。
-
-- 原因：描画ループは、巡回の空き時間があるとき（`now < next`）だけ `advanceScene` を呼んでいた。巡回が周期を超え続けると一度も呼ばれず、準備のできた風景を受け取らない（状態は `preparing`）か、暗転のままGPUへの転送が進まない（`fading_out`、60秒続いた）。llvmpipeでは sound_lab の1巡回がCPU 260〜285 ms（llvmpipeの作業スレッド、約8コア分。描画スレッド自身は1.8 ms）を使い、この負荷で巡回の壁時計は p50 35〜39 ms・p95 43〜63 ms、空き時間がなかった。準備（別スレッドの `prepareIncoming`）は motion_lab で0.72 s（manifestと検査0.22 s、mip段の作成0.52 s。画像9枚・半精度で66.5 MB、最大は空の2048×1024 RGBA16Fで21.3 MB）、ビルドと競合した時でも1.5 sで、遅れの原因ではない。M11のときに通ったのは、ホストが空いていて巡回が周期に収まっていたため。
-- 修正（`src/madoverse/window_app.cpp`）：`advanceScene` をループの毎回呼ぶ。GPUへの転送は従来どおり空き時間に最大4 msずつ行い、空き時間のない周期にも1回2 msだけ進める。描画が周期を超えている間だけ、巡回が約2 ms（とGLの1操作分）延びる。SPEC 11.4の実装の記述（(2) 巡回の空き時間に時間制限付きで少しずつ）にこの一文を足すかは利用者の判断（SPECは変えていない）。
-- T18の描画周期：切替後の最初の描画で、llvmpipeが風景のシェーダーの変種をコンパイルする（試験はシェーダーのキャッシュを切っている。節のシェーダーはM9で54行→128行）。その1巡回が描画スレッドのCPUで4.0〜4.9 s（load 9〜20）。Pコアに固定すると2.9 s（壁時計3.0〜3.2 s）、低電力Eコアに固定すると4.5〜4.6 s（壁時計5.6〜5.8 s）。このCPU（Core Ultra 5 225U、15 W：P 4.8 GHz×2、E 3.8 GHz×8、LP-E 2.4 GHz×2）では負荷で周波数も下がるので、M5で決めた1.5 sの上限は空いたホストのPコアでしか成り立たない。2回目以降の window_lab への切替ではコンパイルが起きず、公開された組の巡回開始の間隔は最大56〜63 ms（load 11〜13）。
-- 試験の変更：
-  - T18（`test_t18_scene_change`）：ソフトウェア描画では、最初の切替の時間を測らない。window_labへもう一度切り替えて、公開された組の巡回開始（`started_ns`）の間隔が500 ms未満であることを見る（準備を描画スレッドで行えば0.5 s以上止まる）。GPUでは従来どおり、最初の切替で巡回開始の間隔が2周期以内。切替直後の組は、固定の4秒ではなく window_lab の組が10個そろうまで（最大30秒）集める（4秒ではコンパイルの後の組が入らないことがあった）。
-  - 追加 `test_t18_change_when_cycles_overrun`：240 Hz（周期4.2 ms）で window_lab→still_lab→window_lab。巡回が周期を超えていることを確かめ（超えなければskip）、どちらの切替も30秒以内に終わること。HEADのバイナリではfail（`preparing` のまま）、修正後はpass（ソフトウェア描画で約16秒）。
-  - `test_startup_scene`：覚えていた風景で起動した窓を、最初の巡回（still_labのコンパイル）が終わってから止める（巡回の途中で止めると3秒の待ちを超えた）。
-  - T58：切替と音の混合を待つ `wait_for` の時間切れを黙って次の検査へ進めず、切替の状態を付けて失敗させる。
-- 確認：`make build/madoverse-window` は警告なし。作業中の木の写し（他の作業の変更を含む、2026-10-22 1時台）で `python3 tests/madoverse_scene_app_check.py`（11件）と `python3 tests/madoverse_sound_check.py`（4件）を3回続けて実行し、6回ともpass（skipなし。開始時のload 8.8〜14.7、1回67〜70秒と49〜109秒）。修正後、負荷16で sound_lab→motion_lab の切替は依頼から約3.5秒で終わった。どれもソフトウェア描画の結果で、実機の判定には数えない。
-
 ### 覗き込みを主にするモードの試作（ミニチュア、2026-10-22）
 
 遠景では頭の動きの分だけ絵が滑って見え、机上の小さな画面と大きさの感覚も合わないことから、利用者がモードを2つにすると決めた（SPEC 20.2）。
@@ -130,3 +106,47 @@ null音声、物理画面なし）。M11の30分の計測でメモリが自前�
 
 その後、1画面で見るときはMacBook Pro（Apple Silicon 14／16インチ）で窓を直接動かすと決めた（SPEC 20.2、[macos-port.md](macos-port.md)）。
 Macのヒンジの角度センサーで画面の傾きを読む。
+
+## 6. 試行で見つけた不具合：音のある窓が終わらない（2026-10-21）
+
+**音のある風景を実際の音声装置で鳴らしている窓が、止める合図で終わらない（5章の表の最後の行。修正済み・未コミット）。**
+
+- 症状：音のあるパックを既定の音声（PulseAudio、実体はPipeWire 1.0.5）で出したまま SIGINT／SIGTERM を送ると、HTTPとカメラは閉じるがプロセスが残り、SIGKILLが要った。音のない風景と `--audio-backend null` は終わる。`--frames` で合図なしに終える場合も残るので、合図は関係しない。自動テストはnull音声のため出なかった。
+- 原因（gdbの子として起動し `thread apply all bt`）：主スレッドは `PlaybackSession` の破棄 → `AudioOutput` → `ma_device_uninit` で音声スレッドのjoinを待ち、音声スレッドは `ma_device_data_loop__pulse` → `pa_mainloop_iterate` のpollで眠ったまま。miniaudio 0.11.21 の `ma_device_uninit` は状態を変えてjoinするだけで、pollで待つ音声スレッドを起こさない（PulseAudio・ALSA。起こすのは `ma_device_stop`）。スレッドはサーバーが次のデータを求めれば抜けるが、窓の音声ストリームは止まっていることが多く（状態の `playback.audio.callbacks` が1のまま、下の残り(1)）、求めが来ないのでjoinが終わらない。miniaudioだけの小さなプログラムでも、止まったストリームでは `ma_device_uninit` が返らず、`ma_device_stop` を先に呼ぶと1 msで返った（PulseAudio・ALSAとも）。流れているストリームでは、stopなしでも2 msで返る。
+- 修正：`AudioOutput` の破棄で、`ma_device_uninit` の前に `ma_device_stop` を呼ぶ（`src/madoverse/audio_output.cpp`）。終了・風景の切替（retire）・作成の失敗のどれもここを通る。
+- 確認（手動、実際の音声装置）：`madoverse-window --run --serve --port 18765 --mode mouse --scene sound_lab --audio-backend default`（試験用のライブラリと `XDG_STATE_HOME`、起動4秒後に合図）。SIGINT・SIGTERM を計19回（llvmpipe 14回、実GPU（Mesa Intel）5回。ストリームが流れている回・止まっている回の両方を含む）、すべて0.2〜3.4秒で自ら終了し、終了コードを記録した13回はすべて0。修正前は同じ手順で毎回残った。自動テスト（null音声）：`madoverse-audio-test`・`madoverse-media-test`・`madoverse-sound-test`・`node tests/madoverse_view_client_test.js`・`node tests/madoverse_control_client_test.js`・`madoverse_media_app_check.py`・`madoverse_window_app_check.py`・`madoverse_operations_check.py` がpass。`madoverse_scene_app_check.py` のT18（風景の切替中の描画周期の最大2.0〜2.5 s、llvmpipeの上限1.5 s）と `madoverse_sound_check.py` のT58（sound_labからmotion_labへの切替が30秒で終わらない）はfail。どちらもこの修正を含まないHEAD（6fc07e4、作業中の変更なし）を別の場所に作って同じく失敗するので、この修正によるものではない（このホストの負荷で表に出た既存の問題。7章で修正）。
+- 残り：(1) 窓の音声ストリームが、最初の480フレーム（10 ms）の後、または数十〜百回の呼出しの後に止まる（音が出ない・途切れる）。同じ設定（f32、2 ch、48 kHz、10 ms×3）のminiaudio単体は流れ続けるので、窓側の条件を調べる（別件、未解決）。この試行の途中には内蔵スピーカーのsink自体が進まない時間もあった（`pw-top` でquantum 0）。音の実機判定の前に、`/api/v1/status` の `playback.audio.callbacks` が増え続けることを確かめる。→ 原因はPipeWireのquantum（8章、修正済み）。(2) 音声サーバー自体が応えない場合は、stopの往復も返らない（未対処）。
+
+## 7. 風景の切替が終わらない・T18の描画周期（2026-10-22）
+
+6章で別件とした自動テストのfail（`madoverse_scene_app_check.py` のT18、`madoverse_sound_check.py` のT58）。**描画の巡回が周期（33.4 ms）を超え続けると、風景の切替が始まらず終わらない既存の不具合だった（修正済み・未コミット）。** 表に出したのはこのホストの負荷（他の作業の窓・取込・ビルドで load 8〜20）。M11以後、窓のコードとMesa（25.2.8、9月8日から）に変更はなく、HEAD（6fc07e4）の写しでも同じく失敗した。
+
+- 原因：描画ループは、巡回の空き時間があるとき（`now < next`）だけ `advanceScene` を呼んでいた。巡回が周期を超え続けると一度も呼ばれず、準備のできた風景を受け取らない（状態は `preparing`）か、暗転のままGPUへの転送が進まない（`fading_out`、60秒続いた）。llvmpipeでは sound_lab の1巡回がCPU 260〜285 ms（llvmpipeの作業スレッド、約8コア分。描画スレッド自身は1.8 ms）を使い、この負荷で巡回の壁時計は p50 35〜39 ms・p95 43〜63 ms、空き時間がなかった。準備（別スレッドの `prepareIncoming`）は motion_lab で0.72 s（manifestと検査0.22 s、mip段の作成0.52 s。画像9枚・半精度で66.5 MB、最大は空の2048×1024 RGBA16Fで21.3 MB）、ビルドと競合した時でも1.5 sで、遅れの原因ではない。M11のときに通ったのは、ホストが空いていて巡回が周期に収まっていたため。
+- 修正（`src/madoverse/window_app.cpp`）：`advanceScene` をループの毎回呼ぶ。GPUへの転送は従来どおり空き時間に最大4 msずつ行い、空き時間のない周期にも1回2 msだけ進める。描画が周期を超えている間だけ、巡回が約2 ms（とGLの1操作分）延びる。SPEC 11.4の実装の記述（(2) 巡回の空き時間に時間制限付きで少しずつ）にこの一文を足すかは利用者の判断（SPECは変えていない）。
+- T18の描画周期：切替後の最初の描画で、llvmpipeが風景のシェーダーの変種をコンパイルする（試験はシェーダーのキャッシュを切っている。節のシェーダーはM9で54行→128行）。その1巡回が描画スレッドのCPUで4.0〜4.9 s（load 9〜20）。Pコアに固定すると2.9 s（壁時計3.0〜3.2 s）、低電力Eコアに固定すると4.5〜4.6 s（壁時計5.6〜5.8 s）。このCPU（Core Ultra 5 225U、15 W：P 4.8 GHz×2、E 3.8 GHz×8、LP-E 2.4 GHz×2）では負荷で周波数も下がるので、M5で決めた1.5 sの上限は空いたホストのPコアでしか成り立たない。2回目以降の window_lab への切替ではコンパイルが起きず、公開された組の巡回開始の間隔は最大56〜63 ms（load 11〜13）。
+- 試験の変更：
+  - T18（`test_t18_scene_change`）：ソフトウェア描画では、最初の切替の時間を測らない。window_labへもう一度切り替えて、公開された組の巡回開始（`started_ns`）の間隔が500 ms未満であることを見る（準備を描画スレッドで行えば0.5 s以上止まる）。GPUでは従来どおり、最初の切替で巡回開始の間隔が2周期以内。切替直後の組は、固定の4秒ではなく window_lab の組が10個そろうまで（最大30秒）集める（4秒ではコンパイルの後の組が入らないことがあった）。
+  - 追加 `test_t18_change_when_cycles_overrun`：240 Hz（周期4.2 ms）で window_lab→still_lab→window_lab。巡回が周期を超えていることを確かめ（超えなければskip）、どちらの切替も30秒以内に終わること。HEADのバイナリではfail（`preparing` のまま）、修正後はpass（ソフトウェア描画で約16秒）。
+  - `test_startup_scene`：覚えていた風景で起動した窓を、最初の巡回（still_labのコンパイル）が終わってから止める（巡回の途中で止めると3秒の待ちを超えた）。
+  - T58：切替と音の混合を待つ `wait_for` の時間切れを黙って次の検査へ進めず、切替の状態を付けて失敗させる。
+- 確認：`make build/madoverse-window` は警告なし。作業中の木の写し（他の作業の変更を含む、2026-10-22 1時台）で `python3 tests/madoverse_scene_app_check.py`（11件）と `python3 tests/madoverse_sound_check.py`（4件）を3回続けて実行し、6回ともpass（skipなし。開始時のload 8.8〜14.7、1回67〜70秒と49〜109秒）。同じ日の10時台に、その後の変更を含む木の写しでもう1回実行し、両方pass（開始時のload 17.3と10.0）。修正後、負荷16で sound_lab→motion_lab の切替は依頼から約3.5秒で終わった。どれもソフトウェア描画の結果で、実機の判定には数えない。
+
+## 8. 試行で見つけた不具合：窓の音が出ない・途切れる（2026-10-22）
+
+**既定の音声（PulseAudio、実体はPipeWire 1.0.5）では、`playback.audio.callbacks` が1のまま、または数十〜百回で止まっていた（6章の残り(1)）。原因はPipeWireのquantumで、窓に固有ではない。修正済み（1746d91）。**
+
+- 原因：miniaudioの10 ms×3の要求を、PipeWireのPulseAudioサーバーは `node.latency` 128/48000 に換算する（要求した周期のおよそ1/4を2の累乗に切り下げ）。その結果、グラフ全体が128フレームのquantumで回る。内蔵スピーカー（sof-hda-dsp）は、このquantumで一度underrunすると戻らない。PipeWireは1 quantum（128フレーム）だけ書いて装置を再開するが、DSPは開始直後に192〜240フレームを一度に読むので、すぐまたunderrunする。このとき `/proc/asound/card0/pcm0p/sub0/status` は RUNNING→XRUN→SETUP を繰り返し（appl_ptr 128、hw_ptr 192〜240）、PipeWireのログには `snd_pcm_avail after recover: Broken pipe` が毎秒約21回出て、`pw-top` ではsinkのquantumが0。この間、そのsinkのストリームはどれもデータを求められない（Chromiumの音も止まった）。128フレームを求めるストリームが離れると、2秒で戻った（残ったChromiumは512フレーム）。
+- 窓だけの問題ではない：miniaudioだけの小さなプログラム（同じ設定、無音）でも、他のストリームのないsinkから始めると2回の呼出し（960フレーム）で止まった。sinkが大きいquantumで既に動いていれば、128に下がってもしばらく流れる（以前の「単体は流れる」はこれと考えられる）。窓のコールバックの重さやロック、開始の順序は関係しない（計測用のログを一時的に入れた版で、ロック待ちは常に0 ms）。
+- 修正（`src/madoverse/audio_output.cpp`）：バックエンドがPulseAudioのときだけ、周期4096フレーム×2を求める。null・ALSAは10 ms×3のまま。これでPipeWireの既定と同じquantum 1024になり、再開時に書かれる1024フレームがDSPの最初の読込みを上回る。2048フレーム（quantum 512）でも止まりは直ったが、負荷の高いこのホスト（load 12〜20）では、実GPUの窓が60秒に0〜10回underrunした（`pw-top` のERR。ずれが20〜60 ms跳ぶ）。4096では0回だった（実GPUで交互に各60秒×2）。
+- 遅延と呼出し：SPEC 11.3の見積り（周期×周期数）は170.7 ms。サーバー自身の値（`pa_stream_get_latency`）は147.9 msで、見積りのほうが23 ms大きい（3周期にすると256 ms）。映像との実際のずれは未測定（受入の4章、外部マイクで±40 ms）。コールバックは1回4096フレーム（85 ms）で毎秒約11.7回（10 ms周期のときの約100回/sではない）。フレームは毎秒48,000。
+- 確認（手動、実際の音声装置）：`madoverse-window --run --serve --port 18766 --mode mouse --scene sound_lab --audio-backend default`。試験用のライブラリと `XDG_STATE_HOME` を使い、他の音声ストリームのない状態で各60秒。llvmpipeで2回、実GPU（Mesa Intel）で2回行い、4回とも次のとおり。
+  - PipeWireのquantumは1024、窓のストリームのERRは0、PCMはRUNNINGのまま。
+  - `callbacks` は毎秒11〜13回で増え続け（4→722、28→721）、ずれの最大は3.4 ms、終了コードは0。
+  - 修正前のバイナリでは、同じ手順で7回目の呼出しで止まり、PCMはXRUNの繰り返しになった。
+  - llvmpipeでは起動から2〜3秒、状態の `callbacks` が進まない。ただし `samples` も0のままで、次の更新で経過時間の分だけ進む。状態は描画スレッドが作るので、最初の描画周期までは古いだけで、装置側の呼出しは続いている。
+- 自動テスト（null音声）：`madoverse-audio-test`（17件）、`madoverse-media-test`（1071件）、`madoverse-sound-test`（746件）、`madoverse_media_app_check.py`（7件）、`madoverse_sound_check.py`（4件、T58を含む）はすべてpass（2026-10-22 10時台、共有の `build/`）。
+- 残り：
+  - (1) 他のアプリが128フレームを求めると、グラフは128で回り、同じことが起きうる。窓からは防げず、そのときはsink全体が止まる。
+  - (2) 実際の遅延はグラフのquantumで変わるが、見積りは変わらない（他のアプリがquantumを下げれば実際の遅延は短くなる。未測定）。実行中にサーバーの値を読む方法は未対応。
+  - (3) 状態が起動の数秒古いのは別件。
+- 調べている間、主セッションの試行の窓にはnull音声で動いてもらった（その窓の128フレームのストリームが、計測中のsinkを止めていたため）。
