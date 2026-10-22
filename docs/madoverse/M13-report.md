@@ -62,11 +62,11 @@ macOS（Apple M3、GPU描画。SPEC 0.5により実機の合格には数えな�
 - モードの切替は実行設定に保存しない（起動時のモードは `experience` のまま）。最後の風景はモードごとに覚える。
 - 雨の強さのゆらぎ（`intensity` の0.55〜1倍、約80秒の周期のノイズ）、雨粒の発生密度（0.8個/cm²×強さ、`max_drops` の1.5倍まで）、屈折の仮の奥行き40 mm は見え方を見て決めた初期値（[defaults.md](defaults.md)）。
 - door-* の題名から試作の「どこでもドア：」を外した（新しく作るパックだけ。利用者のライブラリのパックは変えない）。
-- 利用者のライブラリ（`local/mac-library`）はv2・v3のパックだけなので、移行なしで窓モードとして読める。実行設定（`local/mac-calibration/runtime-present.json`）に試作のプロファイル名はない。雨の山里（door_rain）は利用者のライブラリにまだ入れていない（下の手順、利用者の確認の後）。
+- 利用者のライブラリ（`local/mac-library`）はv2・v3のパックだけなので、移行なしで窓モードとして読める。実行設定（`local/mac-calibration/runtime-present.json`）に試作のプロファイル名はない。雨の山里（door_rain）は利用者の確認（2026-10-23）の後、下の手順で `local/mac-library/door_rain/1` に入れた（50 MB。風景は同じ引数で描いた本番の大きさの絵を `local/landscapes/` に置いて使った）。`--validate-pack`：pass（問題0件、被覆の穴・硬い端・裏面0、動きの費用0.46 ms）。いまインストールされているアプリ（a4981b6、M13の前）はv4の `window` と `glass_drops` を読めないので、M13を `madoverse-phase1` に入れてアプリを入れ直す（`make install-app`）まで、door_rain はライブラリに理由付きで並ぶだけで選べない。
 
 ## 6. 利用者に頼む確認（window_1_macbook）
 
-雨の山里をライブラリに入れる（`local/mac-library` に書く。利用者の確認の後に実行）：
+雨の山里をライブラリに入れる（`local/mac-library` に書く。2026-10-23に利用者の確認の後に実行済み）：
 
 ```sh
 make build/madoverse-render-landscape build/madoverse-make-miniature
