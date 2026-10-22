@@ -1,0 +1,1536 @@
+// madoverse-make-island: the floating island of the stereo mode (SPEC 2.4, 6.9, 6.10; M15). A sky
+// island hangs in the middle of the box of three screens (front, side and top, screens-stereo.json):
+// grass and trees on top, a stone ruin, a small domed tower and a waterfall falling from its rim, and
+// a rock mass tapering to points underneath. Around it float rocks; from one chosen viewpoint per
+// screen some of them line up into a figure (a drop, a star, a key, ...), from anywhere else they are
+// just floating rocks (the trick-art game, trick.json). Behind everything is a 360-degree sky above a
+// sea of clouds, the same direction through every screen; its clouds drift (motion.json sky_drift).
+//
+// The renderer has no lighting (SPEC 12.4): the sun of the sky, the sky light, the light from the
+// clouds below, cast shadows and contact shade are baked into vertex colours. Everything is made
+// here from the seed (deterministic, CC0); nothing is downloaded. The look is inspired by the sky
+// islands of a well-known game, but every shape, colour and layout is Madoverse's own.
+//
+//   madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--v3-copy DIR] [--report FILE]
+//                         [--seed N] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]
+//
+// --output writes the pack (manifest v4, experience {"mode":"stereo","game_file":"trick.json"},
+// SPEC 6.9); --library writes DIR/ID/1. Until M13 is merged the Window reads no stereo pack, so
+// --v3-copy also writes the same pack as manifest v3 without the experience (and without trick.json)
+// for --validate-pack and --render-preview. --report writes the placement of the figures and the
+// results of the checks (a)-(e) of SPEC 6.10 (also printed on stdout).
+//
+// Figures (--figures, at least one, at most one per required surface is the intent: figure k is seen
+// through required surface k mod n): drop (雫), star (星), key (鍵), heart (ハート), crescent (三日月).
+//
+// How a figure is made (docs/madoverse/modes.md 3.4): its outline is split into convex cells; the
+// viewpoint and the direction are found by a search over the observation range (the figure must be
+// seen through its surface inside its edges, with nothing of the island in front of it or behind it);
+// each cell becomes a rock whose front face lies on the rays from the viewpoint through the cell, at
+// a near or a far depth (neighbouring cells at different depths), so a rock further away is larger
+// and every rock covers exactly its cell from the viewpoint. Seen from elsewhere the near and the far
+// rocks slide apart.
+//
+// Shared parts (mesh, noise, colours) are in procedural_mesh.cpp, a copy of the helpers of
+// madoverse-make-miniature made while M13 rewrites that tool; to be joined after M13 is merged.
+#include "madoverse/geometry.hpp"
+#include "madoverse/http.hpp"
+#include "madoverse/pack.hpp"
+#include "madoverse/procedural_mesh.hpp"
+#include "madoverse/trick.hpp"
+
+#include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace madoverse::procedural;
+using madoverse::MeshData;
+using portal::cross;
+using portal::dot;
+using portal::length;
+using portal::normalized;
+using portal::Vec3;
+
+namespace {
+
+double radians(double deg) { return deg * kPi / 180; }
+double degrees(double rad) { return rad * 180 / kPi; }
+double angleBetween(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(dot(normalized(a), normalized(b)), -1.0, 1.0)); }
+std::string vec(const Vec3& v) {
+    std::ostringstream o;
+    o << std::setprecision(10) << '[' << v.x << ',' << v.y << ',' << v.z << ']';
+    return o.str();
+}
+
+// ---- The box -----------------------------------------------------------------------------------
+// The required surfaces and the space behind all of them: the box they enclose (the bounds of their
+// corners), extended by `beyond` on every side the planes do not close (no screen there: rocks may
+// float a little outside the box, seen through the screens like anything behind a window).
+struct Box {
+    Vec3 lo, hi;
+    double size = 0; // the smallest extent
+    std::vector<madoverse::SurfaceFrame> faces;
+    std::vector<std::string> ids;
+    double beyond = 0;
+    Vec3 centre() const { return (lo + hi) / 2.0; }
+    bool inside(const Vec3& p, double margin, bool extended = true) const {
+        const double b = extended ? beyond : 0.0;
+        if (p.x < lo.x - b + margin || p.y < lo.y - b + margin || p.z < lo.z - b + margin || p.x > hi.x + b - margin || p.y > hi.y + b - margin ||
+            p.z > hi.z + b - margin)
+            return false;
+        for (const auto& f : faces)
+            if (dot(p - f.origin, f.normal) > -margin) return false;
+        return true;
+    }
+    // The depths z > 0 for which e + w z is inside (lo > hi when never).
+    std::pair<double, double> interval(const Vec3& e, const Vec3& w, double margin) const {
+        double a = 1e-6, b = 1e9;
+        const double ex[3] = {e.x, e.y, e.z}, wx[3] = {w.x, w.y, w.z};
+        const double l[3] = {lo.x - beyond + margin, lo.y - beyond + margin, lo.z - beyond + margin};
+        const double h[3] = {hi.x + beyond - margin, hi.y + beyond - margin, hi.z + beyond - margin};
+        for (int k = 0; k < 3; ++k) {
+            if (std::abs(wx[k]) < 1e-12) {
+                if (ex[k] < l[k] || ex[k] > h[k]) return {1, 0};
+                continue;
+            }
+            const double t1 = (l[k] - ex[k]) / wx[k], t2 = (h[k] - ex[k]) / wx[k];
+            a = std::max(a, std::min(t1, t2));
+            b = std::min(b, std::max(t1, t2));
+        }
+        for (const auto& f : faces) {
+            const double k = dot(w, f.normal), c = dot(e - f.origin, f.normal);
+            if (std::abs(k) < 1e-12) {
+                if (c > -margin) return {1, 0};
+            } else if (k < 0) a = std::max(a, (-margin - c) / k);
+            else b = std::min(b, (-margin - c) / k);
+        }
+        return {a, b};
+    }
+};
+
+Box boxOf(const madoverse::Screens& screens) {
+    Box box;
+    box.lo = {1e9, 1e9, 1e9};
+    box.hi = {-1e9, -1e9, -1e9};
+    for (const auto& id : screens.requiredSurfaceIds) {
+        const portal::Surface* s = madoverse::findSurface(screens, id);
+        if (!s) throw std::runtime_error("required surface " + id + " is not configured");
+        const Vec3 d = s->b + (s->c - s->a);
+        for (const Vec3& p : {s->a, s->b, s->c, d}) {
+            box.lo = {std::min(box.lo.x, p.x), std::min(box.lo.y, p.y), std::min(box.lo.z, p.z)};
+            box.hi = {std::max(box.hi.x, p.x), std::max(box.hi.y, p.y), std::max(box.hi.z, p.z)};
+        }
+        box.faces.push_back(madoverse::surfaceFrame(*s));
+        box.ids.push_back(id);
+    }
+    box.size = std::min({box.hi.x - box.lo.x, box.hi.y - box.lo.y, box.hi.z - box.lo.z});
+    if (box.faces.size() < 3 || box.size < 0.1)
+        throw std::runtime_error("the stereo island needs a box of at least three required surfaces about 10 cm or more on a side (screens-stereo.json)");
+    // The island stays inside: something must lie behind every surface.
+    if (!box.inside(box.centre(), 0.02, false)) throw std::runtime_error("the centre of the box is not behind every required surface");
+    box.beyond = 0.5 * box.size;
+    return box;
+}
+
+// ---- Light -------------------------------------------------------------------------------------
+// The sun of the sky picture, the sky above and the sea of clouds below. Colours multiply the albedo
+// (sRGB), as in the other generators.
+struct Light {
+    Vec3 sun = normalized(Vec3{-0.25, 0.80, 0.55}); // towards the sun: high, behind the viewers and a little to the left
+    Colour sunColour{1.0, 0.95, 0.86}, skyColour{0.80, 0.88, 1.0}, bounceColour{0.86, 0.90, 0.98};
+};
+
+// Cast shadows from tree crowns and buildings onto the ground and the ruins.
+struct Occluders {
+    std::vector<std::pair<Vec3, double>> spheres;
+    std::vector<std::pair<Vec3, Vec3>> boxes;
+    bool blocked(const Vec3& p, const Vec3& d) const {
+        for (const auto& [c, r] : spheres) {
+            const Vec3 oc = p - c;
+            const double b = dot(oc, d), cc = dot(oc, oc) - r * r;
+            if (cc < 0) return true;
+            if (b < 0 && b * b - cc > 0) return true;
+        }
+        for (const auto& [lo, hi] : boxes) {
+            double a = 0, b = 1e9;
+            const double o[3] = {p.x, p.y, p.z}, v[3] = {d.x, d.y, d.z}, l[3] = {lo.x, lo.y, lo.z}, h[3] = {hi.x, hi.y, hi.z};
+            bool miss = false;
+            for (int k = 0; k < 3 && !miss; ++k) {
+                if (std::abs(v[k]) < 1e-12) {
+                    miss = o[k] < l[k] || o[k] > h[k];
+                    continue;
+                }
+                const double t1 = (l[k] - o[k]) / v[k], t2 = (h[k] - o[k]) / v[k];
+                a = std::max(a, std::min(t1, t2));
+                b = std::min(b, std::max(t1, t2));
+            }
+            if (!miss && a <= b) return true;
+        }
+        return false;
+    }
+};
+
+Colour lightUp(const Light& L, const Vec3& n, const Colour& albedo, double sunShare, double ao) {
+    const double diffuse = std::max(0.0, dot(n, L.sun)) * sunShare, sky = (0.55 + 0.45 * n.y) * ao, bounce = std::max(0.0, -n.y) * ao;
+    const Colour k = add(add(scale(L.sunColour, 0.80 * diffuse), scale(L.skyColour, 0.42 * sky)), scale(L.bounceColour, 0.30 * bounce));
+    return multiply(albedo, k);
+}
+
+// ---- 2D helpers ----------------------------------------------------------------------------------
+using Point = cv::Point2d;
+using Poly = std::vector<Point>; // convex, counter-clockwise
+
+double cross2(const Point& a, const Point& b) { return a.x * b.y - a.y * b.x; }
+double area(const Poly& p) {
+    double s = 0;
+    for (size_t i = 0; i < p.size(); ++i) s += cross2(p[i], p[(i + 1) % p.size()]);
+    return s / 2;
+}
+Point centroid(const Poly& p) {
+    double a = 0, x = 0, y = 0;
+    for (size_t i = 0; i < p.size(); ++i) {
+        const Point& u = p[i];
+        const Point& w = p[(i + 1) % p.size()];
+        const double c = cross2(u, w);
+        a += c;
+        x += (u.x + w.x) * c;
+        y += (u.y + w.y) * c;
+    }
+    if (std::abs(a) < 1e-12) return p.empty() ? Point() : p[0];
+    return {x / (3 * a), y / (3 * a)};
+}
+Poly hull(std::vector<Point> pts) {
+    std::sort(pts.begin(), pts.end(), [](const Point& a, const Point& b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+    if (pts.size() < 3) return pts;
+    Poly h(2 * pts.size());
+    size_t k = 0;
+    for (size_t i = 0; i < pts.size(); ++i) {
+        while (k >= 2 && cross2(h[k - 1] - h[k - 2], pts[i] - h[k - 2]) <= 0) --k;
+        h[k++] = pts[i];
+    }
+    for (size_t i = pts.size() - 1, t = k + 1; i > 0; --i) {
+        while (k >= t && cross2(h[k - 1] - h[k - 2], pts[i - 1] - h[k - 2]) <= 0) --k;
+        h[k++] = pts[i - 1];
+    }
+    h.resize(k - 1);
+    return h;
+}
+// Keeps the part with dot(n, q) <= c (Sutherland-Hodgman).
+Poly clip(const Poly& p, const Point& n, double c) {
+    Poly out;
+    for (size_t i = 0; i < p.size(); ++i) {
+        const Point& a = p[i];
+        const Point& b = p[(i + 1) % p.size()];
+        const double da = n.dot(a) - c, db = n.dot(b) - c;
+        if (da <= 0) out.push_back(a);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) out.push_back(a + (b - a) * (da / (da - db)));
+    }
+    return out;
+}
+Poly inset(const Poly& p, double g) {
+    Poly out = p;
+    for (size_t i = 0; i < p.size() && out.size() >= 3; ++i) {
+        const Point e = p[(i + 1) % p.size()] - p[i];
+        const double len = std::hypot(e.x, e.y);
+        if (len < 1e-12) continue;
+        const Point n{e.y / len, -e.x / len}; // outward for a counter-clockwise polygon
+        out = clip(out, n, n.dot(p[i]) - g);
+    }
+    return out;
+}
+bool insidePoly(const Poly& p, const Point& q) {
+    for (size_t i = 0; i < p.size(); ++i)
+        if (cross2(p[(i + 1) % p.size()] - p[i], q - p[i]) < 0) return false;
+    return true;
+}
+// Voronoi cells of k seeds inside a convex polygon (each convex).
+std::vector<Poly> split(const Poly& p, int k, Rng& rng) {
+    if (k <= 1) return {p};
+    double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (const auto& q : p) x0 = std::min(x0, q.x), x1 = std::max(x1, q.x), y0 = std::min(y0, q.y), y1 = std::max(y1, q.y);
+    const double spacing = 0.8 * std::sqrt(area(p) / k);
+    std::vector<Point> seeds;
+    for (int attempt = 0; attempt < 4000 && int(seeds.size()) < k; ++attempt) {
+        const Point s{rng.range(x0, x1), rng.range(y0, y1)};
+        if (!insidePoly(p, s)) continue;
+        bool clear = true;
+        for (const auto& t : seeds) clear = clear && std::hypot(t.x - s.x, t.y - s.y) >= spacing;
+        if (clear) seeds.push_back(s);
+    }
+    std::vector<Poly> cells;
+    for (size_t i = 0; i < seeds.size(); ++i) {
+        Poly cell = p;
+        for (size_t j = 0; j < seeds.size() && cell.size() >= 3; ++j)
+            if (j != i) {
+                const Point n = seeds[j] - seeds[i];
+                cell = clip(cell, n, n.dot((seeds[i] + seeds[j]) * 0.5));
+            }
+        if (cell.size() >= 3 && area(cell) > 1e-4) cells.push_back(cell);
+    }
+    return cells;
+}
+Poly rect(double x0, double y0, double x1, double y1) { return {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; }
+Point onCircle(double cx, double cy, double r, double deg) { return {cx + r * std::cos(radians(deg)), cy + r * std::sin(radians(deg))}; }
+
+// ---- Figures (the trick art) ---------------------------------------------------------------------
+// Each shape is a set of convex cells in figure units (x right, y up), normalised afterwards to its
+// area centroid at the origin and a largest radius of 1.
+struct ShapeDef {
+    std::string name, title;
+    std::function<std::vector<Poly>(Rng&)> cells;
+};
+
+std::vector<ShapeDef> shapeTable() {
+    std::vector<ShapeDef> t;
+    t.push_back({"drop", "雫", [](Rng& rng) {
+                     std::vector<Point> pts{{0, 1.08}};
+                     for (int k = 0; k < 64; ++k) pts.push_back(onCircle(0, -0.30, 0.66, 360.0 * k / 64));
+                     return split(hull(pts), 9, rng);
+                 }});
+    t.push_back({"star", "星", [](Rng& rng) {
+                     std::vector<Poly> cells;
+                     Poly pentagon;
+                     for (int k = 0; k < 5; ++k) pentagon.push_back(onCircle(0, 0, 0.40, 90 + 36 + 72.0 * k));
+                     for (const auto& c : split(hull(pentagon), 3, rng)) cells.push_back(c);
+                     for (int k = 0; k < 5; ++k) {
+                         const Point tip = onCircle(0, 0, 1.0, 90 + 72.0 * k), b0 = onCircle(0, 0, 0.40, 90 - 36 + 72.0 * k), b1 = onCircle(0, 0, 0.40, 90 + 36 + 72.0 * k);
+                         const Poly spike = hull({tip, b0, b1});
+                         const Point m = (b0 + b1) * 0.5, n = (tip - m) * (1.0 / std::hypot(tip.x - m.x, tip.y - m.y));
+                         const double c = n.dot(m + (tip - m) * rng.range(0.42, 0.55));
+                         cells.push_back(clip(spike, n, c));
+                         cells.push_back(clip(spike, -n, -c));
+                     }
+                     return cells;
+                 }});
+    t.push_back({"key", "鍵", [](Rng& rng) {
+                     std::vector<Poly> cells;
+                     const double cy = 0.48, ro = 0.47, ri = 0.19;
+                     for (int k = 0; k < 8; ++k) {
+                         const double a0 = 292.5 + 45.0 * k, a1 = a0 + 45;
+                         cells.push_back(hull({onCircle(0, cy, ri, a0), onCircle(0, cy, ro, a0), onCircle(0, cy, ro, (a0 + a1) / 2), onCircle(0, cy, ro, a1),
+                                               onCircle(0, cy, ri, a1)}));
+                     }
+                     const double cut1 = rng.range(-0.70, -0.60), cut2 = rng.range(-0.34, -0.26), top = cy - ro + 0.02;
+                     cells.push_back(rect(-0.15, -1.0, 0.15, cut1));
+                     cells.push_back(rect(-0.15, cut1, 0.15, cut2));
+                     cells.push_back(rect(-0.15, cut2, 0.15, top));
+                     cells.push_back(rect(0.15, -1.0, 0.46, -0.74));
+                     cells.push_back(rect(0.15, -0.64, 0.38, -0.42));
+                     return cells;
+                 }});
+    t.push_back({"heart", "ハート", [](Rng& rng) {
+                     std::vector<Point> left{{0, 5.0 / 16}, {0, -17.0 / 16}}, right = left;
+                     for (int k = 0; k < 96; ++k) {
+                         const double s = 2 * kPi * k / 96;
+                         const Point p{std::pow(std::sin(s), 3), (13 * std::cos(s) - 5 * std::cos(2 * s) - 2 * std::cos(3 * s) - std::cos(4 * s)) / 16};
+                         if (p.x <= 0) left.push_back(p);
+                         if (p.x >= 0) right.push_back(p);
+                     }
+                     std::vector<Poly> cells;
+                     for (const auto& half : {left, right})
+                         for (const auto& c : split(hull(half), 5, rng)) cells.push_back(c);
+                     return cells;
+                 }});
+    t.push_back({"crescent", "三日月", [](Rng&) {
+                     // The crescent between an outer circle and an offset inner one, cut into strips from horn to horn.
+                     const Point o{0, 0}, ic{0.45, 0.20};
+                     const double R = 1.0, r = 0.82, d = std::hypot(ic.x, ic.y);
+                     const double a = (R * R - r * r + d * d) / (2 * d), h = std::sqrt(R * R - a * a);
+                     const Point base = o + ic * (a / d), perp{-ic.y / d, ic.x / d};
+                     const Point p1 = base + perp * h, p2 = base - perp * h;
+                     const double o1 = std::atan2(p1.y, p1.x), o2 = std::atan2(p2.y, p2.x);
+                     const double i1 = std::atan2(p1.y - ic.y, p1.x - ic.x), i2 = std::atan2(p2.y - ic.y, p2.x - ic.x);
+                     // The outer arc the long way round (away from the inner circle), the inner arc the short way.
+                     double oEnd = o2;
+                     while (oEnd <= o1) oEnd += 2 * kPi;
+                     double iEnd = i2;
+                     while (iEnd <= i1) iEnd += 2 * kPi;
+                     std::vector<Poly> cells;
+                     const int n = 7;
+                     for (int k = 0; k < n; ++k) {
+                         auto outer = [&](double f) { const double t = o1 + (oEnd - o1) * f; return Point{R * std::cos(t), R * std::sin(t)}; };
+                         auto inner = [&](double f) { const double t = i1 + (iEnd - i1) * f; return Point{ic.x + r * std::cos(t), ic.y + r * std::sin(t)}; };
+                         const double f0 = double(k) / n, f1 = double(k + 1) / n;
+                         cells.push_back(hull({outer(f0), outer((f0 + f1) / 2), outer(f1), inner(f1), inner(f0)}));
+                     }
+                     return cells;
+                 }});
+    return t;
+}
+
+std::vector<Poly> figureCells(const ShapeDef& shape, Rng& rng) {
+    std::vector<Poly> cells = shape.cells(rng);
+    double a = 0;
+    Point c{0, 0};
+    for (const auto& p : cells) {
+        const double w = area(p);
+        a += w;
+        c += centroid(p) * w;
+    }
+    c *= 1.0 / a;
+    double radius = 0;
+    for (auto& p : cells)
+        for (auto& q : p) radius = std::max(radius, std::hypot(q.x - c.x, q.y - c.y));
+    for (auto& p : cells)
+        for (auto& q : p) q = (q - c) * (1.0 / radius);
+    std::vector<Poly> out;
+    for (const auto& p : cells) {
+        const Poly q = inset(p, 0.022); // thin cracks between the rocks
+        if (q.size() >= 3 && area(q) > 2e-3) out.push_back(q);
+    }
+    return out;
+}
+
+// ---- The island ----------------------------------------------------------------------------------
+// Local coordinates: (lx, lz) = (x - cx, z - cz) / R, heights in units of R above the centre.
+struct Spike {
+    double x, z, height, width;
+};
+
+double polylineDistance(const std::vector<Point>& line, const Point& p, double* along = nullptr) {
+    double best = 1e9, total = 0, at = 0;
+    for (size_t i = 0; i + 1 < line.size(); ++i) {
+        const Point ab = line[i + 1] - line[i];
+        const double len2 = ab.dot(ab), len = std::sqrt(len2);
+        const double t = std::clamp((p - line[i]).dot(ab) / len2, 0.0, 1.0);
+        const Point q = line[i] + ab * t;
+        const double d = std::hypot(p.x - q.x, p.y - q.y);
+        if (d < best) best = d, at = total + t * len;
+        total += len;
+    }
+    if (along) *along = total > 0 ? at / total : 0;
+    return best;
+}
+
+struct Island {
+    Vec3 centre;
+    double R = 0.08;
+    uint32_t seed = 0;
+    double p1 = 0, p2 = 0, p3 = 0;
+    double thetaFall = 0;
+    Point hill, pond, ruins, tower, arch;
+    std::vector<Point> channel;
+    std::vector<std::vector<Point>> paths;
+    std::vector<Spike> spikes;
+    double pondRadius = 0.15, pondLevel = 0.08;
+
+    double edge(double theta) const {
+        return 1 + 0.07 * std::sin(3 * theta + p1) + 0.045 * std::sin(5 * theta + p2) + 0.03 * std::sin(8 * theta + p3) +
+               0.05 * (noise(std::cos(theta) * 1.7 + 4, std::sin(theta) * 1.7 + 9, seed) - 0.5);
+    }
+    double rho(double lx, double lz) const { return std::hypot(lx, lz) / edge(std::atan2(lz, lx)); }
+    Point rim(double theta, double q = 1) const { return {q * edge(theta) * std::cos(theta), q * edge(theta) * std::sin(theta)}; }
+    double pondMask(const Point& p) const { return smoothstep(pondRadius + 0.03, pondRadius - 0.01, std::hypot(p.x - pond.x, p.y - pond.y)); }
+    double channelMask(const Point& p, double* along = nullptr) const { return smoothstep(0.050, 0.028, polylineDistance(channel, p, along)); }
+    double waterAt(double along) const { return pondLevel + (0.014 - pondLevel) * std::pow(along, 1.3); }
+    double ground(double lx, double lz) const {
+        const double r = rho(lx, lz), inner = 1 - smoothstep(0.84, 1.0, r);
+        const double base = 0.02 + 0.075 * inner;
+        const double hd2 = (lx - hill.x) * (lx - hill.x) + (lz - hill.y) * (lz - hill.y);
+        const double bumps = 0.032 * (fbm(lx * 2.3 + 5, lz * 2.3 + 9, seed + 3, 3) - 0.5) + 0.010 * (noise(lx * 9 + 1, lz * 9 + 2, seed + 4) - 0.5);
+        double t = base + 0.24 * std::exp(-hd2 / (2 * 0.21 * 0.21)) * inner + bumps * (1 - smoothstep(0.92, 1.0, r));
+        const double plaza = smoothstep(0.34, 0.25, std::hypot(lx - ruins.x, lz - ruins.y));
+        const double plazaLevel = 0.02 + 0.075 * (1 - smoothstep(0.84, 1.0, rho(ruins.x, ruins.y))) + 0.004;
+        return t * (1 - plaza) + plazaLevel * plaza;
+    }
+    double top(double lx, double lz) const {
+        double t = ground(lx, lz);
+        const Point p{lx, lz};
+        double along = 0;
+        const double c = channelMask(p, &along), w = pondMask(p);
+        t = t * (1 - c) + std::min(t, waterAt(along)) * c;
+        return t * (1 - w) + pondLevel * w;
+    }
+    double water(double lx, double lz) const { return std::max(pondMask({lx, lz}), channelMask({lx, lz})); }
+    double bottom(double lx, double lz) const { // depth of the underside below the centre, positive
+        const double r = rho(lx, lz);
+        double u = 0.08 + 0.80 * std::pow(std::max(0.0, 1 - r * r), 0.8);
+        for (const Spike& s : spikes) u += s.height * std::pow(std::max(0.0, 1 - std::hypot(lx - s.x, lz - s.z) / s.width), 1.7);
+        return u + 0.07 * fbm(lx * 3.1 + 2, lz * 3.1 + 7, seed + 7, 3) * smoothstep(1.05, 0.7, r);
+    }
+    Vec3 world(double lx, double ly, double lz) const { return centre + Vec3{lx, ly, lz} * R; }
+    double topY(double x, double z) const { return centre.y + R * top((x - centre.x) / R, (z - centre.z) / R); }
+};
+
+Island planIsland(const Box& box, Rng& rng, uint32_t seed) {
+    Island is;
+    is.seed = seed;
+    is.R = 0.22 * box.size;
+    // A little low and away from the viewers (towards -X, -Z, the sides without screens): the lines of
+    // sight past it have room in front and above, where the figures float against the sky.
+    is.centre = box.centre() + Vec3{-0.05, -0.07, -0.05} * box.size;
+    is.p1 = rng.range(0, 2 * kPi), is.p2 = rng.range(0, 2 * kPi), is.p3 = rng.range(0, 2 * kPi);
+    // Facing the viewers (the observation range lies towards +X, +Z of the box): the waterfall at the
+    // front right, the ruins at the front left, the hill with the tower at the back.
+    is.thetaFall = radians(rng.range(18, 48));
+    is.pond = {0.44 * std::cos(is.thetaFall + 0.45), 0.44 * std::sin(is.thetaFall + 0.45)};
+    is.pondRadius = rng.range(0.13, 0.16);
+    is.channel = {is.pond, is.pond * 0.6 + is.rim(is.thetaFall, 0.78) * 0.4, is.rim(is.thetaFall, 0.86), is.rim(is.thetaFall, 1.04)};
+    const double thetaHill = is.thetaFall + radians(rng.range(165, 200)), thetaRuins = is.thetaFall + radians(rng.range(95, 120));
+    is.hill = {0.42 * std::cos(thetaHill), 0.42 * std::sin(thetaHill)};
+    is.tower = is.hill;
+    is.ruins = {0.47 * std::cos(thetaRuins), 0.47 * std::sin(thetaRuins)};
+    is.arch = (is.ruins + is.pond) * 0.5 + Point{rng.range(-0.04, 0.04), rng.range(-0.04, 0.04)};
+    is.paths = {{is.ruins, is.arch, is.pond + (is.arch - is.pond) * (is.pondRadius + 0.06) / std::hypot(is.arch.x - is.pond.x, is.arch.y - is.pond.y)},
+                {is.ruins, (is.ruins + is.tower) * 0.5 + Point{rng.range(-0.08, 0.08), rng.range(-0.08, 0.08)}, is.tower}};
+    is.pondLevel = 0.02 + 0.075 * (1 - smoothstep(0.84, 1.0, 0.44)) - 0.012;
+    // The rock underneath: a main point under the middle and a few smaller ones.
+    is.spikes.push_back({rng.range(-0.08, 0.08), rng.range(-0.08, 0.08), rng.range(0.40, 0.52), rng.range(0.40, 0.50)});
+    const int n = 4 + rng.index(3);
+    for (int k = 0; k < n; ++k) {
+        const double a = 2 * kPi * (k + rng.range(0.2, 0.8)) / n, r = rng.range(0.35, 0.68);
+        is.spikes.push_back({r * std::cos(a), r * std::sin(a), rng.range(0.14, 0.34), rng.range(0.14, 0.24)});
+    }
+    return is;
+}
+
+// Island-wide rock colours: layered sandstone, darker towards the points.
+Colour strata(const Island& is, const Vec3& p) {
+    static const Colour bands[5] = {{0.70, 0.58, 0.44}, {0.60, 0.48, 0.38}, {0.78, 0.68, 0.53}, {0.54, 0.45, 0.39}, {0.66, 0.53, 0.43}};
+    const double depth = (is.centre.y - p.y) / is.R + 0.10 * (noise(p.x / is.R * 3, p.z / is.R * 3, is.seed + 11) - 0.5);
+    const int k = int(std::floor(depth / 0.085 + 50));
+    Colour c = bands[size_t(k % 5)];
+    c = scale(c, 1 - 0.28 * smoothstep(0.6, 1.4, depth));
+    return scale(c, 0.94 + 0.12 * noise(p.x * 700, p.z * 700 + p.y * 300, is.seed + 12));
+}
+
+struct Feature {
+    Point at;
+    double radius; // units of R
+};
+
+struct IslandParts {
+    BakedMesh rock, life, ruins, tower, water;
+    Occluders shade;
+    std::vector<Feature> contacts; // trunks and footings that darken the ground around them
+};
+
+// The rock: the top heightfield, the cliff of the rim and the underside, one closed polar mesh.
+void buildRock(const Island& is, BakedMesh& m) {
+    const int rings = 44, sectors = 150;
+    auto topAt = [&](int i, int j) {
+        const double th = 2 * kPi * j / sectors, q = double(i) / rings;
+        const Point p = is.rim(th, q);
+        return is.world(p.x, is.top(p.x, p.y), p.y);
+    };
+    auto bottomAt = [&](int i, int j) {
+        const double th = 2 * kPi * j / sectors, q = double(i) / rings;
+        const Point p = is.rim(th, q);
+        return is.world(p.x, -is.bottom(p.x, p.y), p.y);
+    };
+    const Colour grass{0.44, 0.65, 0.29}, deep{0.31, 0.53, 0.25}, dry{0.66, 0.68, 0.36}, path{0.72, 0.62, 0.46}, sand{0.86, 0.80, 0.62}, water{0.30, 0.60, 0.78},
+                 shallow{0.50, 0.76, 0.80}, plaza{0.80, 0.76, 0.66}, earth{0.56, 0.47, 0.36};
+    auto topColour = [&](const Vec3& c) {
+        const double lx = (c.x - is.centre.x) / is.R, lz = (c.z - is.centre.z) / is.R, r = is.rho(lx, lz);
+        const double w = is.water(lx, lz);
+        if (w > 0.5) return mix(shallow, water, smoothstep(0.5, 0.95, w));
+        if (w > 0.15) return sand;
+        if (r > 0.965) return scale(earth, 0.95 + 0.1 * hash2(int(c.x * 3000), int(c.z * 3000), 5));
+        if (std::hypot(lx - is.ruins.x, lz - is.ruins.y) < 0.27) return scale(plaza, 0.92 + 0.12 * hash2(int(c.x * 2000), int(c.z * 2000), 6));
+        for (const auto& line : is.paths)
+            if (polylineDistance(line, {lx, lz}) < 0.032 + 0.012 * noise(lx * 20, lz * 20, is.seed + 21)) return path;
+        const double n = fbm(lx * 4 + 3, lz * 4 + 1, is.seed + 23, 3);
+        Colour g = mix(deep, grass, smoothstep(0.35, 0.6, n));
+        g = mix(g, dry, 0.6 * smoothstep(0.62, 0.78, fbm(lx * 6 + 9, lz * 6 + 4, is.seed + 24, 2)));
+        return scale(g, 0.93 + 0.14 * hash2(int(c.x * 4000), int(c.z * 4000), 7));
+    };
+    const double dy = 0.002;
+    const Vec3 ctop = is.world(0, is.top(0, 0), 0), cbot = is.world(0, -is.bottom(0, 0), 0);
+    for (int j = 0; j < sectors; ++j) {
+        const int k = (j + 1) % sectors;
+        // Top.
+        {
+            const Vec3 a = ctop, b = topAt(1, j), c = topAt(1, k);
+            m.lit(a, b, c, topColour((a + b + c) / 3.0), (a + b + c) / 3.0 - Vec3{0, dy, 0});
+        }
+        for (int i = 1; i < rings; ++i) {
+            const Vec3 a = topAt(i, j), b = topAt(i, k), c = topAt(i + 1, k), d = topAt(i + 1, j);
+            m.lit(a, b, c, topColour((a + b + c) / 3.0), (a + b + c) / 3.0 - Vec3{0, dy, 0});
+            m.lit(a, c, d, topColour((a + c + d) / 3.0), (a + c + d) / 3.0 - Vec3{0, dy, 0});
+        }
+        // Underside.
+        {
+            const Vec3 a = cbot, b = bottomAt(1, j), c = bottomAt(1, k);
+            m.lit(a, b, c, strata(is, (a + b + c) / 3.0), (a + b + c) / 3.0 + Vec3{0, dy, 0});
+        }
+        for (int i = 1; i < rings; ++i) {
+            const Vec3 a = bottomAt(i, j), b = bottomAt(i, k), c = bottomAt(i + 1, k), d = bottomAt(i + 1, j);
+            m.lit(a, b, c, strata(is, (a + b + c) / 3.0), (a + b + c) / 3.0 + Vec3{0, dy, 0});
+            m.lit(a, c, d, strata(is, (a + c + d) / 3.0), (a + c + d) / 3.0 + Vec3{0, dy, 0});
+        }
+        // The cliff of the rim: three rows bulging a little.
+        const int rows = 3;
+        auto cliff = [&](int row, int s) {
+            const Vec3 t = topAt(rings, s), b = bottomAt(rings, s);
+            const double f = double(row) / rows, th = 2 * kPi * s / sectors;
+            Vec3 p = t + (b - t) * f;
+            if (row > 0 && row < rows) {
+                const double bulge = 0.045 * (noise(std::cos(th) * 6 + row * 3.1, std::sin(th) * 6, is.seed + 31) - 0.35);
+                p = p + Vec3{p.x - is.centre.x, 0, p.z - is.centre.z} * bulge;
+            }
+            return p;
+        };
+        for (int row = 0; row < rows; ++row) {
+            const Vec3 a = cliff(row, j), b = cliff(row, k), c = cliff(row + 1, k), d = cliff(row + 1, j);
+            const Vec3 mid = (a + b + c + d) / 4.0, inward = normalized(Vec3{is.centre.x - mid.x, 0, is.centre.z - mid.z}) * dy;
+            const Colour col = row == 0 ? scale(earth, 0.9) : strata(is, mid);
+            m.lit(a, b, c, col, mid + inward);
+            m.lit(a, c, d, col, mid + inward);
+        }
+    }
+}
+
+void trunk(BakedMesh& m, const Vec3& base, double r, double h, const Colour& c) {
+    std::vector<Vec3> ring;
+    for (int k = 0; k < 6; ++k) ring.push_back({base.x + r * std::cos(kPi * k / 3), 0, base.z + r * std::sin(kPi * k / 3)});
+    prism(m, ring, base.y, base.y + h, c, c);
+}
+
+// A cylinder between two points (closed), for columns lying on the ground.
+void cylinderBetween(BakedMesh& m, const Vec3& p0, const Vec3& p1, double r, int n, const Colour& c) {
+    const Vec3 axis = normalized(p1 - p0);
+    const Vec3 u = normalized(std::abs(axis.y) < 0.9 ? cross(axis, Vec3{0, 1, 0}) : cross(axis, Vec3{1, 0, 0})), w = cross(axis, u);
+    const Vec3 inside = (p0 + p1) / 2.0;
+    for (int k = 0; k < n; ++k) {
+        const double a0 = 2 * kPi * k / n, a1 = 2 * kPi * (k + 1) / n;
+        const Vec3 d0 = (u * std::cos(a0) + w * std::sin(a0)) * r, d1 = (u * std::cos(a1) + w * std::sin(a1)) * r;
+        m.litQuad(p0 + d0, p0 + d1, p1 + d1, p1 + d0, c, inside);
+        m.lit(p0, p0 + d0, p0 + d1, c, inside);
+        m.lit(p1, p1 + d0, p1 + d1, c, inside);
+    }
+}
+
+void buildLife(const Island& is, Rng& rng, IslandParts& parts) {
+    const double R = is.R;
+    auto clearOf = [&](const Point& p, double extra) {
+        if (is.rho(p.x, p.y) > 0.86 || is.rho(p.x, p.y) < 0.1) return false;
+        if (std::hypot(p.x - is.pond.x, p.y - is.pond.y) < is.pondRadius + 0.08 + extra) return false;
+        if (polylineDistance(is.channel, p) < 0.09 + extra) return false;
+        if (std::hypot(p.x - is.ruins.x, p.y - is.ruins.y) < 0.33 + extra) return false;
+        if (std::hypot(p.x - is.tower.x, p.y - is.tower.y) < 0.16 + extra) return false;
+        if (std::hypot(p.x - is.arch.x, p.y - is.arch.y) < 0.10 + extra) return false;
+        for (const auto& line : is.paths)
+            if (polylineDistance(line, p) < 0.06 + extra) return false;
+        return true;
+    };
+    const Colour bark{0.42, 0.30, 0.22};
+    const std::vector<Colour> greens = {{0.36, 0.60, 0.27}, {0.28, 0.52, 0.29}, {0.45, 0.66, 0.30}, {0.24, 0.46, 0.30}, {0.40, 0.58, 0.24}};
+    std::vector<Point> trees;
+    // A golden tree on the hill next to the tower: the island's landmark.
+    {
+        const double a = rng.range(0, 2 * kPi);
+        const Point p = is.tower + Point{0.20 * std::cos(a), 0.20 * std::sin(a)};
+        trees.push_back(p);
+        const Vec3 base = is.world(p.x, is.top(p.x, p.y) - 0.02, p.y);
+        const double h = 0.20 * R;
+        trunk(parts.life, base, 0.026 * R, h + 0.02 * R, bark);
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 c = base + Vec3{rng.range(-0.05, 0.05) * R, h + rng.range(0.02, 0.07) * R, rng.range(-0.05, 0.05) * R};
+            const double r = rng.range(0.10, 0.13) * R;
+            const uint32_t s = is.seed + 100 + uint32_t(k);
+            icosphere(parts.life, c, {r, r * 0.85, r}, 1, [&](const Vec3& d) { return 0.85 + 0.3 * noise3(d * 2.5, s); },
+                      [&](const Vec3& d, const Vec3&) { return scale(mix(Colour{0.86, 0.62, 0.20}, Colour{0.97, 0.80, 0.30}, smoothstep(-0.2, 0.7, d.y)), 0.92 + 0.16 * noise3(d * 4, s + 1)); });
+            parts.shade.spheres.push_back({c, r * 0.9});
+        }
+        parts.contacts.push_back({p, 0.03});
+    }
+    for (int attempt = 0; attempt < 3000 && trees.size() < 17; ++attempt) {
+        const double a = rng.range(0, 2 * kPi), q = std::sqrt(rng.range(0.02, 0.74));
+        const Point p{q * is.edge(a) * std::cos(a), q * is.edge(a) * std::sin(a)};
+        if (!clearOf(p, 0)) continue;
+        bool spaced = true;
+        for (const auto& t : trees) spaced = spaced && std::hypot(t.x - p.x, t.y - p.y) > 0.15;
+        if (!spaced) continue;
+        trees.push_back(p);
+        const double size = rng.range(0.8, 1.2);
+        const Vec3 base = is.world(p.x, is.top(p.x, p.y) - 0.02, p.y);
+        const Colour green = greens[size_t(rng.index(int(greens.size())))];
+        parts.contacts.push_back({p, 0.02 * size});
+        if (rng.next() < 0.3) { // a slim conifer
+            trunk(parts.life, base, 0.014 * R * size, 0.08 * R * size, bark);
+            for (int k = 0; k < 3; ++k) {
+                const double y0 = base.y + (0.05 + 0.08 * k) * R * size, y1 = y0 + (0.16 - 0.025 * k) * R * size, r0 = (0.085 - 0.02 * k) * R * size;
+                cone(parts.life, base.x, base.z, y0, y1, r0, 0, 7, scale(green, 0.85 + 0.06 * k), rng.range(0, 1));
+                parts.shade.spheres.push_back({{base.x, (y0 + y1) / 2, base.z}, r0 * 0.75});
+            }
+        } else { // a round broadleaf
+            const double h = 0.12 * R * size;
+            trunk(parts.life, base, 0.016 * R * size, h + 0.03 * R * size, bark);
+            const int blobs = 1 + rng.index(3);
+            for (int k = 0; k < blobs; ++k) {
+                const Vec3 c = base + Vec3{rng.range(-0.035, 0.035) * R * size, h + (0.07 + rng.range(0, 0.04)) * R * size, rng.range(-0.035, 0.035) * R * size};
+                const double r = rng.range(0.075, 0.10) * R * size;
+                const uint32_t s = is.seed + 200 + uint32_t(attempt * 3 + k);
+                icosphere(parts.life, c, {r, r * 0.9, r}, 1, [&](const Vec3& d) { return 0.86 + 0.28 * noise3(d * 2.5, s); },
+                          [&](const Vec3& d, const Vec3&) { return scale(green, (0.86 + 0.22 * smoothstep(-0.3, 0.8, d.y)) * (0.93 + 0.14 * noise3(d * 5, s + 1))); });
+                parts.shade.spheres.push_back({c, r * 0.9});
+            }
+        }
+    }
+    // A few boulders near the rim.
+    const Colour stone{0.66, 0.64, 0.60};
+    for (int k = 0, placed = 0; k < 400 && placed < 6; ++k) {
+        const double a = rng.range(0, 2 * kPi);
+        const Point p = is.rim(a, rng.range(0.72, 0.9));
+        if (!clearOf(p, -0.03)) continue;
+        bool spaced = true;
+        for (const auto& t : trees) spaced = spaced && std::hypot(t.x - p.x, t.y - p.y) > 0.08;
+        if (!spaced) continue;
+        ++placed;
+        const double r = rng.range(0.025, 0.045) * R;
+        const Vec3 c = is.world(p.x, is.top(p.x, p.y), p.y);
+        const uint32_t s = is.seed + 300 + uint32_t(k);
+        icosphere(parts.life, c, {r, r * 0.7, r * 1.2}, 0, [&](const Vec3& d) { return 0.8 + 0.4 * noise3(d * 2, s); },
+                  [&](const Vec3& d, const Vec3&) { return d.y > 0.5 ? Colour{0.50, 0.62, 0.34} : stone; });
+        parts.contacts.push_back({p, 0.03});
+    }
+}
+
+void buildRuins(const Island& is, Rng& rng, IslandParts& parts) {
+    const double R = is.R;
+    const Colour pale{0.88, 0.84, 0.74}, worn{0.80, 0.76, 0.67}, mossy{0.62, 0.70, 0.50};
+    const double ground = is.top(is.ruins.x, is.ruins.y);
+    // The round floor: twelve slabs a little above the flattened ground.
+    const double y0 = is.centre.y + (ground - 0.02) * R, y1 = is.centre.y + (ground + 0.012) * R;
+    for (int k = 0; k < 12; ++k) {
+        const double a0 = 2 * kPi * k / 12, a1 = 2 * kPi * (k + 1) / 12;
+        std::vector<Vec3> ring;
+        for (const double r : {0.0, 0.25})
+            for (const double a : {a0, a1})
+                if (r > 0 || a == a0) ring.push_back(is.world(is.ruins.x + r * std::cos(a), 0, is.ruins.y + r * std::sin(a)));
+        std::vector<Vec3> wedge = {ring[0], ring[1], ring[2]};
+        prism(parts.ruins, wedge, y0, y1 - 0.002 * R * (k % 3), k % 2 ? pale : worn, k % 2 ? pale : worn);
+    }
+    // Columns around it, one missing, two broken.
+    const int columns = 8, missing = rng.index(columns), brokenA = (missing + 3) % columns, brokenB = (missing + 6) % columns;
+    std::vector<Vec3> tops(columns);
+    std::vector<double> heights(columns);
+    for (int k = 0; k < columns; ++k) {
+        if (k == missing) continue;
+        const double a = 2 * kPi * (k + 0.5) / columns;
+        const Point p = is.ruins + Point{0.21 * std::cos(a), 0.21 * std::sin(a)};
+        const bool broken = k == brokenA || k == brokenB;
+        const double h = (broken ? rng.range(0.07, 0.12) : 0.27) * R;
+        const Vec3 base = is.world(p.x, ground + 0.012, p.y);
+        cone(parts.ruins, base.x, base.z, base.y - 0.004 * R, base.y + 0.02 * R, 0.040 * R, 0.040 * R, 8, worn);
+        cone(parts.ruins, base.x, base.z, base.y + 0.02 * R, base.y + h, 0.028 * R, 0.026 * R, 8, broken ? mossy : pale, a);
+        if (broken) cone(parts.ruins, base.x, base.z, base.y + h, base.y + h + 0.02 * R, 0.026 * R, 0.012 * R, 5, worn, a);
+        tops[size_t(k)] = base + Vec3{0, h, 0};
+        heights[size_t(k)] = broken ? 0 : h;
+        parts.shade.boxes.push_back({base - Vec3{0.028 * R, 0, 0.028 * R}, base + Vec3{0.028 * R, h, 0.028 * R}});
+        parts.contacts.push_back({p, 0.035});
+    }
+    // Lintels over neighbouring whole columns.
+    for (int k = 0; k < columns; ++k) {
+        const int n = (k + 1) % columns;
+        if (heights[size_t(k)] <= 0 || heights[size_t(n)] <= 0 || rng.next() < 0.35) continue;
+        const Vec3 a = tops[size_t(k)], b = tops[size_t(n)], along = normalized(b - a), side = normalized(cross(along, Vec3{0, 1, 0})) * (0.03 * R);
+        const Vec3 a0 = a - along * (0.03 * R), b0 = b + along * (0.03 * R);
+        slab(parts.ruins, a0 - side + Vec3{0, 0.012 * R, 0}, b0 - side + Vec3{0, 0.012 * R, 0}, b0 + side + Vec3{0, 0.012 * R, 0},
+             a0 + side + Vec3{0, 0.012 * R, 0}, 0.024 * R, pale);
+    }
+    // A fallen drum of a column on the floor, and the stone gate on the path to the pond.
+    {
+        const double a = rng.range(0, 2 * kPi);
+        const Point p = is.ruins + Point{0.08 * std::cos(a), 0.08 * std::sin(a)};
+        const Vec3 c = is.world(p.x, ground + 0.012 + 0.026, p.y), d{std::cos(a + 1.3) * 0.07 * R, 0, std::sin(a + 1.3) * 0.07 * R};
+        cylinderBetween(parts.ruins, c - d, c + d, 0.026 * R, 8, worn);
+    }
+    {
+        const Point dir = is.pond - is.ruins;
+        const double len = std::hypot(dir.x, dir.y);
+        const Point side{-dir.y / len * 0.055, dir.x / len * 0.055};
+        const double g = is.top(is.arch.x, is.arch.y);
+        for (const Point& p : {is.arch + side, is.arch - side}) {
+            const Vec3 b = is.world(p.x, g - 0.02, p.y);
+            box(parts.ruins, b - Vec3{0.018 * R, 0, 0.018 * R}, b + Vec3{0.018 * R, 0.21 * R, 0.018 * R}, pale);
+            parts.shade.boxes.push_back({b - Vec3{0.018 * R, 0, 0.018 * R}, b + Vec3{0.018 * R, 0.21 * R, 0.018 * R}});
+            parts.contacts.push_back({p, 0.03});
+        }
+        const Vec3 a = is.world((is.arch + side * 1.5).x, g + 0.19, (is.arch + side * 1.5).y), b = is.world((is.arch - side * 1.5).x, g + 0.19, (is.arch - side * 1.5).y);
+        const Vec3 along = normalized(b - a), across = normalized(cross(along, Vec3{0, 1, 0})) * (0.024 * R);
+        slab(parts.ruins, a - across, b - across, b + across, a + across, 0.035 * R, worn);
+    }
+}
+
+void buildTower(const Island& is, IslandParts& parts) {
+    const double R = is.R;
+    const Colour wall{0.90, 0.86, 0.76}, band{0.74, 0.70, 0.62}, copper{0.36, 0.66, 0.60}, dark{0.20, 0.22, 0.26}, gold{0.95, 0.80, 0.38};
+    const Point p = is.tower;
+    const double g = is.top(p.x, p.y);
+    const Vec3 base = is.world(p.x, g - 0.03, p.y);
+    const double r = 0.075 * R, h = 0.25 * R;
+    cone(parts.tower, base.x, base.z, base.y, base.y + h, r * 1.08, r, 12, wall);
+    cone(parts.tower, base.x, base.z, base.y + h, base.y + h + 0.025 * R, r * 1.12, r * 1.12, 12, band);
+    // The dome: stacked rings of a half sphere, and a small gold finial.
+    const Vec3 top = base + Vec3{0, h + 0.025 * R, 0};
+    const int steps = 5;
+    for (int k = 0; k < steps; ++k) {
+        const double a0 = kPi / 2 * k / steps, a1 = kPi / 2 * (k + 1) / steps, rd = r * 1.05;
+        cone(parts.tower, top.x, top.z, top.y + rd * std::sin(a0), top.y + rd * std::sin(a1), rd * std::cos(a0), k + 1 == steps ? 0.0 : rd * std::cos(a1), 12,
+             scale(copper, 0.9 + 0.05 * k));
+    }
+    cone(parts.tower, top.x, top.z, top.y + r * 1.0, top.y + r * 1.0 + 0.05 * R, 0.012 * R, 0, 6, gold);
+    // A door towards the front (the viewers are towards +X, +Z) and windows around.
+    const Vec3 front = normalized(Vec3{1, 0, 1});
+    for (int k = 0; k < 4; ++k) {
+        const double a = std::atan2(front.z, front.x) + kPi / 2 * k;
+        const Vec3 out{std::cos(a), 0, std::sin(a)}, side{-out.z, 0, out.x};
+        const Vec3 c = base + out * (r * 1.02) + Vec3{0, k == 0 ? 0.075 * R : 0.17 * R, 0};
+        const double w = (k == 0 ? 0.022 : 0.014) * R, hh = (k == 0 ? 0.045 : 0.022) * R;
+        slab(parts.tower, c - side * w - Vec3{0, hh, 0}, c + side * w - Vec3{0, hh, 0}, c + side * w + Vec3{0, hh, 0}, c - side * w + Vec3{0, hh, 0}, 0.006 * R, dark);
+    }
+    parts.shade.boxes.push_back({base - Vec3{r, 0, r}, base + Vec3{r, h + r, r}});
+    parts.contacts.push_back({p, 0.09});
+}
+
+void buildWater(const Island& is, Rng& rng, IslandParts& parts) {
+    const double R = is.R;
+    // The stream reaches the rim at thetaFall; the water falls from there, free of the rock (the
+    // underside draws back under the rim), widening and fading into mist.
+    const double th = is.thetaFall;
+    const Point rimPoint = is.rim(th, 0.985);
+    const double topLevel = is.waterAt(1.0) - 0.003;
+    const Vec3 out{std::cos(th), 0, std::sin(th)}, side{-std::sin(th), 0, std::cos(th)};
+    const Vec3 start = is.world(rimPoint.x, topLevel, rimPoint.y);
+    const int segments = 16, across = 3;
+    const double fall = rng.range(1.05, 1.25) * R;
+    auto centreAt = [&](double s) { return start + out * (R * (0.015 + 0.07 * std::sqrt(s))) - Vec3{0, fall * s, 0}; };
+    auto widthAt = [&](double s) { return R * (0.055 + 0.05 * s); };
+    auto thickAt = [&](double s) { return R * (0.014 + 0.01 * s); };
+    const Colour white{0.92, 0.96, 1.0}, blue{0.62, 0.80, 0.94};
+    for (int i = 0; i < segments; ++i) {
+        const double s0 = double(i) / segments, s1 = double(i + 1) / segments;
+        const Vec3 c0 = centreAt(s0), c1 = centreAt(s1);
+        // Outward normal of the sheet at each end (perpendicular to the fall and the width).
+        auto normalAt = [&](double s) { return normalized(cross(side, centreAt(std::min(1.0, s + 0.01)) - centreAt(std::max(0.0, s - 0.01)))); };
+        const Vec3 n0 = normalAt(s0), n1 = normalAt(s1);
+        const Vec3 inside = (c0 + c1) / 2.0;
+        for (int j = 0; j < across; ++j) {
+            const double u0 = -1 + 2.0 * j / across, u1 = -1 + 2.0 * (j + 1) / across;
+            const Colour col = scale(mix(blue, white, 0.35 + 0.5 * hash2(i, j, is.seed + 41) + 0.15 * s0), 1.0);
+            for (const double f : {1.0, -1.0}) {
+                const Vec3 a = c0 + side * (u0 * widthAt(s0)) + n0 * (f * thickAt(s0) / 2), b = c0 + side * (u1 * widthAt(s0)) + n0 * (f * thickAt(s0) / 2);
+                const Vec3 c = c1 + side * (u1 * widthAt(s1)) + n1 * (f * thickAt(s1) / 2), d = c1 + side * (u0 * widthAt(s1)) + n1 * (f * thickAt(s1) / 2);
+                parts.water.litQuad(a, b, c, d, col, inside);
+            }
+        }
+        for (const double u : {1.0, -1.0}) {
+            const Vec3 a = c0 + side * (u * widthAt(s0)) + n0 * (thickAt(s0) / 2), b = c0 + side * (u * widthAt(s0)) - n0 * (thickAt(s0) / 2);
+            const Vec3 c = c1 + side * (u * widthAt(s1)) - n1 * (thickAt(s1) / 2), d = c1 + side * (u * widthAt(s1)) + n1 * (thickAt(s1) / 2);
+            parts.water.litQuad(a, b, c, d, white, inside);
+        }
+        if (i == 0 || i + 1 == segments) {
+            const double s = i == 0 ? s0 : s1;
+            const Vec3 c = centreAt(s), n = i == 0 ? n0 : n1, w = side * widthAt(s), t = n * (thickAt(s) / 2);
+            parts.water.litQuad(c - w - t, c + w - t, c + w + t, c - w + t, white, centreAt(i == 0 ? 0.03 : 0.97));
+        }
+    }
+    // Mist where it ends.
+    const Vec3 end = centreAt(1.0);
+    for (int k = 0; k < 4; ++k) {
+        const Vec3 c = end + side * (rng.range(-0.06, 0.06) * R) + out * (rng.range(-0.02, 0.04) * R) - Vec3{0, rng.range(0.0, 0.05) * R, 0};
+        const double r = rng.range(0.06, 0.09) * R;
+        const uint32_t s = is.seed + 400 + uint32_t(k);
+        icosphere(parts.water, c, {r, r * 0.8, r}, 1, [&](const Vec3& d) { return 0.85 + 0.3 * noise3(d * 2.2, s); },
+                  [&](const Vec3& d, const Vec3&) { return scale(Colour{0.93, 0.95, 0.98}, 0.94 + 0.06 * d.y); });
+    }
+}
+
+// ---- Floating rocks --------------------------------------------------------------------------------
+struct FigureFrame {
+    Vec3 eye, axis, up, right;
+    double tanHalf = 0;
+    Vec3 at(const Point& p, double z) const { return eye + (axis + (right * p.x + up * p.y) * tanHalf) * z; }
+};
+
+// A rock covering exactly `cell` seen from the frame's eye: the front face on the rays through the
+// cell's outline (bumpy along the rays), the body narrowing behind it to a blunt point.
+BakedMesh pieceRock(const FigureFrame& f, const Poly& cell, double zFront, Rng& rng) {
+    BakedMesh m;
+    const Point c = centroid(cell);
+    const double size = std::sqrt(area(cell)) * f.tanHalf * zFront, tau = size * rng.range(0.75, 1.0);
+    std::vector<Point> ring;
+    for (size_t i = 0; i < cell.size(); ++i) {
+        const Point a = cell[i], b = cell[(i + 1) % cell.size()];
+        const int n = std::max(1, int(std::ceil(std::hypot(b.x - a.x, b.y - a.y) / 0.13)));
+        for (int k = 0; k < n; ++k) ring.push_back(a + (b - a) * (double(k) / n));
+    }
+    std::vector<Vec3> front, back;
+    for (const auto& p : ring) {
+        front.push_back(f.at(p, zFront + tau * rng.range(-0.10, 0.16)));
+        back.push_back(f.at(c + (p - c) * rng.range(0.55, 0.78), zFront + tau * rng.range(0.72, 1.0)));
+    }
+    const Vec3 bulge = f.at(c, zFront - tau * 0.22), apex = f.at(c, zFront + tau * rng.range(1.15, 1.35)), inside = f.at(c, zFront + tau * 0.45);
+    const Colour stone{0.74, 0.70, 0.63};
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const size_t j = (i + 1) % ring.size();
+        m.lit(bulge, front[i], front[j], scale(stone, rng.range(0.92, 1.06)), inside);
+        m.litQuad(front[i], front[j], back[j], back[i], scale(stone, rng.range(0.86, 1.0)), inside);
+        m.lit(apex, back[j], back[i], scale(stone, rng.range(0.80, 0.95)), inside);
+    }
+    return m;
+}
+
+// A small floating islet: a rough rock with a grassy top.
+BakedMesh decoyRock(const Vec3& c, double r, uint32_t seed) {
+    BakedMesh m;
+    icosphere(m, c, {r, r * 0.8, r}, 1,
+              [&](const Vec3& d) {
+                  const double k = 0.8 + 0.4 * noise3(d * 1.8, seed);
+                  return d.y > 0.35 ? std::min(k, 0.45 / std::max(0.36, d.y)) : k * (1 + 0.5 * std::max(0.0, -d.y - 0.4)); // flat top, pointed bottom
+              },
+              [&](const Vec3& d, const Vec3&) { return d.y > 0.32 ? Colour{0.46, 0.64, 0.30} : scale(Colour{0.70, 0.62, 0.50}, 0.9 + 0.1 * noise3(d * 4, seed + 1)); });
+    return m;
+}
+
+// Spheres around the island's geometry (cells of `cell` m), for the search of the figures.
+std::vector<std::pair<Vec3, double>> obstacleSpheres(const std::vector<const BakedMesh*>& meshes, double cell) {
+    std::map<std::tuple<int, int, int>, std::vector<Vec3>> cells;
+    for (const BakedMesh* m : meshes)
+        for (const auto& t : m->triangles())
+            for (const Vec3* p : {&t.a, &t.b, &t.c})
+                cells[{int(std::floor(p->x / cell)), int(std::floor(p->y / cell)), int(std::floor(p->z / cell))}].push_back(*p);
+    std::vector<std::pair<Vec3, double>> out;
+    for (const auto& [key, pts] : cells) {
+        const Vec3 c{(std::get<0>(key) + 0.5) * cell, (std::get<1>(key) + 0.5) * cell, (std::get<2>(key) + 0.5) * cell};
+        double r = 0;
+        for (const auto& p : pts) r = std::max(r, length(p - c));
+        out.push_back({c, r});
+    }
+    return out;
+}
+
+struct PlacedFigure {
+    madoverse::TrickFigure trick;
+    std::string shape, surface;
+    FigureFrame frame;
+    double halfAngleDeg = 0, zNear = 0, zFar = 0;
+    std::vector<BakedMesh> rocks;
+    std::vector<std::pair<Vec3, double>> bounds; // spheres around the rocks
+};
+
+bool coneClear(const Vec3& eye, const Vec3& axis, double halfAngle, const std::vector<std::pair<Vec3, double>>& spheres, double marginRad, double* worst = nullptr) {
+    double best = 1e9;
+    for (const auto& [c, r] : spheres) {
+        const Vec3 d = c - eye;
+        const double dist = length(d);
+        if (dist <= r) return false;
+        const double clearance = angleBetween(axis, d) - halfAngle - std::asin(std::min(1.0, r / dist));
+        best = std::min(best, clearance);
+        if (clearance < marginRad) return false;
+    }
+    if (worst) *worst = best;
+    return true;
+}
+
+struct Options {
+    std::string screensPath, output, library, v3Copy, report, id = "stereo_island", title;
+    uint64_t seed = 1;
+    std::vector<std::string> figures{"drop", "star", "key"};
+    double toleranceDeg = 4;
+};
+
+// Finds a viewpoint and builds the rocks of one figure seen through `face`, clear of the island and of
+// the figures already placed; checks it as SPEC 6.10 does. Throws when no placement passes.
+PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size_t faceIndex, const ShapeDef& shape, const Options& o, Rng& rng,
+                         const std::vector<std::pair<Vec3, double>>& islandSpheres, const std::map<std::string, const MeshData*>& meshes,
+                         const std::vector<PlacedFigure>& placed, std::string& log) {
+    const madoverse::SurfaceFrame& face = box.faces[faceIndex];
+    const madoverse::EyeBox volume = screens.observationVolume;
+    const std::vector<Poly> cells = figureCells(shape, rng);
+    std::vector<std::pair<Vec3, double>> obstacles = islandSpheres;
+    for (const auto& p : placed) obstacles.insert(obstacles.end(), p.bounds.begin(), p.bounds.end());
+    struct Candidate {
+        Vec3 eye, axis;
+        double tIn, tOut, score, halfAngle;
+    };
+    for (const double halfDeg : {6.5, 5.8, 5.2, 4.6, 4.0}) {
+        const double half = radians(halfDeg), tanHalf = std::tan(half);
+        std::vector<Candidate> candidates;
+        int counts[6] = {0, 0, 0, 0, 0, 0}; // eyes, fitting cones, deep enough, clear of the island, not hiding, apart
+        const int ne = 9, nq = 11;
+        for (int ix = 0; ix < ne; ++ix)
+            for (int iy = 0; iy < ne; ++iy)
+                for (int iz = 0; iz < ne; ++iz) {
+                    const Vec3 eye{volume.min.x + (volume.max.x - volume.min.x) * (0.06 + 0.88 * ix / (ne - 1)),
+                                   volume.min.y + (volume.max.y - volume.min.y) * (0.06 + 0.88 * iy / (ne - 1)),
+                                   volume.min.z + (volume.max.z - volume.min.z) * (0.06 + 0.88 * iz / (ne - 1))};
+                    if (!madoverse::checkObservation(screens, {volume}, eye).inside) continue;
+                    if (dot(eye - face.origin, face.normal) < 0.08) continue;
+                    ++counts[0];
+                    for (int iu = 0; iu < nq; ++iu)
+                        for (int iv = 0; iv < nq; ++iv) {
+                            const Vec3 q = face.origin + face.axisR * (face.widthM * (0.15 + 0.7 * iu / (nq - 1))) + face.axisU * (face.heightM * (0.15 + 0.7 * iv / (nq - 1)));
+                            const Vec3 axis = normalized(q - eye);
+                            const Vec3 up = normalized(Vec3{0, 1, 0} - axis * axis.y), right = normalized(cross(axis, up));
+                            // The cone must cross the face inside its edges (1.5 cm to spare) and lie behind every surface for a good depth.
+                            bool fits = true;
+                            double tIn = 1e-6, tOut = 1e9;
+                            for (int k = 0; k <= 16 && fits; ++k) {
+                                const double a = 2 * kPi * k / 16;
+                                const Vec3 w = k == 16 ? axis : axis + (right * std::cos(a) + up * std::sin(a)) * (tanHalf * 1.1);
+                                const double de = dot(eye - face.origin, face.normal), dw = dot(w, face.normal);
+                                if (dw >= 0) {
+                                    fits = false;
+                                    break;
+                                }
+                                const Vec3 hit = eye + w * (-de / dw);
+                                const double u = dot(hit - face.origin, face.axisR), v = dot(hit - face.origin, face.axisU);
+                                if (std::min({u, face.widthM - u, v, face.heightM - v}) < 0.015) fits = false;
+                                const auto [a0, b0] = box.interval(eye, w, 0.012);
+                                tIn = std::max(tIn, a0);
+                                tOut = std::min(tOut, b0);
+                            }
+                            if (!fits) continue;
+                            // Seen through this face mostly from in front of it: it faces the eye more than any other surface.
+                            bool facing = true;
+                            for (const auto& other : box.faces)
+                                if (&other != &face && dot(-axis, other.normal) >= dot(-axis, face.normal)) facing = false;
+                            if (!facing) continue;
+                            ++counts[1];
+                            if (tOut - tIn < 0.12) continue;
+                            const double dMid = (tIn + tOut) / 2;
+                            tIn = std::max(tIn, 0.62 * dMid);
+                            tOut = std::min(tOut, 1.45 * dMid);
+                            if (tOut - tIn < 0.12) continue;
+                            ++counts[2];
+                            double clearance = 0;
+                            if (!coneClear(eye, axis, std::atan(tanHalf * 1.06), obstacles, radians(0.6), &clearance)) continue;
+                            ++counts[3];
+                            // The rocks must not hide the figures placed before.
+                            bool hides = false;
+                            for (const auto& p : placed)
+                                for (int k = 0; k <= 6 && !hides; ++k) {
+                                    const double z = tIn + (tOut - tIn) * k / 6;
+                                    hides = !coneClear(p.frame.eye, p.frame.axis, radians(p.halfAngleDeg) * 1.12, {{eye + axis * z, z * tanHalf * 1.15}}, radians(1.0));
+                                }
+                            if (hides) continue;
+                            ++counts[4];
+                            // The viewpoint ranges must stay apart (SPEC 6.10 (e)), with room: a range twice as wide.
+                            madoverse::TrickFigure guess;
+                            guess.viewDirection = -axis;
+                            guess.centre = eye + axis * (0.9 * dMid);
+                            guess.distanceMin = 0.9 * dMid * 0.80;
+                            guess.distanceMax = 0.9 * dMid * 1.20;
+                            guess.toleranceDeg = 2 * o.toleranceDeg;
+                            guess.up = normalized(Vec3{0, 1, 0} - axis * axis.y);
+                            bool overlaps = false;
+                            for (const auto& p : placed) {
+                                madoverse::TrickFigure wide = p.trick;
+                                wide.toleranceDeg *= 2;
+                                overlaps = overlaps || madoverse::trickRangesOverlap(guess, wide);
+                            }
+                            if (overlaps) continue;
+                            // Away from where one naturally stands (the middle of the observation range) and from the
+                            // other figures' viewpoints, so each figure has to be looked for.
+                            const Vec3 natural = madoverse::center(volume);
+                            if (degrees(angleBetween(-axis, natural - guess.centre)) < 4 * o.toleranceDeg) continue;
+                            bool close = false;
+                            for (const auto& p : placed) close = close || degrees(angleBetween(-axis, p.trick.viewDirection)) < 4 * o.toleranceDeg;
+                            if (close) continue;
+                            ++counts[5];
+                            double spread = 1e9;
+                            for (const auto& p : placed) spread = std::min(spread, degrees(angleBetween(-axis, p.trick.viewDirection)));
+                            const double score = 0.8 * std::min(tOut / tIn - 1, 0.8) / 0.8 + 1.5 * dot(-axis, face.normal) + 0.4 * std::min(degrees(clearance), 6.0) / 6.0 +
+                                                 0.4 * std::min(spread, 40.0) / 40.0 + 0.3 * std::min(degrees(angleBetween(-axis, natural - guess.centre)), 30.0) / 30.0 -
+                                                 0.5 * std::max(0.0, std::abs(dMid - 0.65) - 0.2) / 0.2 + 0.1 * rng.next();
+                            candidates.push_back({eye, axis, tIn, tOut, score, half});
+                        }
+                }
+        std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) { return a.score > b.score; });
+        {
+            std::ostringstream c;
+            c << "  " << shape.name << " through " << box.ids[faceIndex] << " at " << halfDeg << " degrees: eyes " << counts[0] << ", cones on the face " << counts[1]
+              << ", deep enough " << counts[2] << ", clear of the island " << counts[3] << ", hiding nothing " << counts[4] << ", apart " << counts[5] << "\n";
+            log += c.str();
+        }
+        size_t tried = 0;
+        for (const Candidate& cand : candidates) {
+            if (++tried > 30) break;
+            PlacedFigure out;
+            out.shape = shape.name;
+            out.halfAngleDeg = degrees(cand.halfAngle);
+            out.frame.eye = cand.eye;
+            out.frame.axis = cand.axis;
+            out.frame.up = normalized(Vec3{0, 1, 0} - cand.axis * cand.axis.y);
+            out.frame.right = normalized(cross(cand.axis, out.frame.up));
+            out.frame.tanHalf = std::tan(cand.halfAngle);
+            // Near and far layers, neighbouring cells apart: a greedy two-colouring by distance.
+            std::vector<int> layer(cells.size(), 0);
+            std::vector<Point> centres;
+            for (const auto& c : cells) centres.push_back(centroid(c));
+            for (size_t i = 0; i < cells.size(); ++i) layer[i] = int(i % 2);
+            for (int pass = 0; pass < 6; ++pass)
+                for (size_t i = 0; i < cells.size(); ++i) {
+                    double same = 0, other = 0;
+                    for (size_t j = 0; j < cells.size(); ++j) {
+                        if (i == j) continue;
+                        const double w = 1.0 / (0.05 + std::hypot(centres[i].x - centres[j].x, centres[i].y - centres[j].y));
+                        (layer[j] == layer[i] ? same : other) += w;
+                    }
+                    if (same > other * 1.15) layer[i] = 1 - layer[i];
+                }
+            const double span = cand.tOut - cand.tIn;
+            std::vector<double> depth(cells.size());
+            for (size_t i = 0; i < cells.size(); ++i)
+                depth[i] = layer[i] == 0 ? cand.tIn + span * rng.range(0.05, 0.20) : cand.tOut - span * rng.range(0.05, 0.20);
+            bool inside = true;
+            for (size_t i = 0; i < cells.size() && inside; ++i) {
+                // Pull a rock towards the middle until all of it lies behind the surfaces.
+                BakedMesh rock;
+                for (int pull = 0; pull < 12; ++pull) {
+                    Rng local(o.seed * 1000003ull + faceIndex * 7919ull + i * 104729ull + uint64_t(pull));
+                    rock = pieceRock(out.frame, cells[i], depth[i], local);
+                    bool ok = true;
+                    for (const auto& t : rock.triangles())
+                        for (const Vec3* p : {&t.a, &t.b, &t.c}) ok = ok && box.inside(*p, 0.006);
+                    if (ok) break;
+                    depth[i] += (layer[i] == 0 ? 1 : -1) * span * 0.04;
+                    rock = BakedMesh();
+                }
+                if (rock.empty()) inside = false;
+                else out.rocks.push_back(rock);
+            }
+            if (!inside) continue;
+            double nearSum = 0, farSum = 0;
+            int nearCount = 0, farCount = 0;
+            for (size_t i = 0; i < cells.size(); ++i) (layer[i] == 0 ? nearSum : farSum) += depth[i], ++(layer[i] == 0 ? nearCount : farCount);
+            out.zNear = nearSum / std::max(1, nearCount);
+            out.zFar = farSum / std::max(1, farCount);
+            const double dc = 2 / (1 / out.zNear + 1 / out.zFar);
+            madoverse::TrickFigure& t = out.trick;
+            t.id = shape.name;
+            t.title = shape.title;
+            t.centre = cand.eye + cand.axis * dc;
+            t.viewDirection = -cand.axis;
+            t.distanceMin = dc * 0.86;
+            t.distanceMax = dc * 1.14;
+            t.toleranceDeg = o.toleranceDeg;
+            t.up = out.frame.up;
+            // The framing of the judge (SPEC 6.10 condition 4): the bounding sphere about the centre must reach
+            // min_size_ratio of the short side of the phone's image at the farthest distance; 0.2 when the figure
+            // is large enough, less for a small one (with 10 % to spare).
+            {
+                double radius = 0;
+                for (const auto& r : out.rocks)
+                    for (const auto& tri : r.triangles())
+                        for (const Vec3* p : {&tri.a, &tri.b, &tri.c}) radius = std::max(radius, length(*p - t.centre));
+                const madoverse::TrickCheckOptions defaults;
+                const double tanShort = std::tan(radians(defaults.phoneHfovDeg) / 2) / defaults.phoneAspect;
+                const double farRatio = std::tan(std::asin(std::min(0.999, radius / t.distanceMax))) / tanShort;
+                t.minSizeRatio = std::min(0.2, std::floor(90 * farRatio) / 100);
+            }
+            for (size_t i = 0; i < out.rocks.size(); ++i) {
+                std::ostringstream id;
+                id << shape.name << '_' << std::setw(2) << std::setfill('0') << i + 1;
+                t.pieces.push_back(id.str());
+            }
+            // Check it as SPEC 6.10 does, against the island and the figures before it.
+            std::vector<MeshData> geometry;
+            for (const auto& r : out.rocks) geometry.push_back(r.geometry());
+            std::map<std::string, const MeshData*> nodes = meshes;
+            for (size_t i = 0; i < geometry.size(); ++i) nodes[t.pieces[i]] = &geometry[i];
+            madoverse::TrickGame game;
+            game.figures = {t};
+            const auto check = madoverse::checkTrickGeometry(game, screens, nodes);
+            if (!check.front().pass()) {
+                log += "  " + shape.name + ": candidate rejected:";
+                for (const auto& p : check.front().problems) log += " " + p + ";";
+                log += "\n";
+                continue;
+            }
+            out.surface = check.front().surface;
+            for (const auto& r : out.rocks) {
+                Vec3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
+                for (const auto& tri : r.triangles())
+                    for (const Vec3* p : {&tri.a, &tri.b, &tri.c})
+                        lo = {std::min(lo.x, p->x), std::min(lo.y, p->y), std::min(lo.z, p->z)}, hi = {std::max(hi.x, p->x), std::max(hi.y, p->y), std::max(hi.z, p->z)};
+                out.bounds.push_back({(lo + hi) / 2.0, length(hi - lo) / 2});
+            }
+            return out;
+        }
+    }
+    throw std::runtime_error("no viewpoint for figure " + shape.name + " through surface " + box.ids[faceIndex] + " (a larger box or observation range, or another seed)\n" + log);
+}
+
+// ---- The sky ---------------------------------------------------------------------------------------
+// A 360x180 picture (SPEC 2.3: u = 0.5 straight ahead along -Z, growing to the right; v = 0 at the
+// zenith): blue above with fair-weather clouds, a sea of clouds below. And the mask of what drifts
+// (the sky above the horizon, away from the sun).
+void writeSky(const fs::path& colourPath, const fs::path& maskPath, int width, const Light& light, uint32_t seed) {
+    const int height = width / 2;
+    cv::Mat image(height, width, CV_8UC3), mask(height, width, CV_8UC1);
+    const Colour zenith{0.10, 0.27, 0.64}, horizon{0.62, 0.74, 0.88}, haze{0.74, 0.80, 0.88};
+    for (int j = 0; j < height; ++j)
+        for (int i = 0; i < width; ++i) {
+            const double lon = ((i + 0.5) / width - 0.5) * 2 * kPi, lat = (0.5 - (j + 0.5) / height) * kPi;
+            const Vec3 d{std::cos(lat) * std::sin(lon), std::sin(lat), -std::cos(lat) * std::cos(lon)};
+            const double mu = dot(d, light.sun);
+            Colour c; // linear
+            if (d.y >= 0) {
+                c = mix(horizon, zenith, std::pow(d.y, 0.5));
+                // Clouds on a layer above: perspective-correct, thinning into the haze.
+                if (d.y > 0.015) {
+                    const double s = 1.0 / d.y, x = d.x * s, z = d.z * s;
+                    const double n = fbm(x * 0.9 + 11, z * 0.9 + 3, seed + 501, 5);
+                    const double far = std::exp(-std::hypot(x, z) / 9.0);
+                    const double cover = smoothstep(0.50, 0.68, n) * far * (1 - smoothstep(0.80, 0.93, mu));
+                    const double lit = smoothstep(0.35, 0.75, fbm(x * 0.9 + 11 + light.sun.x * 0.25, z * 0.9 + 3 + light.sun.z * 0.25, seed + 501, 5));
+                    const Colour cloud = mix(Colour{0.80, 0.84, 0.92}, Colour{1.0, 0.99, 0.96}, 1 - 0.6 * lit);
+                    c = mix(c, cloud, cover);
+                }
+                c = mix(c, haze, std::exp(-d.y * 30) * 0.6);
+            } else {
+                // Below: blue air down to a sea of clouds far below, with gaps to a deep sea.
+                const double down = -d.y;
+                const Colour air = mix(Colour{0.50, 0.63, 0.82}, Colour{0.14, 0.27, 0.55}, std::pow(down, 0.6));
+                const double s = 1.0 / std::max(1e-3, down), x = d.x * s, z = d.z * s;
+                const double n = fbm(x * 0.45 + 7, z * 0.45 + 1, seed + 601, 5);
+                const double billow = 1 - std::abs(2 * fbm(x * 1.5 + 2, z * 1.5 + 8, seed + 602, 4) - 1);
+                const double cover = smoothstep(0.40, 0.58, n);
+                const double lit = smoothstep(0.25, 0.85, 0.55 * billow + 0.45 * fbm(x * 1.5 + 2 + light.sun.x * 0.3, z * 1.5 + 8 + light.sun.z * 0.3, seed + 602, 4));
+                const Colour cloud = mix(Colour{0.36, 0.45, 0.62}, Colour{0.90, 0.92, 0.96}, lit);
+                const Colour sea = mix(Colour{0.03, 0.10, 0.26}, air, 0.35);
+                c = mix(sea, cloud, cover);
+                c = mix(c, air, 1 - std::exp(-std::hypot(x, z) / 6.0));
+            }
+            // The sun and its glow.
+            const Colour sun{1.0, 0.92, 0.75};
+            c = add(c, scale(sun, 0.25 * std::pow(std::max(0.0, mu), 6) + 4.0 * std::pow(std::max(0.0, mu), 900)));
+            image.at<cv::Vec3b>(j, i) = {uint8_t(std::lround(255 * std::clamp(linearToSrgb(c.b), 0.0, 1.0))), uint8_t(std::lround(255 * std::clamp(linearToSrgb(c.g), 0.0, 1.0))),
+                                         uint8_t(std::lround(255 * std::clamp(linearToSrgb(c.r), 0.0, 1.0)))};
+            mask.at<uint8_t>(j, i) = uint8_t(std::lround(255 * smoothstep(0.01, 0.05, d.y) * (1 - smoothstep(0.78, 0.90, mu))));
+        }
+    if (!cv::imwrite(colourPath.string(), image) || !cv::imwrite(maskPath.string(), mask)) throw std::runtime_error("cannot write the sky");
+}
+
+// ---- The pack ----------------------------------------------------------------------------------------
+std::string manifestJson(int schemaVersion, const Options& o, const madoverse::EyeBox& volume, const std::vector<std::string>& meshNodes) {
+    std::ostringstream m;
+    m << std::setprecision(10) << "{\n\"schema_version\":" << schemaVersion << ",\"id\":" << madoverse::jsonQuote(o.id) << ",\"version\":1,\"title\":" << madoverse::jsonQuote(o.title)
+      << ",\n\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n";
+    if (schemaVersion >= 4) m << "\"experience\":{\"mode\":\"stereo\",\"game_file\":\"trick.json\"},\n";
+    m << "\"turn_with_lid\":false,\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
+      << "\"supported_eye_volume\":{\"min_m\":" << vec(volume.min) << ",\"max_m\":" << vec(volume.max) << "},\n"
+      << "\"assets\":[{\"id\":\"sky\",\"kind\":\"image\",\"path\":\"media/sky.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}],\n"
+      << "\"nodes\":[\n {\"id\":\"sky\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"sky\"}";
+    for (const auto& n : meshNodes) m << ",\n {\"id\":" << madoverse::jsonQuote(n) << ",\"geometry\":\"mesh\",\"mesh\":\"meshes/" << n << ".glb\"}";
+    m << "\n],\n\"motion_file\":\"motion.json\",\n"
+         "\"quality\":{\"coverage_ratio\":1.0,\"scale_source\":\"authored\",\"approximations\":[\"baked_lighting\"]},\n"
+         "\"provenance_file\":\"provenance.json\"\n}\n";
+    return m.str();
+}
+
+void publish(const fs::path& staging, const fs::path& out) {
+    fs::remove_all(out);
+    fs::create_directories(out.parent_path());
+    fs::rename(staging, out);
+}
+
+int run(Options o) {
+    const madoverse::Screens screens = madoverse::loadScreens(o.screensPath);
+    if (!screens.hasObservationVolume) throw std::runtime_error("the screens need observation_volume_m (where the phone can be held)");
+    const Box box = boxOf(screens);
+    const std::vector<ShapeDef> table = shapeTable();
+    std::vector<ShapeDef> shapes;
+    for (const auto& name : o.figures) {
+        const auto found = std::find_if(table.begin(), table.end(), [&](const ShapeDef& s) { return s.name == name; });
+        if (found == table.end()) throw std::runtime_error("unknown figure " + name + " (drop, star, key, heart, crescent)");
+        shapes.push_back(*found);
+    }
+    const Light light;
+
+    // The island and its figures, one per required surface in turn. A figure placed first can take the
+    // only room a later one had: when one cannot be placed, all of them are placed again in another
+    // order; when no order works around this island, the island is laid out again from the seed and the
+    // attempt (still deterministic; provenance.json records the attempt).
+    std::string log, why;
+    Rng rng(o.seed);
+    uint32_t seed32 = 0;
+    int attempt = 0;
+    std::unique_ptr<Island> islandPtr;
+    std::unique_ptr<IslandParts> partsPtr;
+    std::vector<std::pair<Vec3, double>> islandSpheres;
+    std::vector<PlacedFigure> figures;
+    for (; attempt < 8 && figures.empty(); ++attempt) {
+        const uint64_t sub = attempt == 0 ? o.seed : o.seed * 1000003ull + uint64_t(attempt);
+        rng = Rng(sub);
+        seed32 = uint32_t(sub * 2654435761ull);
+        if (attempt) log += "  (attempt " + std::to_string(attempt) + ": the island laid out again)\n";
+        auto island = std::make_unique<Island>(planIsland(box, rng, seed32));
+        auto parts = std::make_unique<IslandParts>();
+        buildRock(*island, parts->rock);
+        buildLife(*island, rng, *parts);
+        buildRuins(*island, rng, *parts);
+        buildTower(*island, *parts);
+        buildWater(*island, rng, *parts);
+        std::map<std::string, MeshData> islandGeometry;
+        std::map<std::string, const MeshData*> islandNodes;
+        for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{
+                 {"island_rock", &parts->rock}, {"island_trees", &parts->life}, {"island_ruins", &parts->ruins}, {"island_tower", &parts->tower}, {"island_waterfall", &parts->water}}) {
+            islandGeometry[name] = mesh->geometry();
+            islandNodes[name] = &islandGeometry[name];
+        }
+        islandSpheres = obstacleSpheres({&parts->rock, &parts->life, &parts->ruins, &parts->tower, &parts->water}, 0.012);
+        std::vector<size_t> order(shapes.size());
+        for (size_t k = 0; k < order.size(); ++k) order[k] = k;
+        do {
+            std::vector<PlacedFigure> placed;
+            std::vector<size_t> index;
+            try {
+                for (size_t k : order) {
+                    Rng figureRng(sub * 7919ull + k * 104729ull + 17);
+                    std::map<std::string, const MeshData*> seen = islandNodes;
+                    std::vector<MeshData> earlier;
+                    for (const auto& p : placed)
+                        for (const auto& r : p.rocks) earlier.push_back(r.geometry());
+                    size_t e = 0;
+                    for (const auto& p : placed)
+                        for (const auto& id : p.trick.pieces) seen[id] = &earlier[e++];
+                    placed.push_back(placeFigure(screens, box, k % box.faces.size(), shapes[k], o, figureRng, islandSpheres, seen, placed, log));
+                    index.push_back(k);
+                }
+            } catch (const std::exception& e) {
+                why = e.what();
+                log += "  (order";
+                for (size_t k : order) log += " " + shapes[k].name;
+                log += " failed)\n";
+                continue;
+            }
+            figures.resize(shapes.size());
+            for (size_t i = 0; i < index.size(); ++i) figures[index[i]] = placed[i];
+            break;
+        } while (std::next_permutation(order.begin(), order.end()));
+        islandPtr = std::move(island);
+        partsPtr = std::move(parts);
+    }
+    if (figures.empty()) throw std::runtime_error(why);
+    --attempt; // the one that worked
+    const Island& island = *islandPtr;
+    IslandParts& parts = *partsPtr;
+    std::map<std::string, MeshData> geometry;
+    std::map<std::string, const MeshData*> nodes;
+    for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{
+             {"island_rock", &parts.rock}, {"island_trees", &parts.life}, {"island_ruins", &parts.ruins}, {"island_tower", &parts.tower}, {"island_waterfall", &parts.water}}) {
+        geometry[name] = mesh->geometry();
+        nodes[name] = &geometry[name];
+    }
+    for (const auto& f : figures)
+        for (size_t i = 0; i < f.rocks.size(); ++i) {
+            geometry[f.trick.pieces[i]] = f.rocks[i].geometry();
+            nodes[f.trick.pieces[i]] = &geometry[f.trick.pieces[i]];
+        }
+    // Floating islets that belong to no figure, outside every figure's view.
+    BakedMesh decoys;
+    {
+        std::vector<std::pair<Vec3, double>> taken = islandSpheres;
+        for (const auto& f : figures) taken.insert(taken.end(), f.bounds.begin(), f.bounds.end());
+        int placed = 0;
+        for (int attempt = 0; attempt < 4000 && placed < 7; ++attempt) {
+            const double r = rng.range(0.010, 0.018) * box.size / 0.31;
+            const Vec3 c{rng.range(box.lo.x, box.hi.x), rng.range(box.lo.y, box.hi.y), rng.range(box.lo.z, box.hi.z)};
+            if (!box.inside(c, r * 1.6 + 0.01, false)) continue;
+            bool clear = true;
+            for (const auto& [s, sr] : taken) clear = clear && length(c - s) > sr + r * 1.5 + 0.01;
+            for (const auto& f : figures) clear = clear && coneClear(f.frame.eye, f.frame.axis, radians(f.halfAngleDeg) * 1.15, {{c, r * 1.4}}, radians(1.5));
+            if (!clear) continue;
+            decoys.append(decoyRock(c, r, seed32 + 700 + uint32_t(attempt)));
+            taken.push_back({c, r * 1.4});
+            ++placed;
+        }
+    }
+    if (!decoys.empty()) {
+        geometry["floating_rocks"] = decoys.geometry();
+        nodes["floating_rocks"] = &geometry["floating_rocks"];
+    }
+
+    // All the figures again, together (SPEC 6.10 (a)-(e)).
+    madoverse::TrickGame game;
+    for (const auto& f : figures) game.figures.push_back(f.trick);
+    const auto checks = madoverse::checkTrickGeometry(game, screens, nodes);
+    bool pass = true;
+    for (const auto& c : checks) pass = pass && c.pass();
+
+    // Bake the light: shadows on the ground and the ruins, contact shade around trunks and footings.
+    auto aoGround = [&](const Vec3& p) {
+        const double lx = (p.x - island.centre.x) / island.R, lz = (p.z - island.centre.z) / island.R;
+        double ao = 1;
+        for (const auto& c : parts.contacts) ao *= 1 - 0.38 * smoothstep(c.radius * 2.4, c.radius * 0.9, std::hypot(lx - c.at.x, lz - c.at.y));
+        return ao;
+    };
+    auto aoHeight = [&](const Vec3& p) {
+        const double h = p.y - island.topY(p.x, p.z);
+        return 0.62 + 0.38 * smoothstep(0.0, 0.08 * island.R, h);
+    };
+    const Shader groundShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) {
+        const bool shadowed = n.y > 0 && parts.shade.blocked(c + n * 0.0008, light.sun);
+        return lightUp(light, n, albedo, shadowed ? 0.0 : 1.0, n.y > 0.2 ? aoGround(c) : 1.0);
+    };
+    const Shader ruinShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) {
+        const bool shadowed = parts.shade.blocked(c + n * 0.0008, light.sun);
+        return lightUp(light, n, albedo, shadowed ? 0.25 : 1.0, aoHeight(c));
+    };
+    const Shader objectShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) { return lightUp(light, n, albedo, 1.0, aoHeight(c)); };
+    const Shader waterShader = [&](const Vec3&, const Vec3& n, const Colour& albedo) {
+        // Water is lit from all around (and a little self-luminous foam): mostly the albedo.
+        return mix(lightUp(light, n, albedo, 0.7, 1.4), albedo, 0.55);
+    };
+    const Shader rockShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) {
+        Colour a = albedo;
+        if (n.y > 0.86 && noise3(c * 260.0, seed32 + 900) > 0.5) a = multiply(Colour{0.62, 0.80, 0.45}, scale(albedo, 1.0 / 0.74));
+        return lightUp(light, n, a, 1.0, 1.0);
+    };
+
+    std::vector<std::pair<std::string, MeshData>> baked;
+    baked.push_back({"island_rock", parts.rock.bake(groundShader)});
+    baked.push_back({"island_trees", parts.life.bake(objectShader)});
+    baked.push_back({"island_ruins", parts.ruins.bake(ruinShader)});
+    baked.push_back({"island_tower", parts.tower.bake(objectShader)});
+    baked.push_back({"island_waterfall", parts.water.bake(waterShader)});
+    if (!decoys.empty()) baked.push_back({"floating_rocks", decoys.bake(rockShader)});
+    for (const auto& f : figures)
+        for (size_t i = 0; i < f.rocks.size(); ++i) baked.push_back({f.trick.pieces[i], f.rocks[i].bake(rockShader)});
+    size_t triangles = 0;
+    std::vector<std::string> meshNodes;
+    for (const auto& [name, mesh] : baked) {
+        triangles += mesh.indices.size() / 3;
+        meshNodes.push_back(name);
+    }
+    if (triangles > 150000) throw std::runtime_error("too many triangles: " + std::to_string(triangles) + " (at most 150000 for three screens on a Mac)");
+
+    // Write the pack: staging, then rename (SPEC 7.2).
+    const fs::path out = fs::absolute(o.output.empty() ? fs::path(o.library) / o.id / "1" : fs::path(o.output));
+    const fs::path staging = out.parent_path() / (out.filename().string() + ".staging");
+    fs::remove_all(staging);
+    fs::create_directories(staging / "meshes");
+    fs::create_directories(staging / "media");
+    for (const auto& [name, mesh] : baked) madoverse::writeGlb((staging / "meshes" / (name + ".glb")).string(), mesh, {0, 0, 0});
+    writeSky(staging / "media" / "sky.png", staging / "media" / "sky_mask.png", 2048, light, seed32);
+    std::ofstream(staging / "motion.json") << "{\"schema_version\":1,\"wind\":{\"direction_deg\":60,\"speed\":0.25,\"gust_strength\":0.15,\"seed\":" << (o.seed % 1000000000000000ull)
+                                           << "},\n\"effects\":[{\"id\":\"clouds\",\"type\":\"sky_drift\",\"node\":\"sky\",\"mask\":\"media/sky_mask.png\",\"speed_deg_per_min\":1.0}]}\n";
+    std::ostringstream figuresList;
+    for (size_t k = 0; k < figures.size(); ++k) figuresList << (k ? "," : "") << madoverse::jsonQuote(figures[k].shape);
+    std::ofstream(staging / "provenance.json") << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\",\"tool\":\"madoverse-make-island\",\"seed\":"
+                                               << o.seed << ",\"figures\":[" << figuresList.str() << "],\"tolerance_deg\":" << o.toleranceDeg
+                                               << ",\"attempt\":" << attempt << ",\"license\":\"CC0-1.0\",\"note\":\"procedural; no game assets, images or sounds\"}]}\n";
+    const std::string trickText = madoverse::trickJson(game);
+    madoverse::parseTrickJson(trickText); // refuse to publish what the parser would refuse
+    std::ofstream(staging / "trick.json") << trickText;
+    // The Window reads no manifest v4 stereo pack before M13: check everything else through the v3 form.
+    const std::string v4 = manifestJson(4, o, screens.observationVolume, meshNodes), v3 = manifestJson(3, o, screens.observationVolume, meshNodes);
+    std::ofstream(staging / "manifest.json") << v4;
+    const madoverse::PackManifest asV3 = madoverse::parsePackManifest(v3, staging.string());
+    const madoverse::PackCheck content = madoverse::checkPackContent(asV3, &screens);
+    if (!content.ok()) {
+        std::string why;
+        for (const auto& issue : content.issues) why += " " + issue.where + ": " + issue.message + ";";
+        throw std::runtime_error("the pack fails its static checks:" + why);
+    }
+    if (!o.v3Copy.empty()) {
+        const fs::path copy = fs::absolute(o.v3Copy), copyStaging = copy.parent_path() / (copy.filename().string() + ".staging");
+        fs::remove_all(copyStaging);
+        fs::create_directories(copyStaging.parent_path());
+        fs::copy(staging, copyStaging, fs::copy_options::recursive);
+        fs::remove(copyStaging / "trick.json");
+        std::ofstream(copyStaging / "manifest.json", std::ios::trunc) << v3;
+        madoverse::loadPackManifest(copyStaging.string());
+        publish(copyStaging, copy);
+    }
+    publish(staging, out);
+
+    // The report: where the figures are and how they did.
+    std::ostringstream r;
+    r << std::boolalpha << std::setprecision(6) << "{\"pack\":" << madoverse::jsonQuote(out.string()) << ",\"v3_copy\":" << madoverse::jsonQuote(o.v3Copy.empty() ? "" : fs::absolute(o.v3Copy).string())
+      << ",\"seed\":" << o.seed << ",\"attempt\":" << attempt << ",\"triangles\":" << triangles << ",\"mesh_nodes\":" << meshNodes.size() << ",\"island_centre\":" << vec(island.centre)
+      << ",\"island_radius_m\":" << island.R << ",\"sun_direction\":" << vec(light.sun) << ",\"box\":{\"min_m\":" << vec(box.lo) << ",\"max_m\":" << vec(box.hi) << "}"
+      << ",\"overview_eye\":" << vec(screens.observationVolume.min + (screens.observationVolume.max - screens.observationVolume.min) * 0.72) << ",\"figures\":[";
+    for (size_t k = 0; k < figures.size(); ++k) {
+        const PlacedFigure& f = figures[k];
+        const auto& c = checks[k];
+        r << (k ? "," : "") << "{\"id\":" << madoverse::jsonQuote(f.trick.id) << ",\"title\":" << madoverse::jsonQuote(f.trick.title) << ",\"surface\":" << madoverse::jsonQuote(c.surface)
+          << ",\"eye\":" << vec(f.trick.eye()) << ",\"centre\":" << vec(f.trick.centre) << ",\"view_direction\":" << vec(f.trick.viewDirection) << ",\"up\":" << vec(f.trick.up)
+          << ",\"distance_m\":[" << f.trick.distanceMin << ',' << f.trick.distanceMax << "],\"tolerance_deg\":" << f.trick.toleranceDeg << ",\"half_angle_deg\":" << f.halfAngleDeg
+          << ",\"depth_near_m\":" << f.zNear << ",\"depth_far_m\":" << f.zFar << ",\"pieces\":" << f.trick.pieces.size() << ",\"checks\":{\"a_pieces_exist\":" << c.piecesExist
+          << ",\"b_visible\":" << c.visible << ",\"c_reachable\":" << c.reachable << ",\"d_scattered_off\":" << c.scatteredOff << ",\"e_apart\":" << c.apart
+          << ",\"holds_inside\":" << c.holdsInside << ",\"framable\":" << c.framable << "},\"screen_margin_m\":" << c.screenMarginM << ",\"off_overlaps\":[";
+        for (size_t i = 0; i < c.offOverlaps.size(); ++i) r << (i ? "," : "") << c.offOverlaps[i];
+        r << "],\"inside_overlap\":" << c.insideOverlap << ",\"edge_overlap\":" << c.edgeOverlap << ",\"bounding_radius_m\":" << c.boundingRadiusM << ",\"size_ratio\":[" << c.sizeRatioNear << ',' << c.sizeRatioFar
+          << "],\"problems\":[";
+        for (size_t i = 0; i < c.problems.size(); ++i) r << (i ? "," : "") << madoverse::jsonQuote(c.problems[i]);
+        r << "]}";
+    }
+    r << "],\"search_log\":" << madoverse::jsonQuote(log) << ",\"pass\":" << (pass ? "true" : "false") << "}";
+    std::cout << r.str() << "\n";
+    if (!o.report.empty()) {
+        fs::create_directories(fs::absolute(o.report).parent_path());
+        std::ofstream(o.report) << r.str() << "\n";
+    }
+    return pass ? 0 : 3;
+}
+
+const char* kUsage =
+    "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--v3-copy DIR] [--report FILE] [--seed N]\n"
+    "                             [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
+    "  figures: drop, star, key, heart, crescent (one per required surface in turn)\n"
+    "  exit 0: written and every figure passes SPEC 6.10 (a)-(e); 3: written but a check failed; 1: error\n";
+
+} // namespace
+
+int main(int argc, char** argv) {
+    Options o;
+    try {
+        for (int i = 1; i < argc; ++i) {
+            const std::string key = argv[i];
+            if (key == "--help" || key == "-h") {
+                std::cout << kUsage;
+                return 0;
+            }
+            if (i + 1 >= argc) throw std::runtime_error("missing value for " + key);
+            const std::string value = argv[++i];
+            if (key == "--screens") o.screensPath = value;
+            else if (key == "--output") o.output = value;
+            else if (key == "--library") o.library = value;
+            else if (key == "--v3-copy") o.v3Copy = value;
+            else if (key == "--report") o.report = value;
+            else if (key == "--seed") {
+                size_t used = 0;
+                o.seed = std::stoull(value, &used);
+                if (used != value.size()) throw std::runtime_error("--seed takes an integer");
+            } else if (key == "--figures") {
+                o.figures.clear();
+                std::stringstream list(value);
+                for (std::string name; std::getline(list, name, ',');)
+                    if (!name.empty()) o.figures.push_back(name);
+            } else if (key == "--tolerance-deg") o.toleranceDeg = std::stod(value);
+            else if (key == "--id") o.id = value;
+            else if (key == "--title") o.title = value;
+            else throw std::runtime_error("unknown option " + key);
+        }
+        if (o.screensPath.empty() || o.output.empty() == o.library.empty()) throw std::runtime_error(kUsage);
+        if (o.figures.empty() || o.figures.size() > 6) throw std::runtime_error("--figures takes 1 to 6 names");
+        if (!(o.toleranceDeg >= 2 && o.toleranceDeg <= 10)) throw std::runtime_error("--tolerance-deg must be 2..10");
+        if (o.title.empty()) o.title = "立体視：空の浮島";
+        return run(o);
+    } catch (const std::exception& e) {
+        std::cerr << "madoverse-make-island: " << e.what() << "\n";
+        return 1;
+    }
+}

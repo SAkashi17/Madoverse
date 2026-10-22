@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://madoverse.local/schemas/trick.schema.json",
+  "title": "Madoverse trick-art game (trick.json) v1",
+  "description": "SPEC 6.10 (F61) and docs/madoverse/stereo-island.md. The game of a stereo-mode pack (manifest v4 experience {\"mode\": \"stereo\", \"game_file\": \"trick.json\"}): figures that the floating rocks form only when seen from one range of viewpoints. Coordinates are the pack's S, metres; directions are unit vectors. The parser src/madoverse/trick.cpp (parseTrickJson) is the reference: unknown keys are errors, figure ids are unique, view_direction and up are unit vectors (within 1e-3) and not parallel, distance_m[0] < distance_m[1]. References to the pack (pieces are mesh nodes of the manifest, effect ids are in motion.json and sound.json) and the geometry ((a)-(e) of SPEC 6.10) are checked against the pack (checkTrickGeometry), not by this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "figures"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "order": {
+      "enum": [
+        "free",
+        "sequential"
+      ],
+      "description": "free: the figures in any order (default); sequential: in the order listed"
+    },
+    "hint": {
+      "enum": [
+        "none",
+        "soft"
+      ],
+      "description": "soft (default): nearer than four times the tolerance, the pieces glow a little and the phone's sound rises; never which way to move"
+    },
+    "figures": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/figure"
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$"
+    },
+    "vector3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number",
+        "minimum": -100,
+        "maximum": 100
+      }
+    },
+    "ids": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/identifier"
+      }
+    },
+    "figure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "pieces",
+        "center_m",
+        "view_direction",
+        "distance_m",
+        "tolerance_deg"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "the figure's name for the user (雫, 星, 鍵, ...)"
+        },
+        "pieces": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/identifier"
+          },
+          "description": "ids of the manifest's mesh nodes that form the figure"
+        },
+        "center_m": {
+          "$ref": "#/$defs/vector3",
+          "description": "the figure's centre: the point to aim at"
+        },
+        "view_direction": {
+          "$ref": "#/$defs/vector3",
+          "description": "unit vector from the centre towards the camera"
+        },
+        "distance_m": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10
+          },
+          "description": "[nearest, farthest] distance from the centre to the camera's optical centre"
+        },
+        "tolerance_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 30,
+          "description": "the largest angle between view_direction and the direction from the centre to the camera"
+        },
+        "up": {
+          "$ref": "#/$defs/vector3",
+          "description": "unit vector, the figure's up (the top of the phone's picture); default [0, 1, 0]"
+        },
+        "roll_tolerance_deg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 180,
+          "description": "default 30"
+        },
+        "aim_tolerance_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 0.5,
+          "description": "distance from the aim (the picture's centre) to the projected centre over the picture's short side; default 0.08"
+        },
+        "framing": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "min_size_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "the figure's bounding sphere spans at least this share of the picture's short side; default 0.2"
+            },
+            "margin_ratio": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 0.25,
+              "description": "and stays this share of the short side inside the picture's edges; default 0.03"
+            }
+          }
+        },
+        "hold_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 10,
+          "description": "how long every condition must hold for the figure to be cleared; default 0.5"
+        },
+        "effect": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "motion_ids": {
+              "$ref": "#/$defs/ids",
+              "description": "effects of motion.json started at the clearing"
+            },
+            "sound_ids": {
+              "$ref": "#/$defs/ids",
+              "description": "sources of sound.json started at the clearing"
+            }
+          }
+        }
+      }
+    }
+  }
+}

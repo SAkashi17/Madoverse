@@ -195,6 +195,18 @@ build/madoverse-render-landscape: src/madoverse/landscape_render_main.cpp src/ma
 build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
+# The stereo mode's floating island and trick-art figures (M15, docs/madoverse/stereo-island.md), the
+# phone-camera view put together from three rendered screens, and the checks of trick.json.
+MADOVERSE_ISLAND_SRC = src/madoverse/procedural_mesh.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC)
+build/madoverse-make-island: src/madoverse/island_main.cpp $(MADOVERSE_ISLAND_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/island_main.cpp $(MADOVERSE_ISLAND_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
+build/madoverse-phone-view: src/madoverse/phone_view_main.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/phone_view_main.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
+build/madoverse-trick-test: tests/madoverse_trick_test.cpp $(MADOVERSE_ISLAND_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_trick_test.cpp $(MADOVERSE_ISLAND_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
 build/madoverse-make-sounds: src/madoverse/sound_library_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/sound_library_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
@@ -220,7 +232,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test build/madoverse-make-island build/madoverse-trick-test
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-frameset-test
@@ -228,6 +240,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	./build/madoverse-audio-test
 	./build/madoverse-sound-test
 	./build/madoverse-pack-test
+	./build/madoverse-trick-test
 	./build/madoverse-app-strip-test
 	$(GL_TEST_ENV) ./build/madoverse-render-test
 	$(GL_TEST_ENV) ./build/madoverse-scene-test
@@ -241,6 +254,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_motion_check.py
 	$(PYTHON) tests/madoverse_sound_check.py
 	$(PYTHON) tests/madoverse_miniature_check.py
+	$(PYTHON) tests/madoverse_island_check.py
 	$(PYTHON) tests/madoverse_modes_check.py
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py
