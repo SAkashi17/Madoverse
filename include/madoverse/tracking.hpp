@@ -265,6 +265,7 @@ struct PairingConfig {
 struct CameraEntry {
     std::string id, device, trackingCalibration;
     int width = 1280, height = 720;
+    int decodeScale = 1;  // frames (and the tracking calibration) are width/scale x height/scale
     double fps = 30;
     bool enabled = true;
     // Capture conditions (SPEC 10.4); see portal::CameraTrackerOptions.

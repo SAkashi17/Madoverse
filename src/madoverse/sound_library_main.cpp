@@ -5,11 +5,13 @@
 #include "madoverse/sound_library.hpp"
 
 #include <iostream>
+#include <string>
 
 int main(int argc, char** argv) {
-    if (argc != 2) {
+    // An option such as --help is never taken as the directory to write into.
+    if (argc != 2 || argv[1][0] == '-') {
         std::cerr << "usage: madoverse-make-sounds DIR\n";
-        return 2;
+        return argc == 2 && (std::string(argv[1]) == "--help" || std::string(argv[1]) == "-h") ? 0 : 2;
     }
     try {
         madoverse::writeSynthesizedLibrary(argv[1]);

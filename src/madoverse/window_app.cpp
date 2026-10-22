@@ -206,6 +206,7 @@ struct WindowApp::Impl {
     // Transition state (render thread).
     enum class Phase { idle, fadingOut, fadingIn } phase = Phase::idle;
     int64_t phaseStartNs = 0;
+    int64_t buildSlot = -1; // the render slot whose period last gave the incoming scene a build slice
     std::unique_ptr<Incoming> incoming;
     // Preparation in the background (one at a time; the latest request wins).
     std::thread preparer;
@@ -344,6 +345,7 @@ struct WindowApp::Impl {
         o.device = primary->device;
         o.width = primary->width;
         o.height = primary->height;
+        o.decodeScale = primary->decodeScale;
         o.requestedFps = primary->fps;
         o.pixelFormat = primary->pixelFormat;
         o.exposureMode = primary->exposure;
@@ -739,7 +741,11 @@ struct WindowApp::Impl {
         lastSnapshotNs = 0;
     }
 
-    // Starts, builds and finishes scene changes. Building runs only in the idle part of a period.
+    // Starts, builds and finishes scene changes, on every pass of the render loop. Building runs in
+    // the idle part of a period, up to 4 ms at a time. A period without one (the render cycle takes
+    // longer than the period: software rendering on a busy host, or more than the GPU can draw)
+    // still gives it one 2 ms slice, so a change always finishes (M12: without that slice it waited
+    // forever, and a scene that was ready was never even started).
     void advanceScene(int64_t now, int64_t next) {
         if (phase == Phase::idle && !incoming) {
             std::unique_ptr<Incoming> take;
@@ -767,9 +773,11 @@ struct WindowApp::Impl {
         if (phase == Phase::fadingOut && incoming) {
             bool built = !renderer->scenePending();
             const int64_t room = next - now - 3'000'000;
-            if (!built && room > 500'000) {
+            const int64_t budget = room > 500'000 ? std::min<int64_t>(room, 4'000'000) : buildSlot != next ? 2'000'000 : 0;
+            if (!built && budget > 0) {
+                buildSlot = next;
                 try {
-                    built = renderer->buildScene(std::min<int64_t>(room, 4'000'000));
+                    built = renderer->buildScene(budget);
                 } catch (const std::exception& e) {
                     // GPU upload failed: keep the old scene and fade back in.
                     {
@@ -1697,7 +1705,7 @@ struct WindowApp::Impl {
         while (!gStop.load()) {
             if (gReload.exchange(false)) reload();
             int64_t now = nowNs();
-            if (now < next) advanceScene(now, next);
+            advanceScene(now, next);
             now = nowNs();
             if (now >= next - period / 2 && now < next) prepareMedia(next);
             if (now >= next) {

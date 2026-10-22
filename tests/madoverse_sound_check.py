@@ -56,7 +56,9 @@ class Sound(unittest.TestCase):
             s = server.json("/api/v1/status")
             a = s.get("playback", {}).get("audio") or {}
             return a if s["scene"]["pack_id"] == "sound_lab" and "mix" in a and a["mix"]["motion_time_s"] >= at_least_s else None
-        return server.wait_for(ready, 40)
+        audio = server.wait_for(ready, 40)
+        self.assertTrue(audio, f"sound_lab's mix reaches {at_least_s} s: {server.json('/api/v1/status')['scene']['transition']}")
+        return audio
 
     def test_schema_matches_sound_lab(self):
         """schemas/sound.schema.json declares every key sound_lab uses (a guard, not a validator)."""
@@ -141,7 +143,8 @@ class Sound(unittest.TestCase):
             self.mix(server, b["mix"]["motion_time_s"] + 0.3)
             # Away to a pack without sound and back: the mix starts again from the new scene's clock.
             self.assertEqual(server.request("/api/v1/scenes/activate", "POST", body={"pack_id": "motion_lab"})[0], 202)
-            server.wait_for(lambda: (lambda s: s if s["scene"]["pack_id"] == "motion_lab" else None)(server.json("/api/v1/status")), 30)
+            changed = server.wait_for(lambda: (lambda s: s if s["scene"]["pack_id"] == "motion_lab" else None)(server.json("/api/v1/status")), 30)
+            self.assertTrue(changed, f"T58 the change to motion_lab commits: {server.json('/api/v1/status')['scene']['transition']}")
             self.assertNotIn("audio", server.json("/api/v1/status").get("playback", {}), "motion_lab has no sound")
             self.assertEqual(server.request("/api/v1/scenes/activate", "POST", body={"pack_id": "sound_lab"})[0], 202)
             audio = self.mix(server, 0.5)

@@ -34,6 +34,7 @@ struct Options {
 void usage() {
     std::cout<<"portal-capture: explicit uncalibrated camera acquisition\n"
       "--device PATH --width N --height N --fps HZ --timeout-s S (<=600)\n"
+      "--decode-scale 1|2|4|8: save frames at width/scale x height/scale (calibrate the size the tracker decodes)\n"
       "--cols N --rows N (inner corners) --count N (6..100) --interval-s S\n"
       "--output NEW_DIRECTORY\n"
       "--probe: measure acquisition until timeout; no board, detection, or image files\n"
@@ -56,6 +57,7 @@ Options arguments(int argc,char** argv) {
         if(key=="--device")o.camera.device=value;
         else if(key=="--width")o.camera.width=integer();
         else if(key=="--height")o.camera.height=integer();
+        else if(key=="--decode-scale")o.camera.decodeScale=integer();
         else if(key=="--fps")o.camera.requestedFps=number();
         else if(key=="--timeout-s")o.camera.timeoutSeconds=number();
         else if(key=="--cols")o.cols=integer();
@@ -122,7 +124,7 @@ void report(const Options& o,int saved,const std::string& result,const std::stri
           (o.snapshot?"uncalibrated_camera_snapshot":"uncalibrated_checkerboard_acquisition"))
         <<"calibrated"<<0<<"probe_only"<<int(o.probe)<<"snapshot_only"<<int(o.snapshot)
         <<"preview_enabled"<<int(o.preview)<<"result"<<result<<"diagnostic"<<diagnostic<<"device"<<o.camera.device
-        <<"requested_width_px"<<o.camera.width<<"requested_height_px"<<o.camera.height
+        <<"requested_width_px"<<o.camera.width<<"requested_height_px"<<o.camera.height<<"decode_scale"<<o.camera.decodeScale
         <<"requested_fps"<<o.camera.requestedFps<<"pixel_format"<<summary.pixelFormat
         <<"inner_cols"<<o.cols<<"inner_rows"<<o.rows<<"requested_images"<<(o.probe?0:(o.snapshot?1:o.count))
         <<"snapshot_warmup_s"<<(o.snapshot?1:0)

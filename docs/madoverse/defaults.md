@@ -26,6 +26,7 @@ SPEC 19章のM11の成果物。各既定値について、どこから来たか�
 | 項目 | 既定 | 根拠 | 確認 |
 |---|---|---|---|
 | One Euro | min_cutoff 1 Hz、beta 4 | 前身の値。SPEC 10.4の調整手順（[viewpoint-tuning.md](viewpoint-tuning.md)）で決め直す | **未決**：実機のジッター・遅延の記録が要る（M7のnot_run） |
+| 取得モード（このThinkPad） | MJPG 2592×1944、`decode_scale` 2（1296×972） | 16:9（1280×720）はセンサーの上下を切っており、縦の画角が約47°。4:3の全画素を半分の大きさで復号すると約61°で、細かさは同じ（M12の測定、[viewpoint-tuning.md](viewpoint-tuning.md) の3章） | 取得29.4 fpsを確認。校正は720pからの換算の近似で、ボードでの校正は未実施 |
 | `detect_interval` | 3 | 検出の合間を光学フローで追い、遅れを縮める（M7） | 合成で確認。実機の採用Hzは未測定 |
 | `keep_frame_rate`・`warm_start_pose` | true・true | 自動露出で30 fpsを割らない、PnPを前姿勢から（M7） | 実機の取得は未測定 |
 | 見失いの扱い | 100 msの外挿→0.2秒で追跡可能範囲の境界へ | SPEC 10.5 | 合成で確認（T55） |

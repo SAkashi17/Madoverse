@@ -201,7 +201,11 @@ struct CameraTrackerOptions {
     // internal engine. Madoverse feeds these to its own eye provider; called on the inference thread.
     std::function<void(uint64_t sequence,int64_t receivedNs,int64_t completedNs,const std::vector<EyeCandidate>&)> onObservation;
     std::string device="/dev/video0",modelPath,modelManifestPath,calibrationPath,observationLogPath;
-    int width=1280,height=720;
+    int width=1280,height=720; // the capture mode requested from the camera
+    // 1, 2, 4 or 8: frames are decoded (MJPEG, in the DCT domain) or resized (YUYV) to width/scale x
+    // height/scale. A full-sensor mode can then cost no more than a cropped one. The tracking
+    // calibration is of that decoded size.
+    int decodeScale=1;
     int detectorWidth=640; // 0: full capture; resizing does not alter calibration K
     double requestedFps=30;
     // Capture conditions (Madoverse SPEC 10.4). pixelFormat: auto (MJPEG, then YUYV) | MJPG | YUYV.

@@ -48,10 +48,36 @@
 | `keep_frame_rate` | `true` | 自動露出でもfpsを落とさせない（V4L2 `exposure_auto_priority=0`） |
 | `detect_interval` | `3` | 顔検出を3フレームに1回にし、間は光学フロー（`calcOpticalFlowPyrLK`、往復1px以内）で特徴点を追う。1で毎フレーム検出 |
 | `warm_start_pose` | `true` | PnPを前フレームの姿勢から解く（同時に通常の解も求め、0.05px以上悪くならない方を採る） |
+| `decode_scale` | `1`／`2`／`4`／`8` | 取得した画像を1/nの大きさで復号する（MJPGはDCT領域で縮めるので速い。YUYVは縮小）。`width_px`・`height_px` はカメラに頼むモードのまま、追跡の校正（`tracking.yml`）は復号後の大きさで作る。センサー全体の4:3モードを、今の16:9と同じ細かさで使うためのもの |
 
 カメラが受け付けた設定は、状態の `camera.capture_controls`（例：`exposure=manual:accepted,absolute=156; exposure_auto_priority=0:accepted`）に出る。
 受け付けない機種もあり、その場合も起動は続ける（実際の取得fpsは `camera.capture_hz` で確かめる）。
 **解像度を変えたら内部校正を取り直す**（SPEC 9.2。今の校正は1280×720。SPECの推奨640×480にするには撮り直しが要る）。
+
+### このThinkPadの内蔵カメラ：16:9はセンサーの上下を切っている（M12、2026-10-21）
+
+内蔵カメラはMJPGで 640×360〜2592×1944 を30 fpsで出す。1280×720 と 2592×1944 の画像を続けて取り（メモリ上だけ、保存なし）、
+ORBの対応点で関係を測ると、2回とも `全画素 = 2.006 × 720p + (10, 250)` だった（対応点の内側1302・951点）。つまり16:9のモードは
+センサー（2592×1944）のうち幅2568×高さ1445を使い、上下の約250行ずつを捨てている。
+
+| モード | 横の画角 | 縦の画角 | 1フレームの復号 |
+|---|---|---|---|
+| MJPG 1280×720（今まで） | 約76° | 約47° | — |
+| MJPG 2592×1944、`decode_scale: 2`（1296×972） | 約77° | 約61° | 13.9 ms（全画素の復号は28.6 ms） |
+
+カメラは画面の上にあるので、縦の画角の下側が「画面に近づく・低い位置から覗く」ときの限界になる。4:3にすると、画面から0.5 mでは
+今より約8 cm下まで目を追える（画面の中心より約19 cm下まで）。1296×972 の画素の細かさは 1280×720 とほぼ同じ（焦点距離 約820 px）。
+
+設定の例（`cameras.json` の1台）：
+
+```json
+{"id": "cam_primary", "device": "/dev/video0", "tracking_calibration": "tracking.yml",
+ "width_px": 2592, "height_px": 1944, "decode_scale": 2, "pixel_format": "MJPG", "fps": 30, "enabled": true}
+```
+
+校正は 1296×972 で作る。ボードの撮影は `scripts/capture-board.sh --width 2592 --height 1944 --decode-scale 2 ...`。
+M12の試験では、720pの内部校正から上の関係で換算した近似（`local/ubuntu-camera-43/tracking.yml`、歪み係数は同じレンズなのでそのまま）を使った。
+換算した値の確かめ方と結果は [M12-report.md](M12-report.md) に書く。
 
 ## 4. 実機での調整手順
 

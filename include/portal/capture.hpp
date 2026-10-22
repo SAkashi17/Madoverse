@@ -10,6 +10,7 @@ namespace portal {
 struct CameraCaptureSettings {
     std::string device="/dev/video0";
     int width=1280,height=720;
+    int decodeScale=1; // as CameraTrackerOptions: frames are width/scale x height/scale
     double requestedFps=30,timeoutSeconds=120;
     std::string pixelFormat="auto",exposureMode="unchanged"; // as CameraTrackerOptions
     int exposureAbsolute=0;

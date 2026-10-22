@@ -112,6 +112,10 @@ build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp src/madoverse
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/window_lab_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 # The synthesized starter sound library (M10, SPEC 5.9): madoverse-make-sounds DIR.
+# The peeking-mode prototype (SPEC 20.2): a procedural miniature island town behind surface A.
+build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
 build/madoverse-make-sounds: src/madoverse/sound_library_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/sound_library_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
@@ -137,7 +141,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-frameset-test
@@ -156,6 +160,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_viewpoint_check.py
 	$(PYTHON) tests/madoverse_motion_check.py
 	$(PYTHON) tests/madoverse_sound_check.py
+	$(PYTHON) tests/madoverse_miniature_check.py
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py
 	./build/madoverse-import-test

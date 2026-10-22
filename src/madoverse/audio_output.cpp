@@ -28,7 +28,14 @@ struct AudioOutput::Impl {
     }
 
     ~Impl() {
-        if (deviceReady) ma_device_uninit(&device);
+        // Stop before uninit: ma_device_uninit (0.11.21) joins the device thread without waking it
+        // from its poll (PulseAudio, ALSA), which then returns only when the server asks for data.
+        // A stream the server no longer asks (stalled) left the join, and the window's shutdown,
+        // waiting forever (M12). ma_device_stop wakes the thread first.
+        if (deviceReady) {
+            ma_device_stop(&device);
+            ma_device_uninit(&device);
+        }
         if (contextReady) ma_context_uninit(&context);
     }
 };
@@ -45,8 +52,22 @@ AudioOutput::AudioOutput(std::shared_ptr<AudioRenderer> renderer, const std::str
     config.playback.format = ma_format_f32;
     config.playback.channels = 2;
     config.sampleRate = ma_uint32(sampleRate);
-    config.periodSizeInMilliseconds = 10;
-    config.periods = 3;
+    if (p.context.backend == ma_backend_pulseaudio) {
+        // PulseAudio here is PipeWire's server, which runs the whole graph at the smallest
+        // node.latency of its streams (about a quarter of the period asked for, rounded down to a
+        // power of two). 10 ms gave a 128-frame quantum, and the built-in SOF speaker of the M12
+        // host never came back from an underrun at that quantum: PipeWire restarts the device with
+        // one quantum written, the DSP takes 192-240 frames at once, and it underruns again,
+        // endlessly; no stream on that sink got data any more (playback.audio.callbacks stayed at
+        // 1). 4096 frames give PipeWire's default quantum of 1024; 2048 (quantum 512) still
+        // underran a few times a minute under load (M12). With 2 periods the latency below
+        // (171 ms) is near the server's own figure for the stream (148 ms, pa_stream_get_latency).
+        config.periodSizeInFrames = ma_uint32(int64_t(sampleRate) * 4096 / 48000);
+        config.periods = 2;
+    } else {
+        config.periodSizeInMilliseconds = 10;
+        config.periods = 3;
+    }
     config.dataCallback = &Impl::onData;
     config.pUserData = &p;
     r = ma_device_init(&p.context, &config, &p.device);

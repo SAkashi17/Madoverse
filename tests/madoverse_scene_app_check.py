@@ -127,10 +127,11 @@ class SceneWindow(unittest.TestCase):
         return Server(small_screens(layout, self.directory), "--library", str(self.library), "--runtime", str(runtime or self.runtime()), *extra,
                       env=self.env)
 
-    def manifests(self, server, seconds):
+    def manifests(self, server, seconds, until=None):
+        """The frame sets published for `seconds`, or until `until(sets)` holds."""
         out, after, epoch = [], "0", ""
         end = time.time() + seconds
-        while time.time() < end:
+        while time.time() < end and not (until and until(out)):
             code, _, manifest = server.latest(after, epoch, wait=200)
             if code == 200:
                 out.append(manifest)
@@ -147,6 +148,26 @@ class SceneWindow(unittest.TestCase):
         return server.wait_for(lambda: (lambda s: s if s["scene"]["pack_id"] == pack_id and s["scene"]["transition"]["phase"] == "idle" else None)(
             server.json("/api/v1/status")), timeout)
 
+    def change_gaps_ms(self, server, pack_id, timeout=20):
+        """Activates pack_id; the gaps between the render-cycle starts of the sets published until it is
+        shown and settled (an upper bound on the cycle intervals: a set missed between two polls widens
+        a gap)."""
+        self.assertEqual(self.activate(server, pack_id)[0], 202)
+        starts, after, epoch, checked, settled = [], "0", "", 0.0, None
+        end = time.time() + timeout
+        while time.time() < end and (settled is None or time.time() < settled):
+            code, _, manifest = server.latest(after, epoch, wait=200)
+            if code == 200:
+                starts.append(int(manifest["started_ns"]))
+                after, epoch = manifest["frame_set_id"], manifest["server_epoch"]
+            if settled is None and time.time() - checked > 0.25:
+                checked = time.time()
+                scene = server.json("/api/v1/status")["scene"]
+                if scene["pack_id"] == pack_id and scene["transition"]["phase"] == "idle":
+                    settled = time.time() + 0.5
+        self.assertIsNotNone(settled, f"the change to {pack_id} settles within {timeout} s")
+        return [(b - a) / 1e6 for a, b in zip(starts, starts[1:])]
+
     def test_t18_scene_change(self):
         server = self.server()
         try:
@@ -157,7 +178,9 @@ class SceneWindow(unittest.TestCase):
             self.assertEqual(server.json("/api/v1/status")["scene"]["pack_id"], "foundation_lab", "startup without a remembered scene")
             code, _, body = self.activate(server, "window_lab")
             self.assertEqual(code, 202, body)
-            sets = self.manifests(server, 4.0)
+            # Until 10 sets of window_lab: under software rendering its first draw waits for the
+            # shader compile (below), 3 to 6 s on this host.
+            sets = self.manifests(server, 30.0, until=lambda s: sum(m["content"]["pack_id"] == "window_lab" for m in s) >= 10)
             packs = [m["content"]["pack_id"] for m in sets]
             switch = packs.index("window_lab")
             self.assertTrue(all(p == "foundation_lab" for p in packs[:switch]) and all(p == "window_lab" for p in packs[switch:]),
@@ -180,11 +203,13 @@ class SceneWindow(unittest.TestCase):
             self.assertIn("playback", status)
             metrics = server.json("/api/v1/metrics")
             # On a GPU a change keeps every cycle start within two periods (measured 36.5 ms on the
-            # display host). llvmpipe compiles shader variants on first use with the cache off, so
-            # under software rendering this only guards against a stalled loop.
+            # display host). llvmpipe, with the shader cache off, compiles the scene shaders' variants
+            # at the first draw after this commit: one cycle of 2.9 s of render-thread CPU on this
+            # host's P-cores and 4.5 s on its low-power cores (M12; under 1.5 s only on an idle host),
+            # so under software rendering the loop is timed on a later change to window_lab (below).
             software = server.json("/api/v1/status")["renderer"]["software_renderer"]
-            self.assertLess(metrics["render"]["cycle_interval_max_ms_10s"], 1500 if software else 2 * 33.4,
-                            "the change does not stop the render loop")
+            if not software:
+                self.assertLess(metrics["render"]["cycle_interval_max_ms_10s"], 2 * 33.4, "the change does not stop the render loop")
             # A pack that fails its checks: the current scene stays, with the reason.
             code, _, _ = self.activate(server, "broken_lab")
             self.assertEqual(code, 202)
@@ -200,9 +225,39 @@ class SceneWindow(unittest.TestCase):
             self.assertEqual(self.activate(server, "foundation_lab")[0], 202)
             status = self.wait_scene(server, "foundation_lab")
             self.assertEqual((status["viewpoint"]["scene_z_mode"], status["viewpoint"]["scene_z_mode_source"]), ("tracked", "builtin"))
+            if software:
+                # window_lab again, its shader variants compiled: preparation stays off the render
+                # thread and the upload is sliced, so the cycles keep coming through the whole change
+                # (at most 65 ms apart on this host at load 11-13; preparing window_lab on the render
+                # thread would stop the loop for 0.5 s or more).
+                gaps = self.change_gaps_ms(server, "window_lab")
+                self.assertTrue(gaps)
+                self.assertLess(max(gaps), 500, "the change does not stop the render loop")
             self.assertEqual(self.activate(server, "nothing")[0], 404)
             self.assertEqual(server.request("/api/v1/scenes/activate", "POST", body="{\"pack_id\":1}")[0], 400)
             self.assertEqual(server.request("/api/v1/scenes/activate", "POST", body={"pack_id": "still_lab", "extra": 1})[0], 400)
+        finally:
+            self.assertEqual(server.stop()[0], 0)
+
+    def test_t18_change_when_cycles_overrun(self):
+        """A change finishes when no render cycle leaves idle time in its period (M12: it waited forever).
+        At 240 Hz the period is 4.2 ms, which window_lab's cycles exceed under software rendering."""
+        server = self.server("screens-l2.json", "--scene", "window_lab", runtime=self.runtime(render_target_hz=240))
+        try:
+            # (Cycles, not frame sets: at this rate a set's deadline is a few 4.2 ms periods, so none is published.)
+            self.assertTrue(server.wait_for(lambda: server.json("/api/v1/metrics")["render"]["cycles"] >= 2, 30))
+            first = (time.time(), server.json("/api/v1/metrics")["render"]["cycles"])
+            time.sleep(1.0)
+            rate = (server.json("/api/v1/metrics")["render"]["cycles"] - first[1]) / (time.time() - first[0])
+            if rate > 0.8 * 240:
+                self.skipTest(f"the cycles fit a 4.2 ms period here ({rate:.0f} per second): none overruns")
+            # Both ways: still_lab is a few small images, window_lab's upload (video textures with
+            # their mip storage) takes several slices.
+            for pack_id, commits in (("still_lab", 2), ("window_lab", 3)):
+                self.assertEqual(self.activate(server, pack_id)[0], 202)
+                status = self.wait_scene(server, pack_id, 30)
+                self.assertTrue(status, f"T18 the change to {pack_id} finishes: {server.json('/api/v1/status')['scene']['transition']}")
+                self.assertEqual(status["scene"]["transition"]["commits"], commits)
         finally:
             self.assertEqual(server.stop()[0], 0)
 
@@ -291,6 +346,9 @@ class SceneWindow(unittest.TestCase):
         server = self.server("screens-one.json")
         try:
             self.assertEqual(server.json("/api/v1/status")["scene"]["pack_id"], "still_lab", "the last used scene comes back")
+            # Stop after the first cycle: under software rendering it compiles still_lab's shader
+            # variants, seconds on a busy host (M12), and a stop waits for the cycle.
+            server.wait_for(lambda: server.json("/api/v1/metrics")["render"]["cycles"] >= 1, 30)
         finally:
             server.stop()
         server = self.server("screens-one.json", runtime=self.runtime(startup_scene="none"))

@@ -101,6 +101,8 @@ void validateCaptureConditions(const CameraTrackerOptions& o) {
     if(o.exposureMode!="unchanged"&&o.exposureMode!="auto"&&o.exposureMode!="manual")throw std::runtime_error("exposure must be unchanged, auto or manual");
     if(o.exposureMode=="manual"&&(o.exposureAbsolute<1||o.exposureAbsolute>100000))throw std::runtime_error("manual exposure requires exposure_absolute 1..100000 (100 us units)");
     if(o.detectInterval<1||o.detectInterval>30)throw std::runtime_error("detect interval must be 1..30");
+    if(o.decodeScale!=1&&o.decodeScale!=2&&o.decodeScale!=4&&o.decodeScale!=8)throw std::runtime_error("decode scale must be 1, 2, 4 or 8");
+    if(o.width%o.decodeScale!=0||o.height%o.decodeScale!=0)throw std::runtime_error("capture width and height must be divisible by the decode scale");
 }
 
 #ifdef __linux__
@@ -108,7 +110,7 @@ int v4l2Ioctl(int fd,unsigned long request,void* data) {int result;do {result=io
 class CameraCapture {
     struct Buffer {void* data=MAP_FAILED;size_t length=0;};
     int fd_=-1;bool streaming_=false;std::vector<Buffer> buffers_;
-    uint32_t format_=0,bytesPerLine_=0;int width_=0,height_=0;
+    uint32_t format_=0,bytesPerLine_=0;int width_=0,height_=0,scale_=1;
     std::string controls_;
     void check(int result,const char* operation) {if(result<0)throw std::runtime_error(std::string("V4L2 ")+operation+": "+std::strerror(errno));}
     // Sets a control and reads it back. A camera without the control is reported, not an error:
@@ -167,6 +169,7 @@ public:
         if(!supported)throw std::runtime_error(options.pixelFormat=="auto"?"camera supports neither requested MJPEG nor YUYV capture":
                                                "camera does not offer the requested pixel format "+options.pixelFormat);
         width_=int(fmt.fmt.pix.width);height_=int(fmt.fmt.pix.height);format_=fmt.fmt.pix.pixelformat;bytesPerLine_=fmt.fmt.pix.bytesperline;
+        scale_=options.decodeScale;
         if(width_!=options.width||height_!=options.height)throw std::runtime_error("camera negotiated a different resolution; recalibrate that exact capture mode");
         if(format_==V4L2_PIX_FMT_YUYV&&(width_%2!=0||bytesPerLine_<uint32_t(width_*2)))throw std::runtime_error("invalid YUYV stride or width");
         v4l2_streamparm parm{};parm.type=V4L2_BUF_TYPE_VIDEO_CAPTURE;parm.parm.capture.timeperframe.numerator=1000;
@@ -206,14 +209,18 @@ public:
         try {
             const auto buffer=buffers_[newest.index];
             if(format_==V4L2_PIX_FMT_MJPEG) {
-                cv::Mat compressed(1,int(newest.bytesused),CV_8UC1,buffer.data);frame=cv::imdecode(compressed,cv::IMREAD_COLOR);
+                // A reduced decode scales in the DCT domain: a 2592x1944 frame decodes at half size in
+                // about half the time of a full decode (SPEC 10.4, M12).
+                const int flag=scale_==2?cv::IMREAD_REDUCED_COLOR_2:scale_==4?cv::IMREAD_REDUCED_COLOR_4:scale_==8?cv::IMREAD_REDUCED_COLOR_8:cv::IMREAD_COLOR;
+                cv::Mat compressed(1,int(newest.bytesused),CV_8UC1,buffer.data);frame=cv::imdecode(compressed,flag);
             } else {
                 if(newest.bytesused<uint64_t(bytesPerLine_)*height_)throw std::runtime_error("short YUYV camera frame");
                 cv::Mat yuyv(height_,width_,CV_8UC2,buffer.data,bytesPerLine_);cv::cvtColor(yuyv,frame,cv::COLOR_YUV2BGR_YUY2);
+                if(scale_>1) {cv::Mat full=frame;cv::resize(full,frame,cv::Size(width_/scale_,height_/scale_),0,0,cv::INTER_AREA);}
             }
         } catch(...) {v4l2Ioctl(fd_,VIDIOC_QBUF,&newest);throw;}
         check(v4l2Ioctl(fd_,VIDIOC_QBUF,&newest),"QBUF consumed");
-        if(!frame.empty()&&(frame.cols!=width_||frame.rows!=height_))throw std::runtime_error("decoded camera dimensions differ from calibration");
+        if(!frame.empty()&&(frame.cols!=width_/scale_||frame.rows!=height_/scale_))throw std::runtime_error("decoded camera dimensions differ from calibration");
         return !frame.empty();
     }
 };
@@ -231,6 +238,9 @@ public:
 
 struct CameraTracker::Impl {
     CameraTrackerOptions options;TrackingCalibration calibration;TrackingEngine engine;
+    // The decoded frame: the capture mode divided by the decode scale; the calibration is of this size.
+    int frameWidth() const {return options.width/options.decodeScale;}
+    int frameHeight() const {return options.height/options.decodeScale;}
     cv::Ptr<cv::FaceDetectorYN> detector;CameraCapture capture;
     std::unique_ptr<LandmarkFlow> flow;std::unique_ptr<FacePoseSolver> solver;
     std::unique_ptr<EyeLog> observationLog;
@@ -270,7 +280,7 @@ struct CameraTracker::Impl {
         }
         const bool following=flow->hasFaces();
         detected=true;
-        const tracking_detail::DetectorInput input(options.width,options.height,options.detectorWidth);
+        const tracking_detail::DetectorInput input(frameWidth(),frameHeight(),options.detectorWidth);
         cv::Mat faces;detector->detect(input.prepare(frame.pixels),faces);
         std::vector<FlowFace> found;
         for(int row=0;row<faces.rows;row++) {
@@ -308,7 +318,7 @@ struct CameraTracker::Impl {
                     candidate.rectanglePx=faces[i].rectanglePx;candidate.landmarksPx=faces[i].landmarksPx;
                     candidate.rayOriginWorldM=rayOrigin;candidate.hasRayOrigin=true;
                     candidate.landmarkVisible=faces[i].visible;candidate.landmarksFromFlow=faces[i].tracked;
-                    candidate.nearImageEdge=faceNearImageEdge(faces[i].rectanglePx,options.width,options.height)||faces[i].visibleCount()<5;
+                    candidate.nearImageEdge=faceNearImageEdge(faces[i].rectanglePx,frameWidth(),frameHeight())||faces[i].visibleCount()<5;
                     if(faces[i].visibleCount()<5)++partial;
                     const auto& pose=poses[i];
                     if(!pose.valid) {candidate.rejectionReason=pose.reason;candidates.push_back(candidate);continue;}
@@ -344,11 +354,11 @@ void CameraTracker::start() {
     if(!std::isfinite(p.options.requestedFps)||p.options.requestedFps<=0||p.options.requestedFps>1000)
         throw std::runtime_error("invalid requested camera frame rate");
     validateCaptureConditions(p.options);
-    const tracking_detail::DetectorInput input(p.options.width,p.options.height,p.options.detectorWidth);
+    const tracking_detail::DetectorInput input(p.frameWidth(),p.frameHeight(),p.options.detectorWidth);
     const std::string actualHash=verifyModel(p.options);
     if(p.options.calibrationPath.empty())throw std::runtime_error("camera mode requires measured or explicitly approximate tracking calibration");
     p.calibration=loadTrackingCalibration(p.options.calibrationPath);
-    if(p.calibration.imageWidth!=p.options.width||p.calibration.imageHeight!=p.options.height)
+    if(p.calibration.imageWidth!=p.frameWidth()||p.calibration.imageHeight!=p.frameHeight())
         throw std::runtime_error("camera mode/calibration resolution mismatch; no automatic K rescale is assumed");
     // Validate model loading before touching the physical camera.
     try {p.detector=cv::FaceDetectorYN::create(p.options.modelPath,"",input.size,float(p.options.tracking.minConfidence));}
@@ -361,7 +371,7 @@ void CameraTracker::start() {
     p.startedNs=monotonicNowNs();p.counters={};p.counters.pixelFormat=p.capture.pixelFormat();p.counters.captureControls=p.capture.controls();
     p.counters.detectorWidth=input.size.width;p.counters.detectorHeight=input.size.height;
     p.counters.diagnostic="model_sha256="+actualHash+"; source_commit=7e062e54cf5410c09b795ff71b4a255e58498c79; calibration="+(p.calibration.approximate?std::string("approximate"):std::string("measured"));
-    p.engine=TrackingEngine(p.options.referenceEye,p.options.tracking);p.pending.reset(size_t(p.options.width)*p.options.height*3);p.stopping=false;
+    p.engine=TrackingEngine(p.options.referenceEye,p.options.tracking);p.pending.reset(size_t(p.frameWidth())*p.frameHeight()*3);p.stopping=false;
     try {p.captureThread=std::thread([&p]{p.captureLoop();});p.inferenceThread=std::thread([&p]{p.inferenceLoop();});}
     catch(...) {stop();throw;}
 }
@@ -396,7 +406,7 @@ CameraCaptureSummary captureCameraFrames(const CameraCaptureSettings& settings,
        !std::isfinite(settings.timeoutSeconds)||settings.timeoutSeconds<=0||settings.timeoutSeconds>600||!consumer)
         throw std::runtime_error("invalid explicit camera capture dimensions, rate, timeout, or consumer");
     CameraTrackerOptions options;options.device=settings.device;options.width=settings.width;
-    options.height=settings.height;options.requestedFps=settings.requestedFps;
+    options.height=settings.height;options.decodeScale=settings.decodeScale;options.requestedFps=settings.requestedFps;
     options.pixelFormat=settings.pixelFormat;options.exposureMode=settings.exposureMode;
     options.exposureAbsolute=settings.exposureAbsolute;options.keepFrameRate=settings.keepFrameRate;
     validateCaptureConditions(options);

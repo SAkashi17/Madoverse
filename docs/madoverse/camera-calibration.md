@@ -32,7 +32,7 @@ Wは画面設定（[screen-measurement.md](screen-measurement.md)）と同じ、
 ```
 
 各カメラには取得条件も書ける（M7、SPEC 10.4。省略時の既定：`pixel_format` auto、`exposure` unchanged、`keep_frame_rate` true、
-`detect_interval` 3、`warm_start_pose` true）。意味と調整の手順は [viewpoint-tuning.md](viewpoint-tuning.md) の3・4章。
+`detect_interval` 3、`warm_start_pose` true、`decode_scale` 1）。`decode_scale` を2以上にしたときは、追跡の校正を復号後の大きさ（`width_px`／n × `height_px`／n）で作る（M12）。意味と調整の手順は [viewpoint-tuning.md](viewpoint-tuning.md) の3・4章。
 
 ```json
     {"id": "cam_primary", "device": "/dev/video0", "tracking_calibration": "tracking.yml",

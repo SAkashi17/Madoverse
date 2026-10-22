@@ -1078,6 +1078,14 @@ void t53ZModes() {
         expectThrows([&] { cameras(", \"exposure\": \"manual\""); }, "exposure_absolute", "T54 manual exposure needs a value");
         expectThrows([&] { cameras(", \"pixel_format\": \"H264\""); }, "pixel_format", "T54 unknown pixel format");
         expectThrows([&] { cameras(", \"detect_interval\": 0"); }, "detect_interval", "T54 detect interval range");
+        // A full-sensor mode decoded at a reduced size (M12): the calibration is of the decoded size.
+        expect(plain.cameras[0].decodeScale == 1 && cameras(", \"decode_scale\": 2").cameras[0].decodeScale == 2,
+               "decode_scale defaults to 1 and is read from cameras.json");
+        expectThrows([&] { cameras(", \"decode_scale\": 3"); }, "decode_scale", "decode_scale must be 1, 2, 4 or 8");
+        auto odd = plain;
+        odd.cameras[0].width = 642;
+        odd.cameras[0].decodeScale = 4;
+        expectThrows([&] { validateCamerasConfig(odd); }, "divisible", "the capture size must divide by decode_scale");
         std::filesystem::remove_all(dir);
     }
 }

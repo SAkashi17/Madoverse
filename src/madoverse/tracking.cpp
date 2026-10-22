@@ -820,6 +820,10 @@ void validateCamerasConfig(const CamerasConfig& c) {
         require(cam.exposure != "manual" || (cam.exposureAbsolute >= 1 && cam.exposureAbsolute <= 100000),
                 "manual exposure needs exposure_absolute 1..100000 (100 us units): " + cam.id);
         require(cam.detectInterval >= 1 && cam.detectInterval <= 30, "detect_interval must be 1..30: " + cam.id);
+        require(cam.decodeScale == 1 || cam.decodeScale == 2 || cam.decodeScale == 4 || cam.decodeScale == 8,
+                "decode_scale must be 1, 2, 4 or 8: " + cam.id);
+        require(cam.width % cam.decodeScale == 0 && cam.height % cam.decodeScale == 0,
+                "width_px and height_px must be divisible by decode_scale: " + cam.id);
         if (cam.enabled) ++enabled;
         if (cam.id == c.primaryId) primary = &cam;
         if (cam.id == c.secondaryId) secondary = &cam;
@@ -911,6 +915,11 @@ CamerasConfig loadCamerasConfig(const std::string& path) {
                     cam.detectInterval = static_cast<int>(d);
                 }
                 if (!n["warm_start_pose"].empty()) cam.warmStartPose = boolField(n["warm_start_pose"], "warm_start_pose");
+                if (!n["decode_scale"].empty()) {
+                    const double s = numberField(n["decode_scale"], "decode_scale");
+                    require(std::floor(s) == s, "decode_scale must be an integer");
+                    cam.decodeScale = static_cast<int>(s);
+                }
                 c.cameras.push_back(cam);
             }
         }
