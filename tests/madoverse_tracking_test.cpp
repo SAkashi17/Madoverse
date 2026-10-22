@@ -1037,7 +1037,7 @@ void t53ZModes() {
         panorama.nodes.push_back(background);
         const ZModeChoice p = chooseZMode(&pack, &panorama, screens);
         expect(p.mode == ZAxisMode::fixed && !std::isfinite(p.distanceM), "T53 a panorama alone: fixed");
-        // The mode's viewpoint profile (docs/madoverse/modes.md) names a mode: it comes before the geometry.
+        // The window mode's viewpoint profile (viewpoint_profiles.window, SPEC 10.6) names a mode: it comes before the geometry.
         const ZModeChoice byMode = chooseZMode(&pack, &panorama, screens, ZAxisMode::smoothed);
         expect(byMode.mode == ZAxisMode::smoothed && byMode.source == "mode", "modes: the profile's eye_z_mode before the geometry");
         pack.eyeZMode = "tracked";

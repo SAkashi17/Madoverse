@@ -1,8 +1,9 @@
 # Madoverse
 
 頭の位置に合わせて、複数の物理画面の向こうに同じ3D空間として風景を映す1人用の窓アプリ。
-仕様は [SPEC.md](SPEC.md)（Madoverse v2.3）。現在は**フェーズ1**（手持ちの風景動画・写真・パノラマを取り込んで、
-動き・音のある奥行き付きの窓として実機受入まで仕上げる、M0〜M12）を `madoverse-phase1` ブランチで進めている。
+仕様は [SPEC.md](SPEC.md)（Madoverse v2.4）。現在は**フェーズ1**（手持ちの風景動画・写真・パノラマを取り込んで、
+動き・音のある奥行き付きの窓として実機受入まで仕上げる M0〜M12 と、体験を「窓モード」と「立体視モード」の2つに仕上げる M13〜M15）を
+`madoverse-phase1` ブランチで進めている。
 声での依頼とAI生成はフェーズ2で、まだ実装しない。
 
 - M0の監査・再利用表・再測定：[docs/madoverse/M0-audit.md](docs/madoverse/M0-audit.md)
@@ -19,11 +20,12 @@
 - M9（画像起点のD2と動き）の記録：[docs/madoverse/M9-report.md](docs/madoverse/M9-report.md)
 - M10（動きと音の自動付与、複数音源の混合）の記録：[docs/madoverse/M10-report.md](docs/madoverse/M10-report.md)
 - M11（フェーズ1の仕上げ）の記録：[docs/madoverse/M11-report.md](docs/madoverse/M11-report.md)
+- 体験モード（窓モード・立体視モード）：[docs/madoverse/modes.md](docs/madoverse/modes.md)、M13（窓モード）の記録：[docs/madoverse/M13-report.md](docs/madoverse/M13-report.md)
 - 日常の起動・停止と障害時の振る舞い：[docs/madoverse/daily-operation.md](docs/madoverse/daily-operation.md)
 - 既定値とその根拠：[docs/madoverse/defaults.md](docs/madoverse/defaults.md)、フェーズ1の状態と未実施項目：[docs/madoverse/phase1-status.md](docs/madoverse/phase1-status.md)
 - 視点の滑らかさの調整・奥行き軸のモード・覗き込み（追跡可能範囲の測定、視点の増幅）：[docs/madoverse/viewpoint-tuning.md](docs/madoverse/viewpoint-tuning.md)
 - 動画・写真・パノラマの取り込み方（Studio）：[docs/madoverse/import-studio.md](docs/madoverse/import-studio.md)
-- 風景パックの形式（manifest v2・v3、`motion.json`、`sound.json`）：[docs/madoverse/pack-format.md](docs/madoverse/pack-format.md)
+- 風景パックの形式（manifest v2・v3・v4、`motion.json`、`sound.json`）：[docs/madoverse/pack-format.md](docs/madoverse/pack-format.md)
 - カメラの校正と cameras.json（1台・2台）：[docs/madoverse/camera-calibration.md](docs/madoverse/camera-calibration.md)
 - 依存の一覧：[docs/dependencies.md](docs/dependencies.md)
 - 仕様v2.0からの修正理由：[docs/spec-review-v2.md](docs/spec-review-v2.md)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://madoverse.local/schemas/manifest-v4.schema.json",
   "title": "Madoverse scene pack manifest v4",
-  "description": "SPEC chapter 6, docs/madoverse/pack-format.md and docs/madoverse/modes.md. v4 is v3 with the experience mode: \"experience\" names one of the Window's built-in modes (door, peek, surround, trick) and may override some of its axes; the mode's orientation gives turn_with_lid when the manifest does not, and its viewpoint profile (runtime viewpoint_profiles) gives eye_z_mode when the manifest does not. The Window's parser (src/madoverse/pack.cpp, src/madoverse/mode.cpp) is the reference.",
+  "description": "SPEC chapter 6 (6.9: the experience modes), docs/madoverse/pack-format.md and docs/madoverse/modes.md. v4 is v3 with the experience mode: \"experience\" names one of the Window's two modes, window ({\"mode\": \"window\"}) or stereo ({\"mode\": \"stereo\", \"game_file\": \"trick.json\"}; game_file may be left out for an exhibit without the game). A window-mode pack is not turned with the lid unless turn_with_lid says so; a stereo-mode pack never turns with the lid and has no eye_z_mode (the Window refuses both). The 2026-10-23 prototype's modes (door, peek, surround, trick) and \"overrides\" are refused. The Window's parser (src/madoverse/pack.cpp, src/madoverse/mode.cpp) is the reference.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -117,79 +117,28 @@
       "properties": {
         "mode": {
           "enum": [
-            "door",
-            "peek",
-            "surround",
-            "trick"
+            "window",
+            "stereo"
           ]
         },
-        "overrides": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "frame": {
-              "enum": [
-                "window",
-                "box"
-              ]
-            },
-            "depth": {
-              "enum": [
-                "far",
-                "near",
-                "mixed"
-              ]
-            },
-            "scale": {
-              "enum": [
-                "life",
-                "miniature"
-              ]
-            },
-            "orientation": {
-              "enum": [
-                "upright",
-                "gravity"
-              ]
-            },
-            "inputs": {
-              "type": "array",
-              "uniqueItems": true,
-              "items": {
-                "enum": [
-                  "head",
-                  "hand",
-                  "face"
-                ]
-              },
-              "contains": {
-                "const": "head"
-              }
-            },
-            "surfaces": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "min": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 4
-                },
-                "recommended": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 4
-                }
-              }
-            },
-            "viewpoint_profile": {
-              "enum": [
-                "far",
-                "near",
-                "exact"
-              ]
-            }
+        "game_file": {
+          "type": "string",
+          "minLength": 1,
+          "description": "stereo only: the trick-art game (trick.json, SPEC 6.10), a path inside the pack"
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "const": "window"
           }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "game_file"
+          ]
         }
       }
     },
@@ -571,5 +520,41 @@
         }
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "experience": {
+            "properties": {
+              "mode": {
+                "const": "stereo"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "eye_z_mode"
+              ]
+            },
+            {
+              "properties": {
+                "turn_with_lid": {
+                  "const": true
+                }
+              },
+              "required": [
+                "turn_with_lid"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
 }

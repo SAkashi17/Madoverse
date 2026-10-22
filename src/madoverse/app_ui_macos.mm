@@ -1727,6 +1727,7 @@ static void Snapshot(NSView* v, NSString* file) {
 @property(nonatomic) BOOL statusInFlight;
 @property(nonatomic) BOOL statusAgain;
 @property(nonatomic, strong) MVLibraryController* library;
+@property(nonatomic, copy) NSString* shownMode; // the experience mode the lists were last fetched for
 @property(nonatomic, strong) NSTimer* timer;
 @property(nonatomic) NSTimeInterval lastActivity;
 @property(nonatomic) BOOL stripShown;
@@ -1922,6 +1923,13 @@ static void Snapshot(NSView* v, NSString* file) {
 }
 
 - (void)statusChanged {
+    // Another mode: its own library (the Window lists the current mode's packs only, SPEC 6.9).
+    NSString* mode = Str(Dict(self.status[@"experience"])[@"mode"]);
+    if (mode.length && ![mode isEqualToString:self.shownMode ?: @""]) {
+        self.shownMode = mode;
+        [self refreshScenes];
+        [self.library refresh];
+    }
     double speed2 = 0;
     for (id c in Arr(Dict(self.status[@"eye"])[@"velocity_mps"])) speed2 += Num(c, 0) * Num(c, 0);
     self.eyeSpeed = std::sqrt(speed2);
@@ -1938,11 +1946,6 @@ static void Snapshot(NSView* v, NSString* file) {
         if (sc) rows.push_back({Utf8(Str(sc[@"pack_id"])), static_cast<bool>(Bool(sc[@"builtin"])), Str(sc[@"problem"]).length > 0});
     }
     return madoverse::stripPosition(rows, Utf8(Str(Dict(self.status[@"scene"])[@"pack_id"])));
-}
-- (NSString*)modeTitle:(NSString*)modeId {
-    for (id raw in Arr(self.status[@"experience_modes"]))
-        if ([Str(Dict(raw)[@"id"]) isEqualToString:modeId]) return Str(Dict(raw)[@"title"]);
-    return @"";
 }
 
 #pragma mark the control strip
@@ -2195,8 +2198,7 @@ static NSTextField* SceneLabel(void) {
     const BOOL dark = self.sceneDark;
     NSColor* muted = theme::sceneMuted(dark);
     self.logo.dark = dark;
-    const std::string kind = madoverse::sceneKind(builtin, Utf8(Str(scene[@"origin"])), Utf8(Str(scene[@"representation"])),
-                                                  Utf8([self modeTitle:Str(Dict(scene[@"experience"])[@"mode"])]));
+    const std::string kind = madoverse::sceneKind(builtin, Utf8(Str(scene[@"origin"])), Utf8(Str(scene[@"representation"])), "");
     SetSceneText(self.sceneLine, NS(madoverse::sceneLabel(builtin ? 0 : [self position].index, kind, builtin ? "" : Utf8(Str(scene[@"depth_level"])))),
                  muted, dark);
     // Tracking: the dot in the accent while the face is followed.
@@ -2426,6 +2428,25 @@ static void Place(NSWindow* w, NSRect r) {
         }
         [menu addItem:NSMenuItem.separatorItem];
     }
+    // The experience modes (SPEC 2.4, 14.1): the current one ticked, one that cannot be chosen greyed with
+    // its reason. The Window decides and switches (POST /api/v1/experience); nothing is decided here.
+    NSDictionary* experience = Dict(s[@"experience"]);
+    NSMenuItem* modeItem = [menu addItemWithTitle:@"モード" action:nil keyEquivalent:@""];
+    NSMenu* modes = [[NSMenu alloc] initWithTitle:@"モード"];
+    modes.autoenablesItems = NO;
+    for (id raw in Arr(experience[@"modes"])) {
+        NSDictionary* m = Dict(raw);
+        NSMenuItem* item = [self add:modes title:Str(m[@"title"]) action:@selector(chooseMode:) key:nil];
+        item.representedObject = Str(m[@"id"]);
+        item.state = Bool(m[@"current"]) ? NSControlStateValueOn : NSControlStateValueOff;
+        item.enabled = Bool(m[@"available"]) && !Bool(experience[@"switching"]);
+        if (!Bool(m[@"available"]) && Str(m[@"reason"]).length) {
+            item.toolTip = Str(m[@"reason"]);
+            [modes addItemWithTitle:[@"　" stringByAppendingString:Str(m[@"reason"])] action:nil keyEquivalent:@""].enabled = NO;
+        }
+    }
+    if (!Arr(experience[@"modes"]).count) [modes addItemWithTitle:@"（まだ読み込んでいません）" action:nil keyEquivalent:@""].enabled = NO;
+    modeItem.submenu = modes;
     NSMenuItem* scenesItem = [menu addItemWithTitle:@"風景" action:nil keyEquivalent:@""];
     NSMenu* list = [[NSMenu alloc] initWithTitle:@"風景"];
     list.autoenablesItems = NO;
@@ -2489,6 +2510,9 @@ static void Place(NSWindow* w, NSRect r) {
                   if (status >= 300 || status == 0) NSLog(@"Madoverse: %@: %@", path, Failure(status, json));
                   [weakSelf refreshStatus];
               }];
+}
+- (void)chooseMode:(NSMenuItem*)item {
+    [self post:@"/api/v1/experience" body:@{@"mode" : Str(item.representedObject)}];
 }
 - (void)activateScene:(NSMenuItem*)item {
     NSDictionary* scene = Dict(item.representedObject);

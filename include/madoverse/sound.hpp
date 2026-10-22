@@ -104,6 +104,7 @@ private:
     std::optional<SoundEvent> eventOf(size_t source, int64_t slot) const;
     void bedAt(size_t bed, double frame, float& l, float& r) const;
     double gustAt(double timeS) const;
+    double rainDb(const std::string& id, double timeS) const;
 
     SoundSpec spec_;
     std::shared_ptr<const MotionSpec> motion_;

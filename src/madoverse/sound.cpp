@@ -190,6 +190,14 @@ void checkSoundReferences(const SoundSpec& sound, const PackManifest& pack, cons
     }
     for (const auto& a : pack.assets)
         if (a.kind == "audio" && !used.count(a.id)) bad("assets", "audio asset " + a.id + " is not used by sound.json");
+    // glass_drops rain_link (SPEC 6.7): an id not in motion.json is a sound here.
+    if (const MotionEffect* g = motion ? motion->glassDrops() : nullptr)
+        for (const auto& id : g->rainLink) {
+            if (motion->find(id)) continue;
+            const bool found = std::any_of(sound.beds.begin(), sound.beds.end(), [&](const SoundBed& b) { return b.id == id; }) ||
+                               std::any_of(sound.points.begin(), sound.points.end(), [&](const SoundPoint& q) { return q.id == id; });
+            if (!found) bad("glass_drops " + g->id, "rain_link " + id + " is neither in motion.json nor in sound.json");
+        }
 }
 
 SoundView soundViewOf(const Screens& screens) {
@@ -277,7 +285,14 @@ double SoundScene::gustAt(double timeS) const {
 
 double SoundScene::bedGainDb(size_t bed, double timeS) const {
     const SoundBed& b = spec_.beds.at(bed);
-    return b.gainDb + b.windGainDb * gustAt(timeS);
+    return b.gainDb + b.windGainDb * gustAt(timeS) + rainDb(b.id, timeS);
+}
+
+// A rain sound linked to the glass drops (rain_link, SPEC 12.8) follows the rain's strength: its gain
+// at the glass_drops intensity, quieter as the rain eases (20 log10 of the share, 0 .. -5.2 dB).
+double SoundScene::rainDb(const std::string& id, double timeS) const {
+    if (!motion_) return 0;
+    return 20 * std::log10(std::max(0.05, rainLinkScale(*motion_, id, timeS)));
 }
 
 // The bed repeats every loopFrames; its last crossfadeFrames are mixed (equal power) into its
@@ -325,7 +340,7 @@ std::optional<SoundEvent> SoundScene::eventOf(size_t source, int64_t slot) const
         e.slot = slot;
         e.startS = start;
         e.assetId = p.assetIds[size_t(mix64(base ^ 2) % p.assetIds.size())];
-        e.gainDb = p.gainDb + (unit(mix64(base ^ 3)) - 0.5) * 4; // +-2 dB from call to call
+        e.gainDb = p.gainDb + (unit(mix64(base ^ 3)) - 0.5) * 4 + rainDb(p.id, start); // +-2 dB from call to call
         e.azimuthDeg = p.azimuthDeg.value_or(0);
         e.elevationDeg = p.elevationDeg.value_or(0);
         e.distanceM = p.distanceM.value_or(30);

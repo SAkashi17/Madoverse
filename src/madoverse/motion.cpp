@@ -86,7 +86,7 @@ const std::map<std::string, MotionType>& typeNames() {
     static const std::map<std::string, MotionType> names{
         {"sky_drift", MotionType::skyDrift},     {"cloud_shadow", MotionType::cloudShadow}, {"water_ripple", MotionType::waterRipple},
         {"foliage_sway", MotionType::foliageSway}, {"mist", MotionType::mist},              {"particles", MotionType::particles},
-        {"light_drift", MotionType::lightDrift}, {"video_patch", MotionType::videoPatch}};
+        {"light_drift", MotionType::lightDrift}, {"video_patch", MotionType::videoPatch}, {"glass_drops", MotionType::glassDrops}};
     return names;
 }
 
@@ -148,6 +148,24 @@ const MotionEffect* MotionSpec::find(const std::string& id) const {
     for (const auto& e : effects)
         if (e.id == id) return &e;
     return nullptr;
+}
+
+const MotionEffect* MotionSpec::glassDrops() const {
+    for (const auto& e : effects)
+        if (e.type == MotionType::glassDrops) return &e;
+    return nullptr;
+}
+
+double rainStrength(const MotionEffect& g, const MotionWind& wind, double timeS) {
+    // A smooth swell over about a minute and a half, from the wind's seed: no state, any time.
+    const double swell = noise1(timeS / 80.0, mix64(wind.seed) ^ 0x2545f4914f6cdd1dull);
+    return g.intensity * (0.55 + 0.45 * swell);
+}
+
+double rainLinkScale(const MotionSpec& m, const std::string& id, double timeS) {
+    const MotionEffect* g = m.glassDrops();
+    if (!g || g->intensity <= 0 || std::find(g->rainLink.begin(), g->rainLink.end(), id) == g->rainLink.end()) return 1;
+    return rainStrength(*g, m.wind, timeS) / g->intensity;
 }
 
 MotionSpec parseMotion(const std::string& jsonText) {
@@ -259,6 +277,30 @@ MotionSpec parseMotion(const std::string& jsonText) {
             num("period_min", x.periodMin, 1, 240);
             num("amplitude", x.amplitude, 0, 0.2);
             break;
+        case MotionType::glassDrops: {
+            allowKeys(e, where, {"id", "type", "enabled", "intensity", "size_mm", "max_drops", "flow", "rain_link"});
+            num("intensity", x.intensity, 0, 1);
+            if (const Json* v = e.find("size_mm")) {
+                if (!v->isArray() || v->items().size() != 2) bad(where + ".size_mm", "expected [smallest, largest] diameter in mm");
+                x.sizeMm = {number(v->items()[0], where + ".size_mm[0]", 0.2, 10), number(v->items()[1], where + ".size_mm[1]", 0.2, 10)};
+                if (!(x.sizeMm[0] <= x.sizeMm[1])) bad(where + ".size_mm", "the smallest must not exceed the largest");
+            }
+            double drops = x.maxDrops;
+            num("max_drops", drops, 1, 2000);
+            if (std::floor(drops) != drops) bad(where + ".max_drops", "expected an integer");
+            x.maxDrops = int(drops);
+            flag("flow", x.flow);
+            if (const Json* v = e.find("rain_link")) {
+                if (!v->isArray()) bad(where + ".rain_link", "expected an array of effect and sound ids");
+                std::set<std::string> seen;
+                for (size_t k = 0; k < v->items().size(); ++k) {
+                    const std::string id = identifier(v->items()[k], where + ".rain_link[" + std::to_string(k) + "]");
+                    if (!seen.insert(id).second) bad(where + ".rain_link", "\"" + id + "\" twice");
+                    x.rainLink.push_back(id);
+                }
+            }
+            break;
+        }
         case MotionType::videoPatch: {
             allowKeys(e, where, {"id", "type", "enabled", "node", "mask", "asset_id", "rect_px"});
             nodeKey();
@@ -271,6 +313,7 @@ MotionSpec parseMotion(const std::string& jsonText) {
             break;
         }
         }
+        if (x.type == MotionType::glassDrops && m.glassDrops()) bad(where, "one glass_drops per scene");
         m.effects.push_back(x);
     }
     return m;
@@ -328,6 +371,15 @@ void checkMotionReferences(const MotionSpec& m, const PackManifest& pack) {
         case MotionType::particles: particles += e.count; break;
         case MotionType::lightDrift:
             if (++lights > 1) bad(where, "one light_drift per scene");
+            break;
+        case MotionType::glassDrops:
+            // rain_link: rain particles here; any other id must be a sound of sound.json (checkSoundReferences).
+            for (const auto& id : e.rainLink) {
+                const MotionEffect* linked = m.find(id);
+                if (linked && (linked->type != MotionType::particles || linked->kind != "rain"))
+                    bad(where, "rain_link " + id + " is not a rain particles effect");
+                if (!linked && pack.soundFile.empty()) bad(where, "rain_link " + id + " is neither in motion.json nor in sound.json");
+            }
             break;
         }
     }
@@ -419,8 +471,11 @@ MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye,
         }
         case MotionType::particles: {
             const uint64_t base = mix64(seed ^ hashText(e.id));
+            // Rain linked to the glass drops (rain_link) thins out as the rain eases (SPEC 12.8).
+            const double share = rainLinkScale(m, e.id, t);
             for (int i = 0; i < e.count; ++i) {
                 auto h = [&](int k) { return unit(mix64(base ^ (uint64_t(i) << 8) ^ uint64_t(k))); };
+                if (share < 1 && h(11) >= share) continue;
                 const double az = (h(1) - 0.5) * (kTwoPi * 100 / 360), d = e.depthM[0] + (e.depthM[1] - e.depthM[0]) * h(2);
                 Particle p;
                 if (e.kind == "birds") {
@@ -454,6 +509,7 @@ MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye,
             break;
         }
         case MotionType::videoPatch: break; // a dynamic region of its node (prepared with the scene)
+        case MotionType::glassDrops: break; // drawn per surface after the scene (glass_drops.hpp)
         }
     }
     return f;

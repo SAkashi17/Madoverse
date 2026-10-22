@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://madoverse.local/schemas/motion.schema.json",
   "title": "Madoverse procedural motion (motion.json) v1",
-  "description": "SPEC 6.7 and docs/madoverse/pack-format.md (9). The Window's parser (src/madoverse/motion.cpp parseMotion) is the reference; references to the pack (nodes, assets, at most 4 node-bound effects per node, one light_drift, at most 500 particles in all, masks the size of their plate) are checked by checkMotionReferences and --validate-pack. Unknown types and keys are errors.",
+  "description": "SPEC 6.7 and docs/madoverse/pack-format.md (9). The Window's parser (src/madoverse/motion.cpp parseMotion) is the reference; references to the pack (nodes, assets, at most 4 node-bound effects per node, one light_drift, at most 500 particles in all, masks the size of their plate) are checked by checkMotionReferences and --validate-pack. Unknown types and keys are errors. glass_drops (M13): at most one per scene; rain_link names rain particles here or sounds of sound.json.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -354,6 +354,61 @@
                   "maximum": 65536
                 },
                 "description": "[x0, y0, x1, y1] of the plate the video covers"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type"
+            ],
+            "description": "Raindrops on every surface's glass (SPEC 6.7, 12.8, F58; the window mode). No node. One per scene.",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "glass_drops"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "intensity": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "the rain's strength (default 0.5); it swells and eases between 0.55 and 1 of this over minutes"
+              },
+              "size_mm": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "number",
+                  "minimum": 0.2,
+                  "maximum": 10
+                },
+                "description": "[smallest, largest] diameter (default [0.5, 4]); smallest <= largest"
+              },
+              "max_drops": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2000,
+                "description": "per surface (default 400); beyond it the smallest are left out and the status says so"
+              },
+              "flow": {
+                "type": "boolean",
+                "description": "large drops run down along gravity (default true); a nearly level surface holds them"
+              },
+              "rain_link": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/identifier"
+                },
+                "description": "rain particles of motion.json and beds or point sources of sound.json that share the rain's strength"
               }
             }
           }

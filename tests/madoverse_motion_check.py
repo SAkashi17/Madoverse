@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""M9 checks of procedural motion in the running Window (SPEC 6.7, 12.7, F55; T56).
+"""M9 checks of procedural motion in the running Window (SPEC 6.7, 12.7, F55; T56), run again with the
+raindrops on the glass of M13 (SPEC 12.8, F58; T59 in the running Window).
 
-The reference pack motion_lab (an image-based D2 without media) and a variant with a looping
-partial video run in madoverse-window with software EGL on private loopback ports, libraries and
-state directories. No camera, display or browser.
+The reference packs motion_lab (an image-based D2 without media), a variant with a looping partial
+video, and rain_lab (motion_lab in the rain: rain particles, glass_drops and a rain bed linked by
+rain_link) run in madoverse-window with software EGL (the GPU on macOS) on private loopback ports,
+libraries and state directories. No camera, display or browser; the sound goes to no device.
 """
 import json
 import shutil
@@ -92,20 +94,22 @@ class Motion(unittest.TestCase):
             self.assertTrue(set(node) <= set(schema["$defs"]["node"]["properties"]), node)
         motion_schema = json.loads((ROOT / "schemas" / "motion.schema.json").read_text())
         by_type = {e["properties"]["type"]["const"]: e for e in motion_schema["properties"]["effects"]["items"]["oneOf"]}
-        self.assertEqual(set(by_type), {"sky_drift", "cloud_shadow", "water_ripple", "foliage_sway", "mist", "particles", "light_drift", "video_patch"})
-        motion = json.loads((self.library / "motion_loop" / "1" / "motion.json").read_text())
-        self.assertTrue(set(motion) <= set(motion_schema["properties"]))
-        self.assertTrue(set(motion["wind"]) <= set(motion_schema["properties"]["wind"]["properties"]))
+        self.assertEqual(set(by_type), {"sky_drift", "cloud_shadow", "water_ripple", "foliage_sway", "mist", "particles", "light_drift", "video_patch",
+                                        "glass_drops"})
         seen = set()
-        for effect in motion["effects"]:
-            entry = by_type[effect["type"]]
-            self.assertTrue(set(effect) <= set(entry["properties"]), effect)
-            self.assertTrue(set(entry["required"]) <= set(effect), effect)
-            seen.add(effect["type"])
-        self.assertEqual(seen, set(by_type), "motion_loop uses every type")
+        for pack in ("motion_loop", "rain_lab"):
+            motion = json.loads((self.library / pack / "1" / "motion.json").read_text())
+            self.assertTrue(set(motion) <= set(motion_schema["properties"]))
+            self.assertTrue(set(motion["wind"]) <= set(motion_schema["properties"]["wind"]["properties"]))
+            for effect in motion["effects"]:
+                entry = by_type[effect["type"]]
+                self.assertTrue(set(effect) <= set(entry["properties"]), effect)
+                self.assertTrue(set(entry["required"]) <= set(effect), effect)
+                seen.add(effect["type"])
+        self.assertEqual(seen, set(by_type), "motion_loop and rain_lab use every type")
 
     def test_t56_validate_with_motion_phases(self):
-        for pack in ("motion_lab", "motion_loop"):
+        for pack in ("motion_lab", "motion_loop", "rain_lab"):
             run = subprocess.run([str(BINARY), "--validate-pack", str(self.library / pack / "1"), "--screens", str(SAMPLES / "screens-l2.json")],
                                  env=self.env, capture_output=True, text=True, timeout=600)
             report = json.loads(run.stdout)
@@ -113,6 +117,11 @@ class Motion(unittest.TestCase):
             self.assertEqual(report["coverage_totals"], {"holes_px": 0, "layer_edge_px": 0, "back_face_px": 0})
             phases = {c["point"].split("_motion")[1] if "_motion" in c["point"] else "" for c in report["coverage"]}
             self.assertEqual(len(phases), 9, f"{pack}: P15 at the normal phase and with every displacement forced in 8 directions")
+            # The motion's cost (the glass drops included, measured once the rain has settled) within
+            # motion.max_cost_ms (SPEC 12.7, 12.8). Judged on a hardware renderer only (not a hardware pass, SPEC 0.5).
+            cost = report["motion_cost"]
+            if cost["judged"]:
+                self.assertLessEqual(cost["cost_ms"], cost["max_cost_ms"], f"{pack}: T56/T59 the motion's cost")
         broken = self.directory / "broken" / "1"
         shutil.copytree(self.library / "motion_lab" / "1", broken)
         motion = json.loads((broken / "motion.json").read_text())
@@ -123,37 +132,98 @@ class Motion(unittest.TestCase):
         self.assertIn("unknown type", run.stdout, "T56 an unknown motion fails the check")
 
     def test_t56_preview_matches_live(self):
-        """The Window's picture at a content time equals the preview at that exact time (motion included)."""
-        live, preview = self.directory / "live", self.directory / "preview"
-        eye = "0.04,-0.02,0.9"
-        self.run_window("--scene", "motion_lab", "--mode", "fixed", "--eye", eye, "--frames", "20", "--output", str(live), "--output-png")
-        last = manifests(live)[-1]
-        t = int(last["content"]["content_time_ns"])
-        self.assertGreater(t, 0, "the clock of a pack without media runs")
-        self.assertEqual(int(last["content"]["motion_time_ns"]), t, "no loop yet: motion time is the content time")
-        result = subprocess.run([str(BINARY), "--render-preview", "--screens", str(self.screens), "--library", str(self.library), "--scene", "motion_lab",
-                                 "--eye", eye, "--time-ns", str(t), "--output", str(preview)], env=self.env, capture_output=True, text=True, timeout=120)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        for surface in ("A", "B"):
-            worst = largest_difference(live / f"{surface}.png", preview / "eye0" / f"{surface}.png")
-            self.assertLessEqual(worst, 1, f"T56 the preview at the same time equals the live picture on {surface} (largest difference {worst})")
-        other = self.directory / "other"
-        subprocess.run([str(BINARY), "--render-preview", "--screens", str(self.screens), "--library", str(self.library), "--scene", "motion_lab",
-                        "--eye", eye, "--time-ns", str(t + 700_000_000), "--output", str(other)], check=True, env=self.env, capture_output=True, timeout=120)
-        self.assertGreater(largest_difference(live / "A.png", other / "eye0" / "A.png"), 10, "0.7 s later the picture has moved")
+        """The Window's picture at a content time equals the preview at that exact time (motion included;
+        with rain_lab, the raindrops on both surfaces' glass too: T59)."""
+        for pack in ("motion_lab", "rain_lab"):
+            live, preview = self.directory / pack / "live", self.directory / pack / "preview"
+            eye = "0.04,-0.02,0.9"
+            self.run_window("--scene", pack, "--mode", "fixed", "--eye", eye, "--frames", "20", "--output", str(live), "--output-png")
+            last = manifests(live)[-1]
+            t = int(last["content"]["content_time_ns"])
+            self.assertGreater(t, 0, "the clock of a pack without media runs")
+            self.assertEqual(int(last["content"]["motion_time_ns"]), t, "no loop yet: motion time is the content time")
+            result = subprocess.run([str(BINARY), "--render-preview", "--screens", str(self.screens), "--library", str(self.library), "--scene", pack,
+                                     "--eye", eye, "--time-ns", str(t), "--output", str(preview)], env=self.env, capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for surface in ("A", "B"):
+                worst = largest_difference(live / f"{surface}.png", preview / "eye0" / f"{surface}.png")
+                self.assertLessEqual(worst, 1, f"T56 {pack}: the preview at the same time equals the live picture on {surface} (largest difference {worst})")
+            other = self.directory / pack / "other"
+            subprocess.run([str(BINARY), "--render-preview", "--screens", str(self.screens), "--library", str(self.library), "--scene", pack,
+                            "--eye", eye, "--time-ns", str(t + 700_000_000), "--output", str(other)], check=True, env=self.env, capture_output=True, timeout=120)
+            self.assertGreater(largest_difference(live / "A.png", other / "eye0" / "A.png"), 10, f"{pack}: 0.7 s later the picture has moved")
+        # An hour into the rain the preview's glass has drops: against the same picture without glass_drops
+        # (the drops' exact places and their lens are checked by madoverse-scene-test, T59).
+        dry = self.directory / "dry_lib"
+        shutil.copytree(self.library / "rain_lab", dry / "rain_lab")
+        motion = json.loads((dry / "rain_lab" / "1" / "motion.json").read_text())
+        motion["effects"] = [e for e in motion["effects"] if e["type"] != "glass_drops"]
+        (dry / "rain_lab" / "1" / "motion.json").write_text(json.dumps(motion))
+        images = {}
+        for name, library in (("wet", self.library), ("dry", dry)):
+            out = self.directory / name
+            run = subprocess.run([str(BINARY), "--render-preview", "--screens", str(self.screens), "--library", str(library), "--scene", "rain_lab",
+                                  "--eye", "0,0,0.9", "--time-ns", "3600000000000", "--output", str(out)], env=self.env, capture_output=True, text=True,
+                                 timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            images[name] = read_png(out / "eye0" / "A.png")
+        (w, h, cw, wet), (_, _, cd, dryp) = images["wet"], images["dry"]
+        changed = sum(1 for y in range(h) for x in range(w) if sum(abs(wet[y][x * cw + k] - dryp[y][x * cd + k]) for k in range(3)) > 6)
+        self.assertGreater(changed, 200, f"T59 an hour into the rain the glass has drops ({changed} pixels)")
 
     def test_t56_record_and_replay(self):
-        first, second, record = self.directory / "first", self.directory / "second", self.directory / "record"
-        self.run_window("--scene", "motion_lab", "--frames", "40", "--output", str(first), "--record", str(record))
-        self.run_window("--scene", "motion_lab", "--mode", "replay", "--replay", str(record / "render-eye.csv"), "--media-replay",
-                        str(record / "media.csv"), "--frames", "40", "--output", str(second))
-        a = {m["eye"]["cycle"]: m for m in manifests(first)}
-        b = {m["eye"]["cycle"]: m for m in manifests(second)}
-        common = set(a) & set(b)
-        self.assertGreater(len(common), 10)
-        wrong = [c for c in common if a[c]["content"]["motion_time_ns"] != b[c]["content"]["motion_time_ns"] or
-                 a[c]["eye"]["render_eye_world_m"] != b[c]["eye"]["render_eye_world_m"]]
-        self.assertEqual(wrong, [], "T56 a replay reproduces the motion time (so the motion) of every recorded cycle")
+        for pack in ("motion_lab", "rain_lab"):
+            first, second, record = self.directory / pack / "first", self.directory / pack / "second", self.directory / pack / "record"
+            self.run_window("--scene", pack, "--frames", "40", "--output", str(first), "--record", str(record))
+            self.run_window("--scene", pack, "--mode", "replay", "--replay", str(record / "render-eye.csv"), "--media-replay",
+                            str(record / "media.csv"), "--frames", "40", "--output", str(second))
+            a = {m["eye"]["cycle"]: m for m in manifests(first)}
+            b = {m["eye"]["cycle"]: m for m in manifests(second)}
+            common = set(a) & set(b)
+            self.assertGreater(len(common), 10)
+            wrong = [c for c in common if a[c]["content"]["motion_time_ns"] != b[c]["content"]["motion_time_ns"] or
+                     a[c]["eye"]["render_eye_world_m"] != b[c]["eye"]["render_eye_world_m"]]
+            # The drops are a function of the motion time (madoverse-scene-test T59), so they replay too.
+            self.assertEqual(wrong, [], f"T56/T59 {pack}: a replay reproduces the motion time (so the motion and the drops) of every recorded cycle")
+
+    def test_t59_status_and_pause(self):
+        """The running Window reports the drops (drawn, left out, the rain's strength) and stops them when paused."""
+        server = Server(self.screens, "--library", str(self.library), "--scene", "rain_lab", "--mode", "fixed", "--eye", "0,0,0.9",
+                        "--audio-backend", "null", env=self.env)
+        try:
+            status = server.wait_for(lambda: (lambda s: s if s["scene"]["pack_id"] == "rain_lab" and s["glass_drops"] and s["glass_drops"]["drawn"] > 0
+                                              else None)(server.json("/api/v1/status")), 20)
+            self.assertIsNotNone(status, "drops are drawn")
+            g = status["glass_drops"]
+            self.assertEqual((g["id"], g["enabled"], g["intensity"], g["max_drops"]), ("drops", True, 0.8, 300))
+            self.assertTrue(0.55 * 0.8 - 1e-6 <= g["strength"] <= 0.8 + 1e-6, g)
+            self.assertLessEqual(g["drawn"], 2 * 300, "at most max_drops a surface")
+            render = server.json("/api/v1/metrics")["render"]
+            self.assertIn("glass_drops", render)
+            self.assertIn("glass_evaluate_ms", render)
+            self.assertEqual(server.request("/api/v1/playback?action=pause", "POST")[0], 204)
+            time.sleep(0.4)
+            a = server.json("/api/v1/status")
+            time.sleep(0.5)
+            b = server.json("/api/v1/status")
+            self.assertEqual((a["glass_drops"]["drawn"], a["glass_drops"]["strength"]), (b["glass_drops"]["drawn"], b["glass_drops"]["strength"]),
+                             "T59 paused: the drops stand still")
+        finally:
+            self.assertEqual(server.stop()[0], 0)
+        # The user's switch (library.json "switches", SPEC 2.4, 5.9) turns the drops off; the rain goes on.
+        library = self.directory / "switched"
+        shutil.copytree(self.library / "rain_lab", library / "rain_lab")
+        (library / "rain_lab" / "library.json").write_text(json.dumps({"switches": {"drops": False}}))
+        server = Server(self.screens, "--library", str(library), "--scene", "rain_lab", "--mode", "fixed", "--eye", "0,0,0.9",
+                        "--audio-backend", "null", env=self.env)
+        try:
+            status = server.wait_for(lambda: (lambda s: s if s["scene"]["pack_id"] == "rain_lab" and s["glass_drops"] else None)(server.json("/api/v1/status")), 20)
+            time.sleep(0.5)
+            g = server.json("/api/v1/status")["glass_drops"]
+            self.assertEqual((g["enabled"], g["drawn"]), (False, 0), "T59 switched off: no drops")
+            self.assertEqual(status["scene"]["switches"], {"drops": False})
+        finally:
+            self.assertEqual(server.stop()[0], 0)
 
     def test_t56_clock_pause_and_loop(self):
         server = Server(self.screens, "--library", str(self.library), "--scene", "motion_lab", "--mode", "fixed", "--eye", "0,0,0.9",

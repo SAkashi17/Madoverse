@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <map>
@@ -87,6 +89,17 @@ std::vector<std::string> readViewpoint(const cv::FileNode& v, ViewpointSettings&
     }
     if (!v["edge_dim"].empty()) c.edgeDim = number(v["edge_dim"], "viewpoint.edge_dim");
     return present;
+}
+
+// A path as a JSON string (paths may hold quotes or backslashes; other values here never do).
+std::string quotedPath(const std::string& s) {
+    std::string out = "\"";
+    for (const char ch : s) {
+        if (ch == '"' || ch == '\\') out += '\\';
+        if (static_cast<unsigned char>(ch) < 0x20) continue;
+        out += ch;
+    }
+    return out + '"';
 }
 
 // The given keys of v as a JSON object.
@@ -210,8 +223,34 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     for (double g : c.viewpointGain) require(std::isfinite(g) && g >= 0.5 && g <= 3, "viewpoint.gain must be 0.5..3 per axis");
     require(std::isfinite(c.edgeDim) && c.edgeDim >= 0 && c.edgeDim <= 1, "viewpoint.edge_dim must be 0..1");
     require(std::isfinite(c.motionMaxCostMs) && c.motionMaxCostMs > 0 && c.motionMaxCostMs <= 100, "motion.max_cost_ms must be in (0, 100]");
+    require(isExperienceMode(c.experience), "experience must be window or stereo");
+    for (const auto& [mode, path] : c.experienceScreens) {
+        require(isExperienceMode(mode), "experience_screens." + mode + ": not a mode (window or stereo)");
+        require(!path.empty(), "experience_screens." + mode + " must name a screens file");
+    }
+    const auto& ph = c.phone;
+    require(ph.interface.size() <= 15 && std::all_of(ph.interface.begin(), ph.interface.end(), [](char ch) {
+                return std::isalnum(static_cast<unsigned char>(ch)) || ch == '.' || ch == '_' || ch == '-';
+            }),
+            "phone.interface must be an interface name such as en0");
+    require(ph.port > 0 && ph.port <= 65535 && ph.port != c.port && ph.port != c.studioPort, "phone.port must be 1..65535 and not the Window's or the Studio's port");
+    require(std::isfinite(ph.pairingCodeTtlS) && ph.pairingCodeTtlS >= 30 && ph.pairingCodeTtlS <= 3600, "phone.pairing_code_ttl_s must be 30..3600");
+    require(std::isfinite(ph.staleMs) && ph.staleMs >= 20 && ph.staleMs <= 2000, "phone.stale_ms must be 20..2000");
+    require(std::isfinite(ph.lostS) && ph.lostS >= 0.2 && ph.lostS <= 30 && ph.lostS * 1000 > ph.staleMs, "phone.lost_s must be 0.2..30 and longer than stale_ms");
+    require(ph.registrationFrames >= 3 && ph.registrationFrames <= 200, "phone.registration_frames must be 3..200");
     for (const auto& [name, profile] : c.viewpointProfiles) {
-        require(isViewpointProfile(name), "viewpoint_profiles." + name + ": not a profile (far, near or exact)");
+        require(isExperienceMode(name), "viewpoint_profiles." + name + ": not a mode (window or stereo)");
+        if (name == "stereo") {
+            // SPEC 10.7: the phone's position is used as it is (the Window applies neither in the stereo
+            // mode); a profile that sets them otherwise is a mistake worth saying.
+            const auto keys = c.viewpointProfileKeys.find(name);
+            auto sets = [&](const char* key) {
+                return keys != c.viewpointProfileKeys.end() && std::find(keys->second.begin(), keys->second.end(), key) != keys->second.end();
+            };
+            require(!sets("eye_z_mode") || profile.eyeZMode == "auto", "viewpoint_profiles.stereo: eye_z_mode is not used in the stereo mode (SPEC 10.7)");
+            require(!sets("gain") || profile.viewpointGain == std::array<double, 3>{1, 1, 1},
+                    "viewpoint_profiles.stereo: gain is [1, 1, 1] in the stereo mode (SPEC 10.7)");
+        }
         RuntimeConfig with = c;
         static_cast<ViewpointSettings&>(with) = profile;
         with.viewpointProfiles.clear();
@@ -244,7 +283,8 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
                                           "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
-                                          "studio_port", "viewpoint", "viewpoint_profiles", "motion", "screen_tilt", "startup_alignment"};
+                                          "studio_port", "viewpoint", "viewpoint_profiles", "motion", "screen_tilt", "startup_alignment",
+                                          "experience", "experience_screens", "phone"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -323,7 +363,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             const auto profiles = root["viewpoint_profiles"];
             require(profiles.isMap(), "runtime viewpoint_profiles must be an object");
             for (const auto& n : profiles) {
-                require(isViewpointProfile(n.name()), "unknown runtime key: viewpoint_profiles." + n.name() + " (far, near or exact)");
+                require(isExperienceMode(n.name()), "unknown runtime key: viewpoint_profiles." + n.name() + " (the modes: window, stereo)");
                 require(n.isMap(), "runtime viewpoint_profiles." + n.name() + " must be an object");
                 ViewpointSettings profile = c; // over "viewpoint" (read above)
                 try {
@@ -333,6 +373,41 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                 }
                 c.viewpointProfiles[n.name()] = profile;
             }
+        }
+        textKey("experience", c.experience);
+        if (!root["experience_screens"].empty()) {
+            const auto es = root["experience_screens"];
+            require(es.isMap(), "runtime experience_screens must be an object");
+            for (const auto& n : es) {
+                require(isExperienceMode(n.name()), "unknown runtime key: experience_screens." + n.name() + " (the modes: window, stereo)");
+                require(n.isString(), "runtime: experience_screens." + n.name() + " must be a path");
+                c.experienceScreens[n.name()] = static_cast<std::string>(n);
+            }
+        }
+        if (!root["phone"].empty()) {
+            const auto ph = root["phone"];
+            require(ph.isMap(), "runtime phone must be an object");
+            const std::set<std::string> phoneKeys{"enabled", "interface", "port", "pairing_code_ttl_s", "stale_ms", "lost_s", "registration_frames"};
+            for (const auto& n : ph) require(phoneKeys.count(n.name()) > 0, "unknown runtime key: phone." + n.name());
+            if (!ph["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
+                require(ph["enabled"].isInt() && (int(ph["enabled"]) == 0 || int(ph["enabled"]) == 1), "runtime: phone.enabled must be true or false");
+                c.phone.enabled = int(ph["enabled"]) == 1;
+            }
+            if (!ph["interface"].empty()) {
+                require(ph["interface"].isString(), "runtime: phone.interface must be a string");
+                c.phone.interface = static_cast<std::string>(ph["interface"]);
+            }
+            auto whole = [&](const char* key, int& out) {
+                if (ph[key].empty()) return;
+                const double v = number(ph[key], std::string("phone.") + key);
+                require(std::floor(v) == v, std::string("runtime: integer required for phone.") + key);
+                out = static_cast<int>(v);
+            };
+            whole("port", c.phone.port);
+            whole("registration_frames", c.phone.registrationFrames);
+            if (!ph["pairing_code_ttl_s"].empty()) c.phone.pairingCodeTtlS = number(ph["pairing_code_ttl_s"], "phone.pairing_code_ttl_s");
+            if (!ph["stale_ms"].empty()) c.phone.staleMs = number(ph["stale_ms"], "phone.stale_ms");
+            if (!ph["lost_s"].empty()) c.phone.lostS = number(ph["lost_s"], "phone.lost_s");
         }
         if (!root["motion"].empty()) {
             const auto mo = root["motion"];
@@ -399,6 +474,19 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         }
         out << '}';
     }
+    out << ",\n  \"experience\": " << q(c.experience);
+    if (!c.experienceScreens.empty()) {
+        out << ",\n  \"experience_screens\": {";
+        bool first = true;
+        for (const auto& [mode, path] : c.experienceScreens) {
+            out << (first ? "" : ", ") << q(mode) << ": " << quotedPath(path);
+            first = false;
+        }
+        out << '}';
+    }
+    out << ",\n  \"phone\": {\"enabled\": " << (c.phone.enabled ? "true" : "false") << ", \"interface\": " << q(c.phone.interface)
+        << ", \"port\": " << c.phone.port << ", \"pairing_code_ttl_s\": " << c.phone.pairingCodeTtlS << ", \"stale_ms\": " << c.phone.staleMs
+        << ", \"lost_s\": " << c.phone.lostS << ", \"registration_frames\": " << c.phone.registrationFrames << '}';
     out << ",\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();
 }
@@ -410,6 +498,13 @@ std::string expandHome(const std::string& path) {
     const char* home = std::getenv("HOME");
     require(home && *home, "HOME is not set; cannot expand " + path);
     return std::string(home) + path.substr(1);
+}
+
+std::string runtimeRelativePath(const std::string& runtimePath, const std::string& value) {
+    const std::string expanded = expandHome(value);
+    const std::filesystem::path p(expanded);
+    if (p.is_absolute() || runtimePath.empty()) return expanded;
+    return (std::filesystem::path(runtimePath).parent_path() / p).lexically_normal().string();
 }
 
 std::vector<int> parseCpuList(const std::string& text) {

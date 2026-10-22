@@ -1,9 +1,10 @@
 #pragma once
 
-// Experience modes (docs/madoverse/modes.md, 2026-10-23): a mode is a preset of how a scene is
-// shown - its frame, depth, scale, orientation, inputs, surfaces and viewpoint profile. The
-// presets are built into the Window; a pack names one (manifest v4 "experience") and may override
-// some axes. Packs of schema_version 2 and 3 have none: the mode is inferred from their shape.
+// Experience modes (SPEC 0.1, 2.4, 6.9; docs/madoverse/modes.md, the user's decision of 2026-10-23):
+// only two, built into the Window. The window mode shows CG landscapes on one screen for the
+// tracked face; the stereo mode shows a floating island in a box of three screens (front, side,
+// top) for the phone camera's optical centre, with the trick-art game. A pack names its mode
+// (manifest v4 "experience"); packs of schema_version 2 and 3 are window-mode packs.
 #include "madoverse/json.hpp"
 
 #include <string>
@@ -11,43 +12,34 @@
 
 namespace madoverse {
 
-struct ExperienceAxes {
-    std::string frame;            // window | box
-    std::string depth;            // far | near | mixed
-    std::string scale;            // life | miniature
-    std::string orientation;      // upright (turn_with_lid false) | gravity (level for the lid)
-    std::vector<std::string> inputs; // head (always), hand, face
-    int minSurfaces = 1, recommendedSurfaces = 1;
-    std::string viewpointProfile; // far | near | exact (runtime viewpoint_profiles)
-};
-
 struct ExperienceMode {
-    std::string id, title;
-    ExperienceAxes axes;
+    std::string id, title;            // window | stereo
+    int requiredSurfaces = 1;         // window 1, stereo 3 (front, side, top)
+    std::string eyeSource;            // face (the camera, SPEC 10.1-10.6) | phone (the phone camera, SPEC 10.7)
+    std::string viewpointProfile;     // runtime viewpoint_profiles key: the mode's id
+    bool game = false;                // the trick-art game (trick.json, SPEC 6.10)
 };
 
-// door, peek, surround, trick (in that order).
+// window, stereo (in that order).
 const std::vector<ExperienceMode>& builtinExperienceModes();
 const ExperienceMode* findExperienceMode(const std::string& id);
-bool isViewpointProfile(const std::string& name);
-const std::vector<std::string>& viewpointProfileNames();
+bool isExperienceMode(const std::string& id);
+const std::vector<std::string>& experienceModeIds();
 
-// What a pack is shown as. source: pack (manifest v4) | inferred (v2, v3).
+// What a pack is shown as. source: pack (manifest v4) | schema (v2 and v3: always window).
 struct PackExperience {
-    std::string mode = "door";
-    std::string source = "inferred";
-    ExperienceAxes axes;
-    bool hasInput(const std::string& input) const;
+    std::string mode = "window";
+    std::string source = "schema";
+    std::string gameFile;             // stereo: trick.json (relative to the pack; empty: an exhibit without the game)
+    const ExperienceMode& definition() const { return *findExperienceMode(mode); }
 };
 
-// The manifest's "experience" object: {"mode": ID, "overrides": {AXIS: VALUE, ...}}. Throws
-// "manifest.experience...: problem" on an unknown mode, axis or value.
+// The manifest's "experience" object: {"mode": "window"} or {"mode": "stereo", "game_file": "trick.json"}.
+// Throws "experience...: problem" on anything else, the 2026-10-23 prototype's values (door, peek,
+// surround, trick and "overrides") included.
 PackExperience parsePackExperience(const Json& experience);
-// v2/v3: turn_with_lid false -> door; a screen-clipped box or a grabbable part -> peek; else door.
-PackExperience inferPackExperience(bool turnWithLid, bool screenClippedBox, bool grabbablePart);
 
-std::string experienceAxesJson(const ExperienceAxes&);
-// GET-style list of the built-in modes, for /api/v1/status and the app's menus.
-std::string experienceModesJson();
+// The built-in modes for /api/v1/status and the app's menus (no availability: the Window adds it).
+std::string experienceModeJson(const ExperienceMode&);
 
 } // namespace madoverse

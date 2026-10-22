@@ -87,6 +87,7 @@ void usage(std::ostream& out) {
            "        [--pack DIR | --scene ID[@VERSION] | --video PATH [--audio PATH]] [--library DIR] [--output-png]\n"
            "        [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
            "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks] [--present]\n"
+           "        [--experience window|stereo] (the experience mode at start; default runtime experience)\n"
            "                       run the display core: render foundation_lab through every surface and publish\n"
            "                       complete frame sets; --serve opens the loopback HTTP API and /view/<id> pages.\n"
            "                       --video shows a video on a plane behind the anchor surface (one decoder for all\n"
@@ -436,6 +437,7 @@ int main(int argc, char** argv) {
                     valid = o.audioBackend == "default" || o.audioBackend == "null" || o.audioBackend == "none";
                 } else if (key == "--media-replay") o.mediaReplayPath = value();
                 else if (key == "--test-hooks") o.testHooks = true;
+                else if (key == "--experience") o.experience = value();
                 else if (key == "--present") present = true;
                 else valid = false;
             } catch (...) {

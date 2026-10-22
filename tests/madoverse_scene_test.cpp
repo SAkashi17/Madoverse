@@ -4,8 +4,9 @@
 // surfaces, straight/premultiplied alpha and mattes composited in linear light without fringes,
 // coverage flags (holes, hard layer edges, back faces; black material is not a hole), the
 // direction background (azimuth, T_W_S rotation, no seam at 0/360 degrees), GLB vertex colours,
-// and the scene-change fade.
+// the scene-change fade, procedural motion (T56) and the raindrops on the glass (T59).
 #include "madoverse/frame.hpp"
+#include "madoverse/glass_drops.hpp"
 #include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/raster.hpp"
@@ -756,6 +757,207 @@ void motion(RasterSceneRenderer& r) {
     }
 }
 
+// ---- M13: raindrops on the glass (SPEC 6.7 glass_drops, 12.8, F58; T59) ----------------------
+
+bool sameDrops(const GlassDropsFrame& a, const GlassDropsFrame& b) {
+    if (a.drops.size() != b.drops.size() || a.dropped != b.dropped) return false;
+    for (size_t i = 0; i < a.drops.size(); ++i) {
+        const GlassDrop &u = a.drops[i], &v = b.drops[i];
+        if (u.id != v.id || u.xMm != v.xMm || u.yMm != v.yMm || u.radiusMm != v.radiusMm || u.stretch != v.stretch || u.alpha != v.alpha || u.kind != v.kind)
+            return false;
+    }
+    return true;
+}
+
+const GlassDrop* findDrop(const GlassDropsFrame& f, uint64_t id) {
+    for (const auto& d : f.drops)
+        if (d.id == id) return &d;
+    return nullptr;
+}
+
+void glassDrops(RasterSceneRenderer& r) {
+    // (1) The model (CPU): a function of the time, the seed and the rain's strength only.
+    const MotionSpec spec = parseMotion(R"({"schema_version":1,"wind":{"seed":11},"effects":[
+        {"id":"rain","type":"particles","kind":"rain","count":200,"depth_m":[2,20]},
+        {"id":"gulls","type":"particles","kind":"birds","count":5,"depth_m":[20,40]},
+        {"id":"drops","type":"glass_drops","intensity":0.9,"size_mm":[0.5,4],"max_drops":400,"rain_link":["rain"]}]})");
+    const MotionEffect& g = *spec.glassDrops();
+    expect(g.id == "drops" && g.maxDrops == 400 && g.flow && g.rainLink == std::vector<std::string>{"rain"}, "T59 glass_drops parses");
+    const Screens one = sample("screens-one.json");
+    const Surface& a = one.layout.surfaces.front();
+    const GlassSurface upright = glassSurfaceOf(a);
+    expect(std::abs(upright.widthMm - 600) < 1e-6 && std::abs(upright.heightMm - 400) < 1e-6 && std::abs(upright.gravity[1] + 1) < 1e-9,
+           "T59 an upright glass: its size, gravity straight down");
+    const int64_t t = 300'000'000'000;
+    const GlassDropsFrame f1 = evaluateGlassDrops(g, spec.wind, t, upright), f2 = evaluateGlassDrops(g, spec.wind, t, upright);
+    expect(sameDrops(f1, f2), "T59 the same time, seed and strength give the same drops");
+    expect(f1.drops.size() == 400 && f1.dropped > 0, "T59 a large rainy glass: max_drops drops, the rest left out and counted (" +
+                                                        std::to_string(f1.dropped) + ")");
+    const GlassDropsFrame later = evaluateGlassDrops(g, spec.wind, t + 1'000'000'000, upright);
+    int ran = 0, stayed = 0;
+    for (const auto& d : f1.drops) {
+        const GlassDrop* e = findDrop(later, d.id);
+        if (!e) continue;
+        if (d.kind == 1 && e->kind == 1 && e->yMm < d.yMm - 1) ++ran;
+        if (d.kind == 0 && e->kind == 0 && e->xMm == d.xMm && e->yMm == d.yMm) ++stayed;
+        expect(d.kind != 0 || e->kind != 0 || (e->xMm == d.xMm && e->yMm == d.yMm), "T59 a resting drop stays where it fell");
+    }
+    expect(ran > 0 && stayed > 50, "T59 large drops run down the upright glass (" + std::to_string(ran) + "), the rest stay (" + std::to_string(stayed) + ")");
+    GlassSurface other = upright;
+    other.key ^= 1;
+    expect(!sameDrops(f1, evaluateGlassDrops(g, spec.wind, t, other)), "T59 every surface has drops of its own");
+    // A level glass (lying face up): nothing runs; a drop stays where it fell.
+    Surface flat = a;
+    flat.c = a.a + Vec3{0, 0, -portal::length(a.c - a.a)};
+    const GlassSurface level = glassSurfaceOf(flat);
+    expect(std::hypot(level.gravity[0], level.gravity[1]) < 1e-9, "T59 a level glass has no slope");
+    const GlassDropsFrame l1 = evaluateGlassDrops(g, spec.wind, t, level), l2 = evaluateGlassDrops(g, spec.wind, t + 20'000'000'000, level);
+    int kept = 0;
+    for (const auto& d : l1.drops) {
+        expect(d.kind == 0, "T59 a level glass: no drop runs");
+        if (const GlassDrop* e = findDrop(l2, d.id)) {
+            expect(e->xMm == d.xMm && e->yMm == d.yMm, "T59 a level glass: a drop stays where it fell");
+            ++kept;
+        }
+    }
+    expect(kept > 50, "T59 a level glass keeps its drops 20 s later");
+    GlassSurface small = upright; // a 10 x 10 cm glass: 80 drops at most in steady rain, under max_drops
+    small.widthMm = small.heightMm = 100;
+    const GlassDropsFrame light = evaluateGlassDrops(g, spec.wind, t, small);
+    expect(light.drops.size() > 20 && light.drops.size() < 120 && light.dropped == 0, "T59 a small glass holds fewer drops (" + std::to_string(light.drops.size()) + ")");
+    MotionEffect dry = g;
+    dry.intensity = 0;
+    expect(evaluateGlassDrops(dry, spec.wind, t, upright).drops.empty(), "T59 no rain, no drops");
+    // The strength is shared through rain_link: the drops, the rain particles (and the rain's sound, T58 test).
+    double low = 1, high = 0;
+    for (int k = 0; k < 400; ++k) {
+        const double ts = k * 7.3, s = rainStrength(g, spec.wind, ts);
+        low = std::min(low, s / g.intensity), high = std::max(high, s / g.intensity);
+        expect(std::abs(rainLinkScale(spec, "rain", ts) - s / g.intensity) < 1e-12 && rainLinkScale(spec, "gulls", ts) == 1,
+               "T59 a linked id shares the strength, an unlinked one does not");
+    }
+    expect(low >= 0.55 - 1e-9 && high <= 1 + 1e-9 && high - low > 0.2, "T59 the rain swells and eases (0.55 .. 1 of the intensity)");
+    int fewest = 200;
+    for (int k = 0; k < 60; ++k) {
+        int rain = 0;
+        for (const auto& p : evaluateMotion(spec, int64_t(k) * 20'000'000'000, {0, 0, 0.8}).particles) rain += p.stretch > 1 ? 1 : 0;
+        fewest = std::min(fewest, rain);
+    }
+    expect(fewest < 170, "T59 the linked rain thins out as it eases (" + std::to_string(fewest) + " of 200)");
+    // The lens: straight through at the centre; off-centre the view bends back across (upside down, small).
+    const auto c0 = glassDropRefraction(0, 0), right = glassDropRefraction(0.5, 0), left = glassDropRefraction(-0.5, 0), up = glassDropRefraction(0, 0.8);
+    expect(c0[0] == 0 && c0[1] == 0 && right[0] < -0.1 && std::abs(right[0] + left[0]) < 1e-12 && up[1] < right[0] && std::abs(right[1]) < 1e-12,
+           "T59 the refraction: inverted, symmetric, stronger towards the rim");
+
+    // (2) On the GPU: the drops over a far striped plate, one surface at twice its output size.
+    Screens big = one;
+    big.layout.surfaces[0].outputWidth = 1920;
+    big.layout.surfaces[0].outputHeight = 1280;
+    r.configure(big, 60);
+    const Vec3 eye = one.layout.referenceEye;
+    // An opaque far plate, and a second finite layer hidden behind it (a D2 image pack has two).
+    const std::string far = plane("far", "far", {-12, -12, -20}, {12, -12, -20}, {-12, 12, -20}) + "," +
+                            plane("back", "far", {-1, -1, -21}, {1, -1, -21}, {-1, 1, -21});
+    const std::string glassJson =
+        R"({"schema_version":1,"wind":{"seed":5},"effects":[{"id":"drops","type":"glass_drops","intensity":1,"size_mm":[6,10],"max_drops":60,"flow":false}]})";
+    {
+        const fs::path dir = work / "glass";
+        fs::create_directories(dir);
+        cv::Mat stripes(512, 512, CV_8UC3);
+        for (int x = 0; x < 512; ++x) stripes.col(x).setTo(x % 8 < 4 ? cv::Scalar(40, 40, 220) : cv::Scalar(220, 120, 30));
+        cv::imwrite((dir / "far.png").string(), stripes);
+        useMotionPack(r, dir, image("far", "far.png"), far, glassJson);
+    }
+    const int64_t when = 200'000'000'000;
+    auto showAtOff = [&](const Vec3& e, bool off) {
+        static uint64_t number = 200000;
+        Shown out;
+        out.family.frameSetNumber = number++;
+        out.family.eye.renderEyeWorldM = e;
+        out.family.packId = r.sceneId();
+        out.family.surfaceSetGeneration = 60;
+        out.family.drawSetCode = false;
+        out.family.motionTimeNs = when;
+        out.family.motionOff = off;
+        out.family.targets = planViews(big, e).targets;
+        r.submit(out.family);
+        auto sets = r.poll(true);
+        if (sets.size() != 1) throw std::runtime_error("one set expected");
+        out.set = std::move(sets.front());
+        return out;
+    };
+    const Shown plain = showAtOff(eye, true), wet = showAtOff(eye, false), wet2 = showAtOff(eye, false);
+    expect(wet.surface("A").rgba == wet2.surface("A").rgba, "T59 the same motion time gives the same picture (a paused scene's drops stand still)");
+    const RenderedSurface &bg = plain.surface("A"), &img = wet.surface("A");
+    const MotionSpec glassSpec = parseMotion(glassJson);
+    const GlassDropsFrame drops = evaluateGlassDrops(*glassSpec.glassDrops(), glassSpec.wind, when, glassSurfaceOf(big.layout.surfaces[0]));
+    expect(drops.drops.size() >= 30, "T59 drops to look at");
+    const double sx = img.width / 600.0, sy = img.height / 400.0, scale = 0.5 * (sx + sy), depthPx = kGlassDropVirtualDepthMm * scale;
+    // Outside every drop the picture is untouched (SPEC 12.8).
+    size_t changedOutside = 0;
+    for (int y = 0; y < img.height; y += 3)
+        for (int x = 0; x < img.width; x += 3) {
+            bool inside = false;
+            for (const auto& d : drops.drops)
+                inside = inside || std::hypot(x + 0.5 - d.xMm * sx, y + 0.5 - d.yMm * sy) < d.radiusMm * scale + 3;
+            const Rgb u = pixel(img, x, y), v = pixel(bg, x, y);
+            if (!inside && (u.r != v.r || u.g != v.g || u.b != v.b)) ++changedOutside;
+        }
+    expect(changedOutside == 0, "T59 pixels outside the drops are not changed (" + std::to_string(changedOutside) + ")");
+    // Inside a drop, the picture is the scene read where the refraction formula says (on the stripes).
+    int checked = 0, wrong = 0;
+    for (const auto& d : drops.drops) {
+        if (d.alpha < 1) continue;
+        const double cx = d.xMm * sx, cy = d.yMm * sy, rp = d.radiusMm * scale;
+        bool alone = cx - rp - 140 > 0 && cx + rp + 140 < img.width && cy - rp - 140 > 0 && cy + rp + 140 < img.height;
+        for (const auto& o : drops.drops)
+            if (&o != &d && std::hypot(o.xMm * sx - cx, o.yMm * sy - cy) < o.radiusMm * scale + rp + 4) alone = false;
+        if (!alone) continue;
+        const int row = int(std::floor(cy));
+        for (int col = int(std::ceil(cx - 0.45 * rp)); col <= int(std::floor(cx + 0.45 * rp)); col += 2) {
+            const double lx = (col + 0.5 - cx) / rp, ly = -(row + 0.5 - cy) / rp; // across = +x, along the flow = -y
+            const auto tan = glassDropRefraction(lx, ly);
+            const double qx = col + 0.5 + tan[0] * depthPx, qy = row + 0.5 - tan[1] * depthPx;
+            const int ix = int(std::floor(qx)), iy = int(std::floor(qy));
+            const Rgb want = pixel(bg, ix, iy);
+            bool uniform = true; // away from a stripe's edge (filtering)
+            for (int dy = -3; dy <= 3; ++dy)
+                for (int dx = -3; dx <= 3; ++dx) {
+                    const Rgb n = pixel(bg, ix + dx, iy + dy);
+                    uniform = uniform && std::abs(n.r - want.r) <= 2 && std::abs(n.g - want.g) <= 2 && std::abs(n.b - want.b) <= 2;
+                }
+            if (!uniform) continue;
+            const Rgb got = pixel(img, col, row);
+            ++checked;
+            if (std::abs(got.r - want.r) > 3 || std::abs(got.g - want.g) > 3 || std::abs(got.b - want.b) > 3) ++wrong;
+        }
+    }
+    expect(checked >= 40 && wrong == 0, "T59 inside a drop the scene is read where the refraction says (" + std::to_string(wrong) + " of " +
+                                             std::to_string(checked) + " wrong)");
+    // (3) Fixed to the glass: on a plain plate, what the drops change (their rims and highlights) is the
+    //     same from another eye; the scene behind moves, the drops do not.
+    {
+        const fs::path dir = work / "glass_plain";
+        fs::create_directories(dir);
+        writeColour(dir / "far.png", 64, 64, cv::Scalar(90, 140, 200));
+        useMotionPack(r, dir, image("far", "far.png"), far, glassJson);
+    }
+    auto mask = [&](const Vec3& e) {
+        const Shown off = showAtOff(e, true), on = showAtOff(e, false);
+        const auto &u = on.surface("A").rgba, &v = off.surface("A").rgba;
+        std::vector<bool> m(u.size() / 4);
+        size_t n = 0;
+        for (size_t i = 0; i < m.size(); ++i) {
+            m[i] = std::abs(int(u[4 * i]) - int(v[4 * i])) + std::abs(int(u[4 * i + 1]) - int(v[4 * i + 1])) + std::abs(int(u[4 * i + 2]) - int(v[4 * i + 2])) > 6;
+            n += m[i] ? 1 : 0;
+        }
+        return std::make_pair(m, n);
+    };
+    const auto m1 = mask(eye), m2 = mask(eye + Vec3{0.05, -0.03, -0.05}); // the plate still fills every view
+    expect(m1.second > 1000 && m1.first == m2.first, "T59 the drops are fixed to the glass: the same pixels from another eye (" + std::to_string(m1.second) + ")");
+    r.configure(one, 61);
+}
+
 } // namespace
 
 int main() {
@@ -772,12 +974,13 @@ int main() {
         background(renderer);
         glbAndFade(renderer);
         motion(renderer);
+        glassDrops(renderer);
         fs::remove_all(work);
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         fs::remove_all(work);
         return 1;
     }
-    std::cout << "madoverse scenes: " << checks << " checks passed (T05b, T06b, T19, T20, background, GLB, fade, T56 motion)\n";
+    std::cout << "madoverse scenes: " << checks << " checks passed (T05b, T06b, T19, T20, background, GLB, fade, T56 motion, T59 glass drops)\n";
     return 0;
 }

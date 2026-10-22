@@ -17,7 +17,7 @@ namespace madoverse {
 
 struct PackManifest;
 
-enum class MotionType { skyDrift, cloudShadow, waterRipple, foliageSway, mist, particles, lightDrift, videoPatch };
+enum class MotionType { skyDrift, cloudShadow, waterRipple, foliageSway, mist, particles, lightDrift, videoPatch, glassDrops };
 const char* toString(MotionType);
 
 struct MotionWind {
@@ -45,12 +45,19 @@ struct MotionEffect {
     std::array<double, 2> depthM{20, 80};
     double periodMin = 30, amplitude = 0.05; // light_drift
     std::array<double, 4> rectPx{};   // video_patch: x0 y0 x1 y1 of the plate the video covers
+    // glass_drops (SPEC 6.7, 12.8, F58): raindrops on every surface's glass (no node).
+    double intensity = 0.5;           // the rain's strength, 0 .. 1
+    std::array<double, 2> sizeMm{0.5, 4}; // the drops' diameters
+    int maxDrops = 400;               // per surface
+    bool flow = true;                 // large drops run down
+    std::vector<std::string> rainLink; // rain particles (motion.json) and rain sounds (sound.json) sharing the strength
 };
 
 struct MotionSpec {
     MotionWind wind;
     std::vector<MotionEffect> effects;
     const MotionEffect* find(const std::string& id) const;
+    const MotionEffect* glassDrops() const; // the scene's glass_drops (at most one), enabled or not
 };
 
 // Parses and range-checks motion.json (SPEC 6.7). Unknown types and keys are errors, never ignored.
@@ -99,6 +106,14 @@ MotionFrame evaluateMotion(const MotionSpec& motion, int64_t timeNs, const Vec3&
                            bool includeDisabled = false);
 // The wind's gust at a time, 0 .. wind.gustStrength (shared by motion and sound, SPEC 6.8).
 double windGust(const MotionWind& wind, double timeS);
+// The rain's strength at a time (SPEC 12.8): the glass_drops intensity, swelling and easing slowly
+// (0.55 .. 1 of it over minutes) by the wind's seed. The same function for the drops, the rain
+// particles and the rain sounds of rain_link, so they rise and fall together.
+double rainStrength(const MotionEffect& glassDrops, const MotionWind& wind, double timeS);
+// For an id in the scene's rain_link (a particles effect or a sound bed or point source): the rain's
+// strength at that time relative to the glass_drops intensity (0.55 .. 1); 1 when not linked. A
+// switched-off glass_drops still links (only the drops go).
+double rainLinkScale(const MotionSpec& motion, const std::string& id, double timeS);
 
 // The largest UV displacement an effect can produce on its node, in source pixels (SPEC 6.5:
 // the extra inpainted margin must cover it). 0 for effects that do not displace.

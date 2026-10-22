@@ -40,6 +40,9 @@ struct WindowOptions {
     std::string audioBackend;               // default | null | none; empty: runtime audio settings
     std::string mediaReplayPath;            // mode replay: the media log recorded with the eye log
     bool testHooks = false;                 // POST /api/v1/debug/decode-stall (tests only)
+    // The experience mode at start (SPEC 2.4, 6.9): window | stereo; empty: runtime experience. The
+    // mode's screens come from runtime experience_screens (the window mode falls back to screensPath).
+    std::string experience;
     // macOS (--present): the Window shows the anchor surface on its own full-screen window every
     // display refresh; FrameSets are still published at render_target_hz for the pages and records.
     class DisplayPresenter* presenter = nullptr;

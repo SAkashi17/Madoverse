@@ -34,8 +34,8 @@ struct ZModeChoice {
     double distanceM = std::numeric_limits<double>::quiet_NaN(); // geometry only
 };
 // pack and scene null: the built-in foundation lab (geometry checks need the estimated z).
-// modeDefault: the eye_z_mode of the pack's viewpoint profile (docs/madoverse/modes.md), used when
-// the pack names none, before the geometry.
+// modeDefault: the eye_z_mode of the window mode's viewpoint profile (runtime viewpoint_profiles.window,
+// SPEC 10.6), used when the pack names none, before the geometry.
 ZModeChoice chooseZMode(const PackManifest* pack, const PreparedScene* scene, const Screens& screens,
                         std::optional<ZAxisMode> modeDefault = std::nullopt);
 

@@ -11,8 +11,8 @@
 
 namespace madoverse {
 
-// Viewpoint (SPEC 10.4-10.6, 16.2): the settings of "viewpoint", which a mode's profile in
-// "viewpoint_profiles" overrides key by key (docs/madoverse/modes.md).
+// Viewpoint (SPEC 10.4-10.6, 16.2): the settings of "viewpoint", which an experience mode's profile
+// in "viewpoint_profiles" overrides key by key (SPEC 6.9, 10.6).
 struct ViewpointSettings {
     // eye_z_mode auto follows the scene pack (or its geometry).
     std::string eyeZMode = "auto";              // auto | fixed | smoothed | tracked
@@ -86,9 +86,26 @@ struct RuntimeConfig : ViewpointSettings {
     int studioPort = 8766;
     // Procedural motion (SPEC 12.7): the most the motion may add to a cycle's drawing (all surfaces).
     double motionMaxCostMs = 4;
-    // Per experience mode (far | near | exact): "viewpoint" with the profile's keys over it. A
+    // Experience modes (SPEC 2.4, 6.9, 16.2): the mode at start (window | stereo) and each mode's
+    // screens file (relative paths resolve against the runtime file's directory; see
+    // runtimeRelativePath). A mode without one uses the Window's --screens (window) or is not
+    // available (stereo).
+    std::string experience = "window";
+    std::map<std::string, std::string> experienceScreens;
+    // The stereo mode's phone connection (SPEC 13.6, 16.2): read and checked here; the listener is M14.
+    struct Phone {
+        bool enabled = false;           // true: opens while the stereo mode runs (and an interface is set)
+        std::string interface;          // the LAN interface to bind (for example en0); empty: never opens
+        int port = 8767;
+        double pairingCodeTtlS = 300;
+        double staleMs = 150, lostS = 2;
+        int registrationFrames = 10;
+        bool configured() const { return enabled && !interface.empty(); }
+    } phone;
+    // Per experience mode (window | stereo): "viewpoint" with the profile's keys over it. A
     // profile's eye_z_mode is the mode's default: the pack's eye_z_mode wins over it, and a
-    // non-auto eye_z_mode in "viewpoint" (the user's override) wins over both.
+    // non-auto eye_z_mode in "viewpoint" (the user's override) wins over both. The stereo mode
+    // uses neither eye_z_mode nor gain (SPEC 10.7): its profile may not set them otherwise.
     std::map<std::string, ViewpointSettings> viewpointProfiles;
     // The keys each profile set (written back by saveRuntimeConfig).
     std::map<std::string, std::vector<std::string>> viewpointProfileKeys;
@@ -107,6 +124,8 @@ void saveRuntimeConfig(const RuntimeConfig&, const std::string& path);
 std::string runtimeConfigJson(const RuntimeConfig&);
 // "~/" at the start becomes $HOME.
 std::string expandHome(const std::string& path);
+// A path written in the runtime file: "~/" expanded, a relative path against the file's directory.
+std::string runtimeRelativePath(const std::string& runtimePath, const std::string& value);
 // Parses "0-3,6" style lists; throws on malformed input.
 std::vector<int> parseCpuList(const std::string& text);
 // The CPUs chosen for the encoders and a short reason; empty means no affinity is set.

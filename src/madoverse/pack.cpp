@@ -178,9 +178,12 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (experience && schema < 4) bad("experience", "\"experience\" needs schema_version 4");
     if (schema == 4 && !experience) bad("manifest", "missing \"experience\" (schema_version 4)");
     if (experience) {
+        // SPEC 6.9: a window-mode pack is not turned with the lid unless it says so (an upright window,
+        // the horizon a few degrees below the eye); the stereo mode's screens stand fixed (no lid).
         p.experience = parsePackExperience(*experience);
-        // The mode's orientation gives turn_with_lid; the manifest's own key wins.
-        if (!turnWithLid) p.turnWithLid = p.experience.axes.orientation != "upright";
+        if (!turnWithLid) p.turnWithLid = false;
+        if (p.experience.mode == "stereo" && p.turnWithLid) bad("turn_with_lid", "the stereo mode's screens do not turn with a lid");
+        if (p.experience.mode == "stereo" && p.eyeZMode) bad("eye_z_mode", "the stereo mode uses the phone's position as it is (SPEC 10.7)");
     }
     const std::map<std::string, std::string> level{
         {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"layered_scene_image", "D2"}, {"world_scene", "D3"}};
@@ -446,12 +449,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         v3Only("sound_file", "sound_file");
         p.soundFile = relativePath(*v, "sound_file");
     }
-    if (!experience) {
-        bool clipped = false, grabbable = false;
-        for (const auto& n : p.nodes) clipped |= n.screenClipped, grabbable |= n.grabbable;
-        p.experience = inferPackExperience(p.turnWithLid, clipped, grabbable);
-    }
-    return p;
+    return p; // v2 and v3: the default PackExperience, the window mode (SPEC 6.9)
 }
 
 PackManifest loadPackManifest(const std::string& packDirectory) {
@@ -1053,6 +1051,8 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
             error("sound_file", e.what());
         }
     }
+    // The stereo mode's game (SPEC 6.10): the file is there (its contents are checked from M15 on).
+    if (!p.experience.gameFile.empty()) exists(p.experience.gameFile, "experience.game_file");
     // Provenance (SPEC 15.5, F47): imported and generated packs must say where the material came from.
     if (p.origin != "authored") {
         if (p.provenanceFile.empty()) error("provenance_file", "required for " + p.origin + " packs");
@@ -1201,6 +1201,7 @@ std::vector<LibraryEntry> scanLibrary(const std::string& root) {
             e.representation = m.representation;
             e.depthLevel = m.depthLevel;
             e.origin = m.origin;
+            e.experience = m.experience.mode;
         } catch (const std::exception& ex) {
             e.problem = ex.what();
         }
@@ -1222,6 +1223,11 @@ std::optional<LibraryEntry> findLibraryPack(const std::string& root, const std::
                 e.version = version;
                 e.directory = dir.string();
                 e.problem.clear();
+                try { // that version's own mode (SPEC 6.9: switching is refused across modes)
+                    e.experience = loadPackManifest(e.directory).experience.mode;
+                } catch (const std::exception& ex) {
+                    e.problem = ex.what();
+                }
                 return e;
             }
         }

@@ -1,4 +1,4 @@
-# フェーズ1の状態と未実施項目の一覧（M11時点）
+# フェーズ1の状態と未実施項目の一覧（M11時点、M13でゲートの表を更新）
 
 SPEC 19章のM11の成果物。M0〜M11の記録（`docs/madoverse/M*-report.md`）から、完成ゲートの判定と、まだ実施していない項目を集めた。
 判定は pass／fail／not_run／blocked／保留で、合成・模擬・ソフトウェア描画の結果を実機の合格に数えない（SPEC 0.5）。
@@ -14,7 +14,10 @@ SPEC 19章のM11の成果物。M0〜M11の記録（`docs/madoverse/M*-report.md`
 | import_software_complete | **保留**（M6） | T41（動画）の静止領域の深度の変動係数を実写素材で（合成は1.45%） |
 | viewpoint_software_complete | **pass**（ソフトウェア、M8） | 実機の項目は installation_validated で |
 | image_scene_software_complete | **保留**（M10） | T57の実写の検出率（利用者の判断で後で測る）、T41（画像）のしきい値（実写素材で後で決める） |
-| installation_validated（フェーズ1の完成） | not_run | M12：決めた表示経路の実画面で校正し、取り込んだ実写の風景を本人の動作で確認（18.3の全項目） |
+| installation_validated（体験モードの土台、2026-10-23からフェーズ1の完成ではない） | not_run（M12は体験で受け入れ、[M12-report.md](M12-report.md)） | 18.3の全項目の数値 |
+| window_mode_software_complete | **pass**（ソフトウェア、M13、[M13-report.md](M13-report.md)） | — |
+| window_mode_validated（フェーズ1の完成の半分） | not_run | `window_1_macbook` での利用者の体験（雨の山里を含む） |
+| stereo_mode_software_complete・stereo_mode_validated（フェーズ1の完成の半分） | not_run | M14・M15（3面、スマートフォン、トリックアート） |
 
 ## 2. 実写の素材が要るもの（利用者が用意）
 
@@ -61,4 +64,4 @@ SPEC 19章のM11の成果物。M0〜M11の記録（`docs/madoverse/M*-report.md`
 
 ## 6. フェーズ2（実装しない）
 
-音声・意図解析・生成・外部の供給元（M13〜M15）は、依頼があるまで作らない。名前と状態（ジョブの状態、スキーマの予約）は残してある。
+音声・意図解析・生成・外部の供給元（M16〜M18。v2.4で振り直した）は、依頼があるまで作らない。名前と状態（ジョブの状態、スキーマの予約）は残してある。

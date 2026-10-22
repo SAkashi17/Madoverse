@@ -64,7 +64,7 @@ constexpr double kDarkSceneLuma = 0.42;
 inline bool isDarkScene(double luma) { return luma < kDarkSceneLuma; }
 
 // The kind of scene: 基準シーン (built in); an imported one by its material (写真, 動画, パノラマ動画);
-// otherwise its experience mode's title (どこでもドア, ミニチュア, ...).
+// otherwise modeTitle when given (the app passes none since the modes became two, SPEC 6.9), else 3D or 風景.
 std::string sceneKind(bool builtin, const std::string& origin, const std::string& representation, const std::string& modeTitle);
 // The top-left label: "#01 — 写真 · D2" (index 0: no number; no depth level: the kind alone).
 std::string sceneLabel(int index, const std::string& kind, const std::string& depthLevel);

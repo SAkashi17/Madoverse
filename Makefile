@@ -124,7 +124,7 @@ build/cgltf.o: src/madoverse/cgltf_impl.c third_party/cgltf/cgltf.h | build
 build/miniaudio.o: src/madoverse/miniaudio_impl.c third_party/miniaudio/miniaudio.h | build
 	$(CC) -O2 -std=c99 -D_GNU_SOURCE -w -Ithird_party/miniaudio -c src/madoverse/miniaudio_impl.c -o $@
 
-MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/mode.cpp src/madoverse/pack.cpp src/madoverse/motion.cpp src/madoverse/sound.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/viewpoint.cpp
+MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/mode.cpp src/madoverse/pack.cpp src/madoverse/motion.cpp src/madoverse/sound.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/viewpoint.cpp src/madoverse/glass_drops.cpp
 MADOVERSE_GEOMETRY_SRC = src/madoverse/geometry.cpp src/madoverse/screens.cpp src/madoverse/diagnostics.cpp src/geometry/geometry.cpp src/geometry/config.cpp
 MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.hpp
 MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp src/madoverse/gl_probe.cpp src/madoverse/gl_context.cpp src/madoverse/display_presenter_stub.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
@@ -192,8 +192,8 @@ build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp src/madoverse
 build/madoverse-render-landscape: src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp include/madoverse/gl.hpp include/madoverse/gl_context.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
-	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 build/madoverse-make-sounds: src/madoverse/sound_library_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/sound_library_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)

@@ -16,7 +16,11 @@ SPEC 19章のM11の成果物。各既定値について、どこから来たか�
 | `scene_transition` | 0.5秒の暗転 | SPEC 2.1（0.25秒＋0.25秒） | 実測：M5で切替中の巡回間隔36.5 ms以下 |
 | `studio_port` | 8766 | SPEC 7.2 | — |
 | `viewpoint.eye_z_mode` | auto | SPEC 10.6：窓から一番近い形状が1.5 m以上でfixed、0.5〜1.5 mでsmoothed、未満でtracked | 見え方は未評価（M12） |
-| `viewpoint_profiles` | なし（どのモードも `viewpoint` のまま） | 体験モードのプロファイル（`far`・`near`・`exact`）ごとに `viewpoint` のキーを上書きする（[modes.md](modes.md)）。プロファイルの `eye_z_mode` はパックが名指ししないときの既定。`viewpoint.eye_z_mode` がauto以外ならそれが全モードに勝つ | 見え方は未評価（M12） |
+| `viewpoint_profiles` | なし（どのモードも `viewpoint` のまま） | 体験モード（`window`・`stereo`、SPEC 6.9）ごとに `viewpoint` のキーを上書きする（[modes.md](modes.md)）。窓モードのプロファイルの `eye_z_mode` はパックが名指ししないときの既定。`viewpoint.eye_z_mode` がauto以外ならそれが勝つ。立体視モードでは `eye_z_mode` と `gain` を使わない（書けば拒否、SPEC 10.7） | 見え方は未評価（M13） |
+| `experience` | `window` | 起動時の体験モード（SPEC 2.4）。選べないとき（面が足りない、立体視モードの面の設定・スマートフォンの設定がない）は窓モードで起動し、理由を状態に出す | — |
+| `experience_screens` | なし（窓モードは `--screens`、立体視モードは選べない） | モードごとの面の設定ファイル（実行設定のファイルからの相対パス） | — |
+| `phone` | `enabled` false、`interface` 空、`port` 8767、`pairing_code_ttl_s` 300、`stale_ms` 150、`lost_s` 2、`registration_frames` 10 | SPEC 16.2の値。M13は読んで検査するだけ（待受はM14） | — |
+| `glass_drops`（motion.json） | `intensity` 0.5、`size_mm` [0.5, 4]、`max_drops` 400、`flow` true | SPEC 6.7。発生は面積あたり0.8個/cm²×雨の強さ（`max_drops` の1.5倍まで）、寿命25〜65秒、大きい粒の約9%が流れる。雨の強さは `intensity` の0.55〜1倍で数分かけてゆっくり変わる（`rain_link` で粒子・音と共有）。屈折は縁で60°の水の小さな球冠（n 1.33）と仮の奥行き40 mm | 見え方は未評価（M13、`window_1_macbook` で利用者が確認） |
 | `viewpoint.render_time_extrapolation_ms` | 100 | SPEC 10.4の上限。さらにOne Euroの時定数τで抑え、行き過ぎない（M7） | 合成で確認（T54）。実機の遅延は未測定 |
 | `viewpoint.gain` | 1, 1, 1 | 実物との幾何一致は等倍でだけ成り立つ（SPEC 10.5） | — |
 | `viewpoint.edge_dim` | 0.15 | 「わずかに暗く」（SPEC 10.5） | 見え方は未評価 |

@@ -40,6 +40,10 @@ struct RendererCounters {
     uint64_t videoUploads = 0;         // new pictures uploaded (at most one per video asset and cycle)
     double lastUploadMs = 0;
     uint64_t sceneGpuBytes = 0;        // the committed scene's textures and buffers
+    // Glass drops (SPEC 12.8) of the last cycle, over its surfaces: drawn, left out over max_drops, and
+    // the CPU time of working them out.
+    uint64_t glassDrops = 0, glassDropsDropped = 0;
+    double glassEvaluateMs = 0;
 };
 
 class RasterSceneRenderer {

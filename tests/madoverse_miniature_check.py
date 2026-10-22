@@ -55,10 +55,11 @@ class Miniature(unittest.TestCase):
         report = json.loads(check.stdout)
         self.assertEqual(check.returncode, 0, report)
         self.assertEqual(report["coverage_totals"], {"holes_px": 0, "layer_edge_px": 0, "back_face_px": 0})
-        # The peek mode (manifest v4): level for the lid, the near viewpoint profile, no eye_z_mode of its own.
-        self.assertEqual((manifest["schema_version"], manifest["experience"]), (4, {"mode": "peek"}))
+        # A window-mode pack (manifest v4, SPEC 6.9) that says it turns with the lid (built level for its
+        # tilt, seen as before); no eye_z_mode of its own (the window mode's viewpoint profile gives it).
+        self.assertEqual((manifest["schema_version"], manifest["experience"], manifest["turn_with_lid"]), (4, {"mode": "window"}, True))
         self.assertNotIn("eye_z_mode", manifest)
-        self.assertEqual((report["experience"]["mode"], report["turn_with_lid"], report["experience"]["axes"]["viewpoint_profile"]), ("peek", True, "near"))
+        self.assertEqual((report["experience"]["mode"], report["experience"]["source"], report["turn_with_lid"]), ("window", "pack", True))
 
     def test_tilt_turns_the_level_scene(self):
         pack = self.make("t20", "--tilt-deg", "20", "--id", "tilted")
@@ -74,17 +75,18 @@ class Miniature(unittest.TestCase):
         self.assertEqual(manifest["screen_tilt_deg"], 20)  # the Window turns it by the lid's change (runtime screen_tilt)
 
     def test_door_packs(self):
-        # Door mode (2026-10-23): the far landscape as a plate 1.5 km away and a 360 sky, the railing
-        # and plants as meshes; not turned by the lid; the horizon a few degrees down (T_W_S).
+        # The window mode's CG landscapes (2026-10-23, M13): the far landscape as a plate 1.5 km away and a
+        # 360 sky, the railing and plants as meshes; not turned by the lid; the horizon a few degrees down
+        # (T_W_S). door-rain adds the rain: particles, drops on the glass and the rain's sound, linked.
         far, sky = self.directory / "far.png", self.directory / "sky.png"
         write_png(far, 160, 90, (90, 120, 160))
         write_png(sky, 128, 64, (150, 170, 200))
-        for kind in ("door-fuji", "door-sea"):
+        for kind in ("door-fuji", "door-sea", "door-rain"):
             pack = self.make(kind, "--kind", kind, "--far", str(far), "--sky", str(sky), "--far-hfov", "80", "--far-turn", "-2,0", "--horizon-drop", "3")
             manifest = json.loads((pack / "manifest.json").read_text())
             self.assertEqual(manifest["id"], kind.replace("-", "_"))
-            # The door mode (manifest v4, docs/madoverse/modes.md) gives turn_with_lid false and the far profile.
-            self.assertEqual((manifest["schema_version"], manifest["experience"]), (4, {"mode": "door"}))
+            # A window-mode pack (manifest v4, SPEC 6.9): not turned with the lid unless it says so.
+            self.assertEqual((manifest["schema_version"], manifest["experience"]), (4, {"mode": "window"}))
             self.assertNotIn("turn_with_lid", manifest)
             self.assertNotIn("eye_z_mode", manifest)
             self.assertEqual(manifest["screen_tilt_deg"], 0)
@@ -100,12 +102,26 @@ class Miniature(unittest.TestCase):
             self.assertTrue({"railing", "plants"} <= set(nodes))
             for path in ("media/far.png", "media/sky.png"):
                 self.assertTrue((pack / path).is_file(), path)
+            if kind == "door-rain":
+                motion = json.loads((pack / "motion.json").read_text())
+                sound = json.loads((pack / "sound.json").read_text())
+                effects = {e["id"]: e for e in motion["effects"]}
+                self.assertEqual((effects["rain"]["type"], effects["rain"]["kind"], effects["drops"]["type"]), ("particles", "rain", "glass_drops"))
+                self.assertEqual(effects["drops"]["rain_link"], ["rain", "rain_bed"], "the drops, the rain and its sound share the strength")
+                self.assertEqual([b["id"] for b in sound["beds"]], ["rain_bed"])
+                self.assertEqual((manifest["motion_file"], manifest["sound_file"]), ("motion.json", "sound.json"))
+                rain = [a for a in manifest["assets"] if a["id"] == "rain"][0]
+                self.assertTrue((pack / rain["path"]).is_file())
+                provenance = json.loads((pack / "provenance.json").read_text())
+                sounds = [x for x in provenance["sources"] if x.get("asset") == "rain"]
+                self.assertEqual((sounds[0]["license"], len(sounds[0]["sha256"])), ("CC0-1.0", 64), "the sound's licence and hash are recorded")
+            else:
+                self.assertNotIn("motion_file", manifest)
             check = subprocess.run([str(WINDOW), "--validate-pack", str(pack), "--screens", str(SCREENS)], capture_output=True, text=True, timeout=300)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             report = json.loads(check.stdout)
             self.assertEqual(report["issues"], [])
-            self.assertEqual((report["experience"]["mode"], report["experience"]["source"], report["turn_with_lid"]), ("door", "pack", False))
-            self.assertEqual(report["experience"]["axes"]["viewpoint_profile"], "far")
+            self.assertEqual((report["experience"]["mode"], report["experience"]["source"], report["turn_with_lid"]), ("window", "pack", False))
         run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "nofar"), "--kind", "door-sea"],
                              capture_output=True, text=True, timeout=60)
         self.assertNotEqual(run.returncode, 0, "a door pack needs --far and --sky")
