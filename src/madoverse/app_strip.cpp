@@ -85,4 +85,136 @@ std::string sceneLabel(int index, const std::string& kind, const std::string& de
     return out;
 }
 
+bool inLibraryFilter(LibraryFilter filter, const LibraryRow& row) {
+    switch (filter) {
+    case LibraryFilter::all: return true;
+    case LibraryFilter::photos: return !row.builtin && row.origin == "imported" && row.representation == "layered_scene_image";
+    case LibraryFilter::miniatures: return !row.builtin && row.mode == "peek";
+    case LibraryFilter::favourites: return !row.builtin && row.favourite;
+    }
+    return true;
+}
+
+ImportStep importStep(bool rightsPending, const std::string& jobState) {
+    if (rightsPending) return ImportStep::rights;
+    if (jobState.empty() || jobState == "discarded") return ImportStep::drop;
+    if (jobState == "preview_ready") return ImportStep::look;
+    if (jobState == "installed") return ImportStep::added;
+    return ImportStep::depth; // queued, running, suspended, needs_decision, and the ends that failed
+}
+
+const char* importHeadline(ImportStep step) {
+    switch (step) {
+    case ImportStep::drop: return "Drop.";
+    case ImportStep::rights: return "Rights.";
+    case ImportStep::depth: return "Depth.";
+    case ImportStep::look: return "Look.";
+    case ImportStep::added: return "Added.";
+    }
+    return "";
+}
+
+StageProgress importStageProgress(const std::string& stage, const std::string& state) {
+    static const char* const kStages[] = {"I1", "I2", "I3", "I4", "I5", "I7"};
+    StageProgress p;
+    p.count = int(sizeof kStages / sizeof kStages[0]);
+    if (state == "preview_ready" || state == "installed") {
+        p.index = p.count;
+        return p;
+    }
+    for (int i = 0; i < p.count; ++i)
+        if (stage == kStages[i]) p.index = i + 1;
+    return p;
+}
+
+namespace {
+// FNV-1a: a stable 64-bit hash of a pack id.
+uint64_t fnv1a(const std::string& s) {
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : s) {
+        h ^= c;
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+double unit(uint64_t h, int shift) { return double((h >> shift) & 0xFFFFF) / double(0xFFFFF); } // 0 .. 1
+} // namespace
+
+DepthCard depthPlace(const std::string& packId, bool isNew) {
+    const uint64_t h = fnv1a(packId);
+    DepthCard c;
+    c.x = (unit(h, 0) - 0.5) * 1800; // the design spreads the cards over about 1800 x 1000 pt
+    c.y = (unit(h, 20) - 0.5) * 1000;
+    c.z = unit(h, 40) * 0.8;
+    if (isNew) c.z *= 0.35;
+    return c;
+}
+
+double clampDepthZoom(double zoom) {
+    if (!std::isfinite(zoom)) return 1;
+    return std::clamp(zoom, kDepthZoomMin, kDepthZoomMax);
+}
+
+DepthPose depthPose(const DepthCard& card, const DepthView& v, bool inFilter, bool chosen, bool hover) {
+    double z = chosen ? -0.12 : hover ? card.z - 0.07 : card.z;
+    if (!inFilter) z = std::max(z, 0.9);
+    const double ds = 1 / (1 + z * 1.3), near = std::max(0.0, 1 - z), zoom = clampDepthZoom(v.zoom);
+    DepthPose p;
+    p.scale = zoom * ds;
+    p.x = (card.x - v.camX) * p.scale - v.eyeX * 70 * near;
+    p.y = (card.y - v.camY) * p.scale - v.eyeY * 40 * near;
+    p.blur = inFilter ? std::max(0.0, z) * 3.2 : 4;
+    p.opacity = inFilter ? 1 - std::max(0.0, z) * 0.55 : 0.14;
+    p.fringe = near;
+    p.order = 300 - int(std::lround(z * 100));
+    return p;
+}
+
+AlignmentWords alignmentWords(bool face, bool aligned, double progress, double dxMm, double dyMm, double dzMm) {
+    constexpr double kSide = 20, kDistance = 40; // mm
+    AlignmentWords w;
+    w.done = std::isfinite(progress) && progress >= 1;
+    w.step = w.done ? "追跡中" : "顔合わせ";
+    w.headline = w.done ? "You are\nin." : "Meet the\nwindow.";
+    const std::string eyes = "両目を白い丸に合わせてください。";
+    if (w.done) w.guide = "合いました。ここから頭の動きに合わせて、窓の向こうが動きます。";
+    else if (!face) w.guide = "顔が見つかりません。画面の正面に座ってください。";
+    else if (aligned) w.guide = "そのまま。1秒で追跡に切り替わります。";
+    else if (dzMm > kDistance) w.guide = "もう少し画面に近づいてください。" + eyes;
+    else if (dzMm < -kDistance) w.guide = "もう少し画面から離れてください。" + eyes;
+    else if (dxMm > kSide) w.guide = "少し左へ。" + eyes;
+    else if (dxMm < -kSide) w.guide = "少し右へ。" + eyes;
+    else if (dyMm > kSide) w.guide = "少し下へ。" + eyes;
+    else w.guide = "少し上へ。" + eyes;
+    w.progress = w.done ? "完了" : aligned ? "合わせ中" : "待機";
+    return w;
+}
+
+TileGrid tileGrid(double width, double minTile, double gap) {
+    TileGrid g;
+    if (!std::isfinite(width) || width <= 0 || minTile <= 0) return g;
+    g.columns = std::max(1, int(std::floor((width + gap) / (minTile + gap))));
+    g.tileWidth = std::floor((width - gap * (g.columns - 1)) / g.columns);
+    if (g.tileWidth < 1) g.tileWidth = std::floor(width);
+    return g;
+}
+
+int trashDaysLeft(double trashedAtS, double nowS) {
+    if (!std::isfinite(trashedAtS) || !std::isfinite(nowS)) return 0;
+    const double left = (trashedAtS + 30 * 86400.0 - nowS) / 86400.0;
+    return left <= 0 ? 0 : int(std::ceil(left));
+}
+
+double parseUtcSeconds(const std::string& iso) {
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0, s = 0;
+    char z = 0;
+    if (std::sscanf(iso.c_str(), "%4d-%2d-%2dT%2d:%2d:%2d%c", &y, &mo, &d, &h, &mi, &s, &z) != 7 || z != 'Z') return NAN;
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 60) return NAN;
+    // Days from 1970-01-01 to y-mo-d (the proleptic Gregorian calendar).
+    const int yy = y - (mo <= 2), era = (yy >= 0 ? yy : yy - 399) / 400, yoe = yy - era * 400;
+    const int doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    const double days = double(era) * 146097 + doe - 719468;
+    return days * 86400 + h * 3600 + mi * 60 + s;
+}
+
 } // namespace madoverse

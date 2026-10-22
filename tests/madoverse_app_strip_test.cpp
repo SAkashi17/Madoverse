@@ -90,6 +90,92 @@ void testKind() {
     expect(sceneLabel(12, "ミニチュア", "") == "#12 — ミニチュア", "no depth level");
 }
 
+void testLibrary() {
+    LibraryRow photo{false, false, "imported", "layered_scene_image", "door"}, door{false, true, "authored", "world_scene", "door"};
+    LibraryRow miniature{false, false, "authored", "world_scene", "peek"}, lab{true, false, "authored", "foundation", ""};
+    for (const auto& r : {photo, door, miniature, lab}) expect(inLibraryFilter(LibraryFilter::all, r), "all shows everything");
+    expect(inLibraryFilter(LibraryFilter::photos, photo) && !inLibraryFilter(LibraryFilter::photos, door), "photos: imported pictures");
+    expect(!inLibraryFilter(LibraryFilter::photos, {false, false, "imported", "planar_video", "door"}), "an imported video is not a photo");
+    expect(inLibraryFilter(LibraryFilter::miniatures, miniature) && !inLibraryFilter(LibraryFilter::miniatures, door), "miniatures: the peek mode");
+    expect(!inLibraryFilter(LibraryFilter::miniatures, {false, false, "authored", "world_scene", ""}), "no mode known: not a miniature");
+    expect(inLibraryFilter(LibraryFilter::favourites, door) && !inLibraryFilter(LibraryFilter::favourites, photo), "favourites");
+    expect(!inLibraryFilter(LibraryFilter::favourites, {true, true, "", "", ""}), "the built-in scene is never a favourite");
+}
+
+void testImport() {
+    expect(importStep(false, "") == ImportStep::drop && importStep(false, "discarded") == ImportStep::drop, "nothing going on: drop");
+    expect(importStep(true, "running") == ImportStep::rights, "a file waiting for its rights comes first");
+    for (const char* s : {"queued", "running", "suspended", "needs_decision", "failed", "cancelled", "rejected", "expired"})
+        expect(importStep(false, s) == ImportStep::depth, std::string("depth for ") + s);
+    expect(importStep(false, "preview_ready") == ImportStep::look && importStep(false, "installed") == ImportStep::added, "look, added");
+    expect(std::string(importHeadline(ImportStep::drop)) == "Drop." && std::string(importHeadline(ImportStep::added)) == "Added.", "headlines");
+    StageProgress p = importStageProgress("I5", "running");
+    expect(p.index == 5 && p.count == 6, "I5 is the fifth of six stages");
+    expect(importStageProgress("I7", "running").index == 6 && importStageProgress("", "queued").index == 0, "the last; not started");
+    expect(importStageProgress("I5", "preview_ready").index == 6 && importStageProgress("", "installed").index == 6, "done");
+    const double at = parseUtcSeconds("2026-10-23T01:02:03Z");
+    expect(at == 1792717323.0, "parse " + std::to_string(at));
+    expect(parseUtcSeconds("1970-01-01T00:00:00Z") == 0 && parseUtcSeconds("2000-03-01T00:00:00Z") == 951868800.0, "epoch, leap year");
+    expect(std::isnan(parseUtcSeconds("2026-10-23 01:02:03")) && std::isnan(parseUtcSeconds("")), "not the Studio's form");
+    expect(trashDaysLeft(at, at) == 30 && trashDaysLeft(at, at + 86400 * 29.5) == 1 && trashDaysLeft(at, at + 86400 * 31) == 0, "days left");
+    expect(trashDaysLeft(NAN, at) == 0, "an unreadable date: nothing promised");
+    TileGrid g = tileGrid(1000, 236, 20);
+    expect(g.columns == 3 && g.tileWidth == 320, "1000 pt: three tiles of 320 (" + std::to_string(g.columns) + ")");
+    g = tileGrid(1004, 236, 20);
+    expect(g.columns == 4 && g.tileWidth == 236, "1004 pt: four of 236");
+    g = tileGrid(200, 236, 20);
+    expect(g.columns == 1 && g.tileWidth == 200, "narrower than one tile: one, the width");
+    expect(tileGrid(0, 236, 20).columns == 1 && tileGrid(NAN, 236, 20).tileWidth == 0, "no width");
+}
+
+void testDepth() {
+    const DepthCard a = depthPlace("door_fuji", false), again = depthPlace("door_fuji", false);
+    expect(a.x == again.x && a.y == again.y && a.z == again.z, "the same id: the same place");
+    expect(std::abs(a.x) <= 900 && std::abs(a.y) <= 500 && a.z >= 0 && a.z <= 0.8, "within the spread");
+    const DepthCard b = depthPlace("door_sea", false);
+    expect(a.x != b.x || a.z != b.z, "another id, another place");
+    const DepthCard fresh = depthPlace("door_fuji", true);
+    expect(fresh.z < a.z || a.z == 0, "a new import comes nearer");
+    for (int i = 0; i < 200; ++i) {
+        const DepthCard c = depthPlace("pack_" + std::to_string(i), i % 3 == 0);
+        expect(c.z >= 0 && c.z <= 0.8 && std::abs(c.x) <= 900 && std::abs(c.y) <= 500, "every place within range");
+    }
+    expect(clampDepthZoom(5) == 2 && clampDepthZoom(0.1) == 0.55 && clampDepthZoom(1.3) == 1.3 && clampDepthZoom(NAN) == 1, "zoom 0.55 .. 2");
+    DepthView view;
+    const DepthCard front{100, 50, 0}, back{100, 50, 0.8};
+    const DepthPose pf = depthPose(front, view, true, false, false), pb = depthPose(back, view, true, false, false);
+    expect(pf.scale == 1 && pf.opacity == 1 && pf.blur == 0 && pb.scale < pf.scale && pb.opacity < 1 && pb.blur > 0, "farther: smaller, fainter, blurred");
+    expect(std::abs(pb.opacity - (1 - 0.8 * 0.55)) < 1e-9 && pb.order < pf.order, "1 - 0.55 z; behind");
+    const DepthPose chosen = depthPose(back, view, true, true, false);
+    expect(chosen.scale > 1 && chosen.order > pf.order && chosen.opacity == 1, "chosen: lifted in front");
+    const DepthPose out = depthPose(front, view, false, false, false);
+    expect(out.opacity == 0.14 && out.blur == 4 && out.scale < pb.scale + 1e-9, "filtered out: sunk to the back");
+    view.eyeX = 1;
+    const DepthPose mf = depthPose(front, view, true, false, false), mb = depthPose(back, view, true, false, false);
+    expect(std::abs(mf.x - pf.x) > std::abs(mb.x - pb.x), "nearer cards move more with the eye");
+    view = DepthView{};
+    view.zoom = 2;
+    expect(std::abs(depthPose(front, view, true, false, false).x - 200) < 1e-9, "zoom scales the offsets");
+    view.zoom = 9;
+    expect(depthPose(front, view, true, false, false).scale == 2, "zoom is clamped");
+}
+
+void testAlignment() {
+    AlignmentWords w = alignmentWords(false, false, 0, 0, 0, 0);
+    expect(!w.done && w.guide.find("顔が見つかりません") == 0 && w.progress == "待機" && w.headline == "Meet the\nwindow.", "no face");
+    expect(alignmentWords(true, false, 0, 0, 0, 60).guide.find("近づいて") != std::string::npos, "too far (z first)");
+    expect(alignmentWords(true, false, 0, 30, 0, -60).guide.find("離れて") != std::string::npos, "too near before sideways");
+    expect(alignmentWords(true, false, 0, 30, 0, 0).guide.find("少し左へ") == 0, "right of home: left");
+    expect(alignmentWords(true, false, 0, -30, 0, 0).guide.find("少し右へ") == 0, "left of home: right");
+    expect(alignmentWords(true, false, 0, 10, 30, 0).guide.find("少し下へ") == 0, "above home: down");
+    expect(alignmentWords(true, false, 0, 10, -30, 39).guide.find("少し上へ") == 0, "within 40 mm away, below: up");
+    w = alignmentWords(true, true, 0.4, 5, 5, 5);
+    expect(!w.done && w.guide.find("そのまま") == 0 && w.progress == "合わせ中", "held");
+    w = alignmentWords(true, true, 1, 0, 0, 0);
+    expect(w.done && w.headline == "You are\nin." && w.step == "追跡中" && w.progress == "完了", "done");
+    expect(!alignmentWords(true, true, NAN, 0, 0, 0).done, "no progress: not done");
+}
+
 } // namespace
 
 int main() {
@@ -99,6 +185,10 @@ int main() {
         testAberration();
         testLuma();
         testKind();
+        testLibrary();
+        testImport();
+        testAlignment();
+        testDepth();
     } catch (const std::exception& e) {
         std::cerr << "madoverse-app-strip-test: FAIL: " << e.what() << std::endl;
         return 1;

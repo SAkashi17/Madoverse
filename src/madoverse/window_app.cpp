@@ -1254,7 +1254,7 @@ struct WindowApp::Impl {
     // render eye moves to the tracked eye over 0.8 s. R starts it again.
     RenderEye alignedEye(RenderEye r, int64_t now) {
         constexpr int64_t kHoldNs = 1'000'000'000, kBlendNs = 800'000'000;
-        if (!alignStarted || gAlignRestart.exchange(false)) {
+        if (alignmentStartsNow(runtime.startupAlignmentOnRequest, alignStarted, gAlignRestart.exchange(false))) {
             alignStarted = true;
             alignPhase = AlignPhase::aligning;
             alignHeldNs = 0;
@@ -1738,7 +1738,9 @@ struct WindowApp::Impl {
             << ",\"control_url\":\"/control\"";
         {
             std::lock_guard<std::mutex> lock(alignMutex);
-            out << ",\"alignment\":{\"enabled\":" << (runtime.startupAlignment ? "true" : "false") << ",\"active\":" << (alignView.active ? "true" : "false")
+            out << ",\"alignment\":{\"enabled\":" << (runtime.startupAlignment ? "true" : "false")
+                << ",\"start\":" << (!runtime.startupAlignment ? "\"off\"" : runtime.startupAlignmentOnRequest ? "\"on_request\"" : "\"startup\"")
+                << ",\"active\":" << (alignView.active ? "true" : "false")
                 << ",\"face\":" << (alignView.face ? "true" : "false") << ",\"aligned\":" << (alignView.aligned ? "true" : "false")
                 << ",\"progress\":" << alignView.progress << ",\"offset_mm\":[" << alignView.offset.x * 1e3 << ',' << alignView.offset.y * 1e3 << ','
                 << alignView.offset.z * 1e3 << "]}";

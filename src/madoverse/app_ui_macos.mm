@@ -16,7 +16,7 @@
 // browsers and other devices. Colours, type, radii and motion come from the theme
 // (app_theme_macos.h).
 #import "madoverse/app_ui_macos.h"
-#import "madoverse/app_theme_macos.h"
+#import "madoverse/app_ui_shared_macos.h"
 
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
@@ -33,8 +33,6 @@
 #include "madoverse/app_strip.hpp"
 #include "madoverse/window_app.hpp"
 
-namespace theme = madoverse::theme;
-
 // A block as a control's action: the target lives as long as the control.
 @interface MVBlockTarget : NSObject
 @property(nonatomic, copy) void (^block)(void);
@@ -47,7 +45,7 @@ namespace theme = madoverse::theme;
 }
 @end
 static char kBlockTargetKey;
-static void OnAction(NSControl* control, void (^block)(void)) {
+void OnAction(NSControl* control, void (^block)(void)) {
     MVBlockTarget* target = [[MVBlockTarget alloc] init];
     target.block = block;
     objc_setAssociatedObject(control, &kBlockTargetKey, target, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -57,79 +55,64 @@ static void OnAction(NSControl* control, void (^block)(void)) {
 
 #pragma mark - small helpers
 
-static NSString* Str(id v) {
-    if ([v isKindOfClass:NSString.class]) return v;
-    if ([v isKindOfClass:NSNumber.class]) return [v stringValue];
-    return @"";
-}
-static NSDictionary* Dict(id v) { return [v isKindOfClass:NSDictionary.class] ? v : nil; }
-static NSArray* Arr(id v) { return [v isKindOfClass:NSArray.class] ? v : @[]; }
-static BOOL Bool(id v) { return [v isKindOfClass:NSNumber.class] && [v boolValue]; }
-static double Num(id v, double fallback) {
-    if ([v isKindOfClass:NSNumber.class] || [v isKindOfClass:NSString.class]) return [v doubleValue];
-    return fallback;
-}
-static NSString* Query(NSString* s) {
-    NSMutableCharacterSet* allowed = [NSCharacterSet.URLQueryAllowedCharacterSet mutableCopy];
-    [allowed removeCharactersInString:@"&=+?#"];
-    return [s stringByAddingPercentEncodingWithAllowedCharacters:allowed] ?: @"";
-}
-
-static NSTextField* Label(NSString* text, CGFloat size, BOOL bold) {
+NSTextField* Label(NSString* text, CGFloat size, BOOL bold) {
     NSTextField* l = [NSTextField labelWithString:text ?: @""];
     l.font = theme::body(size, bold ? 700 : 400);
     l.lineBreakMode = NSLineBreakByTruncatingTail;
     return l;
 }
-static NSTextField* Wrapping(NSString* text, CGFloat width) {
+NSTextField* Wrapping(NSString* text, CGFloat width) {
     NSTextField* l = [NSTextField wrappingLabelWithString:text ?: @""];
     l.preferredMaxLayoutWidth = width;
     l.selectable = NO;
     return l;
 }
-static NSImage* Symbol(NSString* name, CGFloat points) {
+NSImage* Symbol(NSString* name, CGFloat points) {
     NSImage* image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
     return [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:points weight:NSFontWeightSemibold]];
 }
 
-static NSDictionary<NSString*, NSString*>* StateLabels(void) {
+NSDictionary<NSString*, NSString*>* StateLabels(void) {
     return @{@"queued" : @"待機中", @"running" : @"処理中", @"suspended" : @"再開待ち", @"needs_decision" : @"確認が必要",
              @"preview_ready" : @"プレビュー確認待ち", @"installed" : @"登録済み", @"failed" : @"失敗", @"cancelled" : @"取消",
              @"discarded" : @"破棄", @"rejected" : @"取り込めません", @"expired" : @"期限切れ"};
 }
-static NSDictionary<NSString*, NSString*>* StageLabels(void) {
+NSDictionary<NSString*, NSString*>* StageLabels(void) {
     return @{@"I1" : @"調査", @"I2" : @"区間選択", @"I3" : @"正規化", @"I4" : @"画角と向き", @"I5" : @"奥行き化・補完", @"I7" : @"検査・プレビュー"};
 }
-static NSDictionary<NSString*, NSString*>* ItemLabels(void) {
+NSDictionary<NSString*, NSString*>* ItemLabels(void) {
     return @{@"sky" : @"空・雲", @"sea" : @"海", @"lake" : @"湖・水面", @"river" : @"川", @"waterfall" : @"滝", @"trees" : @"木",
              @"plants" : @"草・植物・花", @"fire" : @"火", @"town" : @"町・通り", @"mountain" : @"山", @"beach" : @"砂浜",
              @"movers" : @"人・動物・車", @"birds" : @"鳥", @"mist" : @"かすみ"};
 }
-static NSDictionary<NSString*, NSString*>* EffectLabels(void) {
+NSDictionary<NSString*, NSString*>* EffectLabels(void) {
     return @{@"clouds" : @"雲の流れ", @"shade" : @"雲の影", @"sea" : @"波", @"lake" : @"さざ波", @"river" : @"流れ", @"waterfall" : @"滝の流れ",
              @"trees" : @"木の揺れ", @"plants" : @"草花の揺れ", @"birds" : @"鳥", @"daylight" : @"光の変化", @"haze" : @"かすみ",
              @"sea_bed" : @"波の音", @"lake_bed" : @"水音", @"river_bed" : @"せせらぎ", @"waterfall_bed" : @"滝の音", @"leaves_bed" : @"葉ずれ",
              @"town_bed" : @"町のざわめき", @"fire_bed" : @"焚き火", @"wind_bed" : @"風", @"waves" : @"打ち寄せる波", @"bird_calls" : @"鳥の声",
              @"bell" : @"鐘"};
 }
-static NSDictionary<NSString*, NSString*>* FieldLabels(void) {
+NSDictionary<NSString*, NSString*>* FieldLabels(void) {
     return @{@"loop_length_s" : @"ループの長さ（秒）", @"segment_start_s" : @"開始位置（秒）", @"front_azimuth_deg" : @"正面の方位（度、右が+）",
              @"projection" : @"写真の種類", @"hfov_deg" : @"水平画角（度）", @"vfov_deg" : @"垂直画角（度）", @"save_as" : @"残し方"};
 }
-static NSDictionary<NSString*, NSString*>* ChoiceLabels(void) {
+NSDictionary<NSString*, NSString*>* ChoiceLabels(void) {
     return @{@"perspective" : @"普通の写真", @"cylindrical" : @"円筒パノラマ", @"equirectangular" : @"360度パノラマ",
              @"d0" : @"平面の動画として残す（奥行きなし）", @"d2" : @"奥行き付き（開始位置を選び直す）"};
 }
-static NSDictionary<NSString*, NSString*>* EyeStates(void) {
+NSDictionary<NSString*, NSString*>* EyeStates(void) {
     return @{@"tracking" : @"追跡中", @"holding" : @"直前の視点を保持", @"outside_eyebox" : @"観察範囲の外", @"unacquired" : @"顔を探しています",
              @"waiting" : @"追跡を待っています", @"recovering" : @"復帰中"};
 }
 
-static NSString* SceneTitle(NSDictionary* scene) {
+NSString* SceneKey(NSDictionary* scene) {
+    return [NSString stringWithFormat:@"%@@%@", Str(scene[@"pack_id"]), Str(scene[@"version"])];
+}
+NSString* SceneTitle(NSDictionary* scene) {
     NSString* t = Str(scene[@"title"]);
     return t.length ? t : Str(scene[@"pack_id"]);
 }
-static NSString* DepthText(NSDictionary* scene) {
+NSString* DepthText(NSDictionary* scene) {
     if (Bool(scene[@"builtin"]) || [Str(scene[@"pack_id"]) isEqualToString:@"foundation_lab"]) return @"基準シーン";
     NSString* level = Str(scene[@"depth_level"]);
     if (Bool(scene[@"depth_window"])) return [NSString stringWithFormat:@"奥行きあり %@", level];
@@ -138,7 +121,7 @@ static NSString* DepthText(NSDictionary* scene) {
     return level.length ? level : @"基準シーン";
 }
 // An element of a photo with what it moves and sounds (SPEC 5.9's confirmation list).
-static NSString* ItemText(NSDictionary* item) {
+NSString* ItemText(NSDictionary* item) {
     NSString* name = ItemLabels()[Str(item[@"id"])] ?: Str(item[@"id"]);
     NSMutableOrderedSet* what = [NSMutableOrderedSet orderedSet];
     for (id m in Arr(item[@"motion"])) {
@@ -151,12 +134,6 @@ static NSString* ItemText(NSDictionary* item) {
 }
 
 #pragma mark - the loopback API
-
-@interface MVApi : NSObject
-@property(nonatomic) int port;
-@property(nonatomic, copy) NSString* token;
-@property(nonatomic, strong) NSURLSession* session;
-@end
 
 @implementation MVApi
 - (instancetype)init {
@@ -210,7 +187,7 @@ static NSString* ItemText(NSDictionary* item) {
 }
 @end
 
-static NSString* Failure(NSInteger status, id json) {
+NSString* Failure(NSInteger status, id json) {
     NSString* e = Str(Dict(json)[@"error"]);
     if (status == 0) return @"窓（Window）が応答しません";
     if (status == 503) return @"Studioが起動していません";
@@ -219,8 +196,6 @@ static NSString* Failure(NSInteger status, id json) {
 
 #pragma mark - views
 
-@interface MVFlippedView : NSView
-@end
 @implementation MVFlippedView
 - (BOOL)isFlipped {
     return YES;
@@ -228,7 +203,7 @@ static NSString* Failure(NSInteger status, id json) {
 @end
 
 // A vertical stack in a scroll view that grows downwards.
-static NSScrollView* ScrollingStack(NSStackView* __strong* out) {
+NSScrollView* ScrollingStack(NSStackView* __strong* out) {
     NSScrollView* scroll = [[NSScrollView alloc] init];
     scroll.hasVerticalScroller = YES;
     scroll.drawsBackground = NO;
@@ -255,1112 +230,21 @@ static NSScrollView* ScrollingStack(NSStackView* __strong* out) {
     *out = stack;
     return scroll;
 }
-static void ClearStack(NSStackView* stack) {
+void ClearStack(NSStackView* stack) {
     for (NSView* v in [stack.arrangedSubviews copy]) {
         [stack removeArrangedSubview:v];
         [v removeFromSuperview];
     }
 }
-static NSStackView* Row(NSArray<NSView*>* views) {
+// A row; given more width than it needs, its least hugging view takes the rest (a label before a
+// switch, a spacer before a button).
+NSStackView* Row(NSArray<NSView*>* views) {
     NSStackView* row = [NSStackView stackViewWithViews:views];
     row.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    row.distribution = NSStackViewDistributionFill;
     row.spacing = 8;
     return row;
 }
-
-// Drop files here (or click to choose them).
-@interface MVDropView : NSView
-@property(nonatomic, copy) void (^onFiles)(NSArray<NSURL*>*);
-@property(nonatomic, copy) void (^onClick)(void);
-@property(nonatomic) BOOL enabled;
-@property(nonatomic) BOOL highlighted;
-@property(nonatomic, strong) NSTextField* label;
-@end
-
-@implementation MVDropView
-- (instancetype)initWithFrame:(NSRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        _enabled = YES;
-        [self registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
-        _label = Label(@"", 14, NO);
-        _label.alignment = NSTextAlignmentCenter;
-        _label.textColor = NSColor.secondaryLabelColor;
-        _label.translatesAutoresizingMaskIntoConstraints = NO;
-        [self addSubview:_label];
-        [NSLayoutConstraint activateConstraints:@[
-            [_label.centerXAnchor constraintEqualToAnchor:self.centerXAnchor], [_label.centerYAnchor constraintEqualToAnchor:self.centerYAnchor]
-        ]];
-    }
-    return self;
-}
-- (void)drawRect:(NSRect)rect {
-    (void)rect;
-    NSBezierPath* path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 3, 3) xRadius:12 yRadius:12];
-    const CGFloat dash[] = {8, 5};
-    [path setLineDash:dash count:2 phase:0];
-    path.lineWidth = 2;
-    if (self.highlighted) {
-        [theme::accent(0.12) setFill];
-        [path fill];
-    }
-    [(self.highlighted ? theme::accent() : (self.enabled ? NSColor.tertiaryLabelColor : NSColor.quaternaryLabelColor)) setStroke];
-    [path stroke];
-}
-- (NSArray<NSURL*>*)urls:(id<NSDraggingInfo>)info {
-    return [info.draggingPasteboard readObjectsForClasses:@[ NSURL.class ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}] ?: @[];
-}
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info {
-    if (!self.enabled || ![self urls:info].count) return NSDragOperationNone;
-    self.highlighted = YES;
-    [self setNeedsDisplay:YES];
-    return NSDragOperationCopy;
-}
-- (void)draggingExited:(id<NSDraggingInfo>)info {
-    (void)info;
-    self.highlighted = NO;
-    [self setNeedsDisplay:YES];
-}
-- (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
-    self.highlighted = NO;
-    [self setNeedsDisplay:YES];
-    NSArray* urls = [self urls:info];
-    if (urls.count && self.onFiles) self.onFiles(urls);
-    return urls.count > 0;
-}
-- (void)mouseUp:(NSEvent*)event {
-    (void)event;
-    if (self.enabled && self.onClick) self.onClick();
-}
-@end
-
-// A library tile: double-click shows the scene.
-@interface MVTileView : NSView
-@property(nonatomic, copy) void (^onDoubleClick)(void);
-@end
-@implementation MVTileView
-- (void)mouseDown:(NSEvent*)event {
-    [super mouseDown:event];
-    if (event.clickCount == 2 && self.onDoubleClick) self.onDoubleClick();
-}
-@end
-
-@interface MVSceneItem : NSCollectionViewItem
-@property(nonatomic, strong) NSImageView* thumb;
-@property(nonatomic, strong) NSTextField* titleLabel;
-@property(nonatomic, strong) NSTextField* badgeLabel;
-@property(nonatomic, strong) NSTextField* activeLabel;
-@end
-
-@implementation MVSceneItem
-- (void)loadView {
-    MVTileView* v = [[MVTileView alloc] initWithFrame:NSMakeRect(0, 0, 216, 194)];
-    v.wantsLayer = YES;
-    v.layer.cornerRadius = 10;
-    v.layer.masksToBounds = YES;
-    v.layer.backgroundColor = [NSColor colorWithWhite:0.5 alpha:0.12].CGColor;
-    self.thumb = [[NSImageView alloc] initWithFrame:NSMakeRect(0, 54, 216, 140)];
-    self.thumb.imageScaling = NSImageScaleProportionallyUpOrDown;
-    self.thumb.wantsLayer = YES;
-    self.thumb.layer.backgroundColor = [NSColor colorWithWhite:0.12 alpha:1].CGColor;
-    [v addSubview:self.thumb];
-    self.titleLabel = Label(@"", 13, YES);
-    self.titleLabel.frame = NSMakeRect(10, 28, 196, 20);
-    [v addSubview:self.titleLabel];
-    self.badgeLabel = Label(@"", 11, NO);
-    self.badgeLabel.textColor = NSColor.secondaryLabelColor;
-    self.badgeLabel.frame = NSMakeRect(10, 8, 196, 16);
-    [v addSubview:self.badgeLabel];
-    self.activeLabel = Label(@" 表示中 ", 11, YES);
-    self.activeLabel.textColor = NSColor.whiteColor;
-    self.activeLabel.drawsBackground = YES;
-    self.activeLabel.backgroundColor = NSColor.systemGreenColor;
-    self.activeLabel.frame = NSMakeRect(8, 168, 52, 18);
-    self.activeLabel.alignment = NSTextAlignmentCenter;
-    self.activeLabel.hidden = YES;
-    [v addSubview:self.activeLabel];
-    self.view = v;
-}
-- (void)setSelected:(BOOL)selected {
-    [super setSelected:selected];
-    self.view.layer.borderWidth = selected ? 3 : 0;
-    self.view.layer.borderColor = theme::accent().CGColor;
-}
-@end
-
-#pragma mark - the library and import window
-
-@interface MVLibraryController : NSWindowController <NSCollectionViewDataSource, NSCollectionViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate>
-@property(nonatomic, weak) MVApi* api;
-@property(nonatomic, copy) void (^onClose)(void);
-@property(nonatomic, strong) NSSegmentedControl* tabs;
-@property(nonatomic, strong) NSView* libraryPane;
-@property(nonatomic, strong) NSView* importPane;
-@property(nonatomic, strong) NSCollectionView* collection;
-@property(nonatomic, strong) NSStackView* sceneDetail;
-@property(nonatomic, strong) NSTextField* libraryNote;
-@property(nonatomic, strong) NSArray* scenes;                    // the Window's /api/v1/scenes
-@property(nonatomic, strong) NSDictionary* studioPacks;          // pack_id -> the Studio's library entry
-@property(nonatomic, strong) NSDictionary* studioStatus;
-@property(nonatomic) BOOL studioUp;
-@property(nonatomic, copy) NSString* selectedKey;
-@property(nonatomic, copy) NSString* detailKey;
-@property(nonatomic, strong) NSArray* detailItems;               // the selected pack's elements
-@property(nonatomic, strong) NSMutableDictionary<NSString*, NSImage*>* thumbnails;
-@property(nonatomic, strong) NSMutableDictionary<NSString*, NSNumber*>* thumbnailTries;
-@property(nonatomic, strong) MVDropView* drop;
-@property(nonatomic, strong) NSTextField* studioLine;
-@property(nonatomic, strong) NSTableView* jobsTable;
-@property(nonatomic, strong) NSArray* jobs;
-@property(nonatomic, copy) NSString* selectedJob;
-@property(nonatomic, copy) NSString* jobSignature;
-@property(nonatomic, strong) NSStackView* jobDetail;
-@property(nonatomic, strong) NSMutableArray<NSURL*>* pending;    // files waiting for their rights confirmation
-@property(nonatomic, strong) NSTimer* timer;
-@property(nonatomic, strong) NSTextField* message;
-@end
-
-@implementation MVLibraryController
-
-- (instancetype)initWithApi:(MVApi*)api {
-    NSWindow* w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1040, 680)
-                                              styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable |
-                                                        NSWindowStyleMaskMiniaturizable
-                                                backing:NSBackingStoreBuffered
-                                                  defer:YES];
-    if ((self = [super initWithWindow:w])) {
-        _api = api;
-        _thumbnails = [NSMutableDictionary dictionary];
-        _thumbnailTries = [NSMutableDictionary dictionary];
-        _pending = [NSMutableArray array];
-        _scenes = @[];
-        _jobs = @[];
-        w.title = @"ライブラリと取込";
-        w.minSize = NSMakeSize(820, 520);
-        w.releasedWhenClosed = NO;
-        w.delegate = self;
-        [self build];
-        [w center];
-    }
-    return self;
-}
-
-- (void)build {
-    NSView* root = self.window.contentView;
-    self.tabs = [NSSegmentedControl segmentedControlWithLabels:@[ @"ライブラリ", @"取込" ]
-                                                  trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                        target:self
-                                                        action:@selector(tabChanged:)];
-    self.tabs.selectedSegment = 0;
-    self.tabs.translatesAutoresizingMaskIntoConstraints = NO;
-    [root addSubview:self.tabs];
-    self.message = Label(@"", 12, NO);
-    self.message.textColor = NSColor.systemOrangeColor;
-    self.message.translatesAutoresizingMaskIntoConstraints = NO;
-    [root addSubview:self.message];
-
-    // Library: the tiles on the left, the chosen scene on the right.
-    self.libraryPane = [[NSView alloc] init];
-    self.libraryPane.translatesAutoresizingMaskIntoConstraints = NO;
-    [root addSubview:self.libraryPane];
-    NSCollectionViewFlowLayout* layout = [[NSCollectionViewFlowLayout alloc] init];
-    layout.itemSize = NSMakeSize(216, 194);
-    layout.minimumInteritemSpacing = 14;
-    layout.minimumLineSpacing = 14;
-    layout.sectionInset = NSEdgeInsetsMake(16, 16, 16, 16);
-    self.collection = [[NSCollectionView alloc] initWithFrame:NSMakeRect(0, 0, 700, 600)];
-    self.collection.collectionViewLayout = layout;
-    self.collection.dataSource = self;
-    self.collection.delegate = self;
-    self.collection.selectable = YES;
-    self.collection.allowsMultipleSelection = NO;
-    self.collection.backgroundColors = @[ NSColor.clearColor ];
-    self.collection.autoresizingMask = NSViewWidthSizable;
-    [self.collection registerClass:MVSceneItem.class forItemWithIdentifier:@"scene"];
-    NSScrollView* tiles = [[NSScrollView alloc] init];
-    tiles.documentView = self.collection;
-    tiles.hasVerticalScroller = YES;
-    tiles.drawsBackground = NO;
-    tiles.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.libraryPane addSubview:tiles];
-    NSStackView* detail = nil;
-    NSScrollView* detailScroll = ScrollingStack(&detail);
-    self.sceneDetail = detail;
-    [self.libraryPane addSubview:detailScroll];
-    self.libraryNote = Label(@"", 11, NO);
-    self.libraryNote.textColor = NSColor.secondaryLabelColor;
-    self.libraryNote.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.libraryPane addSubview:self.libraryNote];
-    [NSLayoutConstraint activateConstraints:@[
-        [tiles.leadingAnchor constraintEqualToAnchor:self.libraryPane.leadingAnchor],
-        [tiles.topAnchor constraintEqualToAnchor:self.libraryPane.topAnchor],
-        [tiles.bottomAnchor constraintEqualToAnchor:self.libraryNote.topAnchor constant:-6],
-        [detailScroll.leadingAnchor constraintEqualToAnchor:tiles.trailingAnchor],
-        [detailScroll.trailingAnchor constraintEqualToAnchor:self.libraryPane.trailingAnchor],
-        [detailScroll.topAnchor constraintEqualToAnchor:self.libraryPane.topAnchor],
-        [detailScroll.bottomAnchor constraintEqualToAnchor:self.libraryPane.bottomAnchor],
-        [detailScroll.widthAnchor constraintEqualToConstant:300],
-        [self.libraryNote.leadingAnchor constraintEqualToAnchor:self.libraryPane.leadingAnchor constant:16],
-        [self.libraryNote.trailingAnchor constraintLessThanOrEqualToAnchor:detailScroll.leadingAnchor constant:-8],
-        [self.libraryNote.bottomAnchor constraintEqualToAnchor:self.libraryPane.bottomAnchor constant:-8],
-    ]];
-
-    // Import: the drop area, the Studio's state, the jobs and the chosen job.
-    self.importPane = [[NSView alloc] init];
-    self.importPane.translatesAutoresizingMaskIntoConstraints = NO;
-    self.importPane.hidden = YES;
-    [root addSubview:self.importPane];
-    self.drop = [[MVDropView alloc] initWithFrame:NSZeroRect];
-    self.drop.translatesAutoresizingMaskIntoConstraints = NO;
-    self.drop.label.stringValue = @"写真・動画・パノラマをここにドロップ（クリックで選ぶ）";
-    __weak MVLibraryController* weakSelf = self;
-    self.drop.onFiles = ^(NSArray<NSURL*>* urls) {
-        [weakSelf importURLs:urls];
-    };
-    self.drop.onClick = ^{
-        [weakSelf chooseFiles];
-    };
-    [self.importPane addSubview:self.drop];
-    self.studioLine = Label(@"", 11, NO);
-    self.studioLine.textColor = NSColor.secondaryLabelColor;
-    self.studioLine.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.importPane addSubview:self.studioLine];
-    self.jobsTable = [[NSTableView alloc] init];
-    NSTableColumn* column = [[NSTableColumn alloc] initWithIdentifier:@"job"];
-    column.title = @"取込";
-    column.width = 320;
-    [self.jobsTable addTableColumn:column];
-    self.jobsTable.headerView = nil;
-    self.jobsTable.rowHeight = 42;
-    self.jobsTable.dataSource = self;
-    self.jobsTable.delegate = self;
-    self.jobsTable.style = NSTableViewStyleInset;
-    NSScrollView* jobsScroll = [[NSScrollView alloc] init];
-    jobsScroll.documentView = self.jobsTable;
-    jobsScroll.hasVerticalScroller = YES;
-    jobsScroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.importPane addSubview:jobsScroll];
-    NSStackView* jd = nil;
-    NSScrollView* jobDetailScroll = ScrollingStack(&jd);
-    self.jobDetail = jd;
-    [self.importPane addSubview:jobDetailScroll];
-    [NSLayoutConstraint activateConstraints:@[
-        [self.drop.leadingAnchor constraintEqualToAnchor:self.importPane.leadingAnchor constant:16],
-        [self.drop.trailingAnchor constraintEqualToAnchor:self.importPane.trailingAnchor constant:-16],
-        [self.drop.topAnchor constraintEqualToAnchor:self.importPane.topAnchor constant:4],
-        [self.drop.heightAnchor constraintEqualToConstant:96],
-        [self.studioLine.leadingAnchor constraintEqualToAnchor:self.importPane.leadingAnchor constant:18],
-        [self.studioLine.trailingAnchor constraintLessThanOrEqualToAnchor:self.importPane.trailingAnchor constant:-16],
-        [self.studioLine.topAnchor constraintEqualToAnchor:self.drop.bottomAnchor constant:6],
-        [jobsScroll.leadingAnchor constraintEqualToAnchor:self.importPane.leadingAnchor constant:8],
-        [jobsScroll.topAnchor constraintEqualToAnchor:self.studioLine.bottomAnchor constant:8],
-        [jobsScroll.bottomAnchor constraintEqualToAnchor:self.importPane.bottomAnchor constant:-8],
-        [jobsScroll.widthAnchor constraintEqualToConstant:340],
-        [jobDetailScroll.leadingAnchor constraintEqualToAnchor:jobsScroll.trailingAnchor constant:8],
-        [jobDetailScroll.trailingAnchor constraintEqualToAnchor:self.importPane.trailingAnchor],
-        [jobDetailScroll.topAnchor constraintEqualToAnchor:jobsScroll.topAnchor],
-        [jobDetailScroll.bottomAnchor constraintEqualToAnchor:self.importPane.bottomAnchor],
-    ]];
-
-    for (NSView* pane in @[ self.libraryPane, self.importPane ])
-        [NSLayoutConstraint activateConstraints:@[
-            [pane.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
-            [pane.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
-            [pane.topAnchor constraintEqualToAnchor:self.tabs.bottomAnchor constant:10],
-            [pane.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-        ]];
-    [NSLayoutConstraint activateConstraints:@[
-        [self.tabs.topAnchor constraintEqualToAnchor:root.topAnchor constant:12],
-        [self.tabs.centerXAnchor constraintEqualToAnchor:root.centerXAnchor],
-        [self.message.centerYAnchor constraintEqualToAnchor:self.tabs.centerYAnchor],
-        [self.message.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-16],
-        [self.message.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.tabs.trailingAnchor constant:12],
-    ]];
-}
-
-- (void)say:(NSString*)text {
-    self.message.stringValue = text ?: @"";
-    NSString* shown = self.message.stringValue;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if ([self.message.stringValue isEqualToString:shown]) self.message.stringValue = @"";
-    });
-}
-
-- (void)showTab:(NSInteger)tab {
-    [self showWindow:nil];
-    self.tabs.selectedSegment = tab;
-    [self tabChanged:self.tabs];
-    [self.window makeKeyAndOrderFront:nil];
-    [NSApp activateIgnoringOtherApps:YES];
-    if (!self.timer) {
-        self.timer = [NSTimer scheduledTimerWithTimeInterval:1.5 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
-        self.timer.tolerance = 0.3;
-    }
-    [self refresh];
-}
-- (void)tabChanged:(NSSegmentedControl*)sender {
-    self.libraryPane.hidden = sender.selectedSegment != 0;
-    self.importPane.hidden = sender.selectedSegment != 1;
-    [self refresh];
-}
-- (void)windowWillClose:(NSNotification*)note {
-    (void)note;
-    [self.timer invalidate];
-    self.timer = nil;
-    if (self.onClose) self.onClose();
-}
-- (BOOL)isOpen {
-    return self.window.isVisible;
-}
-
-#pragma mark refresh
-
-- (void)refresh {
-    if (!self.window.isVisible) return;
-    __weak MVLibraryController* weakSelf = self;
-    [self.api get:@"/api/v1/scenes"
-             done:^(NSInteger status, id json, NSData* data) {
-                 (void)data;
-                 if (status != 200 || !Dict(json)) return;
-                 [weakSelf scenesArrived:json];
-             }];
-    [self.api get:@"/studio/api/v1/status"
-             done:^(NSInteger status, id json, NSData* data) {
-                 (void)data;
-                 MVLibraryController* s = weakSelf;
-                 s.studioUp = status == 200 && Dict(json);
-                 s.studioStatus = s.studioUp ? json : nil;
-                 [s studioArrived];
-             }];
-    [self.api get:@"/studio/api/v1/library"
-             done:^(NSInteger status, id json, NSData* data) {
-                 (void)data;
-                 if (status != 200) return;
-                 NSMutableDictionary* packs = [NSMutableDictionary dictionary];
-                 for (NSDictionary* p in Arr(Dict(json)[@"packs"]))
-                     if (Dict(p)) packs[Str(p[@"pack_id"])] = p;
-                 weakSelf.studioPacks = packs;
-                 [weakSelf renderSceneDetail:NO];
-             }];
-    if (!self.importPane.hidden)
-        [self.api get:@"/studio/api/v1/jobs?limit=50"
-                 done:^(NSInteger status, id json, NSData* data) {
-                     (void)data;
-                     if (status != 200) {
-                         weakSelf.jobs = @[];
-                     } else
-                         weakSelf.jobs = Arr(Dict(json)[@"jobs"]);
-                     [weakSelf jobsArrived];
-                 }];
-}
-
-static NSString* SceneKey(NSDictionary* scene) {
-    return [NSString stringWithFormat:@"%@@%@", Str(scene[@"pack_id"]), Str(scene[@"version"])];
-}
-
-- (void)scenesArrived:(NSDictionary*)json {
-    NSArray* scenes = Arr(json[@"scenes"]);
-    self.libraryNote.stringValue = [NSString stringWithFormat:@"ライブラリ：%@（ダブルクリックで表示）", Str(json[@"library_dir"])];
-    BOOL same = scenes.count == self.scenes.count;
-    for (NSUInteger i = 0; same && i < scenes.count; ++i)
-        same = [SceneKey(scenes[i]) isEqualToString:SceneKey(self.scenes[i])] && Bool(scenes[i][@"active"]) == Bool(self.scenes[i][@"active"]) &&
-               [Str(scenes[i][@"title"]) isEqualToString:Str(self.scenes[i][@"title"])];
-    self.scenes = scenes;
-    if (same) return;
-    [self.collection reloadData];
-    for (NSUInteger i = 0; i < scenes.count; ++i)
-        if (self.selectedKey && [SceneKey(scenes[i]) isEqualToString:self.selectedKey])
-            self.collection.selectionIndexPaths = [NSSet setWithObject:[NSIndexPath indexPathForItem:NSInteger(i) inSection:0]];
-    [self renderSceneDetail:NO];
-}
-
-- (void)studioArrived {
-    NSDictionary* s = self.studioStatus;
-    self.drop.enabled = self.studioUp;
-    self.drop.label.stringValue = self.studioUp ? @"写真・動画・パノラマをここにドロップ（クリックで選ぶ）"
-                                                : @"Studioが起動していません：取込はできません（表示・切替・追跡は使えます）";
-    [self.drop setNeedsDisplay:YES];
-    if (self.studioUp) {
-        NSDictionary* lib = Dict(s[@"library"]);
-        self.studioLine.stringValue =
-            [NSString stringWithFormat:@"取込フォルダー：%@　　ライブラリ %.0f MB／空き %.1f GB", Str(s[@"import_dir"]), Num(lib[@"used_bytes"], 0) / 1048576.0,
-                                       Num(lib[@"free_bytes"], 0) / 1073741824.0];
-    } else
-        self.studioLine.stringValue = @"";
-}
-
-#pragma mark library tiles
-
-- (NSInteger)collectionView:(NSCollectionView*)cv numberOfItemsInSection:(NSInteger)section {
-    (void)cv;
-    (void)section;
-    return NSInteger(self.scenes.count);
-}
-- (NSCollectionViewItem*)collectionView:(NSCollectionView*)cv itemForRepresentedObjectAtIndexPath:(NSIndexPath*)path {
-    MVSceneItem* item = [cv makeItemWithIdentifier:@"scene" forIndexPath:path];
-    NSDictionary* scene = self.scenes[NSUInteger(path.item)];
-    item.titleLabel.stringValue = SceneTitle(scene);
-    NSString* problem = Str(scene[@"problem"]);
-    item.badgeLabel.stringValue = problem.length ? @"読めません" : DepthText(scene);
-    item.activeLabel.hidden = !Bool(scene[@"active"]);
-    NSString* key = SceneKey(scene);
-    item.thumb.image = self.thumbnails[key] ?: Symbol(Bool(scene[@"builtin"]) ? @"square.grid.3x3" : @"photo", 34);
-    item.thumb.contentTintColor = NSColor.tertiaryLabelColor;
-    if (!self.thumbnails[key] && !Bool(scene[@"builtin"]) && !problem.length) [self fetchThumbnail:scene];
-    __weak MVLibraryController* weakSelf = self;
-    ((MVTileView*)item.view).onDoubleClick = ^{
-        [weakSelf activate:scene];
-    };
-    return item;
-}
-- (void)collectionView:(NSCollectionView*)cv didSelectItemsAtIndexPaths:(NSSet<NSIndexPath*>*)paths {
-    (void)cv;
-    NSIndexPath* p = paths.anyObject;
-    if (!p || NSUInteger(p.item) >= self.scenes.count) return;
-    self.selectedKey = SceneKey(self.scenes[NSUInteger(p.item)]);
-    [self renderSceneDetail:YES];
-}
-
-- (void)fetchThumbnail:(NSDictionary*)scene {
-    NSString* key = SceneKey(scene);
-    const int tries = self.thumbnailTries[key].intValue;
-    if (tries < 0 || tries > 90) return; // in flight, or given up
-    self.thumbnailTries[key] = @(-1);
-    NSString* path = [NSString stringWithFormat:@"/api/v1/scenes/thumbnail?pack_id=%@&version=%@", Query(Str(scene[@"pack_id"])), Query(Str(scene[@"version"]))];
-    __weak MVLibraryController* weakSelf = self;
-    [self.api get:path
-             done:^(NSInteger status, id json, NSData* data) {
-                 (void)json;
-                 MVLibraryController* s = weakSelf;
-                 if (!s) return;
-                 if (status == 200 && data.length) {
-                     NSImage* image = [[NSImage alloc] initWithData:data];
-                     if (image) s.thumbnails[key] = image;
-                     s.thumbnailTries[key] = @(1000);
-                     [s.collection reloadData];
-                     [s restoreSelection];
-                     return;
-                 }
-                 if (status == 202) { // being rendered: ask again
-                     s.thumbnailTries[key] = @(tries + 1);
-                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                         if (s.window.isVisible) [s fetchThumbnail:scene];
-                         else s.thumbnailTries[key] = @(0);
-                     });
-                     return;
-                 }
-                 s.thumbnailTries[key] = @(1000); // cannot be made: keep the placeholder
-             }];
-}
-- (void)restoreSelection {
-    for (NSUInteger i = 0; i < self.scenes.count; ++i)
-        if (self.selectedKey && [SceneKey(self.scenes[i]) isEqualToString:self.selectedKey])
-            self.collection.selectionIndexPaths = [NSSet setWithObject:[NSIndexPath indexPathForItem:NSInteger(i) inSection:0]];
-}
-
-- (NSDictionary*)selectedScene {
-    for (NSDictionary* s in self.scenes)
-        if ([SceneKey(s) isEqualToString:self.selectedKey ?: @""]) return s;
-    return nil;
-}
-
-// The chosen scene: what it is, show it, favourite, trash, and its elements (photos).
-- (void)renderSceneDetail:(BOOL)selectionChanged {
-    NSDictionary* scene = [self selectedScene];
-    NSDictionary* pack = scene ? Dict(self.studioPacks[Str(scene[@"pack_id"])]) : nil;
-    NSString* signature = scene ? [NSString stringWithFormat:@"%@|%d|%d|%d|%@|%ld", SceneKey(scene), Bool(scene[@"active"]), Bool(pack[@"favorite"]),
-                                                             pack[@"trashed_at"] != nil && pack[@"trashed_at"] != NSNull.null, @(self.studioUp),
-                                                             self.detailItems ? (long)self.detailItems.count : -1L]
-                                : @"";
-    if (!selectionChanged && [signature isEqualToString:self.detailKey ?: @""]) return;
-    if (selectionChanged) self.detailItems = nil;
-    self.detailKey = signature;
-    NSStackView* d = self.sceneDetail;
-    ClearStack(d);
-    if (!scene) {
-        [d addArrangedSubview:Wrapping(@"風景を選ぶと、ここに詳しい情報と操作が出ます。ダブルクリックで表示します。", 270)];
-        return;
-    }
-    [d addArrangedSubview:Wrapping(SceneTitle(scene), 270)];
-    ((NSTextField*)d.arrangedSubviews.lastObject).font = [NSFont boldSystemFontOfSize:16];
-    NSString* problem = Str(scene[@"problem"]);
-    NSMutableArray* lines = [NSMutableArray array];
-    [lines addObject:problem.length ? [@"読めません：" stringByAppendingString:problem] : DepthText(scene)];
-    if (!Bool(scene[@"builtin"])) [lines addObject:[NSString stringWithFormat:@"%@（版 %@）", Str(scene[@"pack_id"]), Str(scene[@"version"])]];
-    NSString* origin = Str(scene[@"origin"]);
-    if (origin.length) [lines addObject:[@"出所：" stringByAppendingString:origin]];
-    if (pack && Num(pack[@"size_bytes"], 0) > 0) [lines addObject:[NSString stringWithFormat:@"大きさ：%.0f MB", Num(pack[@"size_bytes"], 0) / 1048576.0]];
-    if (Bool(scene[@"active"])) [lines addObject:@"いま窓に表示中"];
-    NSTextField* info = Wrapping([lines componentsJoinedByString:@"\n"], 270);
-    info.textColor = NSColor.secondaryLabelColor;
-    [d addArrangedSubview:info];
-    NSButton* show = [NSButton buttonWithTitle:@"この風景を表示" target:self action:@selector(showSelected:)];
-    show.keyEquivalent = @"\r";
-    show.enabled = !problem.length && !Bool(scene[@"active"]);
-    [d addArrangedSubview:show];
-    if (Bool(scene[@"builtin"])) return;
-    if (!self.studioUp || !pack) {
-        NSTextField* note = Wrapping(self.studioUp ? @"Studioのライブラリにない風景です" : @"お気に入り・ゴミ箱・要素の切替にはStudioが必要です", 270);
-        note.textColor = NSColor.tertiaryLabelColor;
-        [d addArrangedSubview:note];
-        return;
-    }
-    const BOOL trashed = pack[@"trashed_at"] && pack[@"trashed_at"] != NSNull.null;
-    NSButton* favourite = [NSButton buttonWithTitle:Bool(pack[@"favorite"]) ? @"★ お気に入りを外す" : @"☆ お気に入り" target:self action:@selector(toggleFavourite:)];
-    NSButton* trash = [NSButton buttonWithTitle:trashed ? @"ゴミ箱から戻す" : @"ゴミ箱へ" target:self action:@selector(toggleTrash:)];
-    [d addArrangedSubview:Row(@[ favourite, trash ])];
-    if (trashed) {
-        NSTextField* note = Wrapping(@"ゴミ箱の中です（30日後に消えます）", 270);
-        note.textColor = NSColor.systemOrangeColor;
-        [d addArrangedSubview:note];
-    }
-    // Elements (SPEC 5.9): only imported photos have them.
-    NSTextField* heading = Label(@"要素（動き・音）", 13, YES);
-    [d addArrangedSubview:heading];
-    if (!self.detailItems) {
-        [d addArrangedSubview:Label(@"読み込み中…", 12, NO)];
-        NSString* path = [NSString stringWithFormat:@"/studio/api/v1/library/%@/%@/items", Query(Str(scene[@"pack_id"])), Query(Str(scene[@"version"]))];
-        __weak MVLibraryController* weakSelf = self;
-        NSString* key = SceneKey(scene);
-        [self.api get:path
-                 done:^(NSInteger status, id json, NSData* data) {
-                     (void)data;
-                     MVLibraryController* s = weakSelf;
-                     if (![key isEqualToString:s.selectedKey ?: @""]) return;
-                     s.detailItems = status == 200 ? Arr(Dict(json)[@"items"]) : @[];
-                     [s renderSceneDetail:NO];
-                 }];
-        return;
-    }
-    if (!self.detailItems.count) {
-        NSTextField* none = Wrapping(@"要素の一覧はありません（写真の取込で作られます）", 270);
-        none.textColor = NSColor.tertiaryLabelColor;
-        [d addArrangedSubview:none];
-        return;
-    }
-    for (NSUInteger i = 0; i < self.detailItems.count; ++i) {
-        NSDictionary* it = Dict(self.detailItems[i]);
-        NSButton* box = [NSButton checkboxWithTitle:ItemText(it) target:self action:@selector(toggleSceneItem:)];
-        box.state = Bool(it[@"enabled"]) ? NSControlStateValueOn : NSControlStateValueOff;
-        box.enabled = Arr(it[@"motion"]).count + Arr(it[@"sound"]).count > 0;
-        box.tag = NSInteger(i);
-        [d addArrangedSubview:box];
-    }
-}
-
-- (void)activate:(NSDictionary*)scene {
-    if (!scene || Str(scene[@"problem"]).length) return;
-    NSMutableDictionary* body = [@{@"pack_id" : Str(scene[@"pack_id"])} mutableCopy];
-    if (!Bool(scene[@"builtin"])) body[@"version"] = @(Num(scene[@"version"], 1));
-    __weak MVLibraryController* weakSelf = self;
-    [self.api post:@"/api/v1/scenes/activate"
-              body:body
-              done:^(NSInteger status, id json, NSData* data) {
-                  (void)data;
-                  [weakSelf say:status == 202 ? [NSString stringWithFormat:@"%@ を準備しています", SceneTitle(scene)]
-                                              : [@"表示できませんでした：" stringByAppendingString:Failure(status, json)]];
-                  [weakSelf refresh];
-              }];
-}
-- (void)showSelected:(id)sender {
-    (void)sender;
-    [self activate:[self selectedScene]];
-}
-- (void)toggleFavourite:(id)sender {
-    (void)sender;
-    NSDictionary* scene = [self selectedScene];
-    NSDictionary* pack = Dict(self.studioPacks[Str(scene[@"pack_id"])]);
-    if (!pack) return;
-    NSString* path = [NSString stringWithFormat:@"/studio/api/v1/library/%@/meta", Query(Str(scene[@"pack_id"]))];
-    __weak MVLibraryController* weakSelf = self;
-    [self.api post:path
-              body:@{@"favorite" : @(!Bool(pack[@"favorite"]))}
-              done:^(NSInteger status, id json, NSData* data) {
-                  (void)data;
-                  if (status != 200) [weakSelf say:[@"できませんでした：" stringByAppendingString:Failure(status, json)]];
-                  [weakSelf refresh];
-              }];
-}
-- (void)toggleTrash:(id)sender {
-    (void)sender;
-    NSDictionary* scene = [self selectedScene];
-    NSDictionary* pack = Dict(self.studioPacks[Str(scene[@"pack_id"])]);
-    if (!pack) return;
-    const BOOL trashed = pack[@"trashed_at"] && pack[@"trashed_at"] != NSNull.null;
-    NSString* path = [NSString stringWithFormat:@"/studio/api/v1/library/%@/%@", Query(Str(scene[@"pack_id"])), trashed ? @"restore" : @"trash"];
-    __weak MVLibraryController* weakSelf = self;
-    void (^send)(void) = ^{
-        [weakSelf.api post:path
-                      body:@{}
-                      done:^(NSInteger status, id json, NSData* data) {
-                          (void)data;
-                          [weakSelf say:status == 200 ? (trashed ? @"ゴミ箱から戻しました" : @"ゴミ箱へ移しました（30日後に消えます）")
-                                                      : [@"できませんでした：" stringByAppendingString:Failure(status, json)]];
-                          [weakSelf refresh];
-                      }];
-    };
-    if (trashed) {
-        send();
-        return;
-    }
-    NSAlert* alert = [[NSAlert alloc] init];
-    alert.messageText = [NSString stringWithFormat:@"「%@」をゴミ箱へ移しますか？", SceneTitle(scene)];
-    alert.informativeText = @"30日間はゴミ箱から戻せます。";
-    [alert addButtonWithTitle:@"ゴミ箱へ"];
-    [alert addButtonWithTitle:@"やめる"];
-    [alert beginSheetModalForWindow:self.window
-                  completionHandler:^(NSModalResponse r) {
-                      if (r == NSAlertFirstButtonReturn) send();
-                  }];
-}
-- (void)toggleSceneItem:(NSButton*)box {
-    NSDictionary* scene = [self selectedScene];
-    if (!scene || NSUInteger(box.tag) >= self.detailItems.count) return;
-    NSDictionary* it = Dict(self.detailItems[NSUInteger(box.tag)]);
-    const BOOL want = box.state == NSControlStateValueOn;
-    NSString* path = [NSString stringWithFormat:@"/studio/api/v1/library/%@/%@/items", Query(Str(scene[@"pack_id"])), Query(Str(scene[@"version"]))];
-    __weak MVLibraryController* weakSelf = self;
-    [self.api post:path
-              body:@{Str(it[@"id"]) : @(want)}
-              done:^(NSInteger status, id json, NSData* data) {
-                  (void)data;
-                  MVLibraryController* s = weakSelf;
-                  if (status != 200) {
-                      box.state = want ? NSControlStateValueOff : NSControlStateValueOn;
-                      [s say:[@"切り替えられませんでした：" stringByAppendingString:Failure(status, json)]];
-                      return;
-                  }
-                  s.detailItems = Arr(Dict(json)[@"items"]);
-                  // Shown now: show it again so the change is seen and heard (SPEC 14.1).
-                  if (Bool(scene[@"active"])) [s activate:scene];
-              }];
-}
-
-#pragma mark import
-
-- (void)chooseFiles {
-    NSOpenPanel* panel = [NSOpenPanel openPanel];
-    panel.allowsMultipleSelection = YES;
-    panel.canChooseDirectories = NO;
-    panel.message = @"取り込む写真・動画・パノラマを選んでください";
-    panel.prompt = @"選ぶ";
-    [panel beginSheetModalForWindow:self.window
-                  completionHandler:^(NSModalResponse r) {
-                      if (r == NSModalResponseOK) [self importURLs:panel.URLs];
-                  }];
-}
-
-- (void)importURLs:(NSArray<NSURL*>*)urls {
-    static NSSet* const kExtensions = [NSSet setWithArray:@[ @"mp4", @"mov", @"m4v", @"mkv", @"webm", @"avi", @"jpg", @"jpeg", @"png", @"heic", @"heif", @"tif", @"tiff", @"webp" ]];
-    NSMutableArray* refused = [NSMutableArray array];
-    for (NSURL* u in urls) {
-        if (u.isFileURL && [kExtensions containsObject:u.pathExtension.lowercaseString]) [self.pending addObject:u];
-        else [refused addObject:u.lastPathComponent ?: @"?"];
-    }
-    if (refused.count) [self say:[@"写真・動画ではないので取り込みません：" stringByAppendingString:[refused componentsJoinedByString:@"、"]]];
-    if (!self.window.attachedSheet) [self nextRights];
-}
-
-// The rights confirmation for the next file (SPEC 15.5): never skipped.
-- (void)nextRights {
-    if (!self.pending.count || self.window.attachedSheet) return;
-    if (!self.studioUp) { // not known yet (the window just opened), or down: ask once more
-        __weak MVLibraryController* weakSelf = self;
-        [self.api get:@"/studio/api/v1/status"
-                 done:^(NSInteger status, id json, NSData* data) {
-                     (void)data;
-                     MVLibraryController* s = weakSelf;
-                     s.studioUp = status == 200 && Dict(json);
-                     s.studioStatus = s.studioUp ? json : nil;
-                     [s studioArrived];
-                     if (s.studioUp) [s nextRights];
-                     else {
-                         [s say:@"Studioが起動していないので取り込めません"];
-                         [s.pending removeAllObjects];
-                     }
-                 }];
-        return;
-    }
-    NSURL* file = self.pending.firstObject;
-    [self.pending removeObjectAtIndex:0];
-    NSWindow* sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 600, 420) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
-    NSStackView* form = [[NSStackView alloc] init];
-    form.orientation = NSUserInterfaceLayoutOrientationVertical;
-    form.alignment = NSLayoutAttributeLeading;
-    form.spacing = 10;
-    form.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
-    form.translatesAutoresizingMaskIntoConstraints = NO;
-    [sheet.contentView addSubview:form];
-    [NSLayoutConstraint activateConstraints:@[
-        [form.leadingAnchor constraintEqualToAnchor:sheet.contentView.leadingAnchor],
-        [form.trailingAnchor constraintEqualToAnchor:sheet.contentView.trailingAnchor],
-        [form.topAnchor constraintEqualToAnchor:sheet.contentView.topAnchor],
-        [form.bottomAnchor constraintLessThanOrEqualToAnchor:sheet.contentView.bottomAnchor],
-    ]];
-    [form addArrangedSubview:Label(@"取り込む素材の権利の確認", 15, YES)];
-    [form addArrangedSubview:Label(file.lastPathComponent, 12, NO)];
-    NSPopUpButton* origin = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [origin addItemsWithTitles:@[ @"自分で撮影した素材", @"利用の許諾を得た素材" ]];
-    NSTextField* author = [NSTextField textFieldWithString:NSFullUserName() ?: @""];
-    NSTextField* license = [NSTextField textFieldWithString:@"自分で撮影"];
-    NSTextField* url = [NSTextField textFieldWithString:@""];
-    NSTextField* title = [NSTextField textFieldWithString:@""];
-    author.placeholderString = @"撮影者・作者";
-    license.placeholderString = @"利用条件（例：自分で撮影、CC BY 4.0）";
-    url.placeholderString = @"出典のURL（任意）";
-    title.placeholderString = @"風景の名前（任意）";
-    for (NSTextField* f in @[ author, license, url, title ]) [f.widthAnchor constraintEqualToConstant:330].active = YES;
-    __block NSPopUpButton* originRef = origin;
-    __block NSTextField* licenseRef = license;
-    NSGridView* grid = [NSGridView gridViewWithViews:@[
-        @[ Label(@"素材", 12, NO), origin ], @[ Label(@"撮影者・作者", 12, NO), author ], @[ Label(@"利用条件", 12, NO), license ],
-        @[ Label(@"出典URL", 12, NO), url ], @[ Label(@"名前", 12, NO), title ]
-    ]];
-    grid.rowSpacing = 8;
-    grid.columnSpacing = 10;
-    [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
-    [form addArrangedSubview:grid];
-    NSButton* confirmed = [NSButton checkboxWithTitle:@"この素材を使ってよいことを確認しました" target:nil action:nil];
-    [form addArrangedSubview:confirmed];
-    NSTextField* why = Wrapping(@"自分で撮影した物か、利用の許諾がある物だけを取り込めます。作者と利用条件はパックの来歴に残ります。", 540);
-    why.textColor = NSColor.secondaryLabelColor;
-    [form addArrangedSubview:why];
-    NSTextField* problem = Label(@"", 12, NO);
-    problem.textColor = NSColor.systemRedColor;
-    [form addArrangedSubview:problem];
-    __weak MVLibraryController* weakSelf = self;
-    __weak NSWindow* weakSheet = sheet;
-    NSButton* cancel = [NSButton buttonWithTitle:@"やめる" target:nil action:nil];
-    cancel.keyEquivalent = @"\033";
-    NSButton* ok = [NSButton buttonWithTitle:@"取り込む" target:nil action:nil];
-    ok.keyEquivalent = @"\r";
-    NSStackView* buttons = Row(@[ cancel, ok ]);
-    [form addArrangedSubview:buttons];
-    [buttons.trailingAnchor constraintEqualToAnchor:form.trailingAnchor constant:-20].active = YES;
-    // Blocks as button actions: a small target object keeps each alive with the sheet.
-    void (^onOrigin)(void) = ^{
-        if (originRef.indexOfSelectedItem == 0 && licenseRef.stringValue.length == 0) licenseRef.stringValue = @"自分で撮影";
-        if (originRef.indexOfSelectedItem == 1 && [licenseRef.stringValue isEqualToString:@"自分で撮影"]) licenseRef.stringValue = @"";
-    };
-    void (^onCancel)(void) = ^{
-        [weakSelf.window endSheet:weakSheet returnCode:NSModalResponseCancel];
-    };
-    void (^onOk)(void) = ^{
-        if (confirmed.state != NSControlStateValueOn) {
-            problem.stringValue = @"素材を使ってよいことを確認してください";
-            return;
-        }
-        NSString* a = [author.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        NSString* u = [url.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        NSString* l = [license.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        if (!a.length && !u.length) {
-            problem.stringValue = @"撮影者・作者か出典URLを入れてください";
-            return;
-        }
-        if (!l.length) {
-            problem.stringValue = @"利用条件を入れてください（自分で撮影した物なら「自分で撮影」）";
-            return;
-        }
-        NSDictionary* rights = @{@"confirmed" : @YES, @"author" : a, @"url" : u, @"license" : l,
-                                 @"origin" : originRef.indexOfSelectedItem == 0 ? @"own_recording" : @"licensed"};
-        NSString* t = [title.stringValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-        NSDictionary* params = t.length ? @{@"title" : t} : @{};
-        [weakSelf.window endSheet:weakSheet returnCode:NSModalResponseOK];
-        [weakSelf startImport:file rights:rights params:params];
-    };
-    OnAction(origin, onOrigin);
-    OnAction(cancel, onCancel);
-    OnAction(ok, onOk);
-    sheet.initialFirstResponder = author;
-    [self.window beginSheet:sheet
-          completionHandler:^(NSModalResponse r) {
-              (void)r;
-              dispatch_async(dispatch_get_main_queue(), ^{
-                  [weakSelf nextRights];
-              });
-          }];
-}
-
-// The file goes into the Studio's import folder (a copy; the original stays), then the import starts.
-- (void)startImport:(NSURL*)file rights:(NSDictionary*)rights params:(NSDictionary*)params {
-    NSString* folder = Str(self.studioStatus[@"import_dir"]);
-    if (!folder.length) {
-        [self say:@"Studioの取込フォルダーが分かりません"];
-        return;
-    }
-    [self say:[NSString stringWithFormat:@"%@ を取込フォルダーへコピーしています…", file.lastPathComponent]];
-    self.tabs.selectedSegment = 1;
-    [self tabChanged:self.tabs];
-    __weak MVLibraryController* weakSelf = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSFileManager* fm = NSFileManager.defaultManager;
-        [fm createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
-        NSString* stem = file.lastPathComponent.stringByDeletingPathExtension, *ext = file.pathExtension;
-        NSString* name = file.lastPathComponent;
-        for (int k = 2; [fm fileExistsAtPath:[folder stringByAppendingPathComponent:name]]; ++k)
-            name = [NSString stringWithFormat:@"%@ %d.%@", stem, k, ext];
-        NSError* error = nil;
-        const BOOL copied = [fm copyItemAtURL:file toURL:[NSURL fileURLWithPath:[folder stringByAppendingPathComponent:name]] error:&error];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            MVLibraryController* s = weakSelf;
-            if (!copied) {
-                [s say:[@"コピーできませんでした：" stringByAppendingString:error.localizedDescription ?: @"?"]];
-                return;
-            }
-            [s.api post:@"/studio/api/v1/imports"
-                   body:@{@"candidate" : name, @"rights" : rights, @"params" : params}
-                   done:^(NSInteger status, id json, NSData* data) {
-                       (void)data;
-                       if (status == 201) {
-                           s.selectedJob = Str(Dict(json)[@"id"]);
-                           [s say:[NSString stringWithFormat:@"%@ の取込を始めました", name]];
-                       } else
-                           [s say:[@"取込を始められませんでした：" stringByAppendingString:Failure(status, json)]];
-                       [s refresh];
-                   }];
-        });
-    });
-}
-
-#pragma mark jobs
-
-- (void)jobsArrived {
-    [self.jobsTable reloadData];
-    NSInteger row = -1;
-    for (NSUInteger i = 0; i < self.jobs.count; ++i)
-        if ([Str(self.jobs[i][@"id"]) isEqualToString:self.selectedJob ?: @""]) row = NSInteger(i);
-    if (row < 0 && self.jobs.count && !self.selectedJob) {
-        row = 0;
-        self.selectedJob = Str(self.jobs[0][@"id"]);
-    }
-    if (row >= 0) [self.jobsTable selectRowIndexes:[NSIndexSet indexSetWithIndex:NSUInteger(row)] byExtendingSelection:NO];
-    [self renderJobDetail];
-}
-- (NSInteger)numberOfRowsInTableView:(NSTableView*)table {
-    (void)table;
-    return NSInteger(self.jobs.count);
-}
-- (NSView*)tableView:(NSTableView*)table viewForTableColumn:(NSTableColumn*)column row:(NSInteger)row {
-    (void)column;
-    NSTextField* cell = [table makeViewWithIdentifier:@"jobcell" owner:self];
-    if (!cell) {
-        cell = [NSTextField labelWithString:@""];
-        cell.identifier = @"jobcell";
-        cell.maximumNumberOfLines = 2;
-        cell.lineBreakMode = NSLineBreakByTruncatingTail;
-    }
-    NSDictionary* job = Dict(self.jobs[NSUInteger(row)]);
-    NSString* state = StateLabels()[Str(job[@"state"])] ?: Str(job[@"state"]);
-    NSString* stage = StageLabels()[Str(job[@"stage"])];
-    if ([@[ @"running", @"suspended" ] containsObject:Str(job[@"state"])] && stage) state = [NSString stringWithFormat:@"%@（%@）", state, stage];
-    NSMutableAttributedString* text = [[NSMutableAttributedString alloc] initWithString:Str(Dict(job[@"source"])[@"name"])
-                                                                            attributes:@{NSFontAttributeName : [NSFont boldSystemFontOfSize:12]}];
-    [text appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:state]
-                                                                 attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:11],
-                                                                              NSForegroundColorAttributeName : NSColor.secondaryLabelColor}]];
-    cell.attributedStringValue = text;
-    return cell;
-}
-- (void)tableViewSelectionDidChange:(NSNotification*)note {
-    (void)note;
-    const NSInteger row = self.jobsTable.selectedRow;
-    if (row >= 0 && NSUInteger(row) < self.jobs.count) {
-        self.selectedJob = Str(self.jobs[NSUInteger(row)][@"id"]);
-        [self renderJobDetail];
-    }
-}
-- (NSDictionary*)job:(NSString*)jobId {
-    for (NSDictionary* j in self.jobs)
-        if ([Str(j[@"id"]) isEqualToString:jobId ?: @""]) return j;
-    return nil;
-}
-
-- (void)renderJobDetail {
-    NSDictionary* job = [self job:self.selectedJob];
-    NSString* signature = job ? [NSString stringWithFormat:@"%@|%@|%@|%@", Str(job[@"id"]), Str(job[@"state"]), Str(job[@"stage"]), Str(job[@"updated_at"])]
-                              : (self.studioUp ? @"none" : @"down");
-    if ([signature isEqualToString:self.jobSignature ?: @""]) return;
-    self.jobSignature = signature;
-    NSStackView* d = self.jobDetail;
-    ClearStack(d);
-    if (!job) {
-        [d addArrangedSubview:Wrapping(self.studioUp ? @"上の枠にファイルをドロップすると取込が始まります。進み具合とプレビューがここに出ます。"
-                                                     : @"Studioが起動していません。",
-                                       560)];
-        return;
-    }
-    NSString* state = Str(job[@"state"]);
-    [d addArrangedSubview:Label(Str(Dict(job[@"source"])[@"name"]), 15, YES)];
-    NSMutableString* line = [NSMutableString stringWithString:StateLabels()[state] ?: state];
-    NSString* stage = StageLabels()[Str(job[@"stage"])];
-    if ([@[ @"running", @"suspended", @"queued" ] containsObject:state] && stage) [line appendFormat:@"（%@）", stage];
-    if (Str(job[@"reason"]).length && [@[ @"failed", @"cancelled", @"rejected", @"suspended" ] containsObject:state]) [line appendFormat:@"　%@", Str(job[@"reason"])];
-    NSTextField* stateLine = Wrapping(line, 560);
-    stateLine.textColor = NSColor.secondaryLabelColor;
-    [d addArrangedSubview:stateLine];
-    if ([@[ @"queued", @"running", @"suspended" ] containsObject:state]) {
-        NSProgressIndicator* spinner = [[NSProgressIndicator alloc] init];
-        spinner.style = NSProgressIndicatorStyleBar;
-        spinner.indeterminate = YES;
-        [spinner.widthAnchor constraintEqualToConstant:320].active = YES;
-        [spinner startAnimation:nil];
-        [d addArrangedSubview:spinner];
-    }
-    if ([state isEqualToString:@"needs_decision"]) [self addDecision:job to:d];
-    if ([state isEqualToString:@"preview_ready"]) [self addPreview:job to:d];
-    NSMutableArray* buttons = [NSMutableArray array];
-    if ([@[ @"queued", @"running", @"suspended", @"needs_decision" ] containsObject:state])
-        [buttons addObject:[NSButton buttonWithTitle:@"取消" target:self action:@selector(cancelJob:)]];
-    if ([state isEqualToString:@"installed"] && Dict(job[@"result"])[@"pack_id"])
-        [buttons addObject:[NSButton buttonWithTitle:@"この風景を表示" target:self action:@selector(showInstalled:)]];
-    if (buttons.count) [d addArrangedSubview:Row(buttons)];
-}
-
-// What the import asks (loop length, the front of a 360 video, a photo's kind, failed image checks).
-- (void)addDecision:(NSDictionary*)job to:(NSStackView*)d {
-    NSDictionary* decision = Dict(job[@"decision"]);
-    [d addArrangedSubview:Wrapping(Str(decision[@"message"]), 560)];
-    NSMutableArray* rows = [NSMutableArray array];
-    NSMutableDictionary* inputs = [NSMutableDictionary dictionary];
-    NSDictionary* choices = Dict(decision[@"choices"]);
-    for (id f in Arr(decision[@"fields"])) {
-        NSString* field = Str(f);
-        id value = Dict(decision[@"defaults"])[field];
-        NSView* input = nil;
-        if (Arr(choices[field]).count) {
-            NSPopUpButton* popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-            for (id c in Arr(choices[field])) {
-                [popup addItemWithTitle:ChoiceLabels()[Str(c)] ?: Str(c)];
-                popup.lastItem.representedObject = Str(c);
-                if ([Str(c) isEqualToString:Str(value)]) [popup selectItem:popup.lastItem];
-            }
-            input = popup;
-        } else {
-            NSTextField* text = [NSTextField textFieldWithString:value ? Str(value) : @""];
-            [text.widthAnchor constraintEqualToConstant:120].active = YES;
-            input = text;
-        }
-        inputs[field] = input;
-        [rows addObject:@[ Label(FieldLabels()[field] ?: field, 12, NO), input ]];
-    }
-    if (rows.count) [d addArrangedSubview:[NSGridView gridViewWithViews:rows]];
-    for (NSDictionary* c in Arr(decision[@"checks"]))
-        [d addArrangedSubview:Label([NSString stringWithFormat:@"・%@：%.3g（基準 %@）", Str(c[@"name"]), Num(c[@"value"], 0), Str(c[@"threshold"])], 12, NO)];
-    NSButton* go = [NSButton buttonWithTitle:@"この内容で続ける" target:nil action:nil];
-    __weak MVLibraryController* weakSelf = self;
-    NSString* jobId = Str(job[@"id"]);
-    OnAction(go, ^{
-        NSMutableDictionary* values = [NSMutableDictionary dictionary];
-        for (NSString* field in inputs) {
-            id input = inputs[field];
-            if ([input isKindOfClass:NSPopUpButton.class]) values[field] = Str([input selectedItem].representedObject);
-            else if ([input stringValue].length) values[field] = @([input stringValue].doubleValue);
-        }
-        [weakSelf postJob:jobId action:@"decision" body:values done:nil];
-    });
-    [d addArrangedSubview:go];
-}
-
-// The preview from the centre and the quality, the elements, approve or discard.
-- (void)addPreview:(NSDictionary*)job to:(NSStackView*)d {
-    NSDictionary* r = Dict(job[@"result"]);
-    NSString* jobId = Str(job[@"id"]);
-    [d addArrangedSubview:Label([NSString stringWithFormat:@"%@（%@）", Str(r[@"title"]), Str(r[@"depth_level"])], 13, YES)];
-    NSArray* points = Arr(Dict(r[@"previews"])[@"p7"]);
-    NSDictionary* point = nil;
-    for (NSDictionary* p in points)
-        if ([Str(p[@"name"]) isEqualToString:@"center"]) point = p;
-    if (!point && points.count) point = Dict(points[0]);
-    if (point && Arr(point[@"surfaces"]).count) {
-        NSImageView* image = [[NSImageView alloc] init];
-        image.imageScaling = NSImageScaleProportionallyUpOrDown;
-        [image.widthAnchor constraintEqualToConstant:520].active = YES;
-        [image.heightAnchor constraintEqualToConstant:320].active = YES;
-        [d addArrangedSubview:image];
-        NSString* path = [NSString stringWithFormat:@"/studio/api/v1/jobs/%@/preview/p7/%@/%@.png", Query(jobId), Query(Str(point[@"name"])),
-                                                    Query(Str(Arr(point[@"surfaces"])[0]))];
-        [self.api get:path
-                 done:^(NSInteger status, id json, NSData* data) {
-                     (void)json;
-                     if (status == 200) image.image = [[NSImage alloc] initWithData:data];
-                 }];
-    }
-    NSDictionary* q = Dict(r[@"quality"]);
-    NSMutableArray* lines = [NSMutableArray array];
-    if (q[@"coverage_ratio"])
-        [lines addObject:[NSString stringWithFormat:@"被覆率 %.0f%%（視差あり %.0f%%）", 100 * Num(q[@"coverage_ratio"], 0), 100 * Num(q[@"parallax_coverage_ratio"], 0)]];
-    if (r[@"hfov_deg"]) [lines addObject:[NSString stringWithFormat:@"水平画角 %.1f°", Num(r[@"hfov_deg"], 0)]];
-    if (r[@"loop_s"]) [lines addObject:[NSString stringWithFormat:@"ループ %.1f 秒", Num(r[@"loop_s"], 0)]];
-    if (lines.count) {
-        NSTextField* quality = Wrapping([lines componentsJoinedByString:@"　"], 560);
-        quality.textColor = NSColor.secondaryLabelColor;
-        [d addArrangedSubview:quality];
-    }
-    NSArray* items = Arr(r[@"scene_items"]);
-    if (items.count) {
-        [d addArrangedSubview:Label(@"要素（動き・音）", 13, YES)];
-        for (NSDictionary* it in items) {
-            NSButton* box = [NSButton checkboxWithTitle:ItemText(Dict(it)) target:nil action:nil];
-            box.state = Bool(it[@"enabled"]) ? NSControlStateValueOn : NSControlStateValueOff;
-            box.enabled = Arr(it[@"motion"]).count + Arr(it[@"sound"]).count > 0;
-            __weak MVLibraryController* weakSelf = self;
-            __weak NSButton* weakBox = box;
-            NSString* itemId = Str(it[@"id"]);
-            OnAction(box, ^{
-                const BOOL want = weakBox.state == NSControlStateValueOn;
-                [weakSelf postJob:jobId
-                           action:@"items"
-                             body:@{itemId : @(want)}
-                             done:^(BOOL ok) {
-                                 if (!ok) weakBox.state = want ? NSControlStateValueOff : NSControlStateValueOn;
-                             }];
-            });
-            [d addArrangedSubview:box];
-        }
-    }
-    NSButton* approve = [NSButton buttonWithTitle:@"承認して表示" target:self action:@selector(approveJob:)];
-    approve.keyEquivalent = @"\r";
-    NSButton* discard = [NSButton buttonWithTitle:@"破棄" target:self action:@selector(discardJob:)];
-    [d addArrangedSubview:Row(@[ approve, discard ])];
-}
-
-- (void)postJob:(NSString*)jobId action:(NSString*)action body:(NSDictionary*)body done:(void (^)(BOOL))done {
-    NSString* path = [NSString stringWithFormat:@"/studio/api/v1/jobs/%@/%@", Query(jobId), action];
-    __weak MVLibraryController* weakSelf = self;
-    [self.api post:path
-              body:body ?: @{}
-              done:^(NSInteger status, id json, NSData* data) {
-                  (void)data;
-                  MVLibraryController* s = weakSelf;
-                  const BOOL ok = status == 200;
-                  if (!ok) [s say:[@"できませんでした：" stringByAppendingString:Failure(status, json)]];
-                  if (ok && [action isEqualToString:@"approve"]) {
-                      NSDictionary* r = Dict(Dict(json)[@"result"]);
-                      if (r[@"pack_id"]) [s activate:@{@"pack_id" : Str(r[@"pack_id"]), @"version" : Str(r[@"version"]), @"title" : Str(r[@"title"])}];
-                  }
-                  if (done) done(ok);
-                  s.jobSignature = nil;
-                  [s refresh];
-              }];
-}
-- (void)cancelJob:(id)sender {
-    (void)sender;
-    [self postJob:self.selectedJob action:@"cancel" body:nil done:nil];
-}
-- (void)approveJob:(id)sender {
-    (void)sender;
-    [self postJob:self.selectedJob action:@"approve" body:nil done:nil];
-}
-- (void)discardJob:(id)sender {
-    (void)sender;
-    [self postJob:self.selectedJob action:@"discard" body:nil done:nil];
-}
-- (void)showInstalled:(id)sender {
-    (void)sender;
-    NSDictionary* r = Dict([self job:self.selectedJob][@"result"]);
-    if (r[@"pack_id"]) [self activate:@{@"pack_id" : Str(r[@"pack_id"]), @"version" : Str(r[@"version"]), @"title" : Str(r[@"title"])}];
-}
-
-@end
 
 #pragma mark - the menus, the control strip and the corner labels
 
@@ -1381,12 +265,6 @@ static NSString* SceneKey(NSDictionary* scene) {
         }
         completionHandler:nil];
 }
-@end
-
-// A round button of the strip (44 pt): clear or filled, a faint fill under the pointer.
-@interface MVRoundButton : NSButton
-@property(nonatomic, strong) NSColor* fill; // nil: clear
-@property(nonatomic, strong) NSColor* hoverFill;
 @end
 
 @implementation MVRoundButton {
@@ -1417,14 +295,20 @@ static NSString* SceneKey(NSDictionary* scene) {
     _fill = fill;
     [self paint];
 }
+- (void)setRim:(NSColor*)rim {
+    _rim = rim;
+    [self paint];
+}
 - (void)paint {
     NSColor* c = _inside ? (self.hoverFill ?: self.fill) : self.fill;
     self.layer.backgroundColor = (c ?: NSColor.clearColor).CGColor;
+    self.layer.borderColor = self.rim.CGColor;
+    self.layer.borderWidth = self.rim ? 1 : 0;
 }
 @end
 
 // The strip's symbols, made once each (the strip is refreshed at 10 Hz while it shows).
-static NSImage* Glyph(NSString* name, CGFloat points) {
+NSImage* Glyph(NSString* name, CGFloat points) {
     static NSMutableDictionary<NSString*, NSImage*>* made = [NSMutableDictionary dictionary];
     NSString* key = [NSString stringWithFormat:@"%@@%g", name, points];
     NSImage* image = made[key];
@@ -1435,11 +319,11 @@ static NSImage* Glyph(NSString* name, CGFloat points) {
     }
     return image;
 }
-static void Relabel(NSControl* control, NSString* label) {
+void Relabel(NSControl* control, NSString* label) {
     control.toolTip = label;
     control.accessibilityLabel = label;
 }
-static MVRoundButton* RoundButton(NSString* symbol, CGFloat points, NSString* label, id target, SEL action) {
+MVRoundButton* RoundButton(NSString* symbol, CGFloat points, NSString* label, id target, SEL action) {
     MVRoundButton* b = [MVRoundButton buttonWithImage:Glyph(symbol, points) target:target action:action];
     b.bordered = NO;
     b.imagePosition = NSImageOnly;
@@ -1460,7 +344,7 @@ static NSView* Divider(void) {
     [v.heightAnchor constraintEqualToConstant:theme::kStripDividerHeight].active = YES;
     return v;
 }
-static NSTextField* ThemeLabel(NSFont* font, NSColor* colour) {
+NSTextField* ThemeLabel(NSFont* font, NSColor* colour) {
     NSTextField* l = [NSTextField labelWithString:@""];
     l.font = font;
     l.textColor = colour;
@@ -1478,15 +362,12 @@ static void SetSceneText(NSTextField* label, NSString* text, NSColor* colour, BO
             attributes:@{NSFontAttributeName : theme::mono(theme::kLabelSize), NSForegroundColorAttributeName : colour, NSShadowAttributeName : halo}];
     if (![label.attributedStringValue isEqualToAttributedString:s]) label.attributedStringValue = s;
 }
-static std::string Utf8(NSString* s) {
-    const char* c = s.UTF8String;
-    return c ? c : "";
+id LayerImage(NSImage* image) {
+    return image ? [image layerContentsForContentsScale:[image recommendedLayerContentsScale:2]] : nil;
 }
-static NSString* NS(const std::string& s) {
-    return [NSString stringWithUTF8String:s.c_str()] ?: @"";
-}
+
 // The mean luma of a picture, drawn small (the shown scene's thumbnail: light or dark labels).
-static double MeanLuma(NSImage* image) {
+double MeanLuma(NSImage* image) {
     if (!image) return 0.5;
     const int w = 32, h = 24;
     NSBitmapImageRep* rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
@@ -1579,6 +460,7 @@ static double MeanLuma(NSImage* image) {
 // red under the ink, each moved sideways by a share of the amount.
 @interface MVLogoView : NSView
 @property(nonatomic) BOOL dark;
+- (instancetype)initWithSize:(CGFloat)size tracking:(CGFloat)trackingEm;
 - (void)setAberration:(double)points;
 @end
 @implementation MVLogoView {
@@ -1586,9 +468,15 @@ static double MeanLuma(NSImage* image) {
     CATextLayer* _red;
     CATextLayer* _ink;
     NSSize _size;
+    CGFloat _points, _tracking;
 }
 - (instancetype)initWithFrame:(NSRect)frame {
-    if ((self = [super initWithFrame:frame])) {
+    return [self initWithSize:theme::kLogoSize tracking:theme::kLogoTrackingEm];
+}
+- (instancetype)initWithSize:(CGFloat)size tracking:(CGFloat)trackingEm {
+    if ((self = [super initWithFrame:NSZeroRect])) {
+        _points = size;
+        _tracking = trackingEm;
         self.layer = [CALayer layer]; // layer-hosting: the text layers are ours
         self.wantsLayer = YES;
         _blue = [self textLayer];
@@ -1611,8 +499,8 @@ static double MeanLuma(NSImage* image) {
 - (NSAttributedString*)word:(NSColor*)colour {
     // CATextLayer draws with Core Text: the colour under its own key.
     return [[NSAttributedString alloc] initWithString:@"Madoverse"
-                                           attributes:@{NSFontAttributeName : theme::display(theme::kLogoSize),
-                                                        NSKernAttributeName : @(theme::kLogoTrackingEm * theme::kLogoSize),
+                                           attributes:@{NSFontAttributeName : theme::display(_points),
+                                                        NSKernAttributeName : @(_tracking * _points),
                                                         (__bridge NSString*)kCTForegroundColorAttributeName : (__bridge id)colour.CGColor}];
 }
 - (void)paint {
@@ -1680,6 +568,265 @@ static void Snapshot(NSView* v, NSString* file) {
     [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file atomically:YES];
 }
 
+@implementation MVSwitch
+- (NSSize)intrinsicContentSize {
+    return NSMakeSize(theme::kSwitchWidth, theme::kSwitchHeight);
+}
+- (BOOL)acceptsFirstMouse:(NSEvent*)event {
+    (void)event;
+    return YES;
+}
+- (void)setOn:(BOOL)on {
+    if (on == _on) return;
+    _on = on;
+    [self setNeedsDisplay:YES];
+}
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    [self setNeedsDisplay:YES];
+}
+- (void)drawRect:(NSRect)rect {
+    (void)rect;
+    const NSRect track = NSMakeRect(0, std::round((NSHeight(self.bounds) - theme::kSwitchHeight) / 2), theme::kSwitchWidth, theme::kSwitchHeight);
+    const CGFloat alpha = self.enabled ? 1 : 0.4;
+    [[(self.on ? theme::accent() : theme::switchOff()) colorWithAlphaComponent:alpha] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:track xRadius:theme::kSwitchHeight / 2 yRadius:theme::kSwitchHeight / 2] fill];
+    const CGFloat inset = (theme::kSwitchHeight - theme::kSwitchKnob) / 2;
+    const NSRect knob = NSMakeRect(self.on ? NSMaxX(track) - inset - theme::kSwitchKnob : NSMinX(track) + inset, NSMinY(track) + inset, theme::kSwitchKnob,
+                                   theme::kSwitchKnob);
+    [[NSColor colorWithWhite:1 alpha:alpha] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:knob] fill];
+}
+- (void)toggle {
+    if (!self.enabled) return;
+    self.on = !self.on;
+    [self sendAction:self.action to:self.target];
+}
+- (void)mouseDown:(NSEvent*)event {
+    (void)event;
+    [self toggle];
+}
+- (NSString*)accessibilityRole {
+    return NSAccessibilityCheckBoxRole;
+}
+- (id)accessibilityValue {
+    return @(self.on);
+}
+- (BOOL)accessibilityPerformPress {
+    [self toggle];
+    return YES;
+}
+- (BOOL)isAccessibilityElement {
+    return YES;
+}
+@end
+
+MVSwitch* Switch(BOOL on, NSString* label, void (^changed)(BOOL)) {
+    MVSwitch* s = [[MVSwitch alloc] initWithFrame:NSMakeRect(0, 0, theme::kSwitchWidth, theme::kSwitchHeight)];
+    s.on = on;
+    s.accessibilityLabel = label;
+    __weak MVSwitch* weak = s;
+    OnAction(s, ^{
+        if (changed) changed(weak.on);
+    });
+    return s;
+}
+
+// A row of the menu bar item's menu drawn by us (ui-design-brief.md 4.2): it highlights with the
+// menu's own tracking and, clicked, closes the menu and acts.
+@interface MVMenuRow : NSView
+@property(nonatomic, copy) void (^action)(void);
+@property(nonatomic) BOOL current; // the shown scene: a faint ground
+@end
+@implementation MVMenuRow
+- (void)drawRect:(NSRect)rect {
+    (void)rect;
+    const BOOL lit = self.action && self.enclosingMenuItem.isHighlighted;
+    if (!lit && !self.current) return;
+    [theme::hover() setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, theme::kMenuInset, 0) xRadius:theme::kMenuRowRadius
+                                     yRadius:theme::kMenuRowRadius] fill];
+}
+- (void)mouseUp:(NSEvent*)event {
+    (void)event;
+    if (!self.action) return;
+    [self.enclosingMenuItem.menu cancelTracking];
+    void (^action)(void) = self.action;
+    dispatch_async(dispatch_get_main_queue(), action); // after the menu has gone
+}
+@end
+
+static NSMenuItem* ViewItem(NSView* view) {
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"" action:nil keyEquivalent:@""];
+    view.frame = NSMakeRect(0, 0, theme::kMenuWidth, NSHeight(view.frame));
+    item.view = view;
+    return item;
+}
+// Pins a view inside a menu row at the row's padding, vertically centred.
+static void Fill(NSView* row, NSView* content) {
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:content];
+    [NSLayoutConstraint activateConstraints:@[
+        [content.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:theme::kMenuInset + theme::kMenuPadding],
+        [content.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-(theme::kMenuInset + theme::kMenuPadding)],
+        [content.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+    ]];
+}
+
+// The picture of a scene, or a stand-in in the accent (the design's flat landscape) without one.
+NSImage* SceneImage(NSImage* thumbnail, NSSize size, CGFloat radius) {
+    return [NSImage imageWithSize:size
+                          flipped:NO
+                   drawingHandler:^BOOL(NSRect r) {
+                       [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] addClip];
+                       if (thumbnail) {
+                           // Fill, keeping the aspect ratio.
+                           const NSSize t = thumbnail.size;
+                           const CGFloat k = std::max(r.size.width / std::max<CGFloat>(t.width, 1), r.size.height / std::max<CGFloat>(t.height, 1));
+                           const NSSize d = NSMakeSize(t.width * k, t.height * k);
+                           [thumbnail drawInRect:NSMakeRect(NSMidX(r) - d.width / 2, NSMidY(r) - d.height / 2, d.width, d.height)];
+                           return YES;
+                       }
+                       [theme::paperBlue() setFill];
+                       NSRectFill(r);
+                       NSBezierPath* far = [NSBezierPath bezierPath];
+                       [far moveToPoint:NSMakePoint(0, r.size.height * 0.3)];
+                       [far lineToPoint:NSMakePoint(r.size.width * 0.5, r.size.height * 0.72)];
+                       [far lineToPoint:NSMakePoint(r.size.width, r.size.height * 0.34)];
+                       [far lineToPoint:NSMakePoint(r.size.width, 0)];
+                       [far lineToPoint:NSMakePoint(0, 0)];
+                       [theme::accentLight() setFill];
+                       [far fill];
+                       [theme::accentDeep() setFill];
+                       NSRectFill(NSMakeRect(0, 0, r.size.width, r.size.height * 0.14));
+                       return YES;
+                   }];
+}
+
+// The menu bar's mark (Menu.dc.html): a ring with a dot, a template image.
+static NSImage* StatusMark(void) {
+    NSImage* image = [NSImage imageWithSize:NSMakeSize(18, 18)
+                                    flipped:YES
+                             drawingHandler:^BOOL(NSRect r) {
+                                 (void)r;
+                                 const CGFloat k = 18.0 / 24; // the design's 24-unit box
+                                 NSBezierPath* ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect((12 - 8.5) * k, (12 - 8.5) * k, 17 * k, 17 * k)];
+                                 ring.lineWidth = 1.8 * k;
+                                 [NSColor.blackColor set];
+                                 [ring stroke];
+                                 [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect((14 - 3) * k, (10 - 3) * k, 6 * k, 6 * k)] fill];
+                                 return YES;
+                             }];
+    [image setTemplate:YES]; // `template` is a C++ keyword
+    image.accessibilityDescription = @"Madoverse";
+    return image;
+}
+
+
+// A full-screen panel over the display that takes the keyboard (the mode screen, Home): borderless
+// panels cannot become the key window unless they say so.
+@interface MVKeyPanel : MVOverlayPanel
+@end
+@implementation MVKeyPanel
+- (BOOL)canBecomeKeyWindow {
+    return YES;
+}
+@end
+
+// The root of such a panel: its keys go to a block (YES: taken).
+@interface MVKeyView : MVFlippedView
+@property(nonatomic, copy) BOOL (^onKey)(NSEvent*);
+@end
+@implementation MVKeyView
+- (BOOL)acceptsFirstResponder {
+    return YES;
+}
+- (void)keyDown:(NSEvent*)event {
+    if (!(self.onKey && self.onKey(event))) [super keyDown:event];
+}
+@end
+
+// One item of Home's menu (Home.dc.html): its number, label and line, its key; chosen or under the
+// pointer, a faint ground and the words a little to the right.
+@interface MVHomeRowView : NSView
+@property(nonatomic, copy) void (^onPick)(void);
+@property(nonatomic, copy) void (^onHover)(void);
+@property(nonatomic) BOOL chosen;
+@property(nonatomic, strong) NSTextField* number;
+@property(nonatomic, strong) NSStackView* words;
+@end
+@implementation MVHomeRowView {
+    NSTrackingArea* _area;
+}
+- (instancetype)initWithNumber:(NSString*)number label:(NSString*)label line:(NSString*)line key:(NSString*)key {
+    if ((self = [super initWithFrame:NSZeroRect])) {
+        self.wantsLayer = YES;
+        self.layer.cornerRadius = theme::kRadiusCard;
+        _number = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+        _number.stringValue = number;
+        [_number.widthAnchor constraintEqualToConstant:20].active = YES;
+        NSTextField* title = ThemeLabel(theme::body(theme::kModeRowTitleSize, 700), theme::ink());
+        title.stringValue = label;
+        NSTextField* sub = ThemeLabel(theme::body(theme::kEyebrowSize), theme::textMuted());
+        sub.stringValue = line;
+        _words = [NSStackView stackViewWithViews:@[ title, sub ]];
+        _words.orientation = NSUserInterfaceLayoutOrientationVertical;
+        _words.alignment = NSLayoutAttributeLeading;
+        _words.spacing = 2;
+        _words.wantsLayer = YES;
+        [_words setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSTextField* k = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+        k.stringValue = key;
+        k.alignment = NSTextAlignmentCenter;
+        k.wantsLayer = YES;
+        k.layer.borderColor = theme::rgb(0x141414, 0.16).CGColor;
+        k.layer.borderWidth = 1;
+        k.layer.cornerRadius = 6;
+        [k.widthAnchor constraintGreaterThanOrEqualToConstant:24].active = YES;
+        [k.heightAnchor constraintEqualToConstant:20].active = YES;
+        NSStackView* line = Row(@[ _number, _words, k ]);
+        line.spacing = 16;
+        line.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:line];
+        [NSLayoutConstraint activateConstraints:@[
+            [line.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:16], [line.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-16],
+            [line.centerYAnchor constraintEqualToAnchor:self.centerYAnchor], [self.heightAnchor constraintEqualToConstant:theme::kHomeRowHeight]
+        ]];
+    }
+    return self;
+}
+- (void)setChosen:(BOOL)chosen {
+    _chosen = chosen;
+    self.layer.backgroundColor = (chosen ? theme::hover() : NSColor.clearColor).CGColor;
+    self.number.textColor = chosen ? theme::accent() : theme::textMuted();
+    const BOOL move = chosen && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    [NSAnimationContext
+        runAnimationGroup:^(NSAnimationContext* context) {
+            context.duration = theme::kHoverS;
+            context.allowsImplicitAnimation = YES;
+            self.words.layer.transform = CATransform3DMakeTranslation(move ? theme::kHoverLift : 0, 0, 0);
+        }
+        completionHandler:nil];
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_area) [self removeTrackingArea:_area];
+    _area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                         options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                           owner:self
+                                        userInfo:nil];
+    [self addTrackingArea:_area];
+}
+- (void)mouseEntered:(NSEvent*)event {
+    (void)event;
+    if (self.onHover) self.onHover();
+}
+- (void)mouseUp:(NSEvent*)event {
+    (void)event;
+    if (self.onPick) self.onPick();
+}
+@end
+
 @interface MVAppUI () <NSMenuDelegate>
 @property(nonatomic, strong) MVApi* api;
 @property(nonatomic, weak) NSWindow* display;
@@ -1716,9 +863,41 @@ static void Snapshot(NSView* v, NSString* file) {
 @property(nonatomic, strong) NSTextField* soundLine;
 // What the corners know of the shown scene: its brightness (its thumbnail) and its elements (the Studio's list).
 @property(nonatomic, copy) NSString* cornerScene;
+@property(nonatomic, strong) NSImage* sceneThumbnail; // also the menu bar item's head
 @property(nonatomic) BOOL sceneDark;
 @property(nonatomic, copy) NSString* motionText;
 @property(nonatomic, copy) NSString* soundText;
+// The alignment's words over the camera view (Align.dc.html).
+@property(nonatomic, strong) MVOverlayPanel* alignPanel;
+@property(nonatomic, strong) NSTextField* alignStep;
+@property(nonatomic, strong) NSTextField* alignHeadline;
+@property(nonatomic, strong) NSTextField* alignGuide;
+@property(nonatomic, strong) NSLayoutConstraint* alignFill;
+@property(nonatomic, strong) NSTextField* alignProgress;
+@property(nonatomic, strong) NSTextField* alignFoot;
+@property(nonatomic, strong) NSTimer* alignTimer;
+@property(nonatomic) BOOL alignWasActive;
+@property(nonatomic) NSTimeInterval alignDoneUntil;
+// The short notice at the top centre.
+@property(nonatomic, strong) MVOverlayPanel* noticePanel;
+@property(nonatomic, strong) NSTextField* noticeLabel;
+// Home and the start (S8, Home.dc.html): Home -> the modes -> 始める -> the alignment -> the window.
+@property(nonatomic, strong) MVKeyPanel* homePanel;
+@property(nonatomic, strong) MVKeyView* homeRoot;
+@property(nonatomic, strong) MVLogoView* homeLogo;
+@property(nonatomic, strong) NSTextField* homeTagline;
+@property(nonatomic, strong) NSTextField* homeMado;
+@property(nonatomic, strong) NSTextField* homeVersion;
+@property(nonatomic, strong) NSTextField* homeEye;
+@property(nonatomic, strong) NSTextField* homeSceneHead;
+@property(nonatomic, strong) NSTextField* homeScene;
+@property(nonatomic, strong) NSTextField* homeStates;
+@property(nonatomic, strong) NSArray<MVHomeRowView*>* homeRows;
+@property(nonatomic) NSInteger homeChosen;
+@property(nonatomic) BOOL homeStarted;     // Home was shown at start (or deferred)
+@property(nonatomic) BOOL homeAfterAlign;  // an alignment running at start: Home once it ends
+@property(nonatomic) BOOL alignedThisRun;  // once aligned, a later 始める goes straight to the window
+@property(nonatomic) BOOL windowAfterAlign;
 // The logo's chromatic aberration, stepped while the strip shows.
 @property(nonatomic, strong) NSTimer* aberrationTimer;
 @property(nonatomic) unsigned aberrationSteps;
@@ -1787,7 +966,10 @@ static void Snapshot(NSView* v, NSString* file) {
     [self buildMainMenu];
     [self buildStatusItem];
     [self buildCorners];
-    [self buildStrip]; // after the corners: above them
+    [self buildAlign];
+    [self buildStrip]; // after the corners and the alignment: above them
+    [self buildNotice];
+    [self buildHome];  // Home over everything
     __weak MVAppUI* weakSelf = self;
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskScrollWheel |
                                                   NSEventMaskLeftMouseDragged
@@ -1824,6 +1006,7 @@ static void Snapshot(NSView* v, NSString* file) {
                 self.pinStrip = YES;
                 [self showStrip];
             }
+            if ([show containsString:@"home"]) [self showHome];
             if ([show containsString:@"library"]) [self showLibrary:0];
             if ([show containsString:@"import"]) [self showLibrary:1];
         });
@@ -1836,7 +1019,9 @@ static void Snapshot(NSView* v, NSString* file) {
                     @"corner-top-left" : self.topLeft.contentView,
                     @"corner-top-right" : self.topRight.contentView,
                     @"corner-bottom-left" : self.bottomLeft.contentView,
-                    @"corner-bottom-right" : self.bottomRight.contentView
+                    @"corner-bottom-right" : self.bottomRight.contentView,
+                    @"alignment" : self.alignPanel.contentView,
+                    @"home" : self.homePanel.contentView
                 } mutableCopy];
                 if (self.library.window.isVisible) all[@"library"] = self.library.window.contentView;
                 for (NSString* name in all) Snapshot(all[name], [dir stringByAppendingPathComponent:[name stringByAppendingString:@".png"]]);
@@ -1927,6 +1112,14 @@ static void Snapshot(NSView* v, NSString* file) {
     self.eyeSpeed = std::sqrt(speed2);
     [self updateStrip];
     [self updateCorners];
+    [self updateAlign];
+    if (self.homePanel.shown) [self renderHome];
+    // At start: Home (S8), once the Window answers; after an alignment that runs from the start.
+    if (!self.homeStarted && self.display.isVisible && !NSProcessInfo.processInfo.environment[@"MADOVERSE_UI_SHOW"].length) {
+        self.homeStarted = YES;
+        if (Bool(Dict(self.status[@"alignment"])[@"active"])) self.homeAfterAlign = YES;
+        else [self showHome];
+    }
     [self layoutPanels];
 }
 
@@ -2099,7 +1292,7 @@ static void Snapshot(NSView* v, NSString* file) {
 
 - (void)showStrip {
     self.lastActivity = NSDate.timeIntervalSinceReferenceDate;
-    if (self.stripShown || !self.display.isVisible) return;
+    if (self.stripShown || !self.display.isVisible || self.homePanel.shown) return;
     self.stripShown = YES;
     [self refreshScenes];
     [self fetchSceneElements]; // the Studio may have come up, or the elements changed
@@ -2184,6 +1377,7 @@ static NSTextField* SceneLabel(void) {
     NSString* key = [NSString stringWithFormat:@"%@@%@", packId, Str(scene[@"version"])];
     if (![key isEqualToString:self.cornerScene ?: @""]) { // another scene: its brightness and elements
         self.cornerScene = key;
+        self.sceneThumbnail = nil;
         self.sceneDark = NO;
         self.motionText = nil;
         self.soundText = nil;
@@ -2263,7 +1457,8 @@ static NSTextField* SceneLabel(void) {
                  MVAppUI* s = weakSelf;
                  if (![key isEqualToString:s.cornerScene ?: @""]) return; // another scene by now
                  if (status == 200 && data.length) {
-                     s.sceneDark = madoverse::isDarkScene(MeanLuma([[NSImage alloc] initWithData:data]));
+                     s.sceneThumbnail = [[NSImage alloc] initWithData:data];
+                     s.sceneDark = madoverse::isDarkScene(MeanLuma(s.sceneThumbnail));
                      [s updateCorners];
                  } else if (status == 202 && tries < 40) {
                      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2299,6 +1494,404 @@ static NSTextField* SceneLabel(void) {
              }];
 }
 
+#pragma mark the alignment's words
+
+// Over the Window's camera view (its circles, the eyes, mirrored, never saved): the headline, what to
+// do, the hold as a bar, skip and again (POST /api/v1/alignment). The view itself stays the
+// Window's drawing (moving or restyling it is a Window change: ui-design-brief.md 4.3b).
+- (void)buildAlign {
+    const CGFloat width = theme::kAlignWidth;
+    self.alignStep = ThemeLabel(theme::mono(theme::kEyebrowSize), theme::textMuted());
+    self.alignHeadline = [NSTextField wrappingLabelWithString:@""];
+    self.alignHeadline.selectable = NO;
+    self.alignGuide = Wrapping(@"", width);
+    self.alignGuide.font = theme::body(theme::kAlignGuideSize);
+    self.alignGuide.textColor = theme::textSecondary();
+    NSView* track = [[NSView alloc] init];
+    track.wantsLayer = YES;
+    track.layer.backgroundColor = theme::rgb(0x141414, 0.1).CGColor;
+    track.layer.cornerRadius = theme::kStepBarHeight / 2;
+    NSView* fill = [[NSView alloc] init];
+    fill.wantsLayer = YES;
+    fill.layer.backgroundColor = theme::accent().CGColor;
+    fill.layer.cornerRadius = theme::kStepBarHeight / 2;
+    fill.translatesAutoresizingMaskIntoConstraints = NO;
+    [track addSubview:fill];
+    self.alignFill = [fill.widthAnchor constraintEqualToConstant:0];
+    [NSLayoutConstraint activateConstraints:@[
+        [track.widthAnchor constraintEqualToConstant:theme::kAlignBarWidth], [track.heightAnchor constraintEqualToConstant:theme::kStepBarHeight],
+        [fill.leadingAnchor constraintEqualToAnchor:track.leadingAnchor], [fill.topAnchor constraintEqualToAnchor:track.topAnchor],
+        [fill.bottomAnchor constraintEqualToAnchor:track.bottomAnchor], self.alignFill
+    ]];
+    NSTextField* rule = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    rule.stringValue = @"左右・上下 2 cm、距離 4 cm 以内";
+    [rule setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    self.alignProgress = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    NSStackView* under = Row(@[ rule, self.alignProgress ]);
+    [under.widthAnchor constraintEqualToConstant:theme::kAlignBarWidth].active = YES;
+    NSStackView* bar = [NSStackView stackViewWithViews:@[ track, under ]];
+    bar.orientation = NSUserInterfaceLayoutOrientationVertical;
+    bar.alignment = NSLayoutAttributeLeading;
+    bar.spacing = theme::kButtonGap;
+    __weak MVAppUI* weakSelf = self;
+    MVPillButton* skip = Pill(@"省略して始める · space", MVPillPrimary, ^{
+        [weakSelf post:@"/api/v1/alignment" body:@{@"action" : @"skip"}];
+    });
+    MVPillButton* again = Pill(@"やり直す · R", MVPillOutline, ^{
+        [weakSelf post:@"/api/v1/alignment" body:@{@"action" : @"restart"}];
+    });
+    NSStackView* buttons = Row(@[ skip, again ]);
+    buttons.spacing = theme::kMenuGap;
+    self.alignFoot = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    NSStackView* stack = [NSStackView stackViewWithViews:@[ self.alignStep, self.alignHeadline, self.alignGuide, bar, buttons, self.alignFoot ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.spacing = theme::kAlignGap;
+    [stack.widthAnchor constraintEqualToConstant:width].active = YES;
+    // A floating panel: the scene shows behind it (the design's paper ground is the scene here).
+    NSView* card = [[NSView alloc] init];
+    card.wantsLayer = YES;
+    card.layer.backgroundColor = theme::panel().CGColor;
+    card.layer.cornerRadius = theme::kRadiusPanelLarge;
+    card.layer.borderColor = theme::hairline().CGColor;
+    card.layer.borderWidth = 1;
+    card.layer.shadowColor = theme::shadow().CGColor;
+    card.layer.shadowOpacity = float(theme::kShadowOpacity);
+    card.layer.shadowRadius = theme::kStripShadowRadius;
+    card.layer.shadowOffset = CGSizeMake(0, -theme::kStripShadowY);
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:stack];
+    const CGFloat p = theme::kAlignPadding;
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:p], [stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-p],
+        [stack.topAnchor constraintEqualToAnchor:card.topAnchor constant:p], [stack.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-p],
+    ]];
+    NSView* content = [[NSView alloc] init];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [content addSubview:card];
+    const CGFloat m = theme::kStripShadowMargin;
+    [NSLayoutConstraint activateConstraints:@[
+        [card.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:m], [card.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-m],
+        [card.topAnchor constraintEqualToAnchor:content.topAnchor constant:m], [card.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-m],
+    ]];
+    self.alignPanel = [self overlayWithContent:content];
+}
+
+- (void)updateAlign {
+    NSDictionary* s = self.status;
+    NSDictionary* a = Dict(s[@"alignment"]);
+    const BOOL active = Bool(a[@"active"]);
+    const NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
+    NSArray* off = Arr(a[@"offset_mm"]);
+    auto at = [&](NSUInteger i) { return i < off.count ? Num(off[i], 0) : 0.0; };
+    madoverse::AlignmentWords w = madoverse::alignmentWords(Bool(a[@"face"]), Bool(a[@"aligned"]), Num(a[@"progress"], 0), at(0), at(1), at(2));
+    if (active) self.alignWasActive = YES;
+    else if (self.alignWasActive) { // just ended (aligned or skipped): "You are in." for a moment
+        self.alignWasActive = NO;
+        self.alignDoneUntil = now + theme::kAlignDoneS;
+        self.alignedThisRun = YES;
+        if (self.homeAfterAlign) {
+            self.homeAfterAlign = NO;
+            [self showHome];
+        } else if (self.windowAfterAlign) {
+            self.windowAfterAlign = NO;
+            [self showStrip];
+        }
+    }
+    if (!active) w = madoverse::alignmentWords(true, true, 1, 0, 0, 0);
+    const BOOL show = self.display.isVisible && (active || now < self.alignDoneUntil);
+    // While it shows, the status is read often enough for the bar to move smoothly.
+    if (show && !self.alignTimer) {
+        self.alignTimer = [NSTimer timerWithTimeInterval:theme::kAlignPollS target:self selector:@selector(refreshStatus) userInfo:nil repeats:YES];
+        [NSRunLoop.mainRunLoop addTimer:self.alignTimer forMode:NSRunLoopCommonModes];
+    } else if (!show && self.alignTimer) {
+        [self.alignTimer invalidate];
+        self.alignTimer = nil;
+    }
+    self.alignStep.stringValue = NS(w.step);
+    NSAttributedString* headline = theme::displayText(NS(w.headline), theme::kAlignHeadingSize, theme::ink(), theme::kAlignHeadingTrackingEm);
+    if (![self.alignHeadline.attributedStringValue isEqualToAttributedString:headline]) self.alignHeadline.attributedStringValue = headline;
+    self.alignGuide.stringValue = NS(w.guide);
+    const double progress = w.done ? 1 : std::max(0.0, std::min(1.0, Num(a[@"progress"], 0)));
+    self.alignFill.constant = std::round(theme::kAlignBarWidth * progress);
+    self.alignProgress.stringValue = NS(w.progress);
+    NSDictionary* vp = Dict(s[@"viewpoint"]);
+    NSMutableArray* foot = [NSMutableArray array];
+    if (Num(vp[@"eye_z_ref_m"], 0) > 0) [foot addObject:[NSString stringWithFormat:@"基準の眼 · %.0f cm", 100 * Num(vp[@"eye_z_ref_m"], 0)]];
+    if ([Str(Dict(s[@"screen"])[@"tilt_source"]) isEqualToString:@"lid"] && [Str(Dict(s[@"screen"])[@"lid_sensor"]) isEqualToString:@"available"])
+        [foot addObject:@"蓋の角度に合わせて描画中"];
+    [foot addObject:@"カメラの映像は保存しません"];
+    self.alignFoot.stringValue = [foot componentsJoinedByString:@" · "];
+    self.alignPanel.ignoresMouseEvents = !show;
+    [self.alignPanel show:show];
+}
+
+#pragma mark the notice
+
+// A short notice at the top centre, gone after a moment.
+- (void)buildNotice {
+    self.noticeLabel = ThemeLabel(theme::body(theme::kMenuTextSize, 500), theme::ink());
+    NSView* pill = [[NSView alloc] init];
+    pill.wantsLayer = YES;
+    pill.layer.backgroundColor = theme::panel().CGColor;
+    pill.layer.cornerRadius = theme::kNoticeHeight / 2;
+    pill.layer.borderColor = theme::hairline().CGColor;
+    pill.layer.borderWidth = 1;
+    self.noticeLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [pill addSubview:self.noticeLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.noticeLabel.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:20],
+        [self.noticeLabel.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-20],
+        [self.noticeLabel.centerYAnchor constraintEqualToAnchor:pill.centerYAnchor], [pill.heightAnchor constraintEqualToConstant:theme::kNoticeHeight]
+    ]];
+    self.noticePanel = [self cornerWithContent:pill];
+}
+- (void)notice:(NSString*)text {
+    self.noticeLabel.stringValue = text ?: @"";
+    [self layoutPanels];
+    [self.noticePanel show:YES];
+    NSString* shown = self.noticeLabel.stringValue;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(theme::kNoticeS * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if ([self.noticeLabel.stringValue isEqualToString:shown]) [self.noticePanel show:NO];
+    });
+}
+
+#pragma mark Home and the start (S8)
+
+// Home (Home.dc.html) over the real window: the scene behind it is the Window's own, drawn for the
+// tracked eye (not aligned yet). The logo with its aberration, the line under it, the menu on the
+// right, the eye at the top right, the scene and the Window's and the Studio's state at the bottom.
+- (void)buildHome {
+    MVKeyView* root = [[MVKeyView alloc] init];
+    root.wantsLayer = YES;
+    root.layer.backgroundColor = NSColor.clearColor.CGColor;
+    // A whisper of a veil: it takes the pointer over the scene (a clear window lets it through), and
+    // keeps the big word legible over a bright sky.
+    CAGradientLayer* veil = [CAGradientLayer layer];
+    veil.colors = @[ (id)theme::paperBlue().CGColor, (id)[theme::paperBlue() colorWithAlphaComponent:0.02].CGColor ];
+    veil.startPoint = CGPointMake(0, 0.5);
+    veil.endPoint = CGPointMake(0.7, 0.5);
+    veil.opacity = theme::kHomeVeil;
+    veil.frame = CGRectMake(0, 0, 4000, 4000);
+    veil.actions = @{@"opacity" : NSNull.null};
+    [root.layer addSublayer:veil];
+    __weak MVAppUI* weakSelf = self;
+    root.onKey = ^BOOL(NSEvent* e) {
+        return [weakSelf homeKey:e];
+    };
+    self.homeRoot = root;
+    self.homeLogo = [[MVLogoView alloc] initWithSize:theme::kHomeLogoSize tracking:theme::kHeadingTrackingEm];
+    self.homeTagline = ThemeLabel(theme::body(18, 500), theme::ink());
+    self.homeTagline.stringValue = @"頭を動かすと、窓の向こうが動く。";
+    NSTextField* mado = ThemeLabel(theme::mono(theme::kLabelSize), theme::rgb(0x3E3E4A));
+    mado.stringValue = @"/mado · universe/";
+    self.homeMado = mado;
+    NSStackView* tag = Row(@[ self.homeTagline, mado ]);
+    tag.spacing = 18;
+    tag.alignment = NSLayoutAttributeFirstBaseline;
+    tag.edgeInsets = NSEdgeInsetsMake(0, 8, 0, 0);
+    NSStackView* word = [NSStackView stackViewWithViews:@[ self.homeLogo, tag ]];
+    word.orientation = NSUserInterfaceLayoutOrientationVertical;
+    word.alignment = NSLayoutAttributeLeading;
+    word.spacing = 22;
+    self.homeVersion = ThemeLabel(theme::mono(theme::kLabelSize), theme::rgb(0x3E3E4A));
+    self.homeEye = ThemeLabel(theme::mono(theme::kLabelSize), theme::rgb(0x3E3E4A));
+    // The menu.
+    NSStackView* menu = [NSStackView stackViewWithViews:@[]];
+    menu.orientation = NSUserInterfaceLayoutOrientationVertical;
+    menu.spacing = 0;
+    menu.edgeInsets = NSEdgeInsetsMake(10, 10, 10, 10);
+    menu.wantsLayer = YES;
+    menu.layer.backgroundColor = theme::panel(0.9).CGColor;
+    menu.layer.cornerRadius = theme::kRadiusPanel;
+    menu.layer.borderColor = theme::softHairline().CGColor;
+    menu.layer.borderWidth = 1;
+    const struct {
+        NSString *label, *line, *key;
+    } items[] = {{@"窓をひらく", @"顔を合わせて、窓へ", @"↵"},
+                 {@"顔合わせ", @"目の位置を合わせてから追跡", @"R"},
+                 {@"ライブラリ", @"風景を選ぶ", @"L"},
+                 {@"取り込む", @"写真・動画・パノラマ", @"I"},
+                 {@"設定・診断", @"校正・カメラ・画面", @","}};
+    NSMutableArray* rows = [NSMutableArray array];
+    for (NSInteger i = 0; i < 5; ++i) {
+        MVHomeRowView* row = [[MVHomeRowView alloc] initWithNumber:[NSString stringWithFormat:@"%02ld", (long)i + 1]
+                                                             label:items[i].label
+                                                              line:items[i].line
+                                                               key:items[i].key];
+        row.onPick = ^{
+            [weakSelf homeItem:i];
+        };
+        row.onHover = ^{
+            weakSelf.homeChosen = i;
+            [weakSelf paintHomeRows];
+        };
+        [menu addArrangedSubview:row];
+        [row.widthAnchor constraintEqualToConstant:theme::kHomeMenuWidth - 20].active = YES;
+        [rows addObject:row];
+    }
+    self.homeRows = rows;
+    // The foot.
+    self.homeSceneHead = ThemeLabel(theme::mono(theme::kLabelSize), theme::sceneMuted(false));
+    self.homeSceneHead.stringValue = @"いまの風景";
+    self.homeScene = ThemeLabel(theme::body(theme::kLeadSize, 500), theme::ink());
+    NSStackView* scene = [NSStackView stackViewWithViews:@[ self.homeSceneHead, self.homeScene ]];
+    scene.orientation = NSUserInterfaceLayoutOrientationVertical;
+    scene.alignment = NSLayoutAttributeLeading;
+    scene.spacing = 6;
+    self.homeStates = ThemeLabel(theme::mono(theme::kLabelSize), theme::sceneMuted(false));
+    for (NSView* v in @[ word, self.homeVersion, self.homeEye, menu, scene, self.homeStates ]) {
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [root addSubview:v];
+    }
+    const CGFloat side = theme::kModesSide;
+    [NSLayoutConstraint activateConstraints:@[
+        [self.homeVersion.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:side],
+        [self.homeVersion.topAnchor constraintEqualToAnchor:root.topAnchor constant:44],
+        [self.homeEye.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-side], [self.homeEye.topAnchor constraintEqualToAnchor:root.topAnchor constant:44],
+        [word.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:side], [word.topAnchor constraintEqualToAnchor:root.topAnchor constant:104],
+        [menu.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-side], [menu.topAnchor constraintEqualToAnchor:root.topAnchor constant:theme::kHomeMenuTop],
+        [scene.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:side], [scene.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-44],
+        [self.homeStates.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-side],
+        [self.homeStates.bottomAnchor constraintEqualToAnchor:scene.bottomAnchor],
+    ]];
+    self.homePanel = [[MVKeyPanel alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+    self.homePanel.opaque = NO;
+    self.homePanel.backgroundColor = NSColor.clearColor;
+    self.homePanel.hasShadow = NO;
+    self.homePanel.alphaValue = 0;
+    self.homePanel.ignoresMouseEvents = YES;
+    self.homePanel.releasedWhenClosed = NO;
+    self.homePanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    self.homePanel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    self.homePanel.contentView = root;
+    self.homePanel.level = self.display.level;
+    [self.display addChildWindow:self.homePanel ordered:NSWindowAbove];
+}
+
+- (void)showHome {
+    if (!self.homePanel) return;
+    if (!self.display.isVisible) [self toggleDisplay:nil];
+    [self hideStrip];
+    [self.homePanel setFrame:self.display.frame display:NO];
+    self.homeChosen = 0;
+    [self paintHomeRows];
+    [self renderHome];
+    self.homePanel.ignoresMouseEvents = NO;
+    [self.homePanel show:YES];
+    [self.homePanel makeKeyAndOrderFront:nil];
+    [self.homePanel makeFirstResponder:self.homeRoot];
+    [self setCursorVisible:YES];
+    [self startAberration]; // the big word's fringes, and the eye read often
+}
+- (void)hideHome {
+    if (!self.homePanel.shown) return;
+    self.homePanel.ignoresMouseEvents = YES;
+    [self.homePanel show:NO];
+    if (!self.stripShown) [self stopAberration];
+    [self.display makeKeyAndOrderFront:nil];
+    if (!self.library.window.isVisible && !self.stripShown) [self setCursorVisible:NO];
+}
+- (void)paintHomeRows {
+    for (NSUInteger i = 0; i < self.homeRows.count; ++i) self.homeRows[i].chosen = NSInteger(i) == self.homeChosen;
+}
+- (void)renderHome {
+    if (!self.homePanel) return;
+    NSDictionary* s = self.status;
+    const BOOL dark = self.sceneDark;
+    self.homeLogo.dark = dark;
+    self.homeTagline.textColor = theme::sceneInk(dark);
+    NSArray* eye = Arr(Dict(s[@"eye"])[@"render_eye_world_m"]);
+    const BOOL following = Bool(Dict(s[@"tracking"])[@"enabled"]) && [Str(Dict(s[@"eye"])[@"state"]) isEqualToString:@"tracking"];
+    SetSceneText(self.homeEye,
+                 eye.count == 3 ? [NSString stringWithFormat:@"%@ · eye x %+.0f mm · y %+.0f mm", following ? @"顔を追跡中" : @"基準の眼", 1000 * Num(eye[0], 0),
+                                                           1000 * Num(eye[1], 0)]
+                                : @"",
+                 theme::sceneMuted(dark), dark);
+    SetSceneText(self.homeVersion, [NSString stringWithFormat:@"v1 · phase %@", Str(s[@"phase"]).length ? Str(s[@"phase"]) : @"1"], theme::sceneMuted(dark), dark);
+    SetSceneText(self.homeMado, @"/mado · universe/", theme::sceneMuted(dark), dark);
+    NSDictionary* scene = Dict(s[@"scene"]);
+    const madoverse::StripPosition pos = [self position];
+    SetSceneText(self.homeSceneHead, @"いまの風景", theme::sceneMuted(dark), dark);
+    self.homeScene.textColor = theme::sceneInk(dark);
+    self.homeScene.stringValue = scene ? [NSString stringWithFormat:@"%@%@", pos.index ? [NSString stringWithFormat:@"#%02d ", pos.index] : @"", SceneTitle(scene)] : @"";
+    const BOOL studio = Bool(Dict(s[@"studio"])[@"available"]);
+    SetSceneText(self.homeStates, [NSString stringWithFormat:@"Window %@    Studio %@    esc 閉じる", s ? @"●" : @"○", studio ? @"●" : @"○"],
+                 theme::sceneMuted(dark), dark);
+}
+- (BOOL)homeKey:(NSEvent*)e {
+    const BOOL plain = !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption));
+    switch (e.keyCode) {
+    case 126:
+        self.homeChosen = std::max<NSInteger>(0, self.homeChosen - 1);
+        [self paintHomeRows];
+        return YES;
+    case 125:
+        self.homeChosen = std::min<NSInteger>(4, self.homeChosen + 1);
+        [self paintHomeRows];
+        return YES;
+    case 36:
+    case 76:
+        [self homeItem:self.homeChosen];
+        return YES;
+    case 53: // Esc: the window alone
+        [self hideHome];
+        return YES;
+    }
+    if (!plain) return NO;
+    NSString* key = e.charactersIgnoringModifiers.lowercaseString;
+    const NSInteger item = [key isEqualToString:@"r"] ? 1 : [key isEqualToString:@"l"] ? 2 : [key isEqualToString:@"i"] ? 3 : [key isEqualToString:@","] ? 4 : -1;
+    if (item < 0) return NO;
+    [self homeItem:item];
+    return YES;
+}
+- (void)homeItem:(NSInteger)item {
+    [self hideHome];
+    switch (item) {
+    case 0: // 窓をひらく: the alignment (once a run), then the window
+        [self openWindow];
+        break;
+    case 1: // 顔合わせ: now, then the window
+        [self alignThenWindow];
+        break;
+    case 2: [self showLibrary:0]; break;
+    case 3: [self showLibrary:1]; break;
+    case 4: [self openControlPage:nil]; break;
+    }
+}
+- (void)showHomeFromMenu:(id)sender {
+    (void)sender;
+    [self showHome];
+}
+
+// 窓をひらく: the alignment when this run has not aligned yet (and the Window uses it: camera mode,
+// runtime startup_alignment), else straight to the window. The mode screen comes before it again
+// once it is made anew on M13's two modes (ui-design-brief.md 4.4, 4.5).
+- (void)openWindow {
+    NSDictionary* a = Dict(self.status[@"alignment"]);
+    if (Bool(a[@"enabled"]) && [Str(self.status[@"mode"]) isEqualToString:@"camera"] && !self.alignedThisRun) [self alignThenWindow];
+    else [self showStrip];
+}
+- (void)alignThenWindow {
+    __weak MVAppUI* weakSelf = self;
+    [self.api post:@"/api/v1/alignment"
+              body:@{@"action" : @"restart"}
+              done:^(NSInteger status, id json, NSData* data) {
+                  (void)data;
+                  MVAppUI* s = weakSelf;
+                  if (status != 204) {
+                      [s notice:status == 409 ? @"顔合わせはカメラで追跡している時だけです" : [@"顔合わせを始められませんでした：" stringByAppendingString:Failure(status, json)]];
+                      [s showStrip];
+                      return;
+                  }
+                  s.windowAfterAlign = YES;
+                  [s refreshStatus];
+              }];
+}
+
 #pragma mark the logo's chromatic aberration
 
 - (void)startAberration {
@@ -2312,6 +1905,7 @@ static NSTextField* SceneLabel(void) {
     self.aberrationTimer = nil;
     _aberration->step(0, false, self.reduceMotion, 1);
     [self.logo setAberration:0];
+    [self.homeLogo setAberration:0];
 }
 - (void)stepAberration {
     self.aberrationSteps += 1;
@@ -2319,7 +1913,12 @@ static NSTextField* SceneLabel(void) {
     if (self.aberrationSteps % stepsPerPoll == 0) [self refreshStatus]; // the eye's speed
     const BOOL tracking = Bool(Dict(self.status[@"tracking"])[@"enabled"]);
     const double random01 = double(arc4random_uniform(1u << 24)) / double(1u << 24);
-    [self.logo setAberration:_aberration->step(self.eyeSpeed, tracking, self.reduceMotion, random01)];
+    const double amount = _aberration->step(self.eyeSpeed, tracking, self.reduceMotion, random01);
+    [self.logo setAberration:amount];
+    if (self.homePanel.shown) {
+        [self.homeLogo setAberration:amount * theme::kHomeAberrationScale];
+        [self renderHome];
+    }
 }
 
 #pragma mark placing the panels
@@ -2351,6 +1950,15 @@ static void Place(NSWindow* w, NSRect r) {
     Place(self.topRight, NSMakeRect(NSMaxX(f) - side - tr.width - r, NSMaxY(f) - theme::kCornerTop - tr.height - r, tr.width + 2 * r, tr.height + 2 * r));
     Place(self.bottomLeft, NSMakeRect(NSMinX(f) + side - r, NSMinY(f) + blBottom - r, bl.width + 2 * r, bl.height + 2 * r));
     Place(self.bottomRight, NSMakeRect(NSMaxX(f) - side - br.width - r, NSMinY(f) + brBottom - r, br.width + 2 * r, br.height + 2 * r));
+    // The notice at the top centre.
+    const NSSize no = Fit(self.noticePanel);
+    Place(self.noticePanel, NSMakeRect(std::round(NSMidX(f) - no.width / 2 - r), NSMaxY(f) - theme::kCornerTop - no.height - r, no.width + 2 * r, no.height + 2 * r));
+    if (self.homePanel && !NSEqualRects(self.homePanel.frame, f)) [self.homePanel setFrame:f display:NO];
+    // The alignment's panel on the left, clear of the camera view at the bottom centre.
+    const NSSize al = Fit(self.alignPanel);
+    const CGFloat am = theme::kStripShadowMargin;
+    Place(self.alignPanel, NSMakeRect(NSMinX(f) + NSWidth(f) * theme::kAlignLeft - am, NSMaxY(f) - NSHeight(f) * theme::kAlignTop - al.height - am,
+                                      al.width + 2 * am, al.height + 2 * am));
 }
 
 #pragma mark menus
@@ -2385,15 +1993,13 @@ static void Place(NSWindow* w, NSRect r) {
     control.autoenablesItems = NO;
     controlItem.submenu = control;
     self.mainControlMenu = control;
-    [self fill:control forStatusItem:NO]; // now, so its shortcuts work before it is first opened
+    [self fillControlMenu:control]; // now, so its shortcuts work before it is first opened
     NSApp.mainMenu = main;
 }
 
 - (void)buildStatusItem {
     self.statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
-    NSImage* image = [NSImage imageWithSystemSymbolName:@"mountain.2" accessibilityDescription:@"Madoverse"];
-    [image setTemplate:YES];
-    self.statusItem.button.image = image;
+    self.statusItem.button.image = StatusMark();
     self.statusItem.button.toolTip = @"Madoverse";
     NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Madoverse"];
     menu.delegate = self;
@@ -2402,8 +2008,8 @@ static void Place(NSWindow* w, NSRect r) {
 }
 
 - (void)menuNeedsUpdate:(NSMenu*)menu {
-    if (menu == self.statusItem.menu) [self fill:menu forStatusItem:YES];
-    else if (menu == self.mainControlMenu) [self fill:menu forStatusItem:NO];
+    if (menu == self.statusItem.menu) [self fillStatusMenu:menu];
+    else if (menu == self.mainControlMenu) [self fillControlMenu:menu];
 }
 
 - (NSMenuItem*)add:(NSMenu*)menu title:(NSString*)title action:(SEL)action key:(NSString*)key {
@@ -2412,20 +2018,184 @@ static void Place(NSWindow* w, NSRect r) {
     return item;
 }
 
-// One list for the menu bar item and the application's 操作 menu (with the shortcuts).
-- (void)fill:(NSMenu*)menu forStatusItem:(BOOL)statusItem {
+// One scene of the menu bar item's list: its number, title and, for the shown one, a dot.
+- (NSMenuItem*)sceneRow:(NSDictionary*)scene number:(NSString*)number current:(BOOL)current enabled:(BOOL)enabled {
+    MVMenuRow* row = [[MVMenuRow alloc] initWithFrame:NSMakeRect(0, 0, theme::kMenuWidth, theme::kMenuRowHeight)];
+    row.current = current;
+    NSTextField* num = ThemeLabel(theme::mono(theme::kLabelSize), current ? theme::accent() : theme::textMuted());
+    num.stringValue = number;
+    [num.widthAnchor constraintEqualToConstant:theme::kMenuNumberWidth].active = YES;
+    NSTextField* title = ThemeLabel(theme::body(theme::kMenuTextSize), enabled ? theme::ink() : theme::textMuted());
+    title.stringValue = enabled ? SceneTitle(scene) : [SceneTitle(scene) stringByAppendingString:@"（読めません）"];
+    [title setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    [title setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSView* dot = [[NSView alloc] init];
+    dot.wantsLayer = YES;
+    dot.layer.cornerRadius = theme::kMenuDot / 2;
+    dot.layer.backgroundColor = (current ? theme::accent() : NSColor.clearColor).CGColor;
+    [dot.widthAnchor constraintEqualToConstant:theme::kMenuDot].active = YES;
+    [dot.heightAnchor constraintEqualToConstant:theme::kMenuDot].active = YES;
+    NSStackView* line = Row(@[ num, title, dot ]);
+    line.spacing = theme::kMenuGap;
+    Fill(row, line);
+    if (enabled) {
+        __weak MVAppUI* weakSelf = self;
+        row.action = ^{
+            [weakSelf activateSceneDict:scene];
+        };
+    }
+    row.accessibilityLabel = SceneTitle(scene);
+    return ViewItem(row);
+}
+// A row with a label on the left and a control on the right (tracking, volume).
+- (NSMenuItem*)controlRow:(NSArray<NSView*>*)views {
+    MVMenuRow* row = [[MVMenuRow alloc] initWithFrame:NSMakeRect(0, 0, theme::kMenuWidth, theme::kMenuControlHeight)];
+    NSStackView* line = Row(views);
+    line.spacing = theme::kMenuGap;
+    Fill(row, line);
+    return ViewItem(row);
+}
+
+// The menu bar item's menu (Menu.dc.html): the shown scene, the scenes numbered, tracking and
+// volume, the windows, and last the Window's and the Studio's state with quit. Rebuilt each time
+// it opens, from the status.
+- (void)fillStatusMenu:(NSMenu*)menu {
     [menu removeAllItems];
     NSDictionary* s = self.status;
     NSDictionary* scene = Dict(s[@"scene"]);
-    if (statusItem) {
-        NSMenuItem* head = [menu addItemWithTitle:s ? SceneTitle(scene) : @"起動中…" action:nil keyEquivalent:@""];
-        head.enabled = NO;
-        if (s) {
-            NSMenuItem* depth = [menu addItemWithTitle:DepthText(scene) action:nil keyEquivalent:@""];
-            depth.enabled = NO;
-        }
-        [menu addItem:NSMenuItem.separatorItem];
+    __weak MVAppUI* weakSelf = self;
+    // The head: the shown scene's picture, its place and its title.
+    {
+        MVMenuRow* head = [[MVMenuRow alloc] initWithFrame:NSMakeRect(0, 0, theme::kMenuWidth, theme::kMenuHeadHeight)];
+        NSImageView* thumb = [NSImageView imageViewWithImage:SceneImage(self.sceneThumbnail, theme::kMenuThumb, theme::kMenuThumbRadius)];
+        [thumb.widthAnchor constraintEqualToConstant:theme::kMenuThumb.width].active = YES;
+        [thumb.heightAnchor constraintEqualToConstant:theme::kMenuThumb.height].active = YES;
+        NSString* counter = NS(madoverse::stripCounter([self position]));
+        NSTextField* place = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+        place.stringValue = !s ? @"起動中…" : counter.length ? [@"表示中 · " stringByAppendingString:counter] : @"表示中";
+        NSTextField* title = ThemeLabel(theme::body(theme::kStripTitleSize, 500), theme::ink());
+        title.stringValue = s ? SceneTitle(scene) : @"";
+        [title setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSStackView* texts = [NSStackView stackViewWithViews:@[ place, title ]];
+        texts.orientation = NSUserInterfaceLayoutOrientationVertical;
+        texts.alignment = NSLayoutAttributeLeading;
+        texts.spacing = theme::kMenuHeadTextGap;
+        [texts setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSStackView* line = Row(@[ thumb, texts ]);
+        line.spacing = theme::kMenuGap;
+        Fill(head, line);
+        [menu addItem:ViewItem(head)];
     }
+    // The scenes, numbered in the order N/P step through; a long library goes into a submenu.
+    NSMenu* list = menu;
+    if (self.scenes.count > NSUInteger(theme::kMenuMaxScenes)) {
+        NSMenuItem* more = [menu addItemWithTitle:[NSString stringWithFormat:@"風景（%lu）", (unsigned long)self.scenes.count] action:nil keyEquivalent:@""];
+        list = [[NSMenu alloc] initWithTitle:@"風景"];
+        list.autoenablesItems = NO;
+        more.submenu = list;
+    }
+    NSString* shown = Str(scene[@"pack_id"]);
+    int number = 0;
+    for (id raw in self.scenes) {
+        NSDictionary* sc = Dict(raw);
+        if (!sc) continue;
+        const BOOL problem = Str(sc[@"problem"]).length > 0;
+        NSString* label = Bool(sc[@"builtin"]) || problem ? @"—" : [NSString stringWithFormat:@"%02d", ++number];
+        [list addItem:[self sceneRow:sc number:label current:[Str(sc[@"pack_id"]) isEqualToString:shown] enabled:!problem]];
+    }
+    if (!self.scenes.count) [list addItemWithTitle:@"（風景をまだ読み込んでいません）" action:nil keyEquivalent:@""].enabled = NO;
+    [menu addItem:NSMenuItem.separatorItem];
+    // Tracking, and the volume when the scene has sound.
+    if (s) {
+        NSTextField* label = ThemeLabel(theme::body(theme::kMenuTextSize), theme::ink());
+        label.stringValue = @"頭の追跡";
+        [label setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSTextField* key = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+        key.stringValue = @"⌘T";
+        MVSwitch* toggle = Switch(Bool(Dict(s[@"tracking"])[@"enabled"]), @"頭の追跡", ^(BOOL on) {
+            [weakSelf post:@"/api/v1/tracking" body:@{@"enabled" : @(on)}];
+        });
+        [menu addItem:[self controlRow:@[ label, key, toggle ]]];
+    }
+    NSDictionary* audio = Dict(Dict(s[@"playback"])[@"audio"]);
+    if (audio) {
+        NSTextField* label = ThemeLabel(theme::body(theme::kMenuTextSize), theme::ink());
+        label.stringValue = @"音量";
+        [label.widthAnchor constraintEqualToConstant:theme::kMenuVolumeLabel].active = YES;
+        const int percent = madoverse::volumePercent(Num(audio[@"volume_db"], -6));
+        NSTextField* value = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+        value.stringValue = [NSString stringWithFormat:@"%d", percent];
+        value.alignment = NSTextAlignmentRight;
+        [value.widthAnchor constraintEqualToConstant:theme::kMenuVolumeValue].active = YES;
+        NSSlider* slider = [NSSlider sliderWithValue:percent minValue:0 maxValue:100 target:nil action:nil];
+        slider.continuous = NO;
+        slider.controlSize = NSControlSizeSmall;
+        slider.trackFillColor = theme::accent();
+        Relabel(slider, Bool(audio[@"muted"]) ? @"音量（消音中）" : @"音量");
+        [slider setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        __weak NSSlider* weakSlider = slider;
+        OnAction(slider, ^{
+            value.stringValue = [NSString stringWithFormat:@"%ld", lround(weakSlider.doubleValue)];
+            [weakSelf setVolumePercent:weakSlider.doubleValue];
+        });
+        [menu addItem:[self controlRow:@[ label, slider, value ]]];
+    }
+    [menu addItem:NSMenuItem.separatorItem];
+    // The windows and the rest of what was here (the strip, play and pause).
+    [self add:menu title:self.display.isVisible ? @"窓を隠す" : @"窓を開く" action:@selector(toggleDisplay:) key:@"o"];
+    [self add:menu title:@"操作帯を表示（Tab）" action:@selector(showStripFromMenu:) key:nil].enabled = self.display.isVisible;
+    [self add:menu title:@"顔合わせをやり直す" action:@selector(restartAlignment:) key:@"r"].enabled = Bool(Dict(s[@"alignment"])[@"enabled"]);
+    NSDictionary* playback = Dict(s[@"playback"]);
+    if (playback) [self add:menu title:Bool(playback[@"playing"]) ? @"一時停止（space）" : @"再生（space）" action:@selector(togglePlay:) key:nil];
+    [self add:menu title:@"ライブラリと取込…" action:@selector(openLibrary:) key:@"l"];
+    [self add:menu title:@"メインメニュー" action:@selector(showHomeFromMenu:) key:@"0"];
+    [self add:menu title:@"設定・診断…" action:@selector(openControlPage:) key:@","];
+    [menu addItem:NSMenuItem.separatorItem];
+    // Last: is the Window answering, is the Studio up; quit.
+    {
+        MVMenuRow* foot = [[MVMenuRow alloc] initWithFrame:NSMakeRect(0, 0, theme::kMenuWidth, theme::kMenuFootHeight)];
+        const BOOL studio = Bool(Dict(s[@"studio"])[@"available"]);
+        NSStackView* window = [self stateDot:s ? theme::accent() : theme::problemDot() text:s ? @"Window" : @"Window（応答なし）"];
+        NSStackView* studioDot = [self stateDot:studio ? theme::accent() : theme::dotOff() text:studio ? @"Studio" : @"Studio（停止中）"];
+        NSStackView* states = Row(@[ window, studioDot ]);
+        states.spacing = theme::kMenuStateGap;
+        [states setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSMutableAttributedString* q = [[NSMutableAttributedString alloc]
+            initWithString:@"終了 "
+                attributes:@{NSFontAttributeName : theme::body(theme::kMenuTextSize), NSForegroundColorAttributeName : theme::ink()}];
+        [q appendAttributedString:[[NSAttributedString alloc] initWithString:@"⌘Q"
+                                                                  attributes:@{NSFontAttributeName : theme::mono(theme::kLabelSize),
+                                                                               NSForegroundColorAttributeName : theme::textMuted()}]];
+        NSButton* quit = [NSButton buttonWithTitle:@"" target:nil action:nil];
+        quit.bordered = NO;
+        quit.attributedTitle = q;
+        Relabel(quit, @"Madoverse を終了");
+        OnAction(quit, ^{
+            [menu cancelTracking];
+            [weakSelf quit:nil];
+        });
+        Fill(foot, Row(@[ states, quit ]));
+        [menu addItem:ViewItem(foot)];
+    }
+}
+- (NSStackView*)stateDot:(NSColor*)colour text:(NSString*)text {
+    NSView* dot = [[NSView alloc] init];
+    dot.wantsLayer = YES;
+    dot.layer.cornerRadius = theme::kMenuDot / 2;
+    dot.layer.backgroundColor = colour.CGColor;
+    [dot.widthAnchor constraintEqualToConstant:theme::kMenuDot].active = YES;
+    [dot.heightAnchor constraintEqualToConstant:theme::kMenuDot].active = YES;
+    NSTextField* label = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    label.stringValue = text;
+    NSStackView* row = Row(@[ dot, label ]);
+    row.spacing = theme::kCornerLineGap;
+    return row;
+}
+
+// The application's 操作 menu: plain items, so that their shortcuts work from anywhere in the app.
+- (void)fillControlMenu:(NSMenu*)menu {
+    [menu removeAllItems];
+    NSDictionary* s = self.status;
     NSMenuItem* scenesItem = [menu addItemWithTitle:@"風景" action:nil keyEquivalent:@""];
     NSMenu* list = [[NSMenu alloc] initWithTitle:@"風景"];
     list.autoenablesItems = NO;
@@ -2443,13 +2213,12 @@ static void Place(NSWindow* w, NSRect r) {
     [self add:menu title:self.display.isVisible ? @"窓を隠す" : @"窓を表示" action:@selector(toggleDisplay:) key:@"o"];
     [self add:menu title:@"操作帯を表示（Tab）" action:@selector(showStripFromMenu:) key:nil].enabled = self.display.isVisible;
     [menu addItem:NSMenuItem.separatorItem];
-    NSDictionary* tracking = Dict(s[@"tracking"]);
-    NSMenuItem* track = [self add:menu title:@"視点の追跡" action:@selector(toggleTracking:) key:@"t"];
-    track.state = Bool(tracking[@"enabled"]) ? NSControlStateValueOn : NSControlStateValueOff;
+    NSMenuItem* track = [self add:menu title:@"頭の追跡" action:@selector(toggleTracking:) key:@"t"];
+    track.state = Bool(Dict(s[@"tracking"])[@"enabled"]) ? NSControlStateValueOn : NSControlStateValueOff;
     track.enabled = s != nil;
     [self add:menu title:@"顔合わせをやり直す（R）" action:@selector(restartAlignment:) key:@"r"].enabled = Bool(Dict(s[@"alignment"])[@"enabled"]);
     NSDictionary* playback = Dict(s[@"playback"]);
-    [self add:menu title:Bool(playback[@"playing"]) ? @"一時停止" : @"再生" action:@selector(togglePlay:) key:nil].enabled = playback != nil;
+    [self add:menu title:Bool(playback[@"playing"]) ? @"一時停止（space）" : @"再生（space）" action:@selector(togglePlay:) key:nil].enabled = playback != nil;
     NSDictionary* audio = Dict(playback[@"audio"]);
     NSMenuItem* volumeItem = [menu addItemWithTitle:@"音量" action:nil keyEquivalent:@""];
     NSMenu* volumes = [[NSMenu alloc] initWithTitle:@"音量"];
@@ -2467,15 +2236,7 @@ static void Place(NSWindow* w, NSRect r) {
     volumeItem.enabled = audio != nil;
     [menu addItem:NSMenuItem.separatorItem];
     [self add:menu title:@"ライブラリと取込…" action:@selector(openLibrary:) key:@"l"];
-    if (statusItem) {
-        [self add:menu title:@"設定・診断（ブラウザ）…" action:@selector(openControlPage:) key:nil];
-        [menu addItem:NSMenuItem.separatorItem];
-        NSMenuItem* studio = [menu addItemWithTitle:Bool(Dict(s[@"studio"])[@"available"]) ? @"Studio：動作中" : @"Studio：停止中（取込は使えません）"
-                                             action:nil
-                                      keyEquivalent:@""];
-        studio.enabled = NO;
-        [self add:menu title:@"Madoverse を終了" action:@selector(quit:) key:nil];
-    }
+    [self add:menu title:@"メインメニュー" action:@selector(showHomeFromMenu:) key:@"0"]; // ⌘H is the system's Hide
 }
 
 #pragma mark actions (all through the API)
@@ -2491,7 +2252,9 @@ static void Place(NSWindow* w, NSRect r) {
               }];
 }
 - (void)activateScene:(NSMenuItem*)item {
-    NSDictionary* scene = Dict(item.representedObject);
+    [self activateSceneDict:Dict(item.representedObject)];
+}
+- (void)activateSceneDict:(NSDictionary*)scene {
     if (!scene) return;
     NSMutableDictionary* body = [@{@"pack_id" : Str(scene[@"pack_id"])} mutableCopy];
     if (!Bool(scene[@"builtin"])) body[@"version"] = @(Num(scene[@"version"], 1));
@@ -2521,7 +2284,10 @@ static void Place(NSWindow* w, NSRect r) {
 - (void)volumeChanged:(NSSlider*)slider {
     self.lastActivity = NSDate.timeIntervalSinceReferenceDate;
     self.volumeValue.stringValue = [NSString stringWithFormat:@"%ld", lround(slider.doubleValue)];
-    [self post:[NSString stringWithFormat:@"/api/v1/playback?volume_db=%.1f", madoverse::volumeDbForPercent(slider.doubleValue)] body:@{}];
+    [self setVolumePercent:slider.doubleValue];
+}
+- (void)setVolumePercent:(double)percent {
+    [self post:[NSString stringWithFormat:@"/api/v1/playback?volume_db=%.1f", madoverse::volumeDbForPercent(percent)] body:@{}];
 }
 - (void)setVolumeItem:(NSMenuItem*)item {
     [self post:[NSString stringWithFormat:@"/api/v1/playback?volume_db=%@&mute=0", item.representedObject] body:@{}];
@@ -2595,7 +2361,8 @@ static void Place(NSWindow* w, NSRect r) {
 }
 - (void)setLevel:(NSWindowLevel)level {
     self.display.level = level;
-    for (NSWindow* panel in @[ self.strip, self.topLeft, self.topRight, self.bottomLeft, self.bottomRight ]) panel.level = level;
+    for (NSWindow* panel in @[ self.strip, self.topLeft, self.topRight, self.bottomLeft, self.bottomRight, self.alignPanel, self.noticePanel, self.homePanel ])
+        panel.level = level;
 }
 
 @end
