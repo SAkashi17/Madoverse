@@ -125,7 +125,10 @@ class MadoverseWindowEntry(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(report["ok"])
         self.assertFalse(report["camera_opened"])
-        self.assertEqual(report["opencv"]["runtime"], "4.6.0")
+        if report.get("platform") == "macos":  # Homebrew's OpenCV: headers and runtime agree
+            self.assertEqual(report["opencv"]["runtime"], report["opencv"]["headers"])
+        else:
+            self.assertEqual(report["opencv"]["runtime"], "4.6.0")
         gl = report["gl"]
         self.assertTrue(gl["core_profile"])
         self.assertTrue(gl["software_renderer"], gl["renderer"])

@@ -65,6 +65,34 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
             "viewpoint.eye_z_mode must be auto, fixed, smoothed or tracked");
     require(std::isfinite(c.renderTimeExtrapolationMs) && c.renderTimeExtrapolationMs >= 0 && c.renderTimeExtrapolationMs <= 200,
             "viewpoint.render_time_extrapolation_ms must be 0..200");
+    require(c.prediction == "measurement" || c.prediction == "display", "viewpoint.prediction must be measurement or display");
+    require(std::isfinite(c.displayLatencyMs) && c.displayLatencyMs >= 0 && c.displayLatencyMs <= 100,
+            "viewpoint.display_latency_ms must be 0..100");
+    require(std::isfinite(c.displaySmoothingMs) && c.displaySmoothingMs >= 0 && c.displaySmoothingMs <= 200,
+            "viewpoint.display_smoothing_ms must be 0..200");
+    require(c.estimator == "one_euro" || c.estimator == "kalman" || c.estimator == "imm", "viewpoint.estimator must be one_euro, kalman or imm");
+    require(std::isfinite(c.immStillMps) && c.immStillMps > 0 && c.immStillMps <= 1 && std::isfinite(c.immSwitchS) && c.immSwitchS > 0 &&
+                c.immSwitchS <= 10,
+            "viewpoint.imm_still_mps must be in (0, 1] and imm_switch_s in (0, 10]");
+    require(std::isfinite(c.zSmoothedGain) && c.zSmoothedGain >= 0 && c.zSmoothedGain <= 1, "viewpoint.z_smoothed_gain must be 0..1");
+    require(std::isfinite(c.zSmoothingHz) && c.zSmoothingHz >= 0.05 && c.zSmoothingHz <= 5, "viewpoint.z_smoothing_hz must be 0.05..5");
+    require(std::isfinite(c.zSmoothingBeta) && c.zSmoothingBeta >= 0 && c.zSmoothingBeta <= 200, "viewpoint.z_smoothing_beta must be 0..200");
+    require(c.zSmoothing == "one_euro" || c.zSmoothing == "kalman" || c.zSmoothing == "adaptive", "viewpoint.z_smoothing must be one_euro, kalman or adaptive");
+    require(std::isfinite(c.zSmoothingMaxHz) && c.zSmoothingMaxHz >= c.zSmoothingHz && c.zSmoothingMaxHz <= 50,
+            "viewpoint.z_smoothing_max_hz must be z_smoothing_hz..50");
+    require(std::isfinite(c.zSpeedSlowMps) && std::isfinite(c.zSpeedFastMps) && c.zSpeedSlowMps >= 0 && c.zSpeedFastMps > c.zSpeedSlowMps &&
+                c.zSpeedFastMps <= 5,
+            "viewpoint.z_speed_slow_mps and z_speed_fast_mps must be 0 <= slow < fast <= 5");
+    require(std::isfinite(c.zKalmanNoiseMm) && c.zKalmanNoiseMm > 0 && c.zKalmanNoiseMm <= 500, "viewpoint.z_kalman_noise_mm must be in (0, 500]");
+    require(std::isfinite(c.zKalmanAccel) && c.zKalmanAccel > 0 && c.zKalmanAccel <= 50, "viewpoint.z_kalman_accel must be in (0, 50]");
+    require(std::isfinite(c.kalmanGateSigma) && c.kalmanGateSigma >= 0 && c.kalmanGateSigma <= 100, "viewpoint.kalman_gate_sigma must be 0..100");
+    require(std::isfinite(c.zStepLimitMm) && c.zStepLimitMm >= 0 && c.zStepLimitMm <= 1000, "viewpoint.z_step_limit_mm must be 0..1000");
+    require(std::isfinite(c.edgeExtrapolationMs) && c.edgeExtrapolationMs >= 0 && c.edgeExtrapolationMs <= 500, "viewpoint.edge_extrapolation_ms must be 0..500");
+    require(std::isfinite(c.predictionRestMps) && std::isfinite(c.predictionFullMps) && c.predictionRestMps >= 0 &&
+                c.predictionFullMps > c.predictionRestMps && c.predictionFullMps <= 5,
+            "viewpoint.prediction_rest_mps must be >= 0 and below prediction_full_mps (at most 5)");
+    for (double n : c.kalmanNoiseMm) require(std::isfinite(n) && n > 0 && n <= 100, "viewpoint.kalman_noise_mm must be in (0, 100] per axis");
+    require(std::isfinite(c.kalmanAccel) && c.kalmanAccel > 0 && c.kalmanAccel <= 100, "viewpoint.kalman_accel must be in (0, 100]");
     for (double g : c.viewpointGain) require(std::isfinite(g) && g >= 0.5 && g <= 3, "viewpoint.gain must be 0.5..3 per axis");
     require(std::isfinite(c.edgeDim) && c.edgeDim >= 0 && c.edgeDim <= 1, "viewpoint.edge_dim must be 0..1");
     require(std::isfinite(c.motionMaxCostMs) && c.motionMaxCostMs > 0 && c.motionMaxCostMs <= 100, "motion.max_cost_ms must be in (0, 100]");
@@ -86,7 +114,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "max_owned_gpu_bytes", "max_retained_jpeg_bytes", "max_http_connections",
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
                                           "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
-                                          "studio_port", "viewpoint", "motion"};
+                                          "studio_port", "viewpoint", "motion", "screen_tilt", "startup_alignment"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -129,6 +157,22 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             c.maxRetainedJpegBytes = static_cast<uint64_t>(number(root["max_retained_jpeg_bytes"], "max_retained_jpeg_bytes"));
         integer("max_decoded_candidate_frames_per_asset", c.maxDecodedCandidateFramesPerAsset);
         if (!root["max_media_cpu_bytes"].empty()) c.maxMediaCpuBytes = static_cast<uint64_t>(number(root["max_media_cpu_bytes"], "max_media_cpu_bytes"));
+        if (!root["startup_alignment"].empty()) { // OpenCV reads JSON true/false as integers 1/0
+            const auto n = root["startup_alignment"];
+            require(n.isInt() && (int(n) == 0 || int(n) == 1), "runtime: startup_alignment must be true or false");
+            c.startupAlignment = int(n) == 1;
+        }
+        if (!root["screen_tilt"].empty()) { // "pack" | "lid_sensor" | degrees
+            const auto t = root["screen_tilt"];
+            if (t.isString()) {
+                c.screenTilt = static_cast<std::string>(t);
+                require(c.screenTilt == "pack" || c.screenTilt == "lid_sensor", "runtime: screen_tilt must be \"pack\", \"lid_sensor\" or degrees");
+            } else {
+                c.screenTilt = "fixed";
+                c.screenTiltFixedDeg = number(t, "screen_tilt");
+                require(c.screenTiltFixedDeg >= -30 && c.screenTiltFixedDeg <= 60, "runtime: screen_tilt degrees must be -30..60");
+            }
+        }
         if (!root["video_transfer_policy"].empty()) {
             require(root["video_transfer_policy"].isString(), "runtime: video_transfer_policy must be a string");
             c.videoTransferPolicy = static_cast<std::string>(root["video_transfer_policy"]);
@@ -144,7 +188,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
         if (!root["viewpoint"].empty()) {
             const auto v = root["viewpoint"];
             require(v.isMap(), "runtime viewpoint must be an object");
-            const std::set<std::string> keys{"eye_z_mode", "render_time_extrapolation_ms", "gain", "edge_dim"};
+            const std::set<std::string> keys{"eye_z_mode", "render_time_extrapolation_ms", "prediction", "display_latency_ms", "display_smoothing_ms", "estimator", "kalman_noise_mm", "kalman_accel", "z_smoothed_gain", "z_smoothing_hz", "z_smoothing_beta", "z_smoothing", "z_kalman_noise_mm", "z_kalman_accel", "z_smoothing_max_hz", "z_speed_slow_mps", "z_speed_fast_mps", "kalman_gate_sigma", "z_step_limit_mm", "edge_extrapolation_ms", "prediction_rest_mps", "prediction_full_mps", "imm_still_mps", "imm_switch_s", "gain", "edge_dim"};
             for (const auto& n : v) require(keys.count(n.name()) > 0, "unknown runtime key: viewpoint." + n.name());
             if (!v["eye_z_mode"].empty()) {
                 require(v["eye_z_mode"].isString(), "runtime: viewpoint.eye_z_mode must be a string");
@@ -152,6 +196,41 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             }
             if (!v["render_time_extrapolation_ms"].empty())
                 c.renderTimeExtrapolationMs = number(v["render_time_extrapolation_ms"], "viewpoint.render_time_extrapolation_ms");
+            if (!v["prediction"].empty()) {
+                require(v["prediction"].isString(), "runtime: viewpoint.prediction must be a string");
+                c.prediction = static_cast<std::string>(v["prediction"]);
+            }
+            if (!v["display_latency_ms"].empty()) c.displayLatencyMs = number(v["display_latency_ms"], "viewpoint.display_latency_ms");
+            if (!v["display_smoothing_ms"].empty()) c.displaySmoothingMs = number(v["display_smoothing_ms"], "viewpoint.display_smoothing_ms");
+            if (!v["z_smoothing"].empty()) {
+                require(v["z_smoothing"].isString(), "runtime: viewpoint.z_smoothing must be a string");
+                c.zSmoothing = static_cast<std::string>(v["z_smoothing"]);
+            }
+            if (!v["estimator"].empty()) {
+                require(v["estimator"].isString(), "runtime: viewpoint.estimator must be a string");
+                c.estimator = static_cast<std::string>(v["estimator"]);
+            }
+            if (!v["kalman_noise_mm"].empty()) {
+                const auto n = v["kalman_noise_mm"];
+                require(n.isSeq() && n.size() == 3, "runtime: viewpoint.kalman_noise_mm must be three numbers");
+                for (int i = 0; i < 3; ++i) c.kalmanNoiseMm[size_t(i)] = number(n[i], "viewpoint.kalman_noise_mm");
+            }
+            if (!v["kalman_accel"].empty()) c.kalmanAccel = number(v["kalman_accel"], "viewpoint.kalman_accel");
+            if (!v["z_smoothed_gain"].empty()) c.zSmoothedGain = number(v["z_smoothed_gain"], "viewpoint.z_smoothed_gain");
+            if (!v["z_smoothing_hz"].empty()) c.zSmoothingHz = number(v["z_smoothing_hz"], "viewpoint.z_smoothing_hz");
+            if (!v["z_smoothing_beta"].empty()) c.zSmoothingBeta = number(v["z_smoothing_beta"], "viewpoint.z_smoothing_beta");
+            if (!v["z_kalman_noise_mm"].empty()) c.zKalmanNoiseMm = number(v["z_kalman_noise_mm"], "viewpoint.z_kalman_noise_mm");
+            if (!v["z_kalman_accel"].empty()) c.zKalmanAccel = number(v["z_kalman_accel"], "viewpoint.z_kalman_accel");
+            if (!v["z_smoothing_max_hz"].empty()) c.zSmoothingMaxHz = number(v["z_smoothing_max_hz"], "viewpoint.z_smoothing_max_hz");
+            if (!v["z_speed_slow_mps"].empty()) c.zSpeedSlowMps = number(v["z_speed_slow_mps"], "viewpoint.z_speed_slow_mps");
+            if (!v["z_speed_fast_mps"].empty()) c.zSpeedFastMps = number(v["z_speed_fast_mps"], "viewpoint.z_speed_fast_mps");
+            if (!v["kalman_gate_sigma"].empty()) c.kalmanGateSigma = number(v["kalman_gate_sigma"], "viewpoint.kalman_gate_sigma");
+            if (!v["z_step_limit_mm"].empty()) c.zStepLimitMm = number(v["z_step_limit_mm"], "viewpoint.z_step_limit_mm");
+            if (!v["edge_extrapolation_ms"].empty()) c.edgeExtrapolationMs = number(v["edge_extrapolation_ms"], "viewpoint.edge_extrapolation_ms");
+            if (!v["prediction_rest_mps"].empty()) c.predictionRestMps = number(v["prediction_rest_mps"], "viewpoint.prediction_rest_mps");
+            if (!v["prediction_full_mps"].empty()) c.predictionFullMps = number(v["prediction_full_mps"], "viewpoint.prediction_full_mps");
+            if (!v["imm_still_mps"].empty()) c.immStillMps = number(v["imm_still_mps"], "viewpoint.imm_still_mps");
+            if (!v["imm_switch_s"].empty()) c.immSwitchS = number(v["imm_switch_s"], "viewpoint.imm_switch_s");
             if (!v["gain"].empty()) {
                 const auto g = v["gain"];
                 require(g.isSeq() && g.size() == 3, "runtime: viewpoint.gain must be three numbers");
@@ -211,7 +290,18 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ", \"muted\": " << (c.audioMuted ? "true" : "false") << ", \"backend\": " << q(c.audioBackend)
         << ", \"duck_during_voice_db\": " << c.duckDuringVoiceDb << ", \"duck_auto_release_s\": " << c.duckAutoReleaseS << "},\n  \"library_dir\": "
         << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << ",\n  \"studio_port\": " << c.studioPort
+        << ",\n  \"startup_alignment\": " << (c.startupAlignment ? "true" : "false")
+        << ",\n  \"screen_tilt\": " << (c.screenTilt == "fixed" ? [&] { std::ostringstream n; n << c.screenTiltFixedDeg; return n.str(); }() : q(c.screenTilt))
         << ",\n  \"viewpoint\": {\"eye_z_mode\": " << q(c.eyeZMode) << ", \"render_time_extrapolation_ms\": " << c.renderTimeExtrapolationMs
+        << ", \"prediction\": " << q(c.prediction) << ", \"display_latency_ms\": " << c.displayLatencyMs
+        << ", \"display_smoothing_ms\": " << c.displaySmoothingMs << ", \"estimator\": " << q(c.estimator) << ", \"kalman_noise_mm\": ["
+        << c.kalmanNoiseMm[0] << ", " << c.kalmanNoiseMm[1] << ", " << c.kalmanNoiseMm[2] << "], \"kalman_accel\": " << c.kalmanAccel
+        << ", \"z_smoothed_gain\": " << c.zSmoothedGain << ", \"z_smoothing_hz\": " << c.zSmoothingHz << ", \"z_smoothing_beta\": " << c.zSmoothingBeta << ", \"z_smoothing\": " << q(c.zSmoothing)
+        << ", \"z_kalman_noise_mm\": " << c.zKalmanNoiseMm << ", \"z_kalman_accel\": " << c.zKalmanAccel
+        << ", \"z_smoothing_max_hz\": " << c.zSmoothingMaxHz << ", \"z_speed_slow_mps\": " << c.zSpeedSlowMps << ", \"z_speed_fast_mps\": " << c.zSpeedFastMps
+        << ", \"kalman_gate_sigma\": " << c.kalmanGateSigma << ", \"z_step_limit_mm\": " << c.zStepLimitMm
+        << ", \"edge_extrapolation_ms\": " << c.edgeExtrapolationMs << ", \"prediction_rest_mps\": " << c.predictionRestMps
+        << ", \"prediction_full_mps\": " << c.predictionFullMps << ", \"imm_still_mps\": " << c.immStillMps << ", \"imm_switch_s\": " << c.immSwitchS
         << ", \"gain\": [" << c.viewpointGain[0] << ", " << c.viewpointGain[1] << ", " << c.viewpointGain[2] << "], \"edge_dim\": " << c.edgeDim
         << "},\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();

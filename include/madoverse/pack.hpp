@@ -42,6 +42,12 @@ struct PackNode {
     std::string inpaintMask, outpaintMask; // quality bookkeeping (same rectangle as the plate)
     std::string alphaMask;           // v3: coverage of the main image from a mask (a shared plate cut into layers)
     bool opaque = true;
+    // Continues in front of the screen on purpose and is cut by the screen plane (a miniature's box,
+    // which must reach the screen's edges however far the scene is turned for the lid, 2026-10-22):
+    // the check for geometry in front of a screen leaves it out.
+    bool screenClipped = false;
+    // The viewer may take hold of it with a hand and move it (2026-10-22; the Window's hand interaction).
+    bool grabbable = false;
 };
 
 struct PackManifest {
@@ -55,6 +61,7 @@ struct PackManifest {
     std::string hfovSource;
     EyeBox supportedEyeVolume{};
     std::optional<std::string> eyeZMode; // fixed | smoothed | tracked (SPEC 6.4, 10.6); unset: from the geometry
+    double screenTiltDeg = 0;         // how far back the anchor screen leaned for T_W_S (0: upright; runtime screen_tilt)
     bool hasTimeline = false;
     int64_t durationNs = 0;
     bool loop = true, loopTrimLastFrame = false;

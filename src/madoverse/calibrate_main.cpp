@@ -6,6 +6,7 @@
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include "portal/opencv_compat.hpp"
 
 #include <cmath>
 #include <filesystem>

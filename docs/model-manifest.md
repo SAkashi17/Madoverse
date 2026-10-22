@@ -64,6 +64,79 @@ source_url=https://github.com/opencv/opencv_zoo/raw/7e062e54cf5410c09b795ff71b4a
 このクラウドには実体がないため、ここでの試験成功は記録しない。
 Ubuntuでの終了0報告を実カメラ・本人の検出精度の受入に読み替えない。
 
+## YuNet 2023mar（macOS、OpenCV 4.8以降、2026-10-22）
+
+OpenCV 4.8以降の `FaceDetectorYN` は2023marの出力（12本）だけを読み、2022mar（出力3本）は読めない。
+macOS（HomebrewのOpenCV 5.0.0）では2023marを使う（利用者の決定、2026-10-22、[madoverse/macos-port.md](madoverse/macos-port.md)）。
+UbuntuのWindow（OpenCV 4.6.0）は2022marのまま。どちらを要るかはOpenCVの版で決まり、
+`include/portal/yunet_model.hpp` の `requiredYunetModel()` が1か所で持つ（`--doctor` の `yunet` にも出る）。
+
+| 項目 | 上流で確認した固定情報 |
+|---|---|
+| コミット | `f12e12798e8314f7c074a6656816c048dcc95b7a`（「update yunet to v2 (#151)」、2023-06-06。このファイルを変えた唯一のコミット） |
+| パス | `models/face_detection_yunet/face_detection_yunet_2023mar.onnx` |
+| 期待 SHA-256 | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
+| 期待サイズ | `232589` バイト |
+| LFS ポインター自身の SHA-256 | `0b6ceccb83e3d6cb38ae9a92499469937eb210e0267f26f7e68c5a13b53818c3` |
+| ライセンス | MIT、Copyright (c) 2020 Shiqi Yu（LICENSEは2022marのコミットと同じファイル、SHA-256 `c83b8120…`） |
+| 保存先 | `local/models/face_detection_yunet_2023mar.onnx`、`local/models/yunet-2023mar.manifest`、`local/models/yunet-2023mar-lfs-pointer.txt` |
+
+```bash
+scripts/fetch-yunet.sh                 # macOSの既定は2023mar、Ubuntuの既定は2022mar
+scripts/fetch-yunet.sh local/models 2023mar
+make model-test
+```
+
+検証（2026-10-22、MacBook Pro M3、OpenCV 5.0.0）：取得スクリプトでポインター・ライセンス・実体のSHA-256とサイズが一致。
+`make model-test` pass（320×320・1280×720、全体と縮小、黒画像で顔0件）。これは読込と実行の互換の確認で、
+実際の顔の検出・精度は未測定（カメラでの確認は [macos-port.md](madoverse/macos-port.md) の3章の4）。
+学習データ（WIDER FACE）は2022marと同じ系統で、その条件はここでは確かめていない。
+
+## 顔の密な特徴点 MediaPipe Face Mesh V2（macOS、OpenCV 4.8以降、2026-10-22）
+
+利用者の許可（2026-10-22）で取得。YuNetの後段で顔の478点（虹彩を含む）を求め、PnPの5点をそこから作る（`portal::FaceMesh`、
+[madoverse/tracking-research.md](madoverse/tracking-research.md) の11章）。OpenCV 4.6（Ubuntu）はTFLiteを読めないので、Ubuntuでは使えない。
+
+| 項目 | 値 |
+|---|---|
+| 配布物 | `face_landmarker.task`（float16、版1＝取得時の最新、2023-05-03更新）：https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task |
+| 配布物のSHA-256・サイズ | `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`、3758596バイト（サーバーのMD5 `sOcnSQehZEQE/vZrKN1thQ==` と一致） |
+| 使うもの | zipの中の `face_landmarks_detector.tflite`：SHA-256 `c7d54204ce0448474c7f3fa9af494787c0965cbdd6f20fc72867e43046bd43d5`、2553590バイト（`include/portal/face_mesh.hpp` に固定） |
+| 同梱で使うもの | `geometry_pipeline_metadata_landmarks.binarypb` の標準の顔（468頂点、cm）から、PnPの5点の3次元位置（`local/mac-calibration/tracking-half-mesh.yml`）を作った |
+| 使わないもの | `face_detector.tflite`（BlazeFace）、`face_blendshapes.tflite` |
+| ライセンス | モデルカード「Model Card MediaPipe Face Mesh V2」（2022-09-15）：Apache License, Version 2.0 |
+| 学習データ | Googleがアプリで集めたスマートフォンの自撮り（公開データセットではない。データとしての別の条件はモデルカードに記載なし） |
+| 入出力 | 顔の切り出し（各辺25%の余白、目を水平に）256×256 RGB 0..1、NCHW。`Identity`＝478×(x, y, z)、`Identity_1` の先頭＝顔らしさのロジット（OpenCV 5は従来のエンジン `ENGINE_CLASSIC` で読む） |
+| 保存先 | `local/models/face_landmarker/face_landmarks_detector.tflite`、`local/models/face_landmarker/face-mesh.manifest` |
+
+```sh
+scripts/fetch-face-mesh.sh local/models/face_landmarker
+make face-mesh-test
+```
+
+## 手のモデル MediaPipe Hand Landmarker（macOS、OpenCV 4.8以降、2026-10-22）
+
+利用者の許可（2026-10-22）で取得。手で景色の部品を掴む操作に使う（`portal::HandTracker`、SPEC 10.5.2）。
+
+| 項目 | 値 |
+|---|---|
+| 配布物 | `hand_landmarker.task`（float16、版1＝取得時の最新、2023-04-26更新）：https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task |
+| 配布物のSHA-256・サイズ | `fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1`、7819105バイト（サーバーのMD5 `FTGEMOo4UWcP6ZFBFqnPrQ==` と一致） |
+| 使うもの | `hand_detector.tflite`（手のひら、192×192、SSD 2016アンカー）：SHA-256 `945f713b…`、2339878バイト／`hand_landmarks_detector.tflite`（21点、224×224）：SHA-256 `6acda74a…`、5478949バイト（`include/portal/hand_tracker.hpp` に固定） |
+| ライセンス | モデルカード「Hand Tracking (Lite/Full) with Fairness Oct 2021」：Apache License, Version 2.0 |
+| 学習データ | Googleがスマートフォンで集めた写真（公開データセットではない）。モデルカードに「限られたデータで学習した、実験用」とある |
+| 入出力 | RGB 0..1、NCHW。手のひら：`Identity`＝2016×18（箱と7点）、`Identity_1`＝スコアのロジット。21点：`Identity`＝21×(x, y, z) 切り出しの画素、`Identity_1`＝手らしさ、`Identity_2`＝右手らしさ、`Identity_3`＝21×(x, y, z) m（OpenCV 5は `ENGINE_CLASSIC`） |
+| 保存先 | `local/models/hand_landmarker/`（2つのモデルと `hand-models.manifest`） |
+
+```sh
+scripts/fetch-hand-models.sh local/models/hand_landmarker
+```
+
+検証（2026-10-22、MacBook Pro M3、OpenCV 5.0.0）：読込と出力の形、推論（手のひら約10 ms、21点約6 ms、CPU）。生のカメラで手を検出し、つまむと掴めた（`run-20`）。
+
+検証（2026-10-22、MacBook Pro M3、OpenCV 5.0.0）：`make face-mesh-test` pass（マニフェストとSHA-256、読込、黒っぽい画像で顔らしさ4e-6）。
+録画2本で全フレームの顔を確認（1709/1709、575/575）。推論は1回3〜6 ms（CPU）、生のカメラで撮影→特徴点の中央値65.5→68.8 ms。
+
 ## MiDaS v2.1 small（取込の奥行き推定、M6）
 
 | 項目 | 値 |

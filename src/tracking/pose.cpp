@@ -22,7 +22,7 @@ void readArray(const cv::FileNode& node,double* out,size_t count,const std::stri
 TrackingConfig loadTrackingConfig(const std::string& path) {
     cv::FileStorage file(path,cv::FileStorage::READ);
     if(!file.isOpened())throw std::runtime_error("cannot read tracking runtime config: "+path);
-    const std::set<std::string> known{"schema_version","hold_seconds","recover_seconds","long_loss_seconds","recovery_observations","min_confidence","max_reprojection_rms_px","max_speed_mps","max_abs_yaw_degrees","max_association_distance_m","ambiguity_distance_m","filter"};
+    const std::set<std::string> known{"schema_version","hold_seconds","recover_seconds","long_loss_seconds","recovery_observations","min_confidence","max_reprojection_rms_px","max_reprojection_rms_mm","max_speed_mps","max_abs_yaw_degrees","max_association_distance_m","ambiguity_distance_m","filter"};
     for(const auto& n:file.root())if(!known.count(n.name()))throw std::runtime_error("unknown tracking runtime key: "+n.name());
     auto number=[&](const cv::FileNode& parent,const std::string& key) {
         const auto n=parent[key];
@@ -36,6 +36,7 @@ TrackingConfig loadTrackingConfig(const std::string& path) {
     if(observations<1||observations>1000||std::floor(observations)!=observations)throw std::runtime_error("recovery_observations requires an integer 1..1000");
     c.recoveryObservations=int(observations);
     c.minConfidence=number(file.root(),"min_confidence");c.maxReprojectionRmsPx=number(file.root(),"max_reprojection_rms_px");
+    if(!file["max_reprojection_rms_mm"].empty()) c.maxReprojectionRmsMm=number(file.root(),"max_reprojection_rms_mm");
     c.maxSpeedMps=number(file.root(),"max_speed_mps");c.maxAbsYawDegrees=number(file.root(),"max_abs_yaw_degrees");
     c.maxAssociationDistanceM=number(file.root(),"max_association_distance_m");c.ambiguityDistanceM=number(file.root(),"ambiguity_distance_m");
     const auto filter=file["filter"];if(!filter.isMap())throw std::runtime_error("tracking runtime requires filter object");
@@ -106,6 +107,7 @@ PoseEstimate finishPose(const TrackingCalibration& c,const std::vector<cv::Point
     double squared=0;
     for(size_t i=0;i<projected.size();i++) {const auto d=projected[i]-image[i];squared+=d.dot(d);}
     result.reprojectionRmsPx=std::sqrt(squared/double(projected.size()));
+    result.reprojectionRmsM=result.reprojectionRmsPx*eyeCamera[2]/(0.5*(K(0,0)+K(1,1)));
     result.landmarksUsed=int(projected.size());
     for(size_t i=0;i<3;i++) {result.rotationVector[i]=rotation[int(i)];result.translationM[i]=translation[int(i)];}
     result.valid=finite(result.eyeWorldM)&&std::isfinite(result.reprojectionRmsPx)&&result.cameraDepthM>0&&std::isfinite(result.yawDegrees);
@@ -116,6 +118,66 @@ double landmarkSpan(const Landmarks& l) {
     double lo=l[0][0],hi=l[0][0];
     for(const auto& p:l) {lo=std::min(lo,p[0]);hi=std::max(hi,p[0]);}
     return hi-lo;
+}
+// The head's position for a given orientation from the two eyes alone (four equations, three unknowns):
+// (R p + t) projects to the undistorted (u, v): t_x - u t_z = u (R p)_z - (R p)_x, and the same for y.
+bool eyesTranslation(const TrackingCalibration& c,const Landmarks& pixels,const cv::Matx33d& R,cv::Vec3d& translation) {
+    const std::vector<cv::Point2d> image{{pixels[0][0],pixels[0][1]},{pixels[1][0],pixels[1][1]}};
+    std::vector<cv::Point2d> normalized;
+    cv::undistortPoints(image,normalized,cv::Matx33d(c.cameraMatrix.data()),cv::Mat(c.distortion,true));
+    cv::Mat A(4,3,CV_64F,cv::Scalar(0)),b(4,1,CV_64F),t;
+    for(int i=0;i<2;i++) {
+        const auto p=c.facePointsHeadM[size_t(i)]*c.faceScale;
+        const cv::Vec3d q=R*cv::Vec3d(p.x,p.y,p.z);
+        const double u=normalized[size_t(i)].x,v=normalized[size_t(i)].y;
+        A.at<double>(2*i,0)=1;A.at<double>(2*i,2)=-u;b.at<double>(2*i)=u*q[2]-q[0];
+        A.at<double>(2*i+1,1)=1;A.at<double>(2*i+1,2)=-v;b.at<double>(2*i+1)=v*q[2]-q[1];
+    }
+    if(!cv::solve(A,b,t,cv::DECOMP_SVD)) return false;
+    translation=cv::Vec3d(t.at<double>(0),t.at<double>(1),t.at<double>(2));
+    return cv::checkRange(cv::Mat(translation))&&translation[2]>0;
+}
+// The eye's depth from the two eyes alone with the orientation of `pose`; 0 if it cannot be solved.
+double eyesDepth(const TrackingCalibration& c,const Landmarks& pixels,const PoseEstimate& pose) {
+    cv::Matx33d R;cv::Rodrigues(cv::Vec3d(pose.rotationVector[0],pose.rotationVector[1],pose.rotationVector[2]),R);
+    cv::Vec3d t;
+    if(!eyesTranslation(c,pixels,R,t)) return 0;
+    const Vec3 eye=c.eyeHeadM*c.faceScale;
+    return (R*cv::Vec3d(eye.x,eye.y,eye.z)+t)[2];
+}
+// A partial face (the mouth cut by the image edge, both eyes seen). Three or four points of the general
+// face model neither hold the head's orientation steady nor agree with the five-point distance (on the
+// Mac about 5 cm nearer), so the last whole face is the reference: its orientation is kept, the position
+// comes from the two eyes, and the distance is scaled by the whole face's five-point / two-eye ratio
+// (the person's face against the general model), so it joins the whole faces without a step
+// (Madoverse SPEC 10.5). The eyes alone are noisier than five points (1.3-2x on the Mac recordings),
+// so they are used only here.
+PoseEstimate partialFacePose(const TrackingCalibration& c,const Landmarks& pixels,const LandmarkVisibility& visible,
+                             const PoseEstimate& whole,double depthScale) {
+    PoseEstimate result;
+    std::vector<cv::Point3d> object;
+    std::vector<cv::Point2d> image;
+    for(size_t i=0;i<5;i++) {
+        if(!visible[i]) continue;
+        if(!std::isfinite(pixels[i][0])||!std::isfinite(pixels[i][1])) {result.reason="nonfinite_landmarks";return result;}
+        const auto p=c.facePointsHeadM[i]*c.faceScale;object.emplace_back(p.x,p.y,p.z);image.emplace_back(pixels[i][0],pixels[i][1]);
+    }
+    if(object.size()<3) {result.reason="too_few_landmarks";return result;}
+    if(!visible[0]||!visible[1]||!whole.valid||!(depthScale>0)) {result.reason="partial_face_without_previous_pose";return result;}
+    const cv::Vec3d rotation(whole.rotationVector[0],whole.rotationVector[1],whole.rotationVector[2]);
+    cv::Matx33d R;cv::Rodrigues(rotation,R);
+    cv::Vec3d translation;
+    if(!eyesTranslation(c,pixels,R,translation)) {result.reason="invalid_partial_pose";return result;}
+    result=finishPose(c,object,image,cv::Matx33d(c.cameraMatrix.data()),cv::Mat(c.distortion,true),rotation,translation);
+    if(!result.valid) return result;
+    // The eye moves along its ray by the person's scale (its image point and the fit are unchanged).
+    const Vec3 eye=c.eyeHeadM*c.faceScale;
+    const cv::Vec3d eyeCamera=(R*cv::Vec3d(eye.x,eye.y,eye.z)+translation)*depthScale;
+    const auto world=c.worldFromCamera.apply({eyeCamera[0],eyeCamera[1],eyeCamera[2],1});
+    result.eyeWorldM={world[0],world[1],world[2]};result.cameraDepthM=eyeCamera[2];
+    result.reprojectionRmsM*=depthScale;
+    result.warmStarted=true;
+    return result;
 }
 double largestShift(const Landmarks& a,const Landmarks& b) {
     double worst=0;
@@ -187,7 +249,9 @@ std::vector<PoseEstimate> FacePoseSolver::solve(const std::vector<Landmarks>& fa
     std::vector<PoseEstimate> poses;
     poses.reserve(faces.size());
     for(size_t i=0;i<faces.size();i++) {
-        poses.push_back(estimateFacePose(calibration_,faces[i],int(i)==match?&last_:nullptr,&visibility[i]));
+        const bool partial=std::count(visibility[i].begin(),visibility[i].end(),true)<5;
+        if(config_.warmStart&&partial&&haveWhole_) poses.push_back(partialFacePose(calibration_,faces[i],visibility[i],whole_,wholeDepthScale_));
+        else poses.push_back(estimateFacePose(calibration_,faces[i],int(i)==match?&last_:nullptr,&visibility[i]));
         if(poses.back().warmStarted) ++warm_;
     }
     // Remember the continuing face, else the largest (nearest) valid one.
@@ -195,10 +259,14 @@ std::vector<PoseEstimate> FacePoseSolver::solve(const std::vector<Landmarks>& fa
     if(keep<0) for(size_t i=0;i<faces.size();i++)
         if(poses[i].valid&&(keep<0||landmarkSpan(faces[i])>landmarkSpan(faces[size_t(keep)]))) keep=int(i);
     if(keep>=0) {have_=true;last_=poses[size_t(keep)];lastLandmarks_=faces[size_t(keep)];lastNs_=captureNs;}
+    if(keep>=0&&std::count(visibility[size_t(keep)].begin(),visibility[size_t(keep)].end(),true)==5) {
+        const double eyes=eyesDepth(calibration_,faces[size_t(keep)],poses[size_t(keep)]);
+        if(eyes>0) {wholeDepthScale_=poses[size_t(keep)].cameraDepthM/eyes;haveWhole_=true;whole_=poses[size_t(keep)];}
+    }
     return poses;
 }
 
-void FacePoseSolver::reset() {have_=false;last_=PoseEstimate{};lastNs_=0;}
+void FacePoseSolver::reset() {have_=haveWhole_=false;last_=whole_=PoseEstimate{};lastNs_=0;wholeDepthScale_=0;}
 
 bool faceNearImageEdge(const std::array<double,4>& r,int imageWidth,int imageHeight,double fraction) {
     const double border=std::min({r[0],r[1],double(imageWidth)-(r[0]+r[2]),double(imageHeight)-(r[1]+r[3])});

@@ -91,6 +91,7 @@ FrameSetPublisher::FrameSetPublisher(PublisherLimits limits, Encoder encoder, st
     epoch_ = id.str();
     for (int i = 0; i < limits_.workers; ++i) {
         workers_.emplace_back([this] { run(); });
+#if defined(__linux__)
         if (!limits_.encoderCpus.empty()) {
             // One core class for every encoder keeps encode times, and so publication, regular.
             cpu_set_t set;
@@ -98,6 +99,7 @@ FrameSetPublisher::FrameSetPublisher(PublisherLimits limits, Encoder encoder, st
             for (int cpu : limits_.encoderCpus) CPU_SET(cpu, &set);
             pthread_setaffinity_np(workers_.back().native_handle(), sizeof(set), &set);
         }
+#endif // macOS has no thread affinity; encoder_cpus is ignored there
     }
 }
 

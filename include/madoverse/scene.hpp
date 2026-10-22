@@ -50,6 +50,8 @@ struct PreparedNode {
     // texcoord = (uv - xy) * zw before the display rotation of video bindings.
     std::array<float, 4> mainTransform{0, 0, 1, 1}, maskTransform{0, 0, 1, 1}, dynamicTransform{0, 0, 1, 1};
     Vec3 centroid;                    // for back-to-front sorting of transparent nodes
+    Vec3 boundsMin, boundsMax;        // of the vertices (W)
+    bool grabbable = false;           // the pack's grabbable: moved by the Window's hand interaction
     std::array<float, 9> worldToSource{1, 0, 0, 0, 1, 0, 0, 0, 1}; // background: W direction -> S (row-major)
     std::string alphaMaskTexture;     // v3 alpha_mask: coverage multiplying the main image
     // Procedural motion (SPEC 6.7): the ids of the effects drawn on this node in slot order and

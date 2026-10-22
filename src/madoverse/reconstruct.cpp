@@ -14,6 +14,7 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/photo.hpp>
+#include "portal/opencv_compat.hpp"
 
 #include <algorithm>
 #include <chrono>

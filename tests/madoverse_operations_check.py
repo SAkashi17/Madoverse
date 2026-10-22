@@ -25,8 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from madoverse_window_app_check import BINARY, ENV, ROOT, Server, small_screens  # noqa: E402
 
 MAKE_LAB = ROOT / "build" / "madoverse-make-window-lab"
-YUNET = ROOT / "local" / "models" / "face_detection_yunet_2022mar.onnx"
-YUNET_MANIFEST = ROOT / "local" / "models" / "yunet.manifest"
+# The release the Window's OpenCV reads: 2023mar on macOS (OpenCV 5), 2022mar with OpenCV 4.6.
+YUNET = ROOT / "local" / "models" / ("face_detection_yunet_2023mar.onnx" if sys.platform == "darwin" else "face_detection_yunet_2022mar.onnx")
+YUNET_MANIFEST = ROOT / "local" / "models" / ("yunet-2023mar.manifest" if sys.platform == "darwin" else "yunet.manifest")
 
 
 class FakeStudio:

@@ -16,7 +16,9 @@ std::string invalidCandidate(const EyeCandidate& c,const TrackingConfig& k) {
     if(!finite(c.eyeWorldM)||!std::isfinite(c.confidence)||!std::isfinite(c.reprojectionRmsPx)||
        !std::isfinite(c.cameraDepthM)||!std::isfinite(c.yawDegrees)) return "nonfinite_observation";
     if(c.confidence<k.minConfidence||c.confidence>1.0) return "low_confidence";
-    if(c.reprojectionRmsPx<0||c.reprojectionRmsPx>k.maxReprojectionRmsPx) return "reprojection_error";
+    if(k.maxReprojectionRmsMm>0&&c.reprojectionRmsM>0) {
+        if(!std::isfinite(c.reprojectionRmsM)||c.reprojectionRmsPx<0||c.reprojectionRmsM*1e3>k.maxReprojectionRmsMm) return "reprojection_error";
+    } else if(c.reprojectionRmsPx<0||c.reprojectionRmsPx>k.maxReprojectionRmsPx) return "reprojection_error";
     if(c.cameraDepthM<=0) return "behind_camera";
     if(std::abs(c.yawDegrees)>k.maxAbsYawDegrees) return "head_orientation";
     if(c.hasImageGeometry) {
@@ -111,7 +113,8 @@ TrackingEngine::TrackingEngine(Vec3 referenceEye,TrackingConfig config)
     :config_(config),filter_(config.filter),reference_(referenceEye) {
     if(!finite(referenceEye)||!positive(config.holdSeconds)||!positive(config.recoverSeconds)||
        !positive(config.longLossSeconds)||config.longLossSeconds<config.holdSeconds||config.recoveryObservations<1||
-       !positive(config.maxReprojectionRmsPx)||!positive(config.maxSpeedMps)||!positive(config.maxAbsYawDegrees)||
+       !positive(config.maxReprojectionRmsPx)||!std::isfinite(config.maxReprojectionRmsMm)||config.maxReprojectionRmsMm<0||
+       !positive(config.maxSpeedMps)||!positive(config.maxAbsYawDegrees)||
        !positive(config.maxAssociationDistanceM)||!positive(config.ambiguityDistanceM)||
        !std::isfinite(config.minConfidence)||config.minConfidence<0||config.minConfidence>1)
         throw std::invalid_argument("invalid tracking thresholds");
@@ -132,7 +135,11 @@ EyeSample TrackingEngine::advance(int64_t nowNs) {
     // Do not treat missing render ticks as observations. Only age the last accepted input.
     if(targetSet_&&lastAcceptedNs_>=0&&nowNs>lastAcceptedNs_) {
         const double age=seconds(nowNs,lastAcceptedNs_);
-        if(age>config_.holdSeconds) lose(nowNs,"input_stale");
+        // While observations keep arriving, the last rejection says why none was accepted;
+        // input_stale only when no input came within the hold time.
+        const bool recentInput=lastInputNs_>=0&&seconds(nowNs,lastInputNs_)<=config_.holdSeconds;
+        if(age>config_.holdSeconds)
+            lose(nowNs,recentInput&&!sample_.rejectionReason.empty()?sample_.rejectionReason:std::string("input_stale"));
     }
     return sample_;
 }
@@ -140,7 +147,7 @@ void TrackingEngine::resetTarget(int64_t notBeforeCaptureNs) {
     if(notBeforeCaptureNs<0) throw std::invalid_argument("target reset requires a nonnegative capture cutoff");
     notBeforeCaptureNs_=notBeforeCaptureNs;
     targetSet_=false; lastInputNs_=lastAcceptedNs_=recoveryStartNs_=-1;
-    recoveryCount_=0; filter_.reset(); longLossReset_=false;lastAcceptedWasTracking_=false;
+    recoveryCount_=0; reacquireCount_=0; filter_.reset(); longLossReset_=false;lastAcceptedWasTracking_=false;
     sample_.resetGeneration++; sample_.state=TrackingState::unacquired;
     sample_.accepted=false; sample_.rejectionReason="target_reset";
     sample_.eyeRawWorldM=sample_.eyeFilteredWorldM=reference_;
@@ -176,6 +183,20 @@ EyeSample TrackingEngine::process(uint64_t sequence,int64_t captureNs,int64_t co
     // A gap is a loss even when no render tick or explicit missing-input callback ran in between.
     if(targetSet_&&lastAcceptedNs_>=0&&seconds(captureNs,lastAcceptedNs_)>config_.holdSeconds)
         lose(captureNs,"input_gap");
+    // After a long loss, a single face that stays in one place for recovery_observations becomes
+    // the new target (the viewer back somewhere else, e.g. after looking in from above). A short
+    // loss never switches to a distant face, and several faces never re-acquire.
+    if(targetSet_&&lastAcceptedNs_>=0&&seconds(captureNs,lastAcceptedNs_)>=config_.longLossSeconds) {
+        const EyeCandidate* only=nullptr;int qualified=0;
+        for(const auto& c:candidates) if(invalidCandidate(c,config_).empty()) {++qualified;only=&c;}
+        if(qualified==1&&length(only->eyeWorldM-lastRaw_)>config_.maxAssociationDistanceM) {
+            const bool consistent=reacquireCount_>0&&length(only->eyeWorldM-reacquireEye_)<=config_.maxAssociationDistanceM&&
+                                  seconds(captureNs,reacquireNs_)<=config_.holdSeconds;
+            reacquireCount_=consistent?reacquireCount_+1:1;reacquireEye_=only->eyeWorldM;reacquireNs_=captureNs;
+            if(reacquireCount_<config_.recoveryObservations) {lose(completedNs,"target_reacquiring");return sample_;}
+            targetSet_=false;lastAcceptedNs_=-1;reacquireCount_=0; // acquired below as a new target
+        } else reacquireCount_=0;
+    } else reacquireCount_=0;
     std::vector<std::pair<double,const EyeCandidate*>> valid;
     std::string reject="no_face";
     for(const auto& c:candidates) {

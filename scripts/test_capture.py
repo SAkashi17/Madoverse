@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 import shutil
 import struct
@@ -58,9 +59,10 @@ def main():
             assert not output.exists()
         run('--snapshot', '--check-image', target, code=1)
         run('--preview', '--check-image', target, code=1)
-        headless = dict(os.environ, DISPLAY='', WAYLAND_DISPLAY='')
-        result = run('--preview', '--output', output, '--device', folder/'no-device', code=1, env=headless)
-        assert 'requires an Ubuntu desktop display' in result.stderr and not output.exists()
+        if sys.platform != 'darwin':  # macOS: the preview is a Cocoa window, no DISPLAY to check
+            headless = dict(os.environ, DISPLAY='', WAYLAND_DISPLAY='')
+            result = run('--preview', '--output', output, '--device', folder/'no-device', code=1, env=headless)
+            assert 'requires an Ubuntu desktop display' in result.stderr and not output.exists()
         checks.append('diagnostic mode conflicts and missing display rejected before camera/output access; no GUI opened')
         existing = folder/'existing'
         existing.mkdir()

@@ -66,6 +66,30 @@ struct Observation {
     uint64_t calibrationGeneration = 1;
 };
 
+// A constant-velocity Kalman filter of one value (the distance of eye_z_mode smoothed with z_smoothing
+// kalman): unlike the One Euro low-pass it does not lag a steady approach (SPEC 10.6).
+struct ZKalman {
+    double p = 0, v = 0, p00 = 0, p01 = 0, p11 = 0;
+    int64_t ns = 0;
+    bool have = false;
+    // A gap longer than maxGapNs (or time going back) starts again at the sample.
+    double filter(double z, int64_t observedNs, double noiseM, double accel, int64_t maxGapNs);
+    void reset() { have = false; }
+};
+
+// The distance by its own speed (z_smoothing adaptive): a low-pass of the ZKalman position whose cutoff
+// rises from minHz below slowMps to maxHz above fastMps of the ZKalman speed. A sideways move, where the
+// five-point distance wavers by centimetres, stays calm; a move toward the screen is followed.
+struct ZAdaptive {
+    ZKalman kalman;
+    double z = 0, cutoffHz = 0;
+    int64_t ns = 0;
+    bool have = false;
+    double filter(double z, int64_t observedNs, double noiseM, double accel, int64_t maxGapNs, double minHz, double maxHz, double slowMps,
+                  double fastMps);
+    void reset() { have = false; kalman.reset(); }
+};
+
 struct EyeProviderConfig {
     portal::TrackingConfig tracking;
     double presentationSeconds = 0;    // 0 disables display interpolation (SPEC 10.3)
@@ -74,6 +98,10 @@ struct EyeProviderConfig {
     ZAxisMode zMode = ZAxisMode::tracked;
     std::optional<double> eyeZRefM;
     portal::OneEuroConfig zSmoothing{0.3, 0.0, 1.0};
+    bool zSmoothingKalman = false;     // smoothed: the distance through ZKalman instead of zSmoothing
+    bool zSmoothingAdaptive = false;   // ... or through ZAdaptive (min cutoff: zSmoothing.minCutoffHz)
+    double zKalmanNoiseM = 0.06, zKalmanAccel = 1.0;
+    double zAdaptiveMaxHz = 4.0, zAdaptiveSlowMps = 0.05, zAdaptiveFastMps = 0.2;
     double zSmoothedGain = 0.5;
     int64_t zTransitionNs = 500'000'000;
     // SPEC 10.4: the filtered eye is carried to the render time with its velocity, for at most
@@ -82,6 +110,37 @@ struct EyeProviderConfig {
     // eye does not pick up velocity noise. 0 cap: off. Not combined with presentationSeconds.
     int64_t extrapolationCapNs = 0;
     double extrapolationRestMps = 0.04, extrapolationFullMps = 0.12;
+    // Prediction to the display (SPEC 10.4, 2026-10-22): instead of stopping at the newest
+    // measurement, carry the eye over the filter's lag plus capture -> render -> displayLatencyNs,
+    // so a camera that delivers late (a MacBook's, 46-74 ms) is made up. Same cap and weight.
+    bool predictToDisplay = false;
+    int64_t displayLatencyNs = 0;
+    // Display smoothing (SPEC 10.4, 2026-10-22): the shown eye follows the (predicted) tracked eye
+    // like a critically damped spring with this time constant, also fed its velocity, so a new
+    // observation's correction is spread over time instead of a step every camera frame, while a
+    // steady movement is followed without lag. 0: off. Tracked eyes only (manual eyes are exact).
+    int64_t displaySmoothingNs = 0;
+    // Kalman estimator for the shown eye (SPEC 10.4, 2026-10-22): a constant-velocity Kalman filter
+    // per axis on the accepted (z-mode) eyes instead of the One Euro output + velocity x tau. Its
+    // position has no lag on a steady movement, so the prediction covers only capture -> display,
+    // not the filter's own lag as well (less overshoot for the same smoothness).
+    // kalmanNoiseM: measurement noise per axis (m); kalmanAccel: white acceleration noise (m/s^2/sqrt(Hz)).
+    bool kalman = false;
+    std::array<double, 3> kalmanNoiseM{0.003, 0.003, 0.010};
+    double kalmanAccel = 2.0;
+    // Outlier gate (2026-10-22): an observation whose innovation exceeds this many standard
+    // deviations on any axis is left out of the Kalman estimate (three in a row restart it at the
+    // observation: the viewer really moved). 0: off.
+    double kalmanGateSigma = 0;
+    // IMM (2026-10-22): two models mixed by how well each explains the observations (interacting
+    // multiple models): "still" (the position drifts by immStillMps/sqrt(s), no velocity) and the
+    // constant-velocity Kalman above. A resting or slow head follows the still model (no prediction
+    // noise); a clear movement the constant-velocity one. immSwitchS: the mean time between switches.
+    bool imm = false;
+    double immStillMps = 0.01, immSwitchS = 0.3;
+    // Distance outliers (2026-10-22): the z fed to the smoothed and fixed z rules moves at most this
+    // far per observation (a one-frame jump of the estimated distance is limited). 0: off.
+    double zStepLimitM = 0;
     int64_t velocityMaxGapNs = 250'000'000; // accepted observations further apart give no velocity
     // SPEC 10.5. When tracking is lost: a face last seen near the image edge goes on with its last
     // velocity for up to edgeExtrapolationNs after its last observation; then the eye moves over
@@ -130,6 +189,8 @@ private:
     ZWeights zWeightsAt(int64_t ns) const;
     double planeZ(const ZWeights& w, double measuredZ, double smoothedZ) const;
     void forgetMotion();
+    void finishObservation(const portal::EyeSample& sample, const Observation& o); // the velocity bookkeeping after an accepted observation
+    void updateImm(const double z[3], double dt, bool restart);
     Screens screens_;
     EyeProviderConfig config_;
     portal::TrackingEngine engine_;
@@ -148,6 +209,8 @@ private:
     int64_t zSwitchNs_ = 0;
     bool zSwitching_ = false;
     portal::OneEuroFilter zTracked_, zManual_;
+    ZKalman zKalman_;
+    ZAdaptive zAdaptive_;
     int64_t zManualNs_ = 0;            // time of the last manual z sample (a repeated time is not a new sample)
     double zManualSmoothed_ = 0;
     double smoothedZ_ = 0;             // latest smoothed z of accepted observations
@@ -164,6 +227,22 @@ private:
     bool lastNearEdge_ = false, lost_ = false, lostAtEdge_ = false, resuming_ = false;
     int64_t lostSinceNs_ = 0, lostEdgeEndNs_ = 0, resumeNs_ = 0, lastFrameNs_ = 0;
     Vec3 lostFrom_{}, lostVelocity_{}, resumeOffset_{}, lastReal_{}, lostBase_{};
+    // Kalman estimator state per axis (position, velocity, covariance) at the last accepted observation.
+    struct KalmanAxis {
+        double p = 0, v = 0, p00 = 0, p01 = 0, p11 = 0;
+    };
+    std::array<KalmanAxis, 3> kalman_{};
+    std::array<std::array<KalmanAxis, 3>, 2> immModel_{}; // [0] still, [1] constant velocity
+    std::array<double, 2> immMu_{{0.5, 0.5}};
+    bool haveKalman_ = false;
+    int kalmanRejected_ = 0; // consecutive observations left out by the gate
+    uint64_t kalmanGated_ = 0;
+    int64_t kalmanNs_ = 0;
+    uint64_t kalmanReset_ = 0, kalmanTarget_ = 0;
+    // Display smoothing: the shown eye and its velocity (spring state) and the last frame time.
+    Vec3 smoothEye_{}, smoothVelocity_{};
+    bool haveSmooth_ = false;
+    int64_t smoothNs_ = 0;
     double edgeDimLevel_ = 0;
     Vec3 edgeDimDirection_{};
 };
@@ -274,6 +353,7 @@ struct CameraEntry {
     int exposureAbsolute = 0;              // manual: 100 us units
     bool keepFrameRate = true;             // exposure_auto_priority 0
     int detectInterval = 3;                // detector every n-th frame, optical flow in between
+    double landmarkFusion = 0;             // 0..0.9: weight of the flow-carried points on detector frames (FaceLandmarker)
     bool warmStartPose = true;
 };
 struct CamerasConfig {

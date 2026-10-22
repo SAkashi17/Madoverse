@@ -232,8 +232,16 @@ PreparedScene prepareScene(const PackManifest& p, const std::map<std::string, Vi
         }
         Vec3 sum{};
         const size_t count = out.vertices.size() / 9;
-        for (size_t v = 0; v < count; ++v) sum = sum + Vec3{out.vertices[9 * v], out.vertices[9 * v + 1], out.vertices[9 * v + 2]};
+        out.boundsMin = {1e30, 1e30, 1e30};
+        out.boundsMax = {-1e30, -1e30, -1e30};
+        for (size_t v = 0; v < count; ++v) {
+            const Vec3 p{out.vertices[9 * v], out.vertices[9 * v + 1], out.vertices[9 * v + 2]};
+            sum = sum + p;
+            out.boundsMin = {std::min(out.boundsMin.x, p.x), std::min(out.boundsMin.y, p.y), std::min(out.boundsMin.z, p.z)};
+            out.boundsMax = {std::max(out.boundsMax.x, p.x), std::max(out.boundsMax.y, p.y), std::max(out.boundsMax.z, p.z)};
+        }
         out.centroid = sum / double(std::max<size_t>(1, count));
+        out.grabbable = n.grabbable;
         s.nodes.push_back(std::move(out));
     }
     // Mist (SPEC 5.6): a plane facing the reference eye half way between its two layers, wide enough

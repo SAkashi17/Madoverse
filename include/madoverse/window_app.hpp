@@ -18,6 +18,8 @@ struct WindowOptions {
     std::optional<Vec3> fixedEye;           // mode fixed
     std::string replayPath;                 // mode replay: a render-eye log
     std::string camerasPath, modelPath, modelManifestPath; // mode camera
+    std::string faceMeshPath, faceMeshManifestPath;        // mode camera, optional: dense landmarks (portal::FaceMesh)
+    std::string handModelsDir;                             // mode camera, optional: hands (portal::HandTracker) to grab nodes
     std::string viewerPath;                 // viewer.json: eye_z_ref_m (SPEC 10.6); default: reference eye z
     std::string trackingConfigPath;         // tracking states and One Euro (config/sample/tracking-runtime.json format)
     bool serve = false;
@@ -38,6 +40,9 @@ struct WindowOptions {
     std::string audioBackend;               // default | null | none; empty: runtime audio settings
     std::string mediaReplayPath;            // mode replay: the media log recorded with the eye log
     bool testHooks = false;                 // POST /api/v1/debug/decode-stall (tests only)
+    // macOS (--present): the Window shows the anchor surface on its own full-screen window every
+    // display refresh; FrameSets are still published at render_target_hz for the pages and records.
+    class DisplayPresenter* presenter = nullptr;
 };
 
 class WindowApp {
@@ -56,5 +61,10 @@ private:
 // Async-signal-safe requests from signal handlers (SIGINT/SIGTERM stop, SIGHUP reload).
 void requestWindowStop();
 void requestWindowReload();
+// The start-up alignment (runtime startup_alignment): skip it now (Space, Return), or start it again (R).
+void requestAlignmentSkip();
+void requestAlignmentRestart();
+// The next (+1) or previous (-1) scene of the library, in its order (N / P, arrow keys on the display).
+void requestSceneStep(int step);
 
 } // namespace madoverse

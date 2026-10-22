@@ -172,12 +172,22 @@ cv::Mat texture(int w, int h, unsigned seed) {
 }
 
 cv::Mat noisy(const cv::Mat& m, unsigned seed, double sigma) {
+#if CV_VERSION_MAJOR >= 5
+    // OpenCV 5.0 (Homebrew, macOS) fills CV_16S with garbage for RNG::NORMAL: draw in float.
+    cv::Mat noise(m.size(), CV_32FC3);
+    cv::RNG(seed).fill(noise, cv::RNG::NORMAL, 0, sigma);
+    cv::Mat out;
+    m.convertTo(out, CV_32FC3);
+    out += noise;
+    out.convertTo(out, CV_8UC3);
+#else
     cv::Mat noise(m.size(), CV_16SC3);
     cv::RNG(seed).fill(noise, cv::RNG::NORMAL, 0, sigma);
     cv::Mat out;
     m.convertTo(out, CV_16SC3);
     out += noise;
     out.convertTo(out, CV_8UC3);
+#endif
     return out;
 }
 
@@ -193,7 +203,7 @@ cv::Mat withWater(const cv::Mat& base, const cv::Mat& water, int y0, double offs
 cv::Mat shifted(const cv::Mat& big, double dx, double dy, double scale, int w, int h) {
     // A w x h view of big's centre, moved by (dx, dy) and zoomed by scale.
     const double cx = big.cols / 2.0 + dx, cy = big.rows / 2.0 + dy;
-    cv::Mat m = (cv::Mat_<double>(2, 3) << scale, 0, w / 2.0 - scale * cx, 0, scale, h / 2.0 - scale * cy);
+    cv::Mat m(cv::Matx23d(scale, 0, w / 2.0 - scale * cx, 0, scale, h / 2.0 - scale * cy));
     cv::Mat out;
     cv::warpAffine(big, out, m, {w, h}, cv::INTER_CUBIC, cv::BORDER_REFLECT);
     return out;

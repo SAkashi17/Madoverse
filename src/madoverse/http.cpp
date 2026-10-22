@@ -1,10 +1,15 @@
 #include "madoverse/http.hpp"
 
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0 // macOS: FD_CLOEXEC is set with fcntl after socket()
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -328,6 +333,9 @@ void HttpServer::start(uint16_t port) {
     if (p.listener >= 0) throw std::runtime_error("HTTP server already started");
     p.listener = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (p.listener < 0) throw std::runtime_error("cannot create socket");
+#if defined(__APPLE__)
+    ::fcntl(p.listener, F_SETFD, FD_CLOEXEC);
+#endif
     const int yes = 1;
     ::setsockopt(p.listener, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
     sockaddr_in address{};

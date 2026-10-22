@@ -53,3 +53,14 @@ OpenCV 4.6で確実に動く単純なCNN（MobileNetV2＋C1、ADE20K val mIoU 34
 |---|---|---|
 | Python | 3.12.3 | `make test`・`make madoverse-test` 等の試験スクリプト |
 | Node.js | 18.19.1 | 表示ページ・コントロールページ（取込を含む）の模擬DOM試験 |
+
+## macOS（1画面、[madoverse/macos-port.md](madoverse/macos-port.md)）
+
+arm64のHomebrew：OpenCV 5.0.0（Apache-2.0）、FFmpeg 9.0.2（HomebrewのビルドはGPL-2.0以降、配布しない）、pkgconf 3.0.9、
+node 26（試験のみ）。システムのフレームワーク：OpenGL（CGL）、AVFoundation、CoreMedia、CoreVideo、CoreAudio、AudioToolbox、IOKit。
+OpenCV 5の `FaceDetectorYN` は YuNet 2022mar を読めないので、macOSでは YuNet 2023mar（OpenCV Zoo `f12e1279…`、SHA-256 `8f2383e4…`、232589バイト、MIT）を使う（2026-10-22の決定、[model-manifest.md](model-manifest.md)）。
+顔の密な特徴点（任意、`--face-mesh`）：MediaPipe Face Mesh V2 `face_landmarks_detector.tflite`（`face_landmarker.task` 版1の中、SHA-256 `c7d54204…`、2553590バイト）、
+重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の自撮り（公開データセットではない）。同梱の標準の顔（`geometry_pipeline_metadata_landmarks.binarypb`）も同じ配布物。
+利用者の許可で取得（2026-10-22、[model-manifest.md](model-manifest.md)）。TFLiteの読込はOpenCV 4.8以降（UbuntuのOpenCV 4.6では使えない）。
+手のモデル（任意、`--hand-models`）：MediaPipe Hand Landmarker（`hand_landmarker.task` 版1の中の `hand_detector.tflite`・`hand_landmarks_detector.tflite`、
+SHA-256 `945f713b…`・`6acda74a…`）、重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の写真。利用者の許可で取得（2026-10-22）。

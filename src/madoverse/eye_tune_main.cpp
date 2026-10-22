@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -31,10 +32,11 @@ constexpr int64_t kMs = 1'000'000;
 void usage(std::ostream& out) {
     out << "madoverse-eye-tune (--landmarks LANDMARKS_CSV --calibration TRACKING_CALIBRATION | --synthetic)\n"
            "    --screens SCREENS_JSON [--viewer VIEWER_JSON] [--camera-id ID] [--variants VARIANTS_JSON]\n"
-           "    [--render-hz 60] [--output REPORT_JSON]\n"
+           "    [--render-hz 60] [--output REPORT_JSON] [--eyes-dir DIR (each variant's render eyes: DIR/NAME.csv, render-eye log)]\n"
            "  Replays the landmarks once per setting and prints a JSON report (stdout and --output).\n"
            "  VARIANTS_JSON: {\"variants\": [{\"name\": \"a\", \"min_cutoff_hz\": 1, \"beta\": 0, \"d_cutoff_hz\": 1,\n"
-           "    \"z_mode\": \"fixed\", \"extrapolation_ms\": 100, \"warm_start\": true}, ...]} (omitted keys: defaults).\n"
+           "    \"z_mode\": \"fixed\", \"extrapolation_ms\": 100, \"warm_start\": true, \"prediction\": \"measurement\"|\"display\",\n"
+           "    \"display_latency_ms\": 0}, ...]} (omitted keys: defaults).\n"
            "  Without --variants: the One Euro tuning steps of SPEC 10.4 (beta 0 at 1 Hz, lower min_cutoff,\n"
            "  then beta x10 steps), each with fixed z and 100 ms extrapolation, plus the current defaults.\n"
            "  Jitter counts still periods only after 10 time constants of the slowest filter (settling is lag, not\n"
@@ -50,6 +52,18 @@ struct Variant {
     ZAxisMode zMode = ZAxisMode::fixed;
     double extrapolationMs = 100;
     bool warmStart = true;
+    bool predictToDisplay = false; // SPEC 10.4: "display" carries the eye to render time + displayLatencyMs
+    double displayLatencyMs = 0;
+    double displaySmoothingMs = 0; // SPEC 10.4: the shown eye's spring (0: off)
+    bool kalman = false;           // SPEC 10.4: estimator "kalman" (or "imm") instead of the One Euro output
+    bool imm = false;
+    double immStillMps = 0.01, immSwitchS = 0.3;
+    double kalmanNoiseMm = 3, kalmanNoiseZMm = 10, kalmanAccel = 2;
+    double zSmoothedGain = 0.5, zSmoothingHz = 0.3, zSmoothingBeta = 0, zSmoothingDHz = 1; // eye_z_mode smoothed (SPEC 10.6)
+    bool zSmoothingKalman = false, zSmoothingAdaptive = false;
+    double zKalmanNoiseMm = 60, zKalmanAccel = 1, zAdaptiveMaxHz = 4, zAdaptiveSlowMps = 0.05, zAdaptiveFastMps = 0.2;
+    double kalmanGateSigma = 0, zStepLimitMm = 0, edgeExtrapolationMs = 100;
+    double predictionRestMps = 0.04, predictionFullMps = 0.12; // the speed weight of the prediction
 };
 
 std::vector<Variant> defaultVariants() {
@@ -93,6 +107,45 @@ std::vector<Variant> readVariants(const std::string& path) {
         number("extrapolation_ms", v.extrapolationMs);
         if (!n["z_mode"].empty()) v.zMode = zAxisModeFromString(std::string(n["z_mode"]));
         if (!n["warm_start"].empty()) v.warmStart = int(n["warm_start"]) != 0;
+        if (!n["prediction"].empty()) {
+            const std::string p = std::string(n["prediction"]);
+            if (p != "measurement" && p != "display") throw std::runtime_error(v.name + ": prediction must be measurement or display");
+            v.predictToDisplay = p == "display";
+        }
+        number("display_latency_ms", v.displayLatencyMs);
+        number("display_smoothing_ms", v.displaySmoothingMs);
+        if (!n["estimator"].empty()) {
+            const std::string e = std::string(n["estimator"]);
+            if (e != "one_euro" && e != "kalman" && e != "imm") throw std::runtime_error(v.name + ": estimator must be one_euro, kalman or imm");
+            v.kalman = e != "one_euro";
+            v.imm = e == "imm";
+        }
+        number("kalman_noise_mm", v.kalmanNoiseMm);
+        number("kalman_noise_z_mm", v.kalmanNoiseZMm);
+        number("kalman_accel", v.kalmanAccel);
+        number("imm_still_mps", v.immStillMps);
+        number("imm_switch_s", v.immSwitchS);
+        number("z_smoothed_gain", v.zSmoothedGain);
+        number("z_smoothing_hz", v.zSmoothingHz);
+        number("z_smoothing_beta", v.zSmoothingBeta);
+        number("z_smoothing_d_hz", v.zSmoothingDHz);
+        number("z_kalman_noise_mm", v.zKalmanNoiseMm);
+        number("z_kalman_accel", v.zKalmanAccel);
+        number("z_smoothing_max_hz", v.zAdaptiveMaxHz);
+        number("z_speed_slow_mps", v.zAdaptiveSlowMps);
+        number("z_speed_fast_mps", v.zAdaptiveFastMps);
+        if (!n["z_smoothing"].empty()) {
+            const std::string z = std::string(n["z_smoothing"]);
+            if (z != "one_euro" && z != "kalman" && z != "adaptive")
+                throw std::runtime_error(v.name + ": z_smoothing must be one_euro, kalman or adaptive");
+            v.zSmoothingKalman = z == "kalman";
+            v.zSmoothingAdaptive = z == "adaptive";
+        }
+        number("kalman_gate_sigma", v.kalmanGateSigma);
+        number("z_step_limit_mm", v.zStepLimitMm);
+        number("edge_extrapolation_ms", v.edgeExtrapolationMs);
+        number("prediction_rest_mps", v.predictionRestMps);
+        number("prediction_full_mps", v.predictionFullMps);
         out.push_back(v);
     }
     return out;
@@ -183,6 +236,7 @@ double percentile(std::vector<double> v, double q) {
 struct Measured {
     int64_t ns;
     double x, y;
+    double z = 0;
 };
 
 // Lateral (x, y) position of the measured eye at time t, linearly interpolated.
@@ -224,16 +278,45 @@ struct Result {
     double jitterX = NAN, jitterY = NAN, jitterZ = NAN, jitterLateral = NAN;
     size_t staticSamples = 0, movingSamples = 0;
     double lagMs = NAN, overshootMm = 0, stairRatio = 0, extrapolatedRatio = 0;
+    double jerkMm = 0; // RMS second difference of the render eye (lateral) per render cycle while moving: judder
+    double wobbleMm = 0; // RMS lateral distance, while moving, from the smoothed measured path shifted by the lag: swaying around it
+    double depthErrorMm = 0, depthJerkMm = 0; // render eye z against the smoothed measured z (no shift); RMS second difference of z
+    double depthLagMs = NAN; // while the distance changes (over 8 cm/s): the shift of the measured z that best matches the render z
 };
 
 Result evaluate(const Variant& v, const Screens& screens, std::optional<double> zRef, const portal::TrackingCalibration& calibration,
-                const std::vector<Frame>& input, double renderHz, const portal::TrackingConfig& base) {
+                const std::vector<Frame>& input, double renderHz, const portal::TrackingConfig& base, const std::string& eyesPath = "") {
     EyeProviderConfig config;
     config.tracking = base;
     config.tracking.filter = v.filter;
     config.zMode = v.zMode;
     config.eyeZRefM = zRef;
     config.extrapolationCapNs = int64_t(std::llround(v.extrapolationMs * 1e6));
+    config.predictToDisplay = v.predictToDisplay;
+    config.displayLatencyNs = int64_t(std::llround(v.displayLatencyMs * 1e6));
+    config.displaySmoothingNs = int64_t(std::llround(v.displaySmoothingMs * 1e6));
+    config.kalman = v.kalman;
+    config.kalmanNoiseM = {v.kalmanNoiseMm * 1e-3, v.kalmanNoiseMm * 1e-3, v.kalmanNoiseZMm * 1e-3};
+    config.kalmanAccel = v.kalmanAccel;
+    config.imm = v.imm;
+    config.immStillMps = v.immStillMps;
+    config.immSwitchS = v.immSwitchS;
+    config.zSmoothedGain = v.zSmoothedGain;
+    config.zSmoothing.minCutoffHz = v.zSmoothingHz;
+    config.zSmoothing.beta = v.zSmoothingBeta;
+    config.zSmoothing.derivativeCutoffHz = v.zSmoothingDHz;
+    config.zSmoothingKalman = v.zSmoothingKalman;
+    config.zSmoothingAdaptive = v.zSmoothingAdaptive;
+    config.zAdaptiveMaxHz = v.zAdaptiveMaxHz;
+    config.zAdaptiveSlowMps = v.zAdaptiveSlowMps;
+    config.zAdaptiveFastMps = v.zAdaptiveFastMps;
+    config.zKalmanNoiseM = v.zKalmanNoiseMm * 1e-3;
+    config.zKalmanAccel = v.zKalmanAccel;
+    config.kalmanGateSigma = v.kalmanGateSigma;
+    config.zStepLimitM = v.zStepLimitMm * 1e-3;
+    config.edgeExtrapolationNs = int64_t(std::llround(v.edgeExtrapolationMs * 1e6));
+    config.extrapolationRestMps = v.predictionRestMps;
+    config.extrapolationFullMps = v.predictionFullMps;
     EyeProvider provider(screens, config);
     MonoObservationBuilder builder(calibration, v.warmStart);
     std::vector<Observation> observations;
@@ -249,9 +332,14 @@ Result evaluate(const Variant& v, const Screens& screens, std::optional<double> 
         const RenderEye r = provider.frame(t);
         if (r.accepted && r.observationSequence != lastSequence && r.source != EyeSource::none) {
             lastSequence = r.observationSequence;
-            if (measured.empty() || r.observedNs > measured.back().ns) measured.push_back({r.observedNs, r.measuredWorldM.x, r.measuredWorldM.y});
+            if (measured.empty() || r.observedNs > measured.back().ns)
+                measured.push_back({r.observedNs, r.measuredWorldM.x, r.measuredWorldM.y, r.measuredWorldM.z});
         }
         eyes.push_back(r);
+    }
+    if (!eyesPath.empty()) { // every render cycle, as the Window's render-eye log
+        RenderEyeLog log(eyesPath);
+        for (const auto& r : eyes) log.write(r);
     }
     Result out;
     // Still periods count only after the slowest filter has settled (10 time constants: e^-10 of a step remains).
@@ -298,7 +386,8 @@ Result evaluate(const Variant& v, const Screens& screens, std::optional<double> 
     };
     // Jitter: standard deviation of the render eye inside each still run (at least 0.5 s), pooled.
     double sx = 0, sy = 0, sz = 0;
-    size_t count = 0, stairs = 0, extrapolated = 0;
+    size_t count = 0, stairs = 0, extrapolated = 0, jerkCount = 0;
+    double jerkSum = 0;
     std::vector<const RenderEye*> run;
     auto closeRun = [&] {
         if (run.size() >= size_t(renderHz / 2)) {
@@ -327,6 +416,11 @@ Result evaluate(const Variant& v, const Screens& screens, std::optional<double> 
         else closeRun();
         if (m == 2) {
             ++out.movingSamples;
+            if (i >= 2 && eyes[i - 1].state == "tracking" && eyes[i - 2].state == "tracking") {
+                const Vec3 d2 = r.renderEyeWorldM - eyes[i - 1].renderEyeWorldM * 2.0 + eyes[i - 2].renderEyeWorldM;
+                jerkSum += d2.x * d2.x + d2.y * d2.y;
+                ++jerkCount;
+            }
             if (i && portal::length(r.renderEyeWorldM - eyes[i - 1].renderEyeWorldM) == 0) ++stairs;
             if (r.extrapolationNs > 0 && r.extrapolationWeight > 0) ++extrapolated;
         }
@@ -341,11 +435,12 @@ Result evaluate(const Variant& v, const Screens& screens, std::optional<double> 
     out.staticSamples = count;
     if (out.movingSamples) {
         out.stairRatio = double(stairs) / double(out.movingSamples);
+        if (jerkCount) out.jerkMm = std::sqrt(jerkSum / double(jerkCount)) * 1e3;
         out.extrapolatedRatio = double(extrapolated) / double(out.movingSamples);
     }
     // Lag: the shift of the measured path (receipt time) that best matches the render eye while moving.
     double best = INFINITY;
-    for (int ms = -50; ms <= 1000; ++ms) {
+    for (int ms = -250; ms <= 1000; ++ms) { // negative: the render eye leads (prediction to the display)
         double sum = 0;
         size_t n = 0;
         for (const auto& r : eyes) {
@@ -358,6 +453,78 @@ Result evaluate(const Variant& v, const Screens& screens, std::optional<double> 
         if (n >= 10 && sum / double(n) < best) {
             best = sum / double(n);
             out.lagMs = ms;
+        }
+    }
+    // Wobble: with the lag removed, how far the render eye sways around the smoothed measured path
+    // (the 9-observation running median), while moving.
+    if (std::isfinite(out.lagMs)) {
+        std::vector<Measured> smooth(measured.size());
+        for (size_t i = 0; i < measured.size(); ++i) smooth[i] = {measured[i].ns, smoothX[i], smoothY[i]};
+        double sum = 0;
+        size_t n = 0;
+        for (const auto& r : eyes) {
+            if (r.state != "tracking" || motionAt(r.renderNs) != 2) continue;
+            double x, y;
+            if (!measuredAt(smooth, r.renderNs - int64_t(out.lagMs) * kMs, x, y)) continue;
+            sum += (r.renderEyeWorldM.x - x) * (r.renderEyeWorldM.x - x) + (r.renderEyeWorldM.y - y) * (r.renderEyeWorldM.y - y);
+            ++n;
+        }
+        if (n) out.wobbleMm = std::sqrt(sum / double(n)) * 1e3;
+    }
+    // Depth: the render eye's z against the measured z smoothed (9-observation running median), and its steps.
+    {
+        std::vector<Measured> smoothZ(measured.size());
+        for (size_t i = 0; i < measured.size(); ++i) {
+            std::vector<double> w;
+            for (size_t j = (i >= 4 ? i - 4 : 0); j <= std::min(measured.size() - 1, i + 4); ++j) w.push_back(measured[j].z);
+            std::nth_element(w.begin(), w.begin() + long(w.size() / 2), w.end());
+            smoothZ[i] = {measured[i].ns, w[w.size() / 2], 0};
+        }
+        double sum = 0, jerk = 0;
+        size_t n = 0, nj = 0;
+        for (size_t i = 0; i < eyes.size(); ++i) {
+            const RenderEye& r = eyes[i];
+            if (r.state != "tracking") continue;
+            double z, unused;
+            if (measuredAt(smoothZ, r.renderNs, z, unused)) {
+                sum += (r.renderEyeWorldM.z - z) * (r.renderEyeWorldM.z - z);
+                ++n;
+            }
+            if (i >= 2 && eyes[i - 1].state == "tracking" && eyes[i - 2].state == "tracking") {
+                const double d2 = r.renderEyeWorldM.z - 2 * eyes[i - 1].renderEyeWorldM.z + eyes[i - 2].renderEyeWorldM.z;
+                jerk += d2 * d2;
+                ++nj;
+            }
+        }
+        if (n) out.depthErrorMm = std::sqrt(sum / double(n)) * 1e3;
+        if (nj) out.depthJerkMm = std::sqrt(jerk / double(nj)) * 1e3;
+        // Depth lag: where the smoothed measured z changes by more than 8 cm/s (over +-0.15 s).
+        std::vector<char> zMoving(smoothZ.size(), 0);
+        for (size_t i = 0; i < smoothZ.size(); ++i) {
+            size_t a = i, b = i;
+            while (a > 0 && smoothZ[i].ns - smoothZ[a - 1].ns <= 150 * kMs) --a;
+            while (b + 1 < smoothZ.size() && smoothZ[b + 1].ns - smoothZ[i].ns <= 150 * kMs) ++b;
+            if (b > a) zMoving[i] = std::abs(smoothZ[b].x - smoothZ[a].x) / (double(smoothZ[b].ns - smoothZ[a].ns) * 1e-9) > 0.08;
+        }
+        auto movingZAt = [&](int64_t t) {
+            const auto it = std::lower_bound(smoothZ.begin(), smoothZ.end(), t, [](const Measured& m, int64_t b) { return m.ns < b; });
+            return it != smoothZ.end() && it != smoothZ.begin() && zMoving[size_t(it - smoothZ.begin())];
+        };
+        double best = INFINITY;
+        for (int ms = -250; ms <= 1000; ms += 2) {
+            double sumLag = 0;
+            size_t count = 0;
+            for (const auto& r : eyes) {
+                if (r.state != "tracking" || !movingZAt(r.renderNs)) continue;
+                double z, unused;
+                if (!measuredAt(smoothZ, r.renderNs - int64_t(ms) * kMs, z, unused)) continue;
+                sumLag += (r.renderEyeWorldM.z - z) * (r.renderEyeWorldM.z - z);
+                ++count;
+            }
+            if (count >= 20 && sumLag / double(count) < best) {
+                best = sumLag / double(count);
+                out.depthLagMs = ms;
+            }
         }
     }
     // Overshoot: after each move -> still change, how far the render eye passes the resting place
@@ -402,7 +569,7 @@ int main(int argc, char** argv) {
             continue;
         }
         static const std::set<std::string> known{"--landmarks", "--calibration", "--screens", "--viewer", "--camera-id",
-                                                 "--variants",  "--render-hz",   "--output",  "--tracking-config"};
+                                                 "--variants",  "--render-hz",   "--output",  "--tracking-config", "--eyes-dir"};
         if (!known.count(key) || i + 1 >= argc) {
             usage(std::cerr);
             return 1;
@@ -448,20 +615,30 @@ int main(int argc, char** argv) {
             << ",\"frame_hz\":" << number(seconds > 0 ? double(input.size() - 1) / seconds : 0) << ",\"frame_gap_ms\":{\"p50\":"
             << number(percentile(gaps, 0.5)) << ",\"p95\":" << number(percentile(gaps, 0.95)) << ",\"max\":" << number(percentile(gaps, 1.0))
             << "}},\"render_hz\":" << number(renderHz)
-            << ",\"note\":\"jitter: standard deviation of the render eye while still; lag: shift of the measured path (camera receipt "
-               "time, not exposure) that best matches the render eye while moving; overshoot: largest pass beyond a resting place "
+            << ",\"note\":\"jitter: standard deviation of the render eye while still; lag: shift of the measured path (the observation "
+               "time: capture time stamp where known, else receipt) that best matches the render eye while moving; overshoot: largest pass beyond a resting place "
                "along the preceding move; stair_ratio: moving render cycles whose eye did not change\",\"variants\":[";
         for (size_t i = 0; i < variants.size(); ++i) {
             const Variant& v = variants[i];
-            const Result r = evaluate(v, screens, zRef, calibration, input, renderHz, base);
+            const Result r = evaluate(v, screens, zRef, calibration, input, renderHz, base,
+                                      o.count("--eyes-dir") ? (std::filesystem::path(o["--eyes-dir"]) / (v.name + ".csv")).string() : "");
             out << (i ? "," : "") << "{\"name\":" << quote(v.name) << ",\"settings\":{\"min_cutoff_hz\":" << number(v.filter.minCutoffHz)
                 << ",\"beta\":" << number(v.filter.beta) << ",\"d_cutoff_hz\":" << number(v.filter.derivativeCutoffHz)
                 << ",\"z_mode\":" << quote(toString(v.zMode)) << ",\"extrapolation_ms\":" << number(v.extrapolationMs)
-                << ",\"warm_start\":" << (v.warmStart ? "true" : "false") << "},\"static_jitter_mm\":{\"x\":" << number(r.jitterX)
+                << ",\"warm_start\":" << (v.warmStart ? "true" : "false") << ",\"prediction\":" << quote(v.predictToDisplay ? "display" : "measurement")
+                << ",\"display_latency_ms\":" << number(v.displayLatencyMs) << ",\"display_smoothing_ms\":" << number(v.displaySmoothingMs)
+                << ",\"estimator\":" << quote(v.imm ? "imm" : v.kalman ? "kalman" : "one_euro") << ",\"kalman_noise_mm\":" << number(v.kalmanNoiseMm)
+                << ",\"kalman_accel\":" << number(v.kalmanAccel) << ",\"z_smoothed_gain\":" << number(v.zSmoothedGain)
+                << ",\"z_smoothing_hz\":" << number(v.zSmoothingHz) << ",\"z_smoothing_beta\":" << number(v.zSmoothingBeta)
+                << ",\"z_smoothing\":" << quote(v.zSmoothingAdaptive ? "adaptive" : v.zSmoothingKalman ? "kalman" : "one_euro") << ",\"z_kalman_noise_mm\":" << number(v.zKalmanNoiseMm) << ",\"kalman_gate_sigma\":" << number(v.kalmanGateSigma)
+                << ",\"z_step_limit_mm\":" << number(v.zStepLimitMm) << ",\"edge_extrapolation_ms\":" << number(v.edgeExtrapolationMs)
+                << ",\"prediction_rest_mps\":" << number(v.predictionRestMps) << ",\"prediction_full_mps\":" << number(v.predictionFullMps)
+                << "},\"static_jitter_mm\":{\"x\":" << number(r.jitterX)
                 << ",\"y\":" << number(r.jitterY) << ",\"z\":" << number(r.jitterZ) << ",\"lateral\":" << number(r.jitterLateral)
                 << "},\"static_render_cycles\":" << r.staticSamples << ",\"settle_s\":" << number(r.settleS) << ",\"lag_ms\":" << number(r.lagMs)
                 << ",\"moving_render_cycles\":" << r.movingSamples << ",\"overshoot_mm\":" << number(r.overshootMm)
-                << ",\"stair_ratio\":" << number(r.stairRatio) << ",\"extrapolated_ratio\":" << number(r.extrapolatedRatio) << '}';
+                << ",\"stair_ratio\":" << number(r.stairRatio) << ",\"jerk_mm\":" << number(r.jerkMm) << ",\"wobble_mm\":" << number(r.wobbleMm) << ",\"depth_error_mm\":" << number(r.depthErrorMm)
+                << ",\"depth_jerk_mm\":" << number(r.depthJerkMm) << ",\"depth_lag_ms\":" << number(r.depthLagMs) << ",\"extrapolated_ratio\":" << number(r.extrapolatedRatio) << '}';
         }
         out << "]}\n";
         std::cout << out.str();

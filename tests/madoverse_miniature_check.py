@@ -56,6 +56,7 @@ class Miniature(unittest.TestCase):
         self.assertEqual(manifest["id"], "tilted")
         provenance = json.loads((pack / "provenance.json").read_text())
         self.assertEqual(provenance["sources"][0]["tilt_deg"], 20)
+        self.assertEqual(manifest["screen_tilt_deg"], 20)  # the Window turns it by the lid's change (runtime screen_tilt)
 
     def test_refuses_bad_options(self):
         for extra in (["--tilt-deg", "60"], ["--depth-m", "0.05"], ["--nonsense", "1"]):

@@ -43,6 +43,7 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 | `origin` | 文字列 | ○ | `authored`、`imported`、`generated` |
 | `world_units` | 文字列 | ○ | `meters` |
 | `T_W_S` | 4×4数値 | | 行優先。素材座標SからWへ。回転×一様な縮尺＋平行移動、最終行 `[0,0,0,1]`、鏡像不可。既定は単位行列 |
+| `screen_tilt_deg` | 数値 | | `T_W_S` を作ったときに基準の画面が後ろへ傾いていた角度（垂直から、−30〜60°）。既定0＝垂直。実行設定 `screen_tilt` が `lid_sensor`（または数値）のとき、Windowはその差だけ景色を基準の画面の水平な中心線のまわりに回す（水平な景色を、蓋を動かしても水平に保つ、2026-10-22） |
 | `source_camera` | オブジェクト | | `hfov_deg`（0〜180）、`hfov_source`（`metadata`・`user`・`specified`・`estimated`・`measured`） |
 | `supported_eye_volume` | オブジェクト | ○ | `min_m`・`max_m`（Wの直方体、各軸 min < max） |
 | `timeline` | オブジェクト | 動画・音があれば○ | `duration_ns`（正）、`loop`（真偽）、`loop_trim_last_frame`（真偽、既定false）、`loop_crossfade_ns`（`"0"` のみ。継ぎ目はパック作成時に作る） |
@@ -83,6 +84,8 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 | キー | 内容 |
 |---|---|
 | `opaque` | 既定true。falseは透過レイヤー（奥から手前の順、深度書込なし） |
+| `grabbable` | 既定false。trueは、見る人が手で掴んで動かせる部品（`mesh` のみ、2026-10-22。Windowの手の操作、SPEC 10.5.2） |
+| `screen_clipped` | 既定false。trueは、わざと画面より手前まで続き、画面の面で切られる部品（ミニチュアの箱：蓋の角度に合わせて景色を回しても画面のふちまで届くよう、2026-10-22）。画面より手前の形の検査から外す |
 | `uv_space` | `unit`（既定。主素材の0〜1、左上原点）か `video`（基準動画の表示画素。`asset_id` か `dynamic_asset_id` が動画であること） |
 | `uv_rect` | 平面のみ。`[u0, v0, u1, v1]`。左上が (u0, v0)、右下が (u1, v1)。既定 `[0,0,1,1]` |
 | `plate_rect_px` | `uv_space: video` で主素材が画像のとき、その画像が動画画素空間のどの長方形を覆うか（外挿で動画より広くてよい）。既定は動画全体 |

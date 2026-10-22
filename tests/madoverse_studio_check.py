@@ -81,7 +81,8 @@ class Studio:
             "screens_path": str(ROOT / "config/sample/madoverse/screens-l2.json"), "port": self.port, "window_url": "http://127.0.0.1:9",
             "depth_adapter": "mock", "preset": "veryfast", "retry_backoff_s": 0.2, "nice": 0,
             "sound_library_dir": str(TMP / "sounds"),  # synthesized once by the first Studio that needs it
-            "preview_env": {"LIBGL_ALWAYS_SOFTWARE": "1", "MESA_SHADER_CACHE_DISABLE": "true"},
+            "preview_env": {"MESA_SHADER_CACHE_DISABLE": "true"} if sys.platform == "darwin" else
+                           {"LIBGL_ALWAYS_SOFTWARE": "1", "MESA_SHADER_CACHE_DISABLE": "true"},
         }
         self.config.update(overrides)
         self.config_path = self.dir / "studio.json"

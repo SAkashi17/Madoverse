@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>local.madoverse.tools</string>
+	<key>CFBundleName</key>
+	<string>Madoverse</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Madoverse follows your eyes with the camera to draw the window from your viewpoint. Frames stay in memory and are not saved.</string>
+</dict>
+</plist>

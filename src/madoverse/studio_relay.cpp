@@ -10,6 +10,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef SOCK_CLOEXEC
+#define SOCK_CLOEXEC 0 // macOS: FD_CLOEXEC is set with fcntl after socket()
+#endif
+
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -52,6 +56,9 @@ Reply exchange(int port, const std::string& request, int connectTimeoutMs, int r
     Fd s;
     s.fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (s.fd < 0) throw std::runtime_error("socket");
+#if defined(__APPLE__)
+    ::fcntl(s.fd, F_SETFD, FD_CLOEXEC);
+#endif
     const int flags = ::fcntl(s.fd, F_GETFL, 0);
     ::fcntl(s.fd, F_SETFL, flags | O_NONBLOCK);
     sockaddr_in addr{};

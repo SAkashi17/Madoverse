@@ -1,13 +1,12 @@
 #include "madoverse/gl_probe.hpp"
 
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#define GL_GLEXT_PROTOTYPES 1
-#include <GL/glcorearb.h>
+#include "madoverse/gl.hpp"
+#include "madoverse/gl_context.hpp"
 
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <stdexcept>
 
 namespace madoverse {
@@ -15,20 +14,6 @@ namespace {
 
 constexpr int kSize = 4;
 constexpr std::array<float, 4> kClear{0.25f, 0.5f, 0.75f, 1.0f};
-
-struct EglSession {
-    EGLDisplay display = EGL_NO_DISPLAY;
-    EGLSurface surface = EGL_NO_SURFACE;
-    EGLContext context = EGL_NO_CONTEXT;
-    ~EglSession() {
-        if (context != EGL_NO_CONTEXT) {
-            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-            eglDestroyContext(display, context);
-        }
-        if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
-        if (display != EGL_NO_DISPLAY) eglTerminate(display);
-    }
-};
 
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
@@ -105,32 +90,11 @@ TargetCheck checkTarget(GLenum internalFormat, GLenum type, float tolerance, boo
 
 GlProbeResult probeGl() {
     GlProbeResult r;
-    EglSession egl;
+    std::unique_ptr<OffscreenGlContext> context;
     try {
-        auto getPlatformDisplay = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(
-            eglGetProcAddress("eglGetPlatformDisplayEXT"));
-        require(getPlatformDisplay != nullptr, "EGL surfaceless platform unavailable");
-        egl.display = getPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
-        EGLint eglMajor = 0, eglMinor = 0;
-        require(egl.display != EGL_NO_DISPLAY && eglInitialize(egl.display, &eglMajor, &eglMinor),
-                "surfaceless EGL initialize failed");
-        r.eglVersion = std::to_string(eglMajor) + "." + std::to_string(eglMinor);
-        require(eglBindAPI(EGL_OPENGL_API), "EGL OpenGL API unavailable");
-        const EGLint configAttributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-                                           EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
-        EGLConfig config = nullptr;
-        EGLint count = 0;
-        require(eglChooseConfig(egl.display, configAttributes, &config, 1, &count) && count == 1,
-                "EGL OpenGL pbuffer configuration unavailable");
-        const EGLint pbuffer[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-        const EGLint contextAttributes[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
-                                            EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
-                                            EGL_NONE};
-        egl.surface = eglCreatePbufferSurface(egl.display, config, pbuffer);
-        egl.context = eglCreateContext(egl.display, config, EGL_NO_CONTEXT, contextAttributes);
-        require(egl.surface != EGL_NO_SURFACE && egl.context != EGL_NO_CONTEXT &&
-                    eglMakeCurrent(egl.display, egl.surface, egl.surface, egl.context),
-                "EGL OpenGL 3.3 Core context failed");
+        context = std::make_unique<OffscreenGlContext>();
+        r.contextApi = context->api();
+        if (r.contextApi.rfind("EGL ", 0) == 0) r.eglVersion = r.contextApi.substr(4);
 
         r.vendor = glString(GL_VENDOR);
         r.renderer = glString(GL_RENDERER);

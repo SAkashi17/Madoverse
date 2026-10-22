@@ -48,6 +48,14 @@ private:
 
 enum class RenderMode { colour, coverage };
 
+// A picture laid over one surface after the scene (the camera view with the guides of the start-up
+// alignment, 2026-10-22): sRGB RGBA rows from the top, shown, never saved.
+struct ScreenInset {
+    int width = 0, height = 0;
+    std::vector<uint8_t> rgba;
+    uint64_t serial = 0; // a new picture has a new serial
+};
+
 struct ViewFamily {
     uint64_t frameSetNumber = 0;          // increases within one server epoch
     int64_t startedNs = 0;                // monotonic time the cycle was fixed
@@ -61,6 +69,20 @@ struct ViewFamily {
     std::vector<AssetSample> assets;      // PTS vector actually shown
     std::vector<std::pair<std::string, std::shared_ptr<const VideoFrame>>> videoFrames; // by video asset id
     double fade = 1;                      // scene change transition: 1 visible, 0 black (the set code stays)
+    // The scene turned about the line through sceneTurnPivot parallel to W x (radians; positive: its
+    // up leans toward the viewer, as when the lid leans back further than the scene was made for).
+    // One value for every surface of the cycle (runtime screen_tilt, 2026-10-22).
+    double sceneTurnRad = 0;
+    Vec3 sceneTurnPivot{};
+    // The inset on surface insetSurface: its rectangle as fractions of the surface (x, y from the
+    // bottom left, width, height) and its opacity.
+    // Nodes moved this cycle (the hand interaction): the node's vertices (W) through this transform
+    // before the scene turn and the view. One set for every surface of the cycle.
+    std::vector<std::pair<std::string, portal::Mat4>> nodeTransforms;
+    std::shared_ptr<const ScreenInset> inset;
+    std::string insetSurface;
+    std::array<double, 4> insetRect{0.3, 0.05, 0.4, 0.4};
+    double insetAlpha = 1;
     // Procedural motion time (SPEC 6.7, 12.7): loop index x timeline + content time, so a loop has
     // no seam; it stops while playback is paused. Validation can force the largest displacement.
     int64_t motionTimeNs = 0;
@@ -70,6 +92,9 @@ struct ViewFamily {
     bool motionOff = false;               // validation: the same picture without motion (cost measurement)
     RenderMode mode = RenderMode::colour; // coverage: flags for the pack check (T20)
     bool drawSetCode = true;              // previews leave the diagnostic set code out
+    // false: draw the targets without reading them back (a cycle only shown on the local display,
+    // DisplayPresenter, not published as a FrameSet).
+    bool readback = true;
     uint64_t layoutGeneration = 1, calibrationGeneration = 1, surfaceSetGeneration = 1;
     std::vector<SurfaceView> targets;     // projections from planViews(), configuration order
     std::vector<std::pair<std::string, std::string>> excluded;

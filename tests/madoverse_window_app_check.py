@@ -28,6 +28,11 @@ SAMPLES = ROOT / "config" / "sample" / "madoverse"
 STATE = tempfile.mkdtemp(prefix="madoverse-test-state-")
 atexit.register(shutil.rmtree, STATE, True)
 ENV = dict(os.environ, LIBGL_ALWAYS_SOFTWARE="1", MESA_SHADER_CACHE_DISABLE="true", XDG_STATE_HOME=STATE)
+if sys.platform == "darwin":
+    # Apple's software renderer is about ten times slower than llvmpipe: the realtime checks miss
+    # their cycle deadlines with it. On macOS they draw on the GPU; that is still no hardware
+    # measurement (SPEC 0.5). The --doctor check asks for the software renderer itself.
+    del ENV["LIBGL_ALWAYS_SOFTWARE"]
 
 
 def small_screens(name, directory, target="screens.json"):
@@ -104,7 +109,11 @@ class Server:
         return predicate()
 
     def rss_kib(self):
-        for line in Path(f"/proc/{self.process.pid}/status").read_text().splitlines():
+        status = Path(f"/proc/{self.process.pid}/status")
+        if not status.exists():  # macOS: no /proc
+            out = subprocess.run(["ps", "-o", "rss=", "-p", str(self.process.pid)], capture_output=True, text=True).stdout
+            return int(out.strip() or 0)
+        for line in status.read_text().splitlines():
             if line.startswith("VmRSS:"):
                 return int(line.split()[1])
         return 0

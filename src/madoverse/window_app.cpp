@@ -1,7 +1,9 @@
 #include "madoverse/window_app.hpp"
 
+#include "madoverse/display_presenter.hpp"
 #include "madoverse/frameset.hpp"
 #include "madoverse/http.hpp"
+#include "madoverse/lid_angle.hpp"
 #include "madoverse/json.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/playback.hpp"
@@ -11,14 +13,23 @@
 #include "madoverse/studio_relay.hpp"
 #include "madoverse/tracking.hpp"
 #include "madoverse/viewpoint.hpp"
+#include "portal/capture.hpp"
 #include "portal/geometry.hpp"
+#include "portal/hand_tracker.hpp"
 #include "portal/tracking.hpp"
 
 #include <opencv2/core.hpp>
 
+#if defined(__GLIBC__)
 #include <malloc.h>
+#endif
+#include <opencv2/calib3d.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#if __has_include(<opencv2/freetype.hpp>)
+#include <opencv2/freetype.hpp>
+#define MADOVERSE_HAVE_FREETYPE 1
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -45,7 +56,8 @@
 namespace madoverse {
 namespace {
 
-std::atomic<bool> gStop{false}, gReload{false};
+std::atomic<bool> gStop{false}, gReload{false}, gAlignSkip{false}, gAlignRestart{false};
+std::atomic<int> gSceneStep{0};
 
 int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -139,6 +151,9 @@ struct Incoming {
 
 void requestWindowStop() { gStop.store(true); }
 void requestWindowReload() { gReload.store(true); }
+void requestAlignmentSkip() { gAlignSkip.store(true); }
+void requestAlignmentRestart() { gAlignRestart.store(true); }
+void requestSceneStep(int step) { gSceneStep.fetch_add(step); }
 
 struct WindowApp::Impl {
     WindowOptions options;
@@ -184,6 +199,10 @@ struct WindowApp::Impl {
         return out;
     }
     uint64_t setNumber = 0, cycles = 0, skippedBusy = 0, beginRejected = 0, reloadsOk = 0, reloadsFailed = 0;
+    // The local display (--present): its framebuffer, refresh, and every how many cycles a FrameSet is published.
+    DisplayPresenter::Info presentInfo;
+    uint64_t publishEvery = 1, presented = 0;
+    double presentFlushMs = 0, presentFlushMaxMs = 0;
     std::string lastReloadError;
     RateWindow cycleRate, publishRate;
     uint64_t lastPublishedSeen = 0;
@@ -197,6 +216,48 @@ struct WindowApp::Impl {
     // ---- the active scene (render thread writes; HTTP threads read under sceneMutex) ----------
     mutable std::mutex sceneMutex;
     std::shared_ptr<const PackManifest> activePack;    // null: foundation_lab
+    // runtime screen_tilt: the hinge sensor (lid_sensor) and the last cycle's tilt and scene turn (render thread)
+    std::unique_ptr<LidAngleMonitor> lidMonitor;
+    bool lidTried = false;
+    std::atomic<double> screenTiltNow{0}, sceneTurnNow{0};
+    // ---- hands: a pinch takes hold of the active pack's grabbable node (render thread except the queue) ----
+    struct HandFrame {
+        int64_t receivedNs = 0, completedNs = 0;
+        std::vector<portal::HandPose> hands;
+    };
+    std::mutex handMutex;
+    std::deque<HandFrame> handQueue;
+    struct Grab {
+        std::string sceneKey, node;   // the scene it was set up for; the node (empty: none)
+        Vec3 centre{}, lo{}, hi{};    // the node's centre and the range its centre may move in (W, unturned)
+        Vec3 offset{}, velocity{}, target{}, handAnchor{}, offsetAnchor{}, hand{};
+        double spin = 0, scale = 1, pinchM = 0;
+        bool holding = false, seen = false, pinched = false, haveHand = false;
+        int64_t lastNs = 0, handNs = 0;
+    } grab;
+    mutable std::mutex grabStatusMutex;
+    std::string grabStatus = "{}";
+    // ---- start-up alignment (runtime startup_alignment, camera mode; render thread except where noted) ----
+    enum class AlignPhase { off, aligning, blending };
+    AlignPhase alignPhase = AlignPhase::off;
+    bool alignStarted = false;
+    int64_t alignHeldNs = 0, alignLastNs = 0, alignBlendNs = 0;
+    Vec3 alignHome{};
+    std::optional<portal::TrackingCalibration> alignCalibration; // the guides' projection
+    struct AlignView {
+        bool active = false, face = false, aligned = false, haveEyes = false;
+        double progress = 0;
+        Vec3 home{}, offset{};
+        std::array<std::array<double, 2>, 2> eyesPx{}; // the last detected eyes (inference thread)
+    };
+    std::mutex alignMutex; // alignView, alignInset
+    AlignView alignView;
+    std::shared_ptr<const ScreenInset> alignInset;
+    uint64_t alignInsetSerial = 0;
+#ifdef MADOVERSE_HAVE_FREETYPE
+    cv::Ptr<cv::freetype::FreeType2> alignFont; // inference thread
+    bool alignFontTried = false;
+#endif
     std::shared_ptr<const PreparedScene> activeScene;  // null: foundation_lab
     ZModeChoice sceneZ{ZAxisMode::tracked, "builtin"}; // the active scene's depth-axis mode (render thread)
     std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
@@ -328,6 +389,30 @@ struct WindowApp::Impl {
         config.edgeDim = runtime.edgeDim;
         if (trackingRange) config.trackingRange = trackingRange->box;
         config.extrapolationCapNs = int64_t(std::llround(runtime.renderTimeExtrapolationMs * 1e6));
+        config.predictToDisplay = runtime.prediction == "display";
+        config.displayLatencyNs = int64_t(std::llround(runtime.displayLatencyMs * 1e6));
+        config.displaySmoothingNs = int64_t(std::llround(runtime.displaySmoothingMs * 1e6));
+        config.kalman = runtime.estimator == "kalman" || runtime.estimator == "imm";
+        config.imm = runtime.estimator == "imm";
+        config.immStillMps = runtime.immStillMps;
+        config.immSwitchS = runtime.immSwitchS;
+        for (size_t i = 0; i < 3; ++i) config.kalmanNoiseM[i] = runtime.kalmanNoiseMm[i] * 1e-3;
+        config.kalmanAccel = runtime.kalmanAccel;
+        config.zSmoothedGain = runtime.zSmoothedGain;
+        config.zSmoothing.minCutoffHz = runtime.zSmoothingHz;
+        config.zSmoothing.beta = runtime.zSmoothingBeta;
+        config.zSmoothingKalman = runtime.zSmoothing == "kalman";
+        config.zSmoothingAdaptive = runtime.zSmoothing == "adaptive";
+        config.zAdaptiveMaxHz = runtime.zSmoothingMaxHz;
+        config.zAdaptiveSlowMps = runtime.zSpeedSlowMps;
+        config.zAdaptiveFastMps = runtime.zSpeedFastMps;
+        config.zKalmanNoiseM = runtime.zKalmanNoiseMm * 1e-3;
+        config.zKalmanAccel = runtime.zKalmanAccel;
+        config.kalmanGateSigma = runtime.kalmanGateSigma;
+        config.zStepLimitM = runtime.zStepLimitMm * 1e-3;
+        config.edgeExtrapolationNs = int64_t(std::llround(runtime.edgeExtrapolationMs * 1e6));
+        config.extrapolationRestMps = runtime.predictionRestMps;
+        config.extrapolationFullMps = runtime.predictionFullMps;
         provider = std::make_unique<EyeProvider>(screens, config);
         if (activePack) provider->setMaterialVolumes({activePack->supportedEyeVolume});
     }
@@ -352,22 +437,48 @@ struct WindowApp::Impl {
         o.exposureAbsolute = primary->exposureAbsolute;
         o.keepFrameRate = primary->keepFrameRate;
         o.detectInterval = primary->detectInterval;
+        o.landmarkFusion = primary->landmarkFusion;
         o.warmStartPose = primary->warmStartPose;
         o.modelPath = options.modelPath;
         o.modelManifestPath = options.modelManifestPath;
+        o.faceMeshPath = options.faceMeshPath;
+        o.faceMeshManifestPath = options.faceMeshManifestPath;
+        if (!options.handModelsDir.empty()) {
+            const std::filesystem::path dir = options.handModelsDir;
+            o.handDetectorPath = (dir / portal::kHandDetectorFilename).string();
+            o.handLandmarksPath = (dir / portal::kHandLandmarksFilename).string();
+            o.handManifestPath = (dir / "hand-models.manifest").string();
+            o.onHands = [this](uint64_t, int64_t received, int64_t completed, const std::vector<portal::HandPose>& hands) {
+                std::lock_guard<std::mutex> lock(handMutex);
+                handQueue.push_back({received, completed, hands});
+                while (handQueue.size() > 4) handQueue.pop_front();
+            };
+        }
         o.calibrationPath = primary->trackingCalibration;
         o.referenceEye = screens.layout.referenceEye;
         o.tracking = trackingConfig;
         const std::string cameraId = primary->id;
         o.onObservation = [this, cameraId, generation = calibration.generation](uint64_t sequence, int64_t received, int64_t completed,
-                                                                                 const std::vector<portal::EyeCandidate>& candidates) {
+                                                                                 const std::vector<portal::EyeCandidate>& candidates,
+                                                                                 bool captureTimeKnown) {
             Observation observation{sequence, received, completed, EyeSource::monoPrimary, candidates, generation};
+            if (runtime.startupAlignment) {
+                std::lock_guard<std::mutex> lock(alignMutex);
+                alignView.haveEyes = false;
+                for (const auto& c : candidates)
+                    if (c.rejectionReason.empty() && c.landmarkVisible[0] && c.landmarkVisible[1]) {
+                        alignView.eyesPx = {c.landmarksPx[0], c.landmarksPx[1]};
+                        alignView.haveEyes = true;
+                        break;
+                    }
+            }
             if (landmarkLog) {
                 if (candidates.empty()) {
                     LandmarkObservation none;
                     none.cameraId = cameraId;
                     none.frameSequence = sequence;
                     none.receivedNs = received;
+                    none.exposureKnown = captureTimeKnown;
                     none.completedNs = completed;
                     none.candidateIndex = -1;
                     landmarkLog->write(none);
@@ -377,6 +488,7 @@ struct WindowApp::Impl {
                     l.cameraId = cameraId;
                     l.frameSequence = sequence;
                     l.receivedNs = received;
+                    l.exposureKnown = captureTimeKnown;
                     l.completedNs = completed;
                     l.candidateIndex = int(i);
                     l.confidence = candidates[i].confidence;
@@ -395,6 +507,10 @@ struct WindowApp::Impl {
                 ++cameraQueueDropped;
             }
         };
+        if (runtime.startupAlignment) {
+            alignCalibration = calibration;
+            o.onPreview = [this](const cv::Mat& bgr) { composeAlignmentInset(bgr); };
+        }
         cameraOptions = o;
         try {
             auto tracker = std::make_unique<portal::CameraTracker>(o);
@@ -404,7 +520,7 @@ struct WindowApp::Impl {
             cameraState = "running";
         } catch (const std::exception& e) {
             // An unplugged camera is waited for (SPEC 14.5); anything else is a setup error.
-            if (std::filesystem::exists(o.device)) throw;
+            if (portal::cameraDevicePresent(o.device)) throw;
             {
                 std::lock_guard<std::mutex> lock(cameraPtrMutex);
                 cameraState = "reconnecting";
@@ -622,7 +738,9 @@ struct WindowApp::Impl {
                     }
                 }
                 retire(std::move(dropped));
+#if defined(__GLIBC__)
                 malloc_trim(0); // the previous scene's images and meshes, released while preparing this one
+#endif
             }
         });
     }
@@ -677,7 +795,9 @@ struct WindowApp::Impl {
         // Closing decoders and the audio device can take tens of ms: not on the render thread.
         cleanup.emplace_back([s = std::move(session)]() mutable {
             s.reset();
+#if defined(__GLIBC__)
             malloc_trim(0); // give the freed decoder and audio buffers back (M11: RSS stays near the scenes in use)
+#endif
         });
         if (cleanup.size() > 8) {
             for (auto& t : cleanup)
@@ -986,8 +1106,244 @@ struct WindowApp::Impl {
                 pending.swap(cameraQueue);
             }
             for (const auto& o : pending) provider->observe(o);
+            if (runtime.startupAlignment) return alignedEye(provider->frame(now), now);
         }
         return provider->frame(now);
+    }
+
+    // ---- hands ------------------------------------------------------------------------------------
+    // A pinch (thumb and index tips within 3.5 cm, open again past 5.5 cm) takes hold of the pack's
+    // grabbable node: it follows the hand's movement (relative, 1:1, in the scene's own frame) within
+    // the box behind the screen; let go, it drifts on and slows (1.5 s), bouncing off the box. It
+    // turns slowly all the time and grows a little while a hand is seen (4 %) and held (12 %).
+    void updateGrab(int64_t now, ViewFamily& family) {
+        Grab& g = grab;
+        const std::string key = activePack ? activePack->id + "@" + std::to_string(activePack->version) : "";
+        if (key != g.sceneKey) {
+            g = Grab{};
+            g.sceneKey = key;
+            if (activeScene)
+                for (const auto& n : activeScene->nodes)
+                    if (n.grabbable) {
+                        g.node = n.id;
+                        g.centre = (n.boundsMin + n.boundsMax) * 0.5;
+                        const Vec3 half = (n.boundsMax - n.boundsMin) * 0.5;
+                        const double r = std::max({half.x, half.y, half.z});
+                        const portal::Surface* a = findSurface(screens, screens.anchorSurfaceId);
+                        const double w = a ? portal::length(a->b - a->a) / 2 : 0.15, h = a ? portal::length(a->c - a->a) / 2 : 0.1;
+                        g.lo = {-w + r, -h + r, -0.30 + r};
+                        g.hi = {w - r, h - r, -r - 0.015};
+                        // Its own place is always allowed (a pack may put it nearer the glass).
+                        g.lo = {std::min(g.lo.x, g.centre.x), std::min(g.lo.y, g.centre.y), std::min(g.lo.z, g.centre.z)};
+                        g.hi = {std::max(g.hi.x, g.centre.x), std::max(g.hi.y, g.centre.y), std::max(g.hi.z, g.centre.z)};
+                        break;
+                    }
+            g.lastNs = now;
+        }
+        const double dt = std::clamp(double(now - g.lastNs) * 1e-9, 0.0, 0.1);
+        g.lastNs = now;
+        std::deque<HandFrame> frames;
+        {
+            std::lock_guard<std::mutex> lock(handMutex);
+            frames.swap(handQueue);
+        }
+        for (const auto& f : frames) {
+            const portal::HandPose* best = nullptr;
+            for (const auto& h : f.hands)
+                if (h.posed && (!best || h.presence > best->presence)) best = &h;
+            if (!best) continue;
+            const double k = g.haveHand ? 1 - std::exp(-double(f.receivedNs - g.handNs) * 1e-9 / 0.05) : 1.0;
+            g.hand = g.hand + (best->pinchWorldM - g.hand) * std::clamp(k, 0.0, 1.0);
+            g.pinchM = best->pinchM;
+            g.haveHand = true;
+            g.handNs = f.receivedNs;
+            g.pinched = g.pinched ? best->pinchM < 0.055 : best->pinchM < 0.035;
+        }
+        g.seen = g.haveHand && now - g.handNs < 300'000'000;
+        if (!g.seen) g.pinched = false;
+        if (g.node.empty()) return;
+        // The hand's movement in the scene's own frame (the scene may be turned for the lid).
+        const double c = std::cos(-family.sceneTurnRad), s = std::sin(-family.sceneTurnRad);
+        auto unturn = [&](const Vec3& d) { return Vec3{d.x, c * d.y - s * d.z, s * d.y + c * d.z}; };
+        const Vec3 before = g.offset;
+        if (g.pinched && !g.holding) {
+            g.holding = true;
+            g.handAnchor = g.hand;
+            g.offsetAnchor = g.offset;
+            g.velocity = {};
+        } else if (!g.pinched) g.holding = false;
+        auto clampBox = [&](Vec3& o, Vec3* v) {
+            const double lo[3] = {g.lo.x - g.centre.x, g.lo.y - g.centre.y, g.lo.z - g.centre.z};
+            const double hi[3] = {g.hi.x - g.centre.x, g.hi.y - g.centre.y, g.hi.z - g.centre.z};
+            double* p[3] = {&o.x, &o.y, &o.z};
+            double* q[3] = {v ? &v->x : nullptr, v ? &v->y : nullptr, v ? &v->z : nullptr};
+            for (int i = 0; i < 3; ++i) {
+                if (lo[i] > hi[i]) *p[i] = 0;
+                else if (*p[i] < lo[i] || *p[i] > hi[i]) {
+                    *p[i] = std::clamp(*p[i], lo[i], hi[i]);
+                    if (q[i]) *q[i] *= -0.4;
+                }
+            }
+        };
+        if (g.holding) {
+            g.target = g.offsetAnchor + unturn(g.hand - g.handAnchor);
+            clampBox(g.target, nullptr);
+            g.offset = g.offset + (g.target - g.offset) * (1 - std::exp(-dt / 0.06));
+            if (dt > 0) g.velocity = g.velocity + ((g.offset - before) / dt - g.velocity) * (1 - std::exp(-dt / 0.08));
+        } else {
+            g.offset = g.offset + g.velocity * dt;
+            g.velocity = g.velocity * std::exp(-dt / 1.5);
+            clampBox(g.offset, &g.velocity);
+        }
+        g.spin += 0.35 * dt;
+        const double wanted = g.holding ? 1.12 : g.seen ? 1.04 : 1.0;
+        g.scale += (wanted - g.scale) * (1 - std::exp(-dt / 0.12));
+        // T(centre + offset) R_y(spin) S(scale) T(-centre), column-major.
+        portal::Mat4 m = portal::Mat4::identity();
+        const double cs = std::cos(g.spin) * g.scale, sn = std::sin(g.spin) * g.scale;
+        m.m[0] = cs, m.m[2] = -sn, m.m[5] = g.scale, m.m[8] = sn, m.m[10] = cs;
+        const Vec3 p = g.centre + g.offset;
+        m.m[12] = p.x - (cs * g.centre.x + sn * g.centre.z);
+        m.m[13] = p.y - g.scale * g.centre.y;
+        m.m[14] = p.z - (-sn * g.centre.x + cs * g.centre.z);
+        family.nodeTransforms.emplace_back(g.node, m);
+        std::ostringstream st;
+        st << "{\"node\":" << jsonQuote(g.node) << ",\"seen\":" << (g.seen ? "true" : "false") << ",\"holding\":" << (g.holding ? "true" : "false")
+           << ",\"pinch_mm\":" << g.pinchM * 1e3 << ",\"hand_m\":[" << g.hand.x << ',' << g.hand.y << ',' << g.hand.z << "],\"offset_m\":["
+           << g.offset.x << ',' << g.offset.y << ',' << g.offset.z << "]}";
+        std::lock_guard<std::mutex> lock(grabStatusMutex);
+        grabStatus = st.str();
+    }
+
+    // ---- start-up alignment ---------------------------------------------------------------------
+    // While aligning, the render eye is the home eye (the reference eye at eye_z_ref): the scene is
+    // seen as from the place the guides mark. The tracker runs on; when its eye (before the filters)
+    // stays within 2 cm sideways and up/down and 4 cm in distance of home for 1 s (or Space), the
+    // render eye moves to the tracked eye over 0.8 s. R starts it again.
+    RenderEye alignedEye(RenderEye r, int64_t now) {
+        constexpr int64_t kHoldNs = 1'000'000'000, kBlendNs = 800'000'000;
+        if (!alignStarted || gAlignRestart.exchange(false)) {
+            alignStarted = true;
+            alignPhase = AlignPhase::aligning;
+            alignHeldNs = 0;
+            alignLastNs = now;
+            alignHome = {screens.layout.referenceEye.x, screens.layout.referenceEye.y, provider->eyeZRefM()};
+        }
+        if (gAlignSkip.exchange(false) && alignPhase == AlignPhase::aligning) {
+            alignPhase = AlignPhase::blending;
+            alignBlendNs = now;
+        }
+        const bool face = r.state == "tracking";
+        const Vec3 offset = r.measuredWorldM - alignHome;
+        const bool within = face && std::abs(offset.x) < 0.02 && std::abs(offset.y) < 0.02 && std::abs(offset.z) < 0.04;
+        if (alignPhase == AlignPhase::aligning) {
+            alignHeldNs = within ? alignHeldNs + (now - alignLastNs) : 0;
+            if (alignHeldNs >= kHoldNs) {
+                alignPhase = AlignPhase::blending;
+                alignBlendNs = now;
+            }
+        }
+        alignLastNs = now;
+        double blend = 0;
+        if (alignPhase == AlignPhase::blending) {
+            blend = double(now - alignBlendNs) / double(kBlendNs);
+            if (blend >= 1) alignPhase = AlignPhase::off;
+        }
+        {
+            std::lock_guard<std::mutex> lock(alignMutex);
+            alignView.active = alignPhase != AlignPhase::off;
+            alignView.face = face;
+            alignView.aligned = within || alignPhase == AlignPhase::blending;
+            alignView.progress = alignPhase == AlignPhase::aligning ? std::min(1.0, double(alignHeldNs) / double(kHoldNs)) : 1.0;
+            alignView.home = alignHome;
+            alignView.offset = offset;
+        }
+        if (alignPhase == AlignPhase::off) return r;
+        const double s = alignPhase == AlignPhase::aligning ? 0.0 : blend * blend * (3 - 2 * blend);
+        r.renderEyeWorldM = alignHome + (r.renderEyeWorldM - alignHome) * s;
+        r.edgeDimStrength *= s;
+        r.selection = alignPhase == AlignPhase::aligning ? "aligning_home" : "aligning_blend";
+        return r;
+    }
+
+    // The camera's view (mirrored, as in a mirror) with the guides, the detected eyes and the
+    // instructions, composed on the inference thread for the display. Shown, never saved.
+    void composeAlignmentInset(const cv::Mat& bgr) {
+        AlignView v;
+        {
+            std::lock_guard<std::mutex> lock(alignMutex);
+            v = alignView;
+        }
+        if (!v.active || bgr.empty() || !alignCalibration) return;
+        const int width = 720, height = int(std::lround(double(width) * bgr.rows / bgr.cols));
+        const double scale = double(width) / bgr.cols;
+        cv::Mat view;
+        cv::resize(bgr, view, cv::Size(width, height), 0, 0, cv::INTER_AREA);
+        cv::flip(view, view, 1);
+        auto mirrored = [&](double x, double y) { return cv::Point2d(width - 1 - x * scale, y * scale); };
+        // The guides: the home eyes (63 mm apart, level, facing the screen) as the camera sees them.
+        const portal::TrackingCalibration& c = *alignCalibration;
+        const auto& m = c.worldFromCamera.m; // column-major T_W_C; camera = R^T (world - t)
+        std::vector<cv::Point3d> eyes;
+        for (double side : {-0.0315, 0.0315}) {
+            const Vec3 w = v.home + Vec3{side, 0, 0};
+            const double d[3] = {w.x - m[12], w.y - m[13], w.z - m[14]};
+            eyes.emplace_back(m[0] * d[0] + m[1] * d[1] + m[2] * d[2], m[4] * d[0] + m[5] * d[1] + m[6] * d[2], m[8] * d[0] + m[9] * d[1] + m[10] * d[2]);
+        }
+        std::vector<cv::Point2d> guides;
+        cv::projectPoints(eyes, cv::Vec3d(0, 0, 0), cv::Vec3d(0, 0, 0), cv::Matx33d(c.cameraMatrix.data()), cv::Mat(c.distortion, true), guides);
+        const cv::Point2d g0 = mirrored(guides[0].x, guides[0].y), g1 = mirrored(guides[1].x, guides[1].y);
+        const int radius = std::max(8, int(std::lround(0.28 * cv::norm(g0 - g1))));
+        const cv::Scalar ring = v.aligned ? cv::Scalar(90, 220, 90) : cv::Scalar(255, 255, 255);
+        for (const auto& g : {g0, g1}) cv::circle(view, g, radius, ring, 3, cv::LINE_AA);
+        if (v.haveEyes)
+            for (const auto& e : v.eyesPx) cv::circle(view, mirrored(e[0], e[1]), 5, cv::Scalar(0, 210, 255), cv::FILLED, cv::LINE_AA);
+        // The instructions on a dark band at the top, the hold progress at the bottom.
+        const int band = std::max(60, height / 6);
+        cv::Mat top = view(cv::Rect(0, 0, width, band));
+        top *= 0.35;
+        std::string line1 = "両目を白い丸に合わせてください", line2;
+        const double tol = 0.02, tolZ = 0.04;
+        if (!v.face) line2 = "顔が見つかりません。画面の正面に座ってください";
+        else if (v.aligned) line2 = "そのまま動かないでください";
+        else if (v.offset.z > tolZ) line2 = "もう少し画面に近づいてください";
+        else if (v.offset.z < -tolZ) line2 = "もう少し画面から離れてください";
+        else if (v.offset.x > tol) line2 = "もう少し左へ";
+        else if (v.offset.x < -tol) line2 = "もう少し右へ";
+        else if (v.offset.y > tol) line2 = "もう少し下へ";
+        else line2 = "もう少し上へ";
+        const std::string line3 = "スペース：省略　R：やり直し　Esc：終了";
+#ifdef MADOVERSE_HAVE_FREETYPE
+        if (!alignFontTried) {
+            alignFontTried = true;
+            try {
+                alignFont = cv::freetype::createFreeType2();
+                alignFont->loadFontData("/System/Library/Fonts/ヒラギノ角ゴシック W6.ttc", 0);
+            } catch (const cv::Exception&) {
+                alignFont.release();
+            }
+        }
+        if (alignFont) {
+            const int h = band / 4;
+            alignFont->putText(view, line1, cv::Point(16, 8), h, cv::Scalar(255, 255, 255), -1, cv::LINE_AA, false);
+            alignFont->putText(view, line2, cv::Point(16, 10 + h + h / 3), h, v.aligned ? cv::Scalar(120, 240, 120) : cv::Scalar(80, 220, 255), -1,
+                               cv::LINE_AA, false);
+            alignFont->putText(view, line3, cv::Point(16, 12 + 2 * (h + h / 3)), h * 3 / 4, cv::Scalar(200, 200, 200), -1, cv::LINE_AA, false);
+        } else
+#endif
+            cv::putText(view, "Align your eyes with the circles (Space: skip, R: again)", cv::Point(12, band / 2), cv::FONT_HERSHEY_SIMPLEX,
+                        0.6, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
+        if (v.progress > 0) cv::rectangle(view, cv::Rect(0, height - 10, int(width * v.progress), 10), cv::Scalar(90, 220, 90), cv::FILLED);
+        cv::rectangle(view, cv::Rect(0, 0, width, height), cv::Scalar(255, 255, 255), 2);
+        auto inset = std::make_shared<ScreenInset>();
+        cv::Mat rgba;
+        cv::cvtColor(view, rgba, cv::COLOR_BGR2RGBA);
+        inset->width = rgba.cols;
+        inset->height = rgba.rows;
+        inset->rgba.assign(rgba.data, rgba.data + rgba.total() * 4);
+        std::lock_guard<std::mutex> lock(alignMutex);
+        inset->serial = ++alignInsetSerial;
+        alignInset = std::move(inset);
     }
 
     // ---- render loop ------------------------------------------------------------------------
@@ -1030,10 +1386,17 @@ struct WindowApp::Impl {
         };
         lastMedia = media;
         lastMedia.frames.clear();
-        if (!renderer->canSubmit()) {
+        // With a local display, only every publishEvery-th cycle is read back and published; the
+        // others are drawn for the display alone. A busy readback never skips the display.
+        const bool presenting = options.presenter != nullptr;
+        bool publish = !presenting || cycles % publishEvery == 0;
+        if (publish && !renderer->canSubmit()) {
             ++skippedBusy; // GPU back-pressure: skip this cycle rather than queue more work
-            logMedia();
-            return;
+            if (!presenting) {
+                logMedia();
+                return;
+            }
+            publish = false;
         }
         ViewFamily family;
         family.frameSetNumber = ++setNumber;
@@ -1045,6 +1408,42 @@ struct WindowApp::Impl {
         lastContentEpoch = family.contentEpoch;
         family.fade = fadeAt(now);
         family.notice = currentNotice(now);
+        {
+            // runtime screen_tilt: the scene turns by the lid's tilt minus the tilt it was made for.
+            const double made = activePack ? activePack->screenTiltDeg : 0;
+            double tilt = made;
+            if (runtime.screenTilt == "fixed") tilt = runtime.screenTiltFixedDeg;
+            else if (runtime.screenTilt == "lid_sensor") {
+                if (!lidTried) {
+                    lidTried = true;
+                    lidMonitor = std::make_unique<LidAngleMonitor>();
+                    if (!lidMonitor->available()) std::cerr << "madoverse-window: screen_tilt lid_sensor: " << lidMonitor->error() << "\n";
+                }
+                if (lidMonitor && lidMonitor->available() && std::isfinite(lidMonitor->angleDeg()))
+                    tilt = std::clamp(lidMonitor->angleDeg() - 90, -30.0, 60.0);
+            }
+            screenTiltNow.store(tilt);
+            sceneTurnNow.store(tilt - made);
+            family.sceneTurnRad = (tilt - made) * M_PI / 180;
+            if (const portal::Surface* a = findSurface(screens, screens.anchorSurfaceId)) family.sceneTurnPivot = (a->b + a->c) * 0.5;
+        }
+        updateGrab(now, family);
+        if (alignPhase != AlignPhase::off) { // the camera's view with the guides, bottom centre of the anchor surface
+            std::shared_ptr<const ScreenInset> inset;
+            {
+                std::lock_guard<std::mutex> lock(alignMutex);
+                inset = alignInset;
+            }
+            const portal::Surface* a = findSurface(screens, screens.anchorSurfaceId);
+            if (inset && a && inset->width > 0) {
+                const double aspect = portal::length(a->b - a->a) / portal::length(a->c - a->a);
+                const double w = 0.36, h = w * aspect * inset->height / inset->width;
+                family.inset = inset;
+                family.insetSurface = a->id;
+                family.insetRect = {(1 - w) / 2, 0.04, w, h};
+                family.insetAlpha = alignPhase == AlignPhase::aligning ? 1.0 : std::max(0.0, 1.0 - double(now - alignBlendNs) / 800e6);
+            }
+        }
         if (media.active) {
             family.mediaActive = true;
             family.contentTimeNs = media.contentTimeNs;
@@ -1063,14 +1462,36 @@ struct WindowApp::Impl {
         family.targets = plan.targets;
         family.excluded = plan.excluded;
         family.requiredMissing = plan.requiredMissing;
-        if (!publisher->begin(headerOf(family))) {
+        if (presenting) family.drawSetCode = false; // it would flicker on the display every publishEvery cycles
+        if (publish && !publisher->begin(headerOf(family))) {
             ++beginRejected;
-            logMedia();
-            return;
+            if (!presenting) {
+                logMedia();
+                return;
+            }
+            publish = false;
         }
+        family.readback = publish;
+        if (!publish) --setNumber; // a display-only cycle is not a FrameSet
         renderer->submit(family);
-        submittedSet = family.frameSetNumber;
+        if (publish) submittedSet = family.frameSetNumber;
         logMedia();
+        if (presenting) presentAnchor(family);
+    }
+
+    // The anchor surface on the local display; the flush waits for the display refresh, which
+    // paces the render loop (SPEC 7.3: the same eye and media sample as the FrameSet surfaces).
+    void presentAnchor(const ViewFamily& family) {
+        const std::string& anchor = screens.anchorSurfaceId;
+        const bool drawn = std::any_of(family.targets.begin(), family.targets.end(), [&](const auto& v) { return v.id == anchor; });
+        if (!drawn) return; // the eye is behind the anchor or too close: keep the last picture
+        renderer->present(anchor, presentInfo.drawableWidth, presentInfo.drawableHeight);
+        const int64_t started = nowNs();
+        options.presenter->flush();
+        const double ms = double(nowNs() - started) * 1e-6;
+        presentFlushMs = ms;
+        presentFlushMaxMs = std::max(presentFlushMaxMs, ms);
+        ++presented;
     }
 
     void collect(bool wait) {
@@ -1214,7 +1635,13 @@ struct WindowApp::Impl {
             << ",\"scene_z_mode_source\":" << jsonQuote(sceneZ.source) << ",\"scene_window_distance_m\":"
             << (std::isfinite(sceneZ.distanceM) ? std::to_string(sceneZ.distanceM) : std::string("null"))
             << ",\"eye_z_ref_m\":" << (provider ? provider->eyeZRefM() : screens.layout.referenceEye.z)
-            << ",\"render_time_extrapolation_ms\":" << runtime.renderTimeExtrapolationMs << ",\"gain\":[" << runtime.viewpointGain[0] << ','
+            << ",\"render_time_extrapolation_ms\":" << runtime.renderTimeExtrapolationMs << ",\"prediction\":" << jsonQuote(runtime.prediction)
+            << ",\"display_latency_ms\":" << runtime.displayLatencyMs << ",\"display_smoothing_ms\":" << runtime.displaySmoothingMs << ",\"estimator\":" << jsonQuote(runtime.estimator)
+            << ",\"z_smoothed_gain\":" << runtime.zSmoothedGain << ",\"z_smoothing_hz\":" << runtime.zSmoothingHz << ",\"z_smoothing_beta\":" << runtime.zSmoothingBeta << ",\"z_smoothing\":" << jsonQuote(runtime.zSmoothing)
+            << ",\"z_kalman_noise_mm\":" << runtime.zKalmanNoiseMm
+            << ",\"kalman_gate_sigma\":" << runtime.kalmanGateSigma << ",\"z_step_limit_mm\":" << runtime.zStepLimitMm
+            << ",\"edge_extrapolation_ms\":" << runtime.edgeExtrapolationMs << ",\"prediction_rest_mps\":" << runtime.predictionRestMps
+            << ",\"prediction_full_mps\":" << runtime.predictionFullMps << ",\"gain\":[" << runtime.viewpointGain[0] << ','
             << runtime.viewpointGain[1] << ',' << runtime.viewpointGain[2] << "],\"edge_dim\":" << runtime.edgeDim << ",\"tracking_range\":"
             << (trackingRange ? "{\"cameras\":" + jsonQuote(trackingRange->cameras) + ",\"min_m\":" + vec(trackingRange->box.min) +
                                     ",\"max_m\":" + vec(trackingRange->box.max) + ",\"observations\":" + std::to_string(trackingRange->observations) + "}"
@@ -1263,6 +1690,25 @@ struct WindowApp::Impl {
             << ",\"reload\":{\"ok\":" << reloadsOk << ",\"failed\":" << reloadsFailed << ",\"last_error\":" << jsonQuote(lastReloadError) << "}"
             << ",\"control_url\":\"/control\"";
         {
+            std::lock_guard<std::mutex> lock(alignMutex);
+            out << ",\"alignment\":{\"enabled\":" << (runtime.startupAlignment ? "true" : "false") << ",\"active\":" << (alignView.active ? "true" : "false")
+                << ",\"face\":" << (alignView.face ? "true" : "false") << ",\"aligned\":" << (alignView.aligned ? "true" : "false")
+                << ",\"progress\":" << alignView.progress << ",\"offset_mm\":[" << alignView.offset.x * 1e3 << ',' << alignView.offset.y * 1e3 << ','
+                << alignView.offset.z * 1e3 << "]}";
+        }
+        {
+            std::lock_guard<std::mutex> lock(grabStatusMutex);
+            out << ",\"hand\":{\"enabled\":" << (options.handModelsDir.empty() ? "false" : "true") << ",\"grab\":" << grabStatus << '}';
+        }
+        out << ",\"screen\":{\"tilt_source\":" << jsonQuote(runtime.screenTilt) << ",\"lid_sensor\":"
+            << (lidMonitor ? (lidMonitor->available() ? "\"available\"" : "\"unavailable\"") : "null") << ",\"lid_raw_deg\":"
+            << (lidMonitor && lidMonitor->available() ? lidMonitor->rawDeg() : -1) << ",\"tilt_deg\":" << screenTiltNow.load()
+            << ",\"scene_turn_deg\":" << sceneTurnNow.load() << '}';
+        if (options.presenter)
+            out << ",\"display\":{\"surface\":" << jsonQuote(screens.anchorSurfaceId) << ",\"drawable_px\":[" << presentInfo.drawableWidth << ','
+                << presentInfo.drawableHeight << "],\"refresh_hz\":" << presentInfo.refreshHz << ",\"presented\":" << presented
+                << ",\"publish_every\":" << publishEvery << ",\"last_flush_ms\":" << presentFlushMs << ",\"max_flush_ms\":" << presentFlushMaxMs << '}';
+        {
             std::lock_guard<std::mutex> lock(noticeMutex);
             out << ",\"notice\":{\"text\":" << jsonQuote(nowNs() < noticeUntilNs ? noticeText : std::string()) << ",\"count\":" << noticeCount << '}';
         }
@@ -1275,7 +1721,7 @@ struct WindowApp::Impl {
             out << ",\"camera\":{\"state\":" << jsonQuote(cameraState) << ",\"last_error\":" << jsonQuote(cameraLastError) << ",\"losses\":" << cameraLosses
                 << ",\"reconnects\":" << cameraReconnects << ",\"attempts\":" << cameraAttempts << ",\"capture_hz\":" << m.captureHz << ",\"inference_hz\":" << m.inferenceHz << ",\"accepted_hz\":" << m.acceptedHz
                 << ",\"pixel_format\":" << jsonQuote(m.pixelFormat) << ",\"diagnostic\":" << jsonQuote(m.diagnostic)
-                << ",\"capture_controls\":" << jsonQuote(m.captureControls) << ",\"detected_frames\":" << m.detectedFrames
+                << ",\"capture_controls\":" << jsonQuote(m.captureControls) << ",\"capture_timing\":" << jsonQuote(m.captureTiming) << ",\"detected_frames\":" << m.detectedFrames
                 << ",\"flow_frames\":" << m.flowFrames << ",\"flow_lost\":" << m.flowLost << ",\"warm_starts\":" << m.warmStarts
                 << ",\"detection_misses\":" << m.detectionMisses << ",\"partial_faces\":" << m.partialFaces
                 << ",\"queue_dropped\":" << cameraQueueDropped << "}";
@@ -1450,6 +1896,30 @@ struct WindowApp::Impl {
         }
         lastSnapshotNs = 0;
         return {204, "application/json", "", {}};
+    }
+
+    // The library's usable scenes in order; the one step away from the active scene (wrapping).
+    void stepScene(int step) {
+        std::vector<LibraryEntry> usable;
+        for (const auto& e : scanLibrary(libraryDir))
+            if (e.problem.empty()) usable.push_back(e);
+        if (usable.empty()) return;
+        std::string activeId;
+        {
+            std::lock_guard<std::mutex> lock(sceneMutex);
+            activeId = activePack ? activePack->id : "";
+        }
+        int at = -1;
+        for (size_t i = 0; i < usable.size(); ++i)
+            if (usable[i].packId == activeId) at = int(i);
+        const int n = int(usable.size());
+        const int next = at < 0 ? (step > 0 ? 0 : n - 1) : ((at + step) % n + n) % n;
+        SceneRequest req;
+        req.kind = SceneRequest::library;
+        req.packId = usable[size_t(next)].packId;
+        req.version = usable[size_t(next)].version;
+        req.directory = usable[size_t(next)].directory;
+        request(req);
     }
 
     HttpResponse handleActivate(const HttpRequest& r) {
@@ -1656,9 +2126,16 @@ struct WindowApp::Impl {
         auto pool = std::make_shared<PixelBufferPool>();
         publisher = std::make_unique<FrameSetPublisher>(limits, FrameSetPublisher::Encoder{}, pool);
         publisher->setCurrentGeneration(surfaceSetGeneration);
-        renderer = std::make_unique<RasterSceneRenderer>(runtime);
+        renderer = std::make_unique<RasterSceneRenderer>(runtime, options.presenter != nullptr);
         renderer->setBufferPool(pool);
         renderer->configure(screens, surfaceSetGeneration);
+        if (options.presenter) {
+            presentInfo = options.presenter->attach(renderer->nativeContext());
+            publishEvery = std::max<uint64_t>(1, uint64_t(std::llround(presentInfo.refreshHz / runtime.renderTargetHz)));
+            std::cout << "madoverse-window: showing surface " << screens.anchorSurfaceId << " on the built-in display, "
+                      << presentInfo.drawableWidth << "x" << presentInfo.drawableHeight << " px at " << presentInfo.refreshHz
+                      << " Hz; FrameSets every " << publishEvery << " cycles" << std::endl;
+        }
         rendererVendor = renderer->glVendor();
         rendererName = renderer->glRenderer();
         rendererVersion = renderer->glVersion();
@@ -1700,10 +2177,12 @@ struct WindowApp::Impl {
             std::cout << "madoverse-window: listening on http://127.0.0.1:" << http->port() << "/ (mode " << options.mode << ", "
                       << rendererName << ")" << std::endl;
         }
-        const int64_t period = runtime.renderPeriodNs();
+        // With a local display the loop runs at the display refresh (the flush waits for it).
+        const int64_t period = options.presenter ? int64_t(1e9 / presentInfo.refreshHz) : runtime.renderPeriodNs();
         int64_t next = nowNs();
         while (!gStop.load()) {
             if (gReload.exchange(false)) reload();
+            if (const int step = gSceneStep.exchange(0); step != 0 && options.mode != "replay") stepScene(step);
             int64_t now = nowNs();
             advanceScene(now, next);
             now = nowNs();

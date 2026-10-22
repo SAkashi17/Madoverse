@@ -17,6 +17,7 @@ extern "C" {
 #include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
+#include "portal/opencv_compat.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -119,7 +120,7 @@ public:
         toReference.at<double>(1, 2) /= scale;
         maxShift = std::max({maxShift, std::abs(toReference.at<double>(0, 2)), std::abs(toReference.at<double>(1, 2))});
         const double zoom = 1 / (1 - 2 * kCrop);
-        cv::Mat crop = (cv::Mat_<double>(3, 3) << zoom, 0, w_ / 2.0 * (1 - zoom), 0, zoom, h_ / 2.0 * (1 - zoom), 0, 0, 1);
+        cv::Mat crop(cv::Matx33d(zoom, 0, w_ / 2.0 * (1 - zoom), 0, zoom, h_ / 2.0 * (1 - zoom), 0, 0, 1));
         cv::Mat full = cv::Mat::eye(3, 3, CV_64F);
         toReference.copyTo(full(cv::Rect(0, 0, 3, 2)));
         const cv::Mat m = (crop * full)(cv::Rect(0, 0, 3, 2));

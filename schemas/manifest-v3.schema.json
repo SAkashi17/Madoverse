@@ -115,6 +115,12 @@
       ],
       "description": "SPEC 10.6. Omitted: the Window decides from the nearest geometry seen through a required surface (>= 1.5 m fixed, 0.5-1.5 m smoothed, < 0.5 m tracked)."
     },
+    "screen_tilt_deg": {
+      "type": "number",
+      "minimum": -30,
+      "maximum": 60,
+      "description": "How far back the anchor screen leaned (degrees from vertical) when T_W_S was made; 0 (default): upright. With runtime screen_tilt lid_sensor (or a number) the Window turns the scene about the anchor screen's horizontal centre line by the difference, so a level scene stays level as the lid moves."
+    },
     "timeline": {
       "type": "object",
       "additionalProperties": false,
@@ -415,6 +421,14 @@
         },
         "opaque": {
           "type": "boolean"
+        },
+        "screen_clipped": {
+          "type": "boolean",
+          "description": "Continues in front of the screen on purpose and is cut by the screen plane (a miniature's box); the in-front check leaves it out."
+        },
+        "grabbable": {
+          "type": "boolean",
+          "description": "A mesh node the viewer may take hold of with a hand and move (the Window's hand interaction)."
         },
         "alpha_mask": {
           "$ref": "#/$defs/path",

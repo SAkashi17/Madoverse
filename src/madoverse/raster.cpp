@@ -3,10 +3,8 @@
 #include "madoverse/diagnostics.hpp"
 #include "scene_gl.hpp"
 
-#include <EGL/egl.h>
-#include <EGL/eglext.h>
-#define GL_GLEXT_PROTOTYPES 1
-#include <GL/glcorearb.h>
+#include "madoverse/gl.hpp"
+#include "madoverse/gl_context.hpp"
 
 #include <array>
 #include <chrono>
@@ -77,6 +75,23 @@ void main() {
     float b = strength.z * (1.0 - smoothstep(0.0, band, p.y));
     float t = strength.w * (1.0 - smoothstep(0.0, band, size.y - p.y));
     fragColour = vec4(vec3(1.0 - max(max(l, r), max(b, t))), 1.0);
+})";
+const char* kInsetVertex = R"(#version 330 core
+uniform vec4 rect; // x0, y0, x1, y1 in clip space
+out vec2 uv;
+void main() {
+    vec2 c = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1);
+    gl_Position = vec4(mix(rect.xy, rect.zw, c), 0.0, 1.0);
+    uv = vec2(c.x, 1.0 - c.y); // the picture's first row is its top
+})";
+const char* kInsetFragment = R"(#version 330 core
+uniform sampler2D picture;
+uniform float alpha;
+in vec2 uv;
+out vec4 fragColour;
+void main() {
+    vec4 c = texture(picture, uv);
+    fragColour = vec4(c.rgb, c.a * alpha);
 })";
 GLuint compile(GLenum type, const char* source) {
     const GLuint shader = glCreateShader(type);
@@ -149,6 +164,27 @@ void addBox(std::vector<Vertex>& v, const Vec3& a, const Vec3& b, double half, c
     quad(corner(b, -1, 1), corner(b, 1, 1), corner(b, 1, -1), corner(b, -1, -1), d);
 }
 
+// The scene turn of a view family (frame.hpp): p -> R_x(angle) (p - pivot) + pivot, column-major.
+Mat4 sceneTurn(double angle, const Vec3& pivot) {
+    Mat4 m = Mat4::identity();
+    const double c = std::cos(angle), s = std::sin(angle);
+    m.m[5] = c, m.m[6] = s, m.m[9] = -s, m.m[10] = c;
+    m.m[12] = 0;
+    m.m[13] = pivot.y - (c * pivot.y - s * pivot.z);
+    m.m[14] = pivot.z - (s * pivot.y + c * pivot.z);
+    return m;
+}
+
+Vec3 point(const Mat4& m, const Vec3& p) {
+    const auto r = m.apply({p.x, p.y, p.z, 1});
+    return {r[0], r[1], r[2]};
+}
+
+Vec3 direction(const Mat4& m, const Vec3& d) {
+    const auto r = m.apply({d.x, d.y, d.z, 0});
+    return {r[0], r[1], r[2]};
+}
+
 std::array<float, 16> toFloat(const Mat4& m) {
     std::array<float, 16> out{};
     for (int i = 0; i < 16; ++i) out[i] = float(m.m[i]);
@@ -163,24 +199,16 @@ bool isSoftware(const std::string& renderer) {
 
 } // namespace
 
-std::mutex& displayMutex() {
-    static std::mutex m;
-    return m;
-}
-int& liveRenderers() {
-    static int n = 0;
-    return n;
-}
-
 struct RasterSceneRenderer::Impl {
     RuntimeConfig runtime;
-    EGLDisplay display = EGL_NO_DISPLAY;
-    EGLSurface surface = EGL_NO_SURFACE;
-    EGLContext context = EGL_NO_CONTEXT;
+    std::unique_ptr<OffscreenGlContext> context;
     std::string vendor, renderer, version;
     GLuint sceneProgram = 0, overlayProgram = 0, sceneVao = 0, sceneVbo = 0, overlayVao = 0, overlayVbo = 0;
     GLuint edgeProgram = 0, edgeVao = 0;
     GLint edgeStrength = -1, edgeSize = -1, edgeBand = -1;
+    GLuint insetProgram = 0, insetTexture = 0;
+    GLint insetRect = -1, insetAlpha = -1, insetPicture = -1;
+    uint64_t insetSerial = 0;
     GLint viewProjectionLocation = -1;
     // Scene packs (M5): the committed scene and one being built for a change.
     ScenePrograms scenePrograms;
@@ -211,29 +239,8 @@ struct RasterSceneRenderer::Impl {
     RendererCounters counters;
     std::shared_ptr<PixelBufferPool> pool;
 
-    explicit Impl(const RuntimeConfig& config) : runtime(config) {
-        auto getPlatformDisplay = reinterpret_cast<PFNEGLGETPLATFORMDISPLAYEXTPROC>(eglGetProcAddress("eglGetPlatformDisplayEXT"));
-        require(getPlatformDisplay != nullptr, "EGL surfaceless platform unavailable");
-        display = getPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
-        EGLint major = 0, minor = 0;
-        {
-            std::lock_guard<std::mutex> lock(displayMutex());
-            require(display != EGL_NO_DISPLAY && eglInitialize(display, &major, &minor), "surfaceless EGL initialize failed");
-            ++liveRenderers();
-        }
-        require(eglBindAPI(EGL_OPENGL_API), "EGL OpenGL API unavailable");
-        const EGLint configAttributes[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT,
-                                           EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_NONE};
-        EGLConfig eglConfig = nullptr;
-        EGLint count = 0;
-        require(eglChooseConfig(display, configAttributes, &eglConfig, 1, &count) && count == 1, "EGL pbuffer configuration unavailable");
-        const EGLint pbuffer[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-        const EGLint contextAttributes[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3,
-                                            EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT, EGL_NONE};
-        surface = eglCreatePbufferSurface(display, eglConfig, pbuffer);
-        context = eglCreateContext(display, eglConfig, EGL_NO_CONTEXT, contextAttributes);
-        require(surface != EGL_NO_SURFACE && context != EGL_NO_CONTEXT && eglMakeCurrent(display, surface, surface, context),
-                "EGL OpenGL 3.3 Core context failed");
+    explicit Impl(const RuntimeConfig& config, bool presentable) : runtime(config) {
+        context = std::make_unique<OffscreenGlContext>(presentable);
         auto text = [](GLenum name) {
             const auto* s = reinterpret_cast<const char*>(glGetString(name));
             return std::string(s ? s : "");
@@ -248,6 +255,11 @@ struct RasterSceneRenderer::Impl {
         edgeSize = glGetUniformLocation(edgeProgram, "size");
         edgeBand = glGetUniformLocation(edgeProgram, "band");
         glGenVertexArrays(1, &edgeVao);
+        insetProgram = link(kInsetVertex, kInsetFragment);
+        insetRect = glGetUniformLocation(insetProgram, "rect");
+        insetAlpha = glGetUniformLocation(insetProgram, "alpha");
+        insetPicture = glGetUniformLocation(insetProgram, "picture");
+        glGenTextures(1, &insetTexture);
         viewProjectionLocation = glGetUniformLocation(sceneProgram, "viewProjection");
         scenePrograms.create();
         for (GLuint* vao : {&sceneVao, &overlayVao}) glGenVertexArrays(1, vao);
@@ -265,8 +277,8 @@ struct RasterSceneRenderer::Impl {
     }
 
     ~Impl() {
-        if (context == EGL_NO_CONTEXT) return;
-        eglMakeCurrent(display, surface, surface, context);
+        if (!context) return;
+        context->makeCurrent();
         drain();
         for (auto& [id, t] : targets) destroy(t);
         scene.reset();
@@ -276,22 +288,18 @@ struct RasterSceneRenderer::Impl {
         glDeleteProgram(overlayProgram);
         glDeleteProgram(edgeProgram);
         glDeleteVertexArrays(1, &edgeVao);
+        glDeleteProgram(insetProgram);
+        glDeleteTextures(1, &insetTexture);
         glDeleteVertexArrays(1, &sceneVao);
         glDeleteVertexArrays(1, &overlayVao);
         glDeleteBuffers(1, &sceneVbo);
         glDeleteBuffers(1, &overlayVbo);
-        eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        eglDestroyContext(display, context);
-        if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
-        // The surfaceless display is shared by every renderer of the process; terminating it
-        // would invalidate the others, so only the last one does.
-        std::lock_guard<std::mutex> lock(displayMutex());
-        if (--liveRenderers() == 0) eglTerminate(display);
+        context.reset();
     }
 
     // Several renderers may share a thread (tests); each public call uses its own context.
     void makeCurrent() {
-        if (eglGetCurrentContext() != context) require(eglMakeCurrent(display, surface, surface, context), "cannot make the EGL context current");
+        context->makeCurrent();
     }
 
     void destroy(Target& t) {
@@ -377,6 +385,34 @@ struct RasterSceneRenderer::Impl {
 
     // SPEC 10.5: the edges of every surface towards where the eye left, darkened by the same rule
     // (the direction projected on the surface's right and up axes). Drawn last, like overlays.
+    // The family's inset (frame.hpp) over the target, blended by its alpha; sRGB in, sRGB out.
+    void drawInset(const ViewFamily& family) {
+        const ScreenInset& in = *family.inset;
+        if (in.width <= 0 || in.height <= 0 || in.rgba.size() != size_t(in.width) * size_t(in.height) * 4) return;
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, insetTexture);
+        if (in.serial != insetSerial) {
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, in.width, in.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, in.rgba.data());
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            insetSerial = in.serial;
+        }
+        const auto& r = family.insetRect;
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(insetProgram);
+        glUniform4f(insetRect, float(r[0] * 2 - 1), float(r[1] * 2 - 1), float((r[0] + r[2]) * 2 - 1), float((r[1] + r[3]) * 2 - 1));
+        glUniform1f(insetAlpha, float(std::clamp(family.insetAlpha, 0.0, 1.0)));
+        glUniform1i(insetPicture, 0);
+        glBindVertexArray(edgeVao);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glDisable(GL_BLEND);
+        glBindTexture(GL_TEXTURE_2D, 0);
+    }
+
     void drawEdgeDim(const Target& t, const Surface& sf, const RenderEye& eye) {
         const Vec3 right = portal::normalized(sf.b - sf.a), up = portal::normalized(sf.c - sf.a);
         const double along = portal::dot(eye.edgeDimDirection, right), upward = portal::dot(eye.edgeDimDirection, up);
@@ -423,7 +459,8 @@ struct RasterSceneRenderer::Impl {
     }
 };
 
-RasterSceneRenderer::RasterSceneRenderer(const RuntimeConfig& runtime) : impl_(std::make_unique<Impl>(runtime)) {}
+RasterSceneRenderer::RasterSceneRenderer(const RuntimeConfig& runtime, bool presentable)
+    : impl_(std::make_unique<Impl>(runtime, presentable)) {}
 RasterSceneRenderer::~RasterSceneRenderer() = default;
 
 void RasterSceneRenderer::configure(const Screens& screens, uint64_t surfaceSetGeneration) {
@@ -526,7 +563,7 @@ bool RasterSceneRenderer::canSubmit() const { return impl_->inflight.size() < si
 void RasterSceneRenderer::submit(const ViewFamily& family) {
     auto& p = *impl_;
     p.makeCurrent();
-    require(canSubmit(), "render submit beyond max_inflight_render_cycles");
+    require(!family.readback || canSubmit(), "render submit beyond max_inflight_render_cycles");
     require(family.surfaceSetGeneration == p.generation, "view family generation does not match the configured surfaces");
     Impl::Cycle cycle;
     cycle.frameSetNumber = family.frameSetNumber;
@@ -562,7 +599,12 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
         glClearDepth(1.0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glEnable(GL_DEPTH_TEST);
-        const auto vp = toFloat(view.projection.vp);
+        // The scene's turn (runtime screen_tilt): its vertices go through the turn before the view's
+        // projection; the eye and the surface go back through it for the direction lookups.
+        const bool turned = family.sceneTurnRad != 0;
+        const Mat4 turn = turned ? sceneTurn(family.sceneTurnRad, family.sceneTurnPivot) : Mat4::identity();
+        const Mat4 back = turned ? sceneTurn(-family.sceneTurnRad, family.sceneTurnPivot) : Mat4::identity();
+        const auto vp = toFloat(turned ? view.projection.vp * turn : view.projection.vp);
         if (p.scene) {
             const Surface& sf = p.surfaces.at(view.id);
             SurfaceDraw draw;
@@ -570,10 +612,14 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
             draw.forceDisplacement = family.forceDisplacement;
             draw.forcedDirection = family.forcedDirection;
             draw.viewProjection = vp.data();
-            draw.eye = family.eye.renderEyeWorldM;
-            draw.corner = sf.a;
-            draw.right = sf.b - sf.a;
-            draw.up = sf.c - sf.a;
+            std::vector<std::pair<std::string, std::array<float, 16>>> nodeVps;
+            for (const auto& [id, model] : family.nodeTransforms)
+                nodeVps.emplace_back(id, toFloat((turned ? view.projection.vp * turn : view.projection.vp) * model));
+            if (!nodeVps.empty()) draw.nodeViewProjections = &nodeVps;
+            draw.eye = point(back, family.eye.renderEyeWorldM);
+            draw.corner = point(back, sf.a);
+            draw.right = direction(back, sf.b - sf.a);
+            draw.up = direction(back, sf.c - sf.a);
             draw.width = t.width;
             draw.height = t.height;
             p.scene->draw(draw, float(family.fade), coverage);
@@ -588,8 +634,10 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
         }
         glDisable(GL_DEPTH_TEST);
         if (!coverage && family.eye.edgeDimStrength > 0) p.drawEdgeDim(t, p.surfaces.at(view.id), family.eye);
+        if (!coverage && family.inset && family.insetAlpha > 0 && view.id == family.insetSurface) p.drawInset(family);
         if (!coverage && family.drawSetCode) p.drawSetCode(t, family.frameSetNumber);
         glDisable(GL_FRAMEBUFFER_SRGB); // read the stored sRGB-coded bytes as they are
+        if (!family.readback) continue;
         glBindBuffer(GL_PIXEL_PACK_BUFFER, t.pbos[size_t(slot)]);
         glReadPixels(0, 0, t.width, t.height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
@@ -598,12 +646,35 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glBindVertexArray(0);
+    if (!family.readback) {
+        require(glGetError() == GL_NO_ERROR, "OpenGL error while rendering");
+        ++p.counters.presentedOnlyCycles;
+        return;
+    }
     cycle.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     glFlush();
     require(glGetError() == GL_NO_ERROR, "OpenGL error while rendering");
     p.inflight.push_back(std::move(cycle));
     ++p.counters.submittedCycles;
 }
+
+void RasterSceneRenderer::present(const std::string& surfaceId, int drawableWidth, int drawableHeight) {
+    auto& p = *impl_;
+    p.makeCurrent();
+    const auto found = p.targets.find(surfaceId);
+    require(found != p.targets.end(), "no render target for surface " + surfaceId);
+    require(drawableWidth > 0 && drawableHeight > 0, "present needs a drawable size");
+    // The stored bytes are sRGB-coded already: copy them as they are (no linear -> sRGB on the way).
+    glDisable(GL_FRAMEBUFFER_SRGB);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, found->second.fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glViewport(0, 0, drawableWidth, drawableHeight);
+    glBlitFramebuffer(0, 0, found->second.width, found->second.height, 0, 0, drawableWidth, drawableHeight, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    require(glGetError() == GL_NO_ERROR, "OpenGL error while presenting");
+}
+
+void* RasterSceneRenderer::nativeContext() const { return impl_->context->nativeHandle(); }
 
 std::vector<RenderedSet> RasterSceneRenderer::poll(bool wait) {
     auto& p = *impl_;

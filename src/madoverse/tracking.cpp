@@ -213,11 +213,25 @@ EyeProvider::EyeProvider(Screens screens, EyeProviderConfig config)
     if (!std::isfinite(zRef_)) throw std::invalid_argument("eye_z_ref_m must be finite");
     if (!std::isfinite(config_.zSmoothedGain) || config_.zSmoothedGain < 0 || config_.zSmoothedGain > 1)
         throw std::invalid_argument("smoothed z gain must be 0..1");
+    if (!(config_.zKalmanNoiseM > 0 && config_.zKalmanNoiseM <= 0.5) || !(config_.zKalmanAccel > 0 && config_.zKalmanAccel <= 50))
+        throw std::invalid_argument("z Kalman noise must be in (0, 0.5] m and acceleration in (0, 50] m/s^2");
+    if (!(config_.zAdaptiveMaxHz >= config_.zSmoothing.minCutoffHz && config_.zAdaptiveMaxHz <= 50) ||
+        !(config_.zAdaptiveSlowMps >= 0 && config_.zAdaptiveFastMps > config_.zAdaptiveSlowMps && config_.zAdaptiveFastMps <= 5))
+        throw std::invalid_argument("adaptive z: max cutoff at least the min (up to 50 Hz), 0 <= slow < fast <= 5 m/s");
     if (config_.zTransitionNs < 0) throw std::invalid_argument("z transition must not be negative");
     if (config_.extrapolationCapNs < 0 || config_.extrapolationCapNs > 500'000'000)
         throw std::invalid_argument("render-time extrapolation must be 0..500 ms");
     if (config_.extrapolationCapNs > 0 && presentation_)
         throw std::invalid_argument("render-time extrapolation and display interpolation are exclusive");
+    if (config_.displayLatencyNs < 0 || config_.displayLatencyNs > 100'000'000) throw std::invalid_argument("display latency must be 0..100 ms");
+    if (config_.displaySmoothingNs < 0 || config_.displaySmoothingNs > 200'000'000) throw std::invalid_argument("display smoothing must be 0..200 ms");
+    for (double n : config_.kalmanNoiseM)
+        if (!(n > 0 && n <= 0.1)) throw std::invalid_argument("kalman measurement noise must be in (0, 0.1] m");
+    if (!(config_.kalmanAccel > 0 && config_.kalmanAccel <= 100)) throw std::invalid_argument("kalman acceleration noise must be in (0, 100]");
+    if (!(config_.kalmanGateSigma >= 0 && config_.kalmanGateSigma <= 100)) throw std::invalid_argument("kalman gate must be 0..100 sigma");
+    if (!(config_.immStillMps > 0 && config_.immStillMps <= 1 && config_.immSwitchS > 0 && config_.immSwitchS <= 10))
+        throw std::invalid_argument("imm still drift must be in (0, 1] m/sqrt(s) and the switch time in (0, 10] s");
+    if (!(config_.zStepLimitM >= 0 && config_.zStepLimitM <= 1)) throw std::invalid_argument("z step limit must be 0..1 m");
     if (!(config_.extrapolationRestMps >= 0) || !(config_.extrapolationFullMps > config_.extrapolationRestMps) ||
         !std::isfinite(config_.extrapolationFullMps) || config_.velocityMaxGapNs <= 0)
         throw std::invalid_argument("invalid extrapolation speed range or velocity gap");
@@ -235,6 +249,43 @@ EyeProvider::EyeProvider(Screens screens, EyeProviderConfig config)
     lastReal_ = screens_.layout.referenceEye;
     last_.selection = "unacquired_reference";
     last_.zMode = zMode_;
+}
+
+double ZKalman::filter(double z, int64_t observedNs, double noiseM, double accel, int64_t maxGapNs) {
+    const double r = noiseM * noiseM;
+    if (!have || observedNs <= ns || observedNs - ns > maxGapNs) {
+        *this = ZKalman{z, 0, r, 0, 0.25, observedNs, true}; // velocity unknown: (0.5 m/s)^2
+        return p;
+    }
+    const double dt = double(observedNs - ns) * 1e-9, q = accel * accel;
+    p += v * dt;
+    const double a00 = p00 + dt * (2 * p01 + dt * p11) + q * dt * dt * dt / 3;
+    const double a01 = p01 + dt * p11 + q * dt * dt / 2;
+    const double a11 = p11 + q * dt;
+    const double gain0 = a00 / (a00 + r), gain1 = a01 / (a00 + r), innovation = z - p;
+    p += gain0 * innovation;
+    v += gain1 * innovation;
+    p00 = (1 - gain0) * a00;
+    p01 = (1 - gain0) * a01;
+    p11 = a11 - gain1 * a01;
+    ns = observedNs;
+    return p;
+}
+
+double ZAdaptive::filter(double sample, int64_t observedNs, double noiseM, double accel, int64_t maxGapNs, double minHz, double maxHz,
+                         double slowMps, double fastMps) {
+    const bool restart = !have || observedNs <= ns || observedNs - ns > maxGapNs;
+    const double p = kalman.filter(sample, observedNs, noiseM, accel, maxGapNs);
+    const double s = std::clamp((std::abs(kalman.v) - slowMps) / (fastMps - slowMps), 0.0, 1.0);
+    cutoffHz = minHz + (maxHz - minHz) * s * s * (3 - 2 * s);
+    if (restart) z = p;
+    else {
+        const double r = 2 * M_PI * cutoffHz * double(observedNs - ns) * 1e-9;
+        z += r / (1 + r) * (p - z);
+    }
+    ns = observedNs;
+    have = true;
+    return z;
 }
 
 EyeProvider::ZWeights EyeProvider::zWeightsAt(int64_t ns) const {
@@ -292,14 +343,25 @@ void EyeProvider::observe(const Observation& o) {
     struct Pending {
         Vec3 measured{};
         portal::OneEuroFilter z;
+        ZKalman zk;
+        ZAdaptive za;
         double smoothed = 0;
     };
-    std::vector<Pending> pending(o.candidates.size(), Pending{Vec3{}, zTracked_, 0.0});
+    std::vector<Pending> pending(o.candidates.size(), Pending{Vec3{}, zTracked_, zKalman_, zAdaptive_, 0.0});
     for (size_t i = 0; i < projected.candidates.size(); ++i) {
         portal::EyeCandidate& c = projected.candidates[i];
         if (!c.rejectionReason.empty() || !portal::finite(c.eyeWorldM)) continue;
         pending[i].measured = c.eyeWorldM;
-        pending[i].smoothed = pending[i].z.filter({0, 0, c.eyeWorldM.z}, o.observedNs).z;
+        double zIn = c.eyeWorldM.z;
+        if (config_.zStepLimitM > 0 && haveSmoothedZ_) // a one-frame jump of the distance is limited
+            zIn = std::clamp(zIn, smoothedZ_ - config_.zStepLimitM, smoothedZ_ + config_.zStepLimitM);
+        pending[i].smoothed =
+            config_.zSmoothingAdaptive
+                ? pending[i].za.filter(zIn, o.observedNs, config_.zKalmanNoiseM, config_.zKalmanAccel, config_.velocityMaxGapNs,
+                                       config_.zSmoothing.minCutoffHz, config_.zAdaptiveMaxHz, config_.zAdaptiveSlowMps, config_.zAdaptiveFastMps)
+            : config_.zSmoothingKalman
+                ? pending[i].zk.filter(zIn, o.observedNs, config_.zKalmanNoiseM, config_.zKalmanAccel, config_.velocityMaxGapNs)
+                : pending[i].z.filter({0, 0, zIn}, o.observedNs).z;
         c.eyeWorldM = ontoPlane(c.eyeWorldM, planeZ(w, c.eyeWorldM.z, pending[i].smoothed), c.hasRayOrigin ? &c.rayOriginWorldM : nullptr);
     }
     const portal::EyeSample sample =
@@ -314,6 +376,8 @@ void EyeProvider::observe(const Observation& o) {
         const Vec3& a = sample.eyeRawWorldM;
         if (!c.rejectionReason.empty() || e.x != a.x || e.y != a.y || e.z != a.z) continue; // the candidate the engine took
         zTracked_ = pending[i].z;
+        zKalman_ = pending[i].zk;
+        zAdaptive_ = pending[i].za;
         smoothedZ_ = pending[i].smoothed;
         haveSmoothedZ_ = true;
         measured_ = pending[i].measured;
@@ -322,6 +386,142 @@ void EyeProvider::observe(const Observation& o) {
         lastNearEdge_ = c.nearImageEdge;
         break;
     }
+    // Kalman estimator (SPEC 10.4): every accepted observation of the same target updates it; a
+    // new target, a reset or a gap starts it again at the observation.
+    if (config_.kalman) {
+        const int64_t t = o.observedNs;
+        const bool restart = !haveKalman_ || sample.resetGeneration != kalmanReset_ || sample.targetGeneration != kalmanTarget_ ||
+                             t <= kalmanNs_ || t - kalmanNs_ > config_.velocityMaxGapNs;
+        const double z[3] = {sample.eyeRawWorldM.x, sample.eyeRawWorldM.y, sample.eyeRawWorldM.z};
+        const double dt = restart ? 0 : double(t - kalmanNs_) * 1e-9, q = config_.kalmanAccel * config_.kalmanAccel;
+        bool gated = false;
+        if (!restart && config_.kalmanGateSigma > 0) {
+            // The innovation of each axis against its predicted spread (prediction + measurement noise).
+            for (size_t i = 0; i < 3 && !gated; ++i) {
+                const KalmanAxis& k = kalman_[i];
+                const double p00 = k.p00 + dt * (2 * k.p01 + dt * k.p11) + q * dt * dt * dt / 3;
+                const double s = p00 + config_.kalmanNoiseM[i] * config_.kalmanNoiseM[i];
+                const double innovation = z[i] - (k.p + k.v * dt);
+                gated = innovation * innovation > config_.kalmanGateSigma * config_.kalmanGateSigma * s;
+            }
+            if (gated && ++kalmanRejected_ < 3) {
+                ++kalmanGated_;
+                return finishObservation(sample, o);
+            }
+        }
+        kalmanRejected_ = 0;
+        const bool restartNow = restart || gated; // three outliers in a row: the viewer moved, start again
+        if (config_.imm) {
+            updateImm(z, dt, restartNow);
+        } else
+        for (size_t i = 0; i < 3; ++i) {
+            KalmanAxis& k = kalman_[i];
+            const double r = config_.kalmanNoiseM[i] * config_.kalmanNoiseM[i];
+            if (restartNow) {
+                k = KalmanAxis{z[i], 0, r, 0, 0.25}; // velocity unknown: (0.5 m/s)^2
+                continue;
+            }
+            k.p += k.v * dt;
+            const double p00 = k.p00 + dt * (2 * k.p01 + dt * k.p11) + q * dt * dt * dt / 3;
+            const double p01 = k.p01 + dt * k.p11 + q * dt * dt / 2;
+            const double p11 = k.p11 + q * dt;
+            const double gain0 = p00 / (p00 + r), gain1 = p01 / (p00 + r), innovation = z[i] - k.p;
+            k.p += gain0 * innovation;
+            k.v += gain1 * innovation;
+            k.p00 = (1 - gain0) * p00;
+            k.p01 = (1 - gain0) * p01;
+            k.p11 = p11 - gain1 * p01;
+        }
+        haveKalman_ = true;
+        kalmanNs_ = t;
+        kalmanReset_ = sample.resetGeneration;
+        kalmanTarget_ = sample.targetGeneration;
+    }
+    finishObservation(sample, o);
+}
+
+// IMM (interacting multiple models, 2026-10-22): the still and constant-velocity models of every
+// axis share one pair of mode probabilities (the head rests or moves as a whole). Each observation:
+// mix the models' states by the mode transition, predict and update each model, weigh the modes by
+// the likelihood of the observation (all axes), and combine into kalman_ for the prediction.
+void EyeProvider::updateImm(const double z[3], double dt, bool restart) {
+    const double q = config_.kalmanAccel * config_.kalmanAccel, still = config_.immStillMps * config_.immStillMps;
+    if (restart) {
+        for (size_t i = 0; i < 3; ++i) {
+            const double r = config_.kalmanNoiseM[i] * config_.kalmanNoiseM[i];
+            immModel_[0][i] = KalmanAxis{z[i], 0, r, 0, 1e-8};
+            immModel_[1][i] = KalmanAxis{z[i], 0, r, 0, 0.25};
+            kalman_[i] = immModel_[1][i];
+            kalman_[i].v = 0;
+        }
+        immMu_ = {0.5, 0.5};
+        return;
+    }
+    const double sw = 1 - std::exp(-dt / config_.immSwitchS);
+    const double pi[2][2] = {{1 - sw, sw}, {sw, 1 - sw}};
+    double c[2], mix[2][2];
+    for (int j = 0; j < 2; ++j) {
+        c[j] = pi[0][j] * immMu_[0] + pi[1][j] * immMu_[1];
+        for (int m = 0; m < 2; ++m) mix[m][j] = c[j] > 0 ? pi[m][j] * immMu_[size_t(m)] / c[j] : 0.5;
+    }
+    std::array<std::array<KalmanAxis, 3>, 2> next{};
+    double logL[2] = {0, 0};
+    for (int j = 0; j < 2; ++j)
+        for (size_t i = 0; i < 3; ++i) {
+            const double r = config_.kalmanNoiseM[i] * config_.kalmanNoiseM[i];
+            double p = 0, v = 0;
+            for (int m = 0; m < 2; ++m) {
+                p += mix[m][j] * immModel_[size_t(m)][i].p;
+                v += mix[m][j] * immModel_[size_t(m)][i].v;
+            }
+            double p00 = 0, p01 = 0, p11 = 0;
+            for (int m = 0; m < 2; ++m) {
+                const KalmanAxis& k = immModel_[size_t(m)][i];
+                p00 += mix[m][j] * (k.p00 + (k.p - p) * (k.p - p));
+                p01 += mix[m][j] * (k.p01 + (k.p - p) * (k.v - v));
+                p11 += mix[m][j] * (k.p11 + (k.v - v) * (k.v - v));
+            }
+            if (j == 0) { // still: the position drifts a little, no velocity
+                p00 += still * dt;
+                p01 = 0;
+                p11 = 1e-8;
+                v = 0;
+            } else { // constant velocity
+                p += v * dt;
+                const double n00 = p00 + dt * (2 * p01 + dt * p11) + q * dt * dt * dt / 3;
+                const double n01 = p01 + dt * p11 + q * dt * dt / 2;
+                p11 += q * dt;
+                p00 = n00;
+                p01 = n01;
+            }
+            const double sInnov = p00 + r, innovation = z[i] - p;
+            logL[j] += -0.5 * (innovation * innovation / sInnov + std::log(2 * M_PI * sInnov));
+            const double g0 = p00 / sInnov, g1 = p01 / sInnov;
+            next[size_t(j)][i] = KalmanAxis{p + g0 * innovation, v + g1 * innovation, (1 - g0) * p00, (1 - g0) * p01, p11 - g1 * p01};
+        }
+    const double top = std::max(logL[0], logL[1]);
+    double w0 = c[0] * std::exp(logL[0] - top), w1 = c[1] * std::exp(logL[1] - top);
+    const double sum = w0 + w1;
+    immMu_[0] = std::clamp(sum > 0 ? w0 / sum : 0.5, 1e-4, 1 - 1e-4);
+    immMu_[1] = 1 - immMu_[0];
+    immModel_ = next;
+    for (size_t i = 0; i < 3; ++i) {
+        KalmanAxis out{};
+        for (int j = 0; j < 2; ++j) {
+            out.p += immMu_[size_t(j)] * immModel_[size_t(j)][i].p;
+            out.v += immMu_[size_t(j)] * immModel_[size_t(j)][i].v;
+        }
+        for (int j = 0; j < 2; ++j) {
+            const KalmanAxis& k = immModel_[size_t(j)][i];
+            out.p00 += immMu_[size_t(j)] * (k.p00 + (k.p - out.p) * (k.p - out.p));
+            out.p01 += immMu_[size_t(j)] * (k.p01 + (k.p - out.p) * (k.v - out.v));
+            out.p11 += immMu_[size_t(j)] * (k.p11 + (k.v - out.v) * (k.v - out.v));
+        }
+        kalman_[i] = out;
+    }
+}
+
+void EyeProvider::finishObservation(const portal::EyeSample& sample, const Observation& o) {
     // Velocity of the filtered eye between consecutive accepted tracking observations. A recovery
     // blend or a discontinuity is not a motion of the viewer.
     if (sample.state != portal::TrackingState::tracking) {
@@ -361,6 +561,8 @@ void EyeProvider::resetTarget(int64_t notBeforeCaptureNs) {
     engine_.resetTarget(notBeforeCaptureNs);
     trackedSource_ = EyeSource::none;
     zTracked_.reset();
+    zKalman_.reset();
+    zAdaptive_.reset();
     haveSmoothedZ_ = haveRayOrigin_ = false;
     lost_ = lastNearEdge_ = resuming_ = false;
     forgetMotion();
@@ -374,6 +576,8 @@ void EyeProvider::changeTimeBase() {
     trackedSource_ = EyeSource::none;
     if (presentation_) presentation_ = std::make_unique<portal::EyePresentation>(config_.presentationSeconds);
     zTracked_.reset();
+    zKalman_.reset();
+    zAdaptive_.reset();
     zManual_.reset();
     zManualNs_ = 0;
     haveSmoothedZ_ = haveRayOrigin_ = false;
@@ -458,10 +662,35 @@ RenderEye EyeProvider::frame(int64_t nowNs) {
             // at most the cap and at most the filter's time constant (One Euro: alpha/(1-alpha) =
             // dt/tau, so the filtered eye plus velocity * tau is exactly the latest measurement and
             // the eye never passes it); it ends with the next observation.
-            if (sample.state == portal::TrackingState::tracking && config_.extrapolationCapNs > 0 && haveVelocity_) {
+            const bool useKalman = config_.kalman && haveKalman_ && sample.state == portal::TrackingState::tracking &&
+                                   sample.resetGeneration == kalmanReset_ && sample.targetGeneration == kalmanTarget_;
+            if (useKalman) {
+                // The Kalman eye at its observation, carried with its velocity to the render time (or to
+                // the display), at most the cap; the speed weight keeps a resting eye still.
+                const Vec3 v{kalman_[0].v, kalman_[1].v, kalman_[2].v};
+                const int64_t lead = config_.predictToDisplay ? config_.displayLatencyNs : 0;
+                const int64_t dt = std::clamp<int64_t>(nowNs + lead - kalmanNs_, 0, config_.extrapolationCapNs);
+                const double speed = portal::length(v);
+                const double weight = std::clamp((speed - config_.extrapolationRestMps) /
+                                                     (config_.extrapolationFullMps - config_.extrapolationRestMps), 0.0, 1.0);
+                const Vec3 base{kalman_[0].p, kalman_[1].p, kalman_[2].p};
+                offset_ = Vec3{};
+                r.extrapolationNs = dt;
+                r.extrapolationWeight = weight;
+                r.velocityWorldMps = v;
+                r.selection = "tracking_kalman" + std::string(weight > 0 && dt > 0 ? "_extrapolated" : "");
+                real = zRule(base + v * (weight * double(dt) * 1e-9));
+            } else if (sample.state == portal::TrackingState::tracking && config_.extrapolationCapNs > 0 && haveVelocity_) {
                 int64_t limit = config_.extrapolationCapNs;
-                if (cutoffHz_ > 0) limit = std::min<int64_t>(limit, int64_t(1e9 / (2 * M_PI * cutoffHz_)));
-                const int64_t dt = std::clamp<int64_t>(nowNs - previousCaptureNs_, 0, limit);
+                const int64_t tauNs = cutoffHz_ > 0 ? int64_t(1e9 / (2 * M_PI * cutoffHz_)) : 0;
+                int64_t dt = 0;
+                if (config_.predictToDisplay) {
+                    // To the time the picture is seen: the filter's lag plus capture -> display.
+                    dt = std::clamp<int64_t>(tauNs + (nowNs + config_.displayLatencyNs - previousCaptureNs_), 0, limit);
+                } else {
+                    if (cutoffHz_ > 0) limit = std::min<int64_t>(limit, tauNs);
+                    dt = std::clamp<int64_t>(nowNs - previousCaptureNs_, 0, limit);
+                }
                 const double speed = portal::length(velocity_);
                 const double weight = std::clamp((speed - config_.extrapolationRestMps) /
                                                      (config_.extrapolationFullMps - config_.extrapolationRestMps), 0.0, 1.0);
@@ -471,7 +700,7 @@ RenderEye EyeProvider::frame(int64_t nowNs) {
                 r.velocityWorldMps = velocity_;
                 if (weight > 0 && dt > 0) r.selection += "_extrapolated";
             }
-            real = zRule(shown + offset_);
+            if (!useKalman) real = zRule(shown + offset_);
             if (lost_) {
                 // Back from a loss: what the loss handling moved (edge extrapolation, boundary)
                 // returns over boundaryApproachNs; the filtered eye itself is continuous.
@@ -529,6 +758,38 @@ RenderEye EyeProvider::frame(int64_t nowNs) {
         }
     }
     lastReal_ = real;
+    // Display smoothing (SPEC 10.4): a critically damped spring, fed the tracked eye's velocity too,
+    // follows the tracked (predicted) eye at the render rate. The correction a new observation
+    // brings is spread over about the time constant instead of stepping the picture once per camera
+    // frame; a steady movement is followed without lag (the velocity feed-forward).
+    if (!manual_ && config_.displaySmoothingNs > 0) {
+        const Vec3 targetVelocity = r.extrapolationWeight > 0 ? r.velocityWorldMps * r.extrapolationWeight : Vec3{};
+        const bool snap = !haveSmooth_ || sample.state == portal::TrackingState::unacquired || nowNs <= smoothNs_ ||
+                          nowNs - smoothNs_ > 250'000'000;
+        if (snap) {
+            smoothEye_ = real;
+            smoothVelocity_ = targetVelocity;
+        } else {
+            const double omega = 1e9 / double(config_.displaySmoothingNs);
+            const double dt = double(nowNs - smoothNs_) * 1e-9;
+            const int steps = std::max(1, int(std::ceil(dt * omega / 0.5))); // semi-implicit Euler, stable for omega*h <= 0.5
+            const double h = dt / steps;
+            for (int i = 0; i < steps; ++i) {
+                // The target at the start of this step (it moves with its velocity until now);
+                // the end-of-frame target would put the eye one step ahead of a steady movement.
+                const Vec3 target = real - targetVelocity * (dt - h * i);
+                const Vec3 a = (target - smoothEye_) * (omega * omega) + (targetVelocity - smoothVelocity_) * (2 * omega);
+                smoothVelocity_ = smoothVelocity_ + a * h;
+                smoothEye_ = smoothEye_ + smoothVelocity_ * h;
+            }
+        }
+        haveSmooth_ = true;
+        smoothNs_ = nowNs;
+        real = smoothEye_;
+        r.selection += "_smoothed";
+    } else {
+        haveSmooth_ = false;
+    }
     r.realWorldM = real;
     // Viewpoint gain (SPEC 10.5): every surface gets the same virtual eye; exact eyes keep theirs.
     r.gain = exact ? std::array<double, 3>{1, 1, 1} : config_.gain;
@@ -712,6 +973,7 @@ Observation monoObservation(const portal::TrackingCalibration& calibration, uint
         else {
             c.eyeWorldM = pose.eyeWorldM;
             c.reprojectionRmsPx = pose.reprojectionRmsPx;
+            c.reprojectionRmsM = pose.reprojectionRmsM;
             c.cameraDepthM = pose.cameraDepthM;
             c.yawDegrees = pose.yawDegrees;
         }
@@ -761,6 +1023,7 @@ Observation MonoObservationBuilder::build(uint64_t sequence, const std::vector<L
         else {
             c.eyeWorldM = pose.eyeWorldM;
             c.reprojectionRmsPx = pose.reprojectionRmsPx;
+            c.reprojectionRmsM = pose.reprojectionRmsM;
             c.cameraDepthM = pose.cameraDepthM;
             c.yawDegrees = pose.yawDegrees;
         }
@@ -820,6 +1083,7 @@ void validateCamerasConfig(const CamerasConfig& c) {
         require(cam.exposure != "manual" || (cam.exposureAbsolute >= 1 && cam.exposureAbsolute <= 100000),
                 "manual exposure needs exposure_absolute 1..100000 (100 us units): " + cam.id);
         require(cam.detectInterval >= 1 && cam.detectInterval <= 30, "detect_interval must be 1..30: " + cam.id);
+        require(cam.landmarkFusion >= 0 && cam.landmarkFusion <= 0.9, "landmark_fusion must be 0..0.9: " + cam.id);
         require(cam.decodeScale == 1 || cam.decodeScale == 2 || cam.decodeScale == 4 || cam.decodeScale == 8,
                 "decode_scale must be 1, 2, 4 or 8: " + cam.id);
         require(cam.width % cam.decodeScale == 0 && cam.height % cam.decodeScale == 0,
@@ -909,6 +1173,7 @@ CamerasConfig loadCamerasConfig(const std::string& path) {
                     cam.exposureAbsolute = static_cast<int>(e);
                 }
                 if (!n["keep_frame_rate"].empty()) cam.keepFrameRate = boolField(n["keep_frame_rate"], "keep_frame_rate");
+                if (!n["landmark_fusion"].empty()) cam.landmarkFusion = numberField(n["landmark_fusion"], "landmark_fusion");
                 if (!n["detect_interval"].empty()) {
                     const double d = numberField(n["detect_interval"], "detect_interval");
                     require(std::floor(d) == d, "detect_interval must be an integer");

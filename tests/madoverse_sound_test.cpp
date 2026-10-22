@@ -90,7 +90,10 @@ void parsing() {
         {R"({"schema_version":1,"beds":[{"id":"a","asset_id":"x"}],"point_sources":[{"id":"a","asset_ids":["x"],"azimuth_deg":0}]})", "duplicate id"},
         {R"({"schema_version":1,"beds":[{"id":"a","asset_id":"x","gain_db":20}]})", "gain_db"},
     };
-    for (const auto& [text, why] : bad) expect(throwsWith([&] { parseSound(text); }, why), std::string("refused: ") + why);
+    for (const auto& [text, why] : bad) {
+        const auto& t = text; // captured structured bindings are C++20
+        expect(throwsWith([&] { parseSound(t); }, why), std::string("refused: ") + why);
+    }
     // References against the pack.
     auto asset = [](const char* id, const char* kind) {
         PackAsset a;

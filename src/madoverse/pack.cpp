@@ -146,7 +146,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (!root.isObject()) bad("manifest", "expected an object");
     allowKeys(root, "manifest",
               {"schema_version", "id", "version", "title", "representation", "depth_level", "origin", "world_units", "T_W_S", "source_camera",
-               "supported_eye_volume", "eye_z_mode", "timeline", "assets", "nodes", "quality", "provenance_file", "motion_file",
+               "supported_eye_volume", "eye_z_mode", "screen_tilt_deg", "timeline", "assets", "nodes", "quality", "provenance_file", "motion_file",
                "sound_file"});
     PackManifest p;
     p.directory = directory;
@@ -167,6 +167,10 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (p.representation == "layered_scene_image") v3Only("layered_scene_image", "representation");
     p.depthLevel = oneOf(need(root, "depth_level", "manifest"), "depth_level", {"D0", "D1", "D2", "D3"});
     if (const Json* z = root.find("eye_z_mode")) p.eyeZMode = oneOf(*z, "eye_z_mode", {"fixed", "smoothed", "tracked"});
+    if (const Json* t = root.find("screen_tilt_deg")) {
+        p.screenTiltDeg = real(*t, "screen_tilt_deg");
+        if (!(p.screenTiltDeg >= -30 && p.screenTiltDeg <= 60)) bad("screen_tilt_deg", "must be -30..60");
+    }
     const std::map<std::string, std::string> level{
         {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"layered_scene_image", "D2"}, {"world_scene", "D3"}};
     if (level.at(p.representation) != p.depthLevel)
@@ -306,13 +310,18 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         const Json& n = nodes.items()[i];
         if (!n.isObject()) bad(where, "expected an object");
         allowKeys(n, where, {"id", "geometry", "asset_id", "mesh", "corners_m", "uv_space", "uv_rect", "plate_rect_px", "dynamic_mask",
-                             "dynamic_asset_id", "matte_asset_id", "inpaint_mask", "outpaint_mask", "opaque", "alpha_mask"});
+                             "dynamic_asset_id", "matte_asset_id", "inpaint_mask", "outpaint_mask", "opaque", "alpha_mask", "screen_clipped", "grabbable"});
         PackNode x;
         x.id = identifier(need(n, "id", where), where + ".id");
         if (!nodeIds.insert(x.id).second) bad(where + ".id", "duplicate node id " + x.id);
         x.geometry = oneOf(need(n, "geometry", where), where + ".geometry", {"plane", "mesh", "infinite_direction_background"});
         if (const Json* v = n.find("asset_id")) x.assetId = identifier(*v, where + ".asset_id");
         if (const Json* v = n.find("opaque")) x.opaque = flag(*v, where + ".opaque");
+        if (const Json* v = n.find("screen_clipped")) x.screenClipped = flag(*v, where + ".screen_clipped");
+        if (const Json* v = n.find("grabbable")) {
+            x.grabbable = flag(*v, where + ".grabbable");
+            if (x.grabbable && x.geometry != "mesh") bad(where + ".grabbable", "only a mesh node can be grabbed");
+        }
         if (const Json* v = n.find("uv_space")) x.uvSpace = oneOf(*v, where + ".uv_space", {"unit", "video"});
         if (const Json* v = n.find("dynamic_mask")) x.dynamicMask = relativePath(*v, where + ".dynamic_mask");
         if (const Json* v = n.find("dynamic_asset_id")) x.dynamicAssetId = identifier(*v, where + ".dynamic_asset_id");
@@ -951,7 +960,7 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
             }
         }
         // Geometry in front of a screen would be cut by the near plane (SPEC 6.2, 8.3).
-        if (screens && n.geometry != "infinite_direction_background") {
+        if (screens && n.geometry != "infinite_direction_background" && !n.screenClipped) {
             const Vec3 eye = center(p.supportedEyeVolume);
             size_t inFront = 0;
             std::string where2;

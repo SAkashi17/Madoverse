@@ -32,6 +32,7 @@ struct RenderedSet {
 
 struct RendererCounters {
     uint64_t submittedCycles = 0, completedCycles = 0, discardedCycles = 0;
+    uint64_t presentedOnlyCycles = 0; // drawn for the local display only (no readback, no FrameSet)
     size_t inflightCycles = 0, surfaces = 0, framebuffers = 0, pixelBuffers = 0;
     uint64_t ownedGpuBytes = 0;
     // Last completed cycle: submit to fence signalled (as observed by poll), and map + copy time.
@@ -43,8 +44,9 @@ struct RendererCounters {
 
 class RasterSceneRenderer {
 public:
-    // Creates an EGL surfaceless OpenGL 3.3 Core context on the calling thread.
-    explicit RasterSceneRenderer(const RuntimeConfig& runtime);
+    // Creates a headless OpenGL 3.3 Core context on the calling thread (EGL surfaceless; CGL on macOS).
+    // presentable: a double-buffered context that DisplayPresenter can show (macOS).
+    explicit RasterSceneRenderer(const RuntimeConfig& runtime, bool presentable = false);
     ~RasterSceneRenderer();
     RasterSceneRenderer(const RasterSceneRenderer&) = delete;
     RasterSceneRenderer& operator=(const RasterSceneRenderer&) = delete;
@@ -73,6 +75,10 @@ public:
     // Completed cycles in submission order. wait=true blocks up to one second per cycle (offline use).
     std::vector<RenderedSet> poll(bool wait = false);
 
+    // Copies the target of surfaceId (as last drawn) to the default framebuffer of the context,
+    // scaled to drawableWidth x drawableHeight; the presenter then flushes it to the screen.
+    void present(const std::string& surfaceId, int drawableWidth, int drawableHeight);
+    void* nativeContext() const; // the platform context (macOS: CGLContextObj)
     std::string glVendor() const;
     std::string glRenderer() const;
     std::string glVersion() const;

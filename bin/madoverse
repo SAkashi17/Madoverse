@@ -30,6 +30,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 UNITS = ("madoverse-window", "madoverse-studio")
+# The YuNet release the Window's OpenCV reads (include/portal/yunet_model.hpp): 2023mar with
+# Homebrew's OpenCV on macOS, 2022mar with OpenCV 4.6 on Ubuntu.
+YUNET, YUNET_MANIFEST = (("face_detection_yunet_2023mar.onnx", "yunet-2023mar.manifest") if sys.platform == "darwin"
+                         else ("face_detection_yunet_2022mar.onnx", "yunet.manifest"))
 
 
 def unit_dir(args) -> Path:
@@ -46,8 +50,8 @@ def window_command(args) -> list[str]:
         command += ["--library", str(Path(args.library).expanduser().resolve())]
     cameras = Path(args.cameras or CONFIG / "madoverse" / "cameras.json").expanduser().resolve()
     if cameras.exists() or args.cameras:
-        command += ["--mode", "camera", "--cameras", str(cameras), "--model", str(ROOT / "local/models/face_detection_yunet_2022mar.onnx"),
-                    "--model-manifest", str(ROOT / "local/models/yunet.manifest")]
+        command += ["--mode", "camera", "--cameras", str(cameras), "--model", str(ROOT / "local/models" / YUNET),
+                    "--model-manifest", str(ROOT / "local/models" / YUNET_MANIFEST)]
     else:
         command += ["--mode", "mouse"]
     if args.extra:

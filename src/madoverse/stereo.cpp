@@ -535,6 +535,7 @@ std::optional<portal::EyeCandidate> StereoTracker::mono(const CameraFrame& frame
     }
     c.eyeWorldM = pose.eyeWorldM;
     c.reprojectionRmsPx = pose.reprojectionRmsPx;
+    c.reprojectionRmsM = pose.reprojectionRmsM;
     c.cameraDepthM = pose.cameraDepthM;
     c.yawDegrees = pose.yawDegrees;
     return c;

@@ -42,11 +42,40 @@ struct RuntimeConfig {
     std::string libraryDir = "~/.local/share/madoverse/library";
     std::string startupScene = "last_used";     // last_used | none | <pack id>
     std::string sceneTransition = "fade_black_500ms"; // fade_black_500ms | none
+    // How far back the anchor screen leans (2026-10-22): "pack" (as the scene was made, no turn),
+    // "lid_sensor" (the MacBook's hinge angle - 90, followed live) or "fixed" (screenTiltFixedDeg).
+    // The scene turns by the difference to its manifest's screen_tilt_deg.
+    std::string screenTilt = "pack";
+    double screenTiltFixedDeg = 0;
+    // Camera mode, at start (2026-10-22): draw from the home eye (the reference eye at eye_z_ref) with
+    // the camera's view and two guide circles until the viewer's eyes sit on them for 1 s (or Space),
+    // then move to the tracked eye over 0.8 s. R starts it again.
+    bool startupAlignment = false;
     // Studio (SPEC 7.2): the loopback port the /studio/api/v1 relay forwards to; 0: no Studio.
     int studioPort = 8766;
     // Viewpoint (SPEC 10.4-10.6, 16.2). eye_z_mode auto follows the scene pack (or its geometry).
     std::string eyeZMode = "auto";              // auto | fixed | smoothed | tracked
     double renderTimeExtrapolationMs = 100;     // cap of the render-time extrapolation; 0: off
+    // measurement: carry the eye at most to the newest measurement (the filter's lag only);
+    // display: to the time the picture is seen, beyond the measurement (SPEC 10.4, 2026-10-22).
+    std::string prediction = "measurement";
+    double displayLatencyMs = 0;                // render to photons, for prediction "display"
+    double displaySmoothingMs = 0;              // time constant of the shown eye's spring (0: off)
+    std::string estimator = "one_euro";         // one_euro | kalman | imm (SPEC 10.4)
+    double immStillMps = 0.01, immSwitchS = 0.3;
+    // eye_z_mode smoothed (SPEC 10.6): z = eye_z_ref + gain x (smoothed z - eye_z_ref), the smoothing's min_cutoff,
+    // and its speed coefficient (One Euro beta, Hz per m/s of the distance's speed; 0: fixed cutoff).
+    double zSmoothedGain = 0.5, zSmoothingHz = 0.3, zSmoothingBeta = 0;
+    // ... or a constant-velocity Kalman filter of the distance (z_smoothing kalman: no lag on a steady approach).
+    std::string zSmoothing = "one_euro"; // one_euro | kalman | adaptive (the cutoff by the distance's own speed)
+    double zKalmanNoiseMm = 60, zKalmanAccel = 1;
+    double zSmoothingMaxHz = 8, zSpeedSlowMps = 0.1, zSpeedFastMps = 0.3; // adaptive: z_smoothing_hz below slow, max above fast
+    double kalmanGateSigma = 0;                 // outlier gate of the Kalman estimator (0: off)
+    double zStepLimitMm = 0;                    // largest one-observation step of z for smoothed/fixed (0: off)
+    double edgeExtrapolationMs = 100;           // a face lost at the image edge goes on this long (SPEC 10.5; 0: stop)
+    double predictionRestMps = 0.04, predictionFullMps = 0.12; // the prediction's speed weight: 0 below rest, 1 above full
+    std::array<double, 3> kalmanNoiseMm{3, 3, 10};
+    double kalmanAccel = 2.0;
     std::array<double, 3> viewpointGain{1, 1, 1}; // per-axis viewpoint gain (SPEC 10.5)
     double edgeDim = 0.15;                      // darkening of the edges towards where the eye left (SPEC 10.5)
     // Procedural motion (SPEC 12.7): the most the motion may add to a cycle's drawing (all surfaces).

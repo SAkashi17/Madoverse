@@ -13,21 +13,68 @@ endif
 CXXFLAGS ?= -O2 -g
 CXXFLAGS += -std=c++17 -Wall -Wextra -Wpedantic -pthread
 CPPFLAGS += -Iinclude -DPORTAL_RESOURCE_ROOT='"$(ROOT)"'
-NATIVE_FLAGS = $(shell pkg-config --cflags opencv4 egl gl 2>/dev/null)
-NATIVE_LIBS = $(shell pkg-config --libs opencv4 egl gl 2>/dev/null)
-FFMPEG_FLAGS = $(shell pkg-config --cflags libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
-FFMPEG_LIBS = $(shell pkg-config --libs libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
-
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+# macOS (docs/madoverse/macos-port.md): Homebrew's OpenCV and FFmpeg (the arm64 prefix first),
+# CGL instead of EGL, AVFoundation instead of V4L2. OpenCV is whatever Homebrew ships (opencv4 or opencv5).
+HOMEBREW ?= $(firstword $(wildcard /opt/homebrew) $(shell brew --prefix 2>/dev/null))
+# The browser-side tests: Homebrew's node when the shell's PATH does not have it.
+NODE ?= $(or $(shell command -v node 2>/dev/null),$(wildcard $(HOMEBREW)/bin/node),node)
+PKG_CONFIG ?= $(firstword $(wildcard $(HOMEBREW)/bin/pkg-config) pkg-config)
+OPENCV_PC := $(shell $(PKG_CONFIG) --exists opencv4 2>/dev/null && echo opencv4 || echo opencv5)
+# -isystem: Homebrew's OpenCV headers are not -Wpedantic clean.
+NATIVE_FLAGS = $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags $(OPENCV_PC) 2>/dev/null))
+APPLE_FRAMEWORKS = -framework OpenGL -framework AppKit -framework AVFoundation -framework CoreMedia -framework CoreVideo \
+	-framework Foundation -framework IOKit -framework CoreFoundation
+# An embedded Info.plist with the camera usage text: macOS asks the binary itself for camera access
+# when it is the responsible process (a launchd agent); from Terminal it asks for Terminal.
+APPLE_INFO_PLIST = -Wl,-sectcreate,__TEXT,__info_plist,config/macos/Info.plist
+NATIVE_LIBS = $(shell $(PKG_CONFIG) --libs $(OPENCV_PC) 2>/dev/null) $(APPLE_FRAMEWORKS) $(APPLE_INFO_PLIST)
+MINIAUDIO_LIBS = build/miniaudio.o -lm -framework CoreAudio -framework AudioToolbox -framework CoreFoundation
+LOCAL_RPATH =
+SHA256SUM = shasum -a 256
+# FaceDetectorYN of OpenCV 4.8+ reads only YuNet 2023mar (include/portal/yunet_model.hpp).
+YUNET_FILE = face_detection_yunet_2023mar.onnx
+YUNET_SHA256 = 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4
+# Apple's software renderer is too slow for the realtime checks: the GPU (still not a hardware pass, SPEC 0.5).
+GL_TEST_ENV = MESA_SHADER_CACHE_DISABLE=true
+else
+PKG_CONFIG ?= pkg-config
+OPENCV_PC := opencv4
+NATIVE_FLAGS = $(shell $(PKG_CONFIG) --cflags opencv4 egl gl 2>/dev/null)
+NATIVE_LIBS = $(shell $(PKG_CONFIG) --libs opencv4 egl gl 2>/dev/null)
 MINIAUDIO_LIBS = build/miniaudio.o -ldl -lm
 LOCAL_RPATH = -Wl,-rpath,$(LOCAL)/sysroot/usr/lib/x86_64-linux-gnu -Wl,-rpath,$(LOCAL)/sysroot/usr/lib
-TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp src/tracking/landmark_flow.cpp
-TRACKING_HEADERS = include/portal/tracking.hpp include/portal/landmark_flow.hpp src/tracking/latest_slot.hpp src/tracking/detector_input.hpp
+SHA256SUM = sha256sum
+YUNET_FILE = face_detection_yunet_2022mar.onnx
+YUNET_SHA256 = 50ef07f702a31741ca46a4c0d947773b64143b9362780237bf0d427d6c79bab7
+GL_TEST_ENV = LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true
+endif
+NODE ?= node
+FFMPEG_FLAGS = $(shell $(PKG_CONFIG) --cflags libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
+FFMPEG_LIBS = $(shell $(PKG_CONFIG) --libs libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
+
+TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp src/tracking/landmark_flow.cpp src/tracking/face_landmarker.cpp src/tracking/face_mesh.cpp src/tracking/hand_tracker.cpp
+ifeq ($(UNAME_S),Darwin)
+# The AVFoundation capture (Objective-C++, ARC): one object, linked wherever camera.cpp is.
+TRACKING_SRC += build/camera_avfoundation.o
+endif
+TRACKING_HEADERS = include/portal/tracking.hpp include/portal/yunet_model.hpp include/portal/landmark_flow.hpp include/portal/face_landmarker.hpp include/portal/face_mesh.hpp include/portal/hand_tracker.hpp src/tracking/latest_slot.hpp src/tracking/detector_input.hpp
 STREAM_SRC = src/stream/publisher.cpp src/stream/http.cpp
 APP_SRC = src/main.cpp src/geometry/geometry.cpp src/geometry/config.cpp $(TRACKING_SRC) src/render/renderer.cpp $(STREAM_SRC)
 
-.PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native madoverse-test
+.PHONY: all help test core-test native-test stream-test render-test integration doctor smoke-gl reference-build verify clean check-native madoverse-test face-mesh-test app install-app
 
+ifeq ($(UNAME_S),Darwin)
+# The predecessor app (build/portal, the frozen path tracer) is not ported to macOS.
+all: build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import build/madoverse-eye-tune build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-make-window-lab build/madoverse-lid-angle build/madoverse-video-track
+
+# The lid (hinge) angle sensor, read-only (docs/madoverse/macos-port.md, chapter 5).
+build/madoverse-lid-angle: src/madoverse/lid_angle_main.cpp src/madoverse/lid_angle.cpp include/madoverse/lid_angle.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) src/madoverse/lid_angle_main.cpp src/madoverse/lid_angle.cpp -o $@ -framework IOKit -framework CoreFoundation
+else
 all: build/portal build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import build/madoverse-eye-tune
+endif
 
 help:
 	@echo 'all              Build the C++17 EGL applications'
@@ -45,9 +92,22 @@ help:
 build:
 	mkdir -p build
 
+ifeq ($(UNAME_S),Darwin)
 check-native:
-	@test "$$(pkg-config --modversion opencv4)" = 4.6.0 || { echo 'OpenCV 4.6.0 development files required; see docs/native-dependencies.md' >&2; exit 1; }
-	@pkg-config --exists egl gl
+	@$(PKG_CONFIG) --exists $(OPENCV_PC) || { echo 'Homebrew opencv required (brew install opencv pkgconf); see docs/madoverse/macos-port.md' >&2; exit 1; }
+	@$(PKG_CONFIG) --exists libavformat libavcodec libavutil libswscale libswresample || { echo 'Homebrew ffmpeg required' >&2; exit 1; }
+
+# The Window's own full-screen display (--present, AppKit + CGL).
+build/display_presenter_macos.o: src/madoverse/display_presenter_macos.mm include/madoverse/display_presenter.hpp include/madoverse/window_app.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/display_presenter_macos.mm -o $@
+
+build/camera_avfoundation.o: src/tracking/camera_avfoundation.mm src/tracking/camera_avfoundation.hpp include/portal/tracking.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/tracking/camera_avfoundation.mm -o $@
+else
+check-native:
+	@test "$$($(PKG_CONFIG) --modversion opencv4)" = 4.6.0 || { echo 'OpenCV 4.6.0 development files required; see docs/native-dependencies.md' >&2; exit 1; }
+	@$(PKG_CONFIG) --exists egl gl
+endif
 
 build/portal: $(APP_SRC) $(wildcard include/portal/*.hpp) src/stream/timing.hpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(APP_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -63,10 +123,13 @@ build/miniaudio.o: src/madoverse/miniaudio_impl.c third_party/miniaudio/miniaudi
 MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/pack.cpp src/madoverse/motion.cpp src/madoverse/sound.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/viewpoint.cpp
 MADOVERSE_GEOMETRY_SRC = src/madoverse/geometry.cpp src/madoverse/screens.cpp src/madoverse/diagnostics.cpp src/geometry/geometry.cpp src/geometry/config.cpp
 MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.hpp
-MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/gl_probe.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
+MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp src/madoverse/gl_probe.cpp src/madoverse/gl_context.cpp src/madoverse/display_presenter_stub.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
 	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp \
 	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
 	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
+ifeq ($(UNAME_S),Darwin)
+MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o
+endif
 build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) src/madoverse/scene_gl.hpp build/miniaudio.o build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(MINIAUDIO_LIBS) build/cgltf.o
 
@@ -76,6 +139,10 @@ build/madoverse-geometry-test: tests/madoverse_geometry_test.cpp $(MADOVERSE_GEO
 MADOVERSE_TRACKING_SRC = src/madoverse/tracking.cpp src/madoverse/stereo.cpp src/madoverse/viewpoint.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) src/calibration.cpp
 build/madoverse-calibrate: src/madoverse/calibrate_main.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN src/madoverse/calibrate_main.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+# The tracker's landmark step on a recorded video (portal-capture --record-video), for offline comparisons.
+build/madoverse-video-track: src/madoverse/video_track_main.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN src/madoverse/video_track_main.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 build/madoverse-eye-tune: src/madoverse/eye_tune_main.cpp $(MADOVERSE_TRACKING_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN src/madoverse/eye_tune_main.cpp $(MADOVERSE_TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -87,7 +154,7 @@ MADOVERSE_FRAMESET_SRC = src/madoverse/frameset.cpp
 build/madoverse-frameset-test: tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-MADOVERSE_RENDER_SRC = src/madoverse/raster.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
+MADOVERSE_RENDER_SRC = src/madoverse/raster.cpp src/madoverse/gl_context.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
 MADOVERSE_RENDER_ALL = tests/madoverse_render_test.cpp tests/media_fixture.cpp $(MADOVERSE_RENDER_SRC) $(MADOVERSE_SCENE_SRC) src/madoverse/video.cpp src/madoverse/media_time.cpp
 build/madoverse-render-test: $(MADOVERSE_RENDER_ALL) tests/media_fixture.hpp src/madoverse/scene_gl.hpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_RENDER_ALL) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
@@ -149,10 +216,10 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	./build/madoverse-audio-test
 	./build/madoverse-sound-test
 	./build/madoverse-pack-test
-	LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true ./build/madoverse-render-test
-	LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true ./build/madoverse-scene-test
-	node tests/madoverse_view_client_test.js
-	node tests/madoverse_control_client_test.js
+	$(GL_TEST_ENV) ./build/madoverse-render-test
+	$(GL_TEST_ENV) ./build/madoverse-scene-test
+	$(NODE) tests/madoverse_view_client_test.js
+	$(NODE) tests/madoverse_control_client_test.js
 	$(PYTHON) tests/madoverse_window_app_check.py
 	$(PYTHON) tests/madoverse_media_app_check.py
 	$(PYTHON) tests/madoverse_scene_app_check.py
@@ -164,7 +231,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py
 	./build/madoverse-import-test
-	node tests/madoverse_import_client_test.js
+	$(NODE) tests/madoverse_import_client_test.js
 	$(PYTHON) tests/madoverse_studio_check.py
 	$(PYTHON) tests/madoverse_studio_relay_check.py
 
@@ -233,15 +300,38 @@ render-test: build/render-checks
 integration: build/portal
 	LIBGL_ALWAYS_SOFTWARE=1 MESA_SHADER_CACHE_DISABLE=true $(PYTHON) scripts/validate_app.py
 
-MODEL_PATH ?= $(ROOT)/local/models/face_detection_yunet_2022mar.onnx
+MODEL_PATH ?= $(ROOT)/local/models/$(YUNET_FILE)
 build/model-check: tests/model_check.cpp $(TRACKING_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/model_check.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
 .PHONY: model-test
 model-test: build/model-check
 	@test -f "$(MODEL_PATH)" || { echo 'Actual YuNet model absent: see docs/model-manifest.md; this is a failed check, not a pass/skip.' >&2; exit 1; }
-	@printf '%s  %s\n' '50ef07f702a31741ca46a4c0d947773b64143b9362780237bf0d427d6c79bab7' "$(MODEL_PATH)" | sha256sum --check --status
+	@printf '%s  %s\n' '$(YUNET_SHA256)' "$(MODEL_PATH)" | $(SHA256SUM) --check --status
 	./build/model-check "$(MODEL_PATH)"
+
+# Madoverse.app (macOS): the Window as an app started from the Finder, Spotlight or Launchpad; it takes
+# its arguments from ~/Library/Application Support/Madoverse/app.json (scripts/install-app.sh writes it).
+# Signed ad hoc, so the camera permission is asked for the app itself (again after each rebuild).
+APP := build/Madoverse.app
+app: build/madoverse-window config/macos/Madoverse-Info.plist
+	rm -rf $(APP)
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
+	cp config/macos/Madoverse-Info.plist $(APP)/Contents/Info.plist
+	cp build/madoverse-window $(APP)/Contents/MacOS/Madoverse
+	codesign --force --sign - --identifier local.madoverse.window $(APP)
+	codesign --verify $(APP)
+
+install-app: app
+	scripts/install-app.sh
+
+# The dense face mesh (portal::FaceMesh; macOS, OpenCV 4.8+): scripts/fetch-face-mesh.sh first.
+FACE_MESH_DIR ?= local/models/face_landmarker
+build/face-mesh-check: tests/face_mesh_check.cpp $(TRACKING_SRC) src/geometry/geometry.cpp $(TRACKING_HEADERS) include/portal/capture.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/face_mesh_check.cpp $(TRACKING_SRC) src/geometry/geometry.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+face-mesh-test: build/face-mesh-check
+	./build/face-mesh-check "$(FACE_MESH_DIR)/face_landmarks_detector.tflite" "$(FACE_MESH_DIR)/face-mesh.manifest"
 
 doctor:
 	$(PYTHON) scripts/check_environment.py --require-dev --output artifacts/environment.json
@@ -253,7 +343,15 @@ reference-build:
 	$(MAKE) -C reference/path_tracing_demo
 	$(MAKE) -C reference/portal_path_tracing
 
+# macOS: the Linux-only parts are left out (the environment doctor and the EGL smoke test, and the frozen
+# path tracer with its reference build, the portal integration and camera-prepare-test, which need
+# build/portal: EGL/GLEW). The Window's tests all run.
+ifeq ($(UNAME_S),Darwin)
+verify: test native-test stream-test capture-test madoverse-test
+	@echo "verify (macOS): not_run here, Linux only: doctor smoke-gl reference-build render-test integration camera-prepare-test (build/portal)"
+else
 verify: test doctor smoke-gl reference-build native-test render-test stream-test integration capture-test camera-prepare-test madoverse-test
+endif
 
 clean:
 	rm -rf build

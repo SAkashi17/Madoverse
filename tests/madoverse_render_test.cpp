@@ -104,6 +104,67 @@ void occlusionAndPositions(RasterSceneRenderer& renderer) {
     expect(nearPixel.r > 150 && nearPixel.g < 110, "near post drawn at its projected position");
 }
 
+// runtime screen_tilt (2026-10-22): a view family's scene turn moves the scene about the line through
+// the pivot parallel to W x; the far post is drawn where the turned point projects.
+void sceneTurn(RasterSceneRenderer& renderer) {
+    const Screens l2 = sample("screens-l2.json");
+    renderer.configure(l2, 12);
+    const Surface& a = *findSurface(l2, "A");
+    // The far post runs from y -0.3 to +0.3 at 1.9 m; turned 4 degrees about A's centre it rises about 13 cm.
+    const Vec3 eye{0.1, 0, 0.8}, post{-0.1, 0.25, -1.9}, bottom{-0.1, -0.27, -1.9}, pivot = (a.b + a.c) * 0.5;
+    const double angle = 4 * M_PI / 180;
+    ViewFamily f = family(l2, 80, eye, 12);
+    f.drawSetCode = false;
+    f.sceneTurnRad = angle;
+    f.sceneTurnPivot = pivot;
+    renderer.submit(f);
+    const RenderedSet set = renderer.poll(true).at(0);
+    const double c = std::cos(angle), s = std::sin(angle);
+    const Vec3 d = post - pivot, turned = pivot + Vec3{d.x, c * d.y - s * d.z, s * d.y + c * d.z};
+    const Projection p = makeWindowProjection(a, eye, 0.05);
+    const PixelPoint there = projectToPixel(p, a, turned), before = projectToPixel(p, a, bottom);
+    expect(std::abs(there.y - projectToPixel(p, a, post).y) > 20, "the turn moves the far post by more than 20 px");
+    const Rgb far = pixel(surfaceOf(set, "A"), int(std::lround(there.x)), int(std::lround(there.y)));
+    expect(far.r < 60 && far.g > 120 && far.b > 180, "far post (cyan) drawn at its turned position");
+    const Rgb old = pixel(surfaceOf(set, "A"), int(std::lround(before.x)), int(std::lround(before.y)));
+    expect(!(old.r < 60 && old.g > 120 && old.b > 180), "the post's unturned bottom end is no longer drawn");
+}
+
+// The start-up alignment's inset (2026-10-22): drawn over its surface only, inside its rectangle,
+// with its picture's top row at the top and its sRGB values kept.
+void inset(RasterSceneRenderer& renderer) {
+    const Screens l2 = sample("screens-l2.json");
+    renderer.configure(l2, 13);
+    ViewFamily f = family(l2, 90, {0, 0, 0.8}, 13);
+    f.drawSetCode = false;
+    auto picture = std::make_shared<ScreenInset>();
+    picture->width = 4, picture->height = 4, picture->serial = 1;
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x) {
+            const bool top = y < 2;
+            picture->rgba.insert(picture->rgba.end(), {uint8_t(top ? 200 : 20), uint8_t(top ? 20 : 200), 128, 255});
+        }
+    f.inset = picture;
+    f.insetSurface = "A";
+    f.insetRect = {0.25, 0.25, 0.5, 0.5};
+    renderer.submit(f);
+    const RenderedSet with = renderer.poll(true).at(0);
+    ViewFamily g = family(l2, 91, {0, 0, 0.8}, 13);
+    g.drawSetCode = false;
+    renderer.submit(g);
+    const RenderedSet without = renderer.poll(true).at(0);
+    const RenderedSurface &a = surfaceOf(with, "A"), &a0 = surfaceOf(without, "A");
+    const int w = a.width, h = a.height;
+    const Rgb upper = pixel(a, w / 2, int(h * 0.62)), lower = pixel(a, w / 2, int(h * 0.38)); // pixel(): rows from the bottom
+    expect(std::abs(upper.r - 200) <= 3 && std::abs(upper.g - 20) <= 3 && std::abs(upper.b - 128) <= 3, "inset top half drawn at the top, sRGB kept");
+    expect(std::abs(lower.r - 20) <= 3 && std::abs(lower.g - 200) <= 3, "inset bottom half drawn at the bottom");
+    const Rgb outside = pixel(a, w / 10, h / 10), outside0 = pixel(a0, w / 10, h / 10);
+    expect(outside.r == outside0.r && outside.g == outside0.g && outside.b == outside0.b, "outside the inset unchanged");
+    const Rgb b = pixel(surfaceOf(with, "B"), surfaceOf(with, "B").width / 2, surfaceOf(with, "B").height / 2);
+    const Rgb b0 = pixel(surfaceOf(without, "B"), surfaceOf(without, "B").width / 2, surfaceOf(without, "B").height / 2);
+    expect(b.r == b0.r && b.g == b0.g && b.b == b0.b, "the other surface has no inset");
+}
+
 // SPEC 10.5 (T55): the edges towards where the eye left are darkened on every surface by the same
 // rule, after the scene; other edges and the inside are unchanged.
 void edgeDimming(RasterSceneRenderer& renderer) {
@@ -462,6 +523,8 @@ int main() {
         occlusionAndPositions(renderer);
         setCodes(renderer);
         edgeDimming(renderer);
+        sceneTurn(renderer);
+        inset(renderer);
         reconfiguration(renderer);
         gpuBudget();
         mediaDir = std::filesystem::temp_directory_path() / ("madoverse-render-test-" + std::to_string(::getpid()));

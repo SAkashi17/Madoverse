@@ -1,12 +1,21 @@
 #include "portal/capture.hpp"
 #include "portal/tracking.hpp"
 #include "tracking/latest_slot.hpp"
+#include "tracking/detector_input.hpp"
+#include "portal/yunet_model.hpp"
+#include <opencv2/objdetect.hpp>
+#include <memory>
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/highgui.hpp>
+#include <opencv2/videoio.hpp>
+#include "portal/opencv_compat.hpp"
+#if CV_VERSION_MAJOR < 5
+#include <opencv2/features2d.hpp>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <csignal>
@@ -30,6 +39,9 @@ struct Options {
     double interval=2;
     std::string output,checkImage;
     bool probe=false,snapshot=false,preview=false;
+    int compareWidth=0,compareHeight=0; // --compare-mode WxH
+    std::string facesModel,facesManifest; // --probe --faces: YuNet on every 3rd frame, counts only
+    bool recordVideo=false; // --record-video: OUTPUT/video.mkv (FFV1, lossless) + OUTPUT/frames.csv (capture times)
 };
 void usage() {
     std::cout<<"portal-capture: explicit uncalibrated camera acquisition\n"
@@ -40,16 +52,35 @@ void usage() {
       "--probe: measure acquisition until timeout; no board, detection, or image files\n"
       "--snapshot: save frame.png after 1s of decoded frames; no board detection\n"
       "--preview: show live board capture and last detection status (Ubuntu desktop)\n"
-      "--check-image PATH: offline board detection only; never opens a camera\n";
+      "--check-image PATH: offline board detection only; never opens a camera\n"
+      "--list: the cameras and their capture modes (macOS: AVFoundation); never opens a camera\n"
+      "--faces MODEL --model-manifest MANIFEST: with --probe, run the verified YuNet on every 3rd frame and report\n"
+      "    frames with a face, the score and the detection time (no images, landmarks or positions are kept)\n"
+      "--record-video: save the decoded frames losslessly (OUTPUT/video.mkv, FFV1) with each frame's capture time\n"
+      "    (OUTPUT/frames.csv) until the timeout, for replaying the tracking offline (madoverse-video-track).\n"
+      "    The video shows the face: keep it in local/ and delete it after use.\n"
+      "--keep-frame-rate: the frame rate may not drop for exposure (V4L2 exposure_auto_priority 0; macOS fixed frame duration)\n"
+      "--compare-mode WxH: one frame of --width x --height and one of WxH (after 1 s each, in memory only, no\n"
+      "    --output), matched with ORB: the second mode's pixels as scale x first + offset, and the field of view\n"
+      "    each covers (a mode that crops the sensor shows up as a smaller field)\n";
 }
 Options arguments(int argc,char** argv) {
     Options o;
     for(int i=1;i<argc;++i) {
         const std::string key=argv[i];
         if(key=="--help") {usage();std::exit(0);}
+        if(key=="--list") {
+            for(const auto& camera:portal::listCameraDevices()) {
+                std::cout<<camera.device<<"  "<<camera.name<<'\n';
+                for(const auto& mode:camera.modes)std::cout<<"    "<<mode<<'\n';
+            }
+            std::exit(0);
+        }
         if(key=="--probe") {o.probe=true;continue;}
         if(key=="--snapshot") {o.snapshot=true;continue;}
         if(key=="--preview") {o.preview=true;continue;}
+        if(key=="--keep-frame-rate") {o.camera.keepFrameRate=true;continue;}
+        if(key=="--record-video") {o.recordVideo=true;continue;}
         if(i+1>=argc)throw std::runtime_error("missing argument: "+key);
         const std::string value=argv[++i];
         auto integer=[&] {size_t used=0;const int n=std::stoi(value,&used);if(used!=value.size())throw std::runtime_error("invalid integer: "+key);return n;};
@@ -66,6 +97,14 @@ Options arguments(int argc,char** argv) {
         else if(key=="--interval-s")o.interval=number();
         else if(key=="--output")o.output=value;
         else if(key=="--check-image")o.checkImage=value;
+        else if(key=="--faces")o.facesModel=value;
+        else if(key=="--model-manifest")o.facesManifest=value;
+        else if(key=="--compare-mode") {
+            const auto x=value.find('x');
+            if(x==std::string::npos)throw std::runtime_error("--compare-mode needs WxH");
+            o.compareWidth=std::stoi(value.substr(0,x));o.compareHeight=std::stoi(value.substr(x+1));
+            if(!portal::tracking_detail::validCaptureDimensions(o.compareWidth,o.compareHeight))throw std::runtime_error("invalid --compare-mode");
+        }
         else throw std::runtime_error("unknown argument: "+key);
     }
     if(!portal::tracking_detail::validCaptureDimensions(o.camera.width,o.camera.height)||
@@ -74,18 +113,28 @@ Options arguments(int argc,char** argv) {
        !std::isfinite(o.camera.requestedFps)||o.camera.requestedFps<=0||o.camera.requestedFps>1000||
        !std::isfinite(o.camera.timeoutSeconds)||o.camera.timeoutSeconds<=0||o.camera.timeoutSeconds>600)
         throw std::runtime_error("invalid dimensions, inner corners, count, rate, interval, or timeout");
+    if(o.compareWidth) {
+        if(!o.output.empty()||!o.checkImage.empty()||o.probe||o.snapshot||o.preview)
+            throw std::runtime_error("--compare-mode keeps frames in memory only: no --output, --check-image, --probe, --snapshot or --preview");
+        return o;
+    }
+    if(!o.facesModel.empty()&&(!o.probe||o.facesManifest.empty()))throw std::runtime_error("--faces needs --probe and --model-manifest");
     if(o.checkImage.empty()&&o.output.empty())throw std::runtime_error("capture requires --output NEW_DIRECTORY");
     if(!o.checkImage.empty()&&!o.output.empty())throw std::runtime_error("--check-image cannot be combined with --output");
     if(o.probe&&!o.checkImage.empty())throw std::runtime_error("--probe cannot be combined with --check-image");
+    if(o.recordVideo&&(o.probe||o.snapshot||o.preview||!o.checkImage.empty()))
+        throw std::runtime_error("--record-video cannot be combined with --probe, --snapshot, --preview or --check-image");
     if(o.snapshot&&(o.probe||o.preview||!o.checkImage.empty()))
         throw std::runtime_error("--snapshot cannot be combined with --probe, --preview, or --check-image");
     if(o.preview&&(o.probe||!o.checkImage.empty()))
         throw std::runtime_error("--preview requires board capture, not --probe or --check-image");
+#if !defined(__APPLE__) // macOS: the preview is a Cocoa window of the logged-in desktop
     if(o.preview) {
         const auto display=[](const char* name) {const char* value=std::getenv(name);return value&&*value;};
         if(!display("DISPLAY")&&!display("WAYLAND_DISPLAY"))
             throw std::runtime_error("--preview requires an Ubuntu desktop display; use --snapshot for a local image without a window");
     }
+#endif
     return o;
 }
 bool board(const cv::Mat& image,const Options& o,std::vector<cv::Point2f>* detected=nullptr) {
@@ -133,11 +182,59 @@ void report(const Options& o,int saved,const std::string& result,const std::stri
         <<"observed_decoded_hz"<<(summary.elapsedSeconds>0?double(summary.decoded)/summary.elapsedSeconds:0)
         <<"observed_dequeued_hz"<<(summary.elapsedSeconds>0?double(summary.dequeued)/summary.elapsedSeconds:0);
 }
+// One frame of each mode (after 1 s, so exposure settles), kept in memory only.
+cv::Mat grab(const Options& o,int width,int height) {
+    portal::CameraCaptureSettings settings=o.camera;
+    settings.width=width;settings.height=height;settings.decodeScale=1;settings.timeoutSeconds=15;
+    cv::Mat kept;int64_t first=0;
+    portal::captureCameraFrames(settings,[&](const cv::Mat& image,int64_t received) {
+        if(!first)first=received;
+        if(double(received-first)*1e-9<1)return true;
+        kept=image.clone();return false;
+    },[] {return stopping!=0;});
+    if(kept.empty())throw std::runtime_error("no frame of "+std::to_string(width)+"x"+std::to_string(height)+" before the timeout");
+    return kept;
+}
+int compareModes(const Options& o) {
+    std::cout<<"Comparing "<<o.camera.width<<'x'<<o.camera.height<<" with "<<o.compareWidth<<'x'<<o.compareHeight
+             <<" on "<<o.camera.device<<"; frames stay in memory, nothing is saved. Keep the camera still.\n"<<std::flush;
+    const cv::Mat a=grab(o,o.camera.width,o.camera.height),b=grab(o,o.compareWidth,o.compareHeight);
+    cv::Mat ga,gb;cv::cvtColor(a,ga,cv::COLOR_BGR2GRAY);cv::cvtColor(b,gb,cv::COLOR_BGR2GRAY);
+    auto orb=cv::ORB::create(5000);
+    std::vector<cv::KeyPoint> ka,kb;cv::Mat da,db;
+    orb->detectAndCompute(ga,cv::noArray(),ka,da);orb->detectAndCompute(gb,cv::noArray(),kb,db);
+    if(da.empty()||db.empty())throw std::runtime_error("no ORB features (a dark or blank view?)");
+    std::vector<cv::DMatch> matches;cv::BFMatcher(cv::NORM_HAMMING,true).match(da,db,matches);
+    std::vector<cv::Point2f> pa,pb;
+    for(const auto& m:matches) {pa.push_back(ka[m.queryIdx].pt);pb.push_back(kb[m.trainIdx].pt);}
+    if(pa.size()<20)throw std::runtime_error("too few matches ("+std::to_string(pa.size())+"); point the camera at a textured, still view");
+    std::vector<uchar> inliers;
+    const cv::Mat m=cv::estimateAffinePartial2D(pa,pb,inliers,cv::RANSAC,2.0);
+    if(m.empty())throw std::runtime_error("no consistent relation between the two modes");
+    const double scale=std::hypot(m.at<double>(0,0),m.at<double>(1,0)),angle=std::atan2(m.at<double>(1,0),m.at<double>(0,0))*180/CV_PI;
+    const double tx=m.at<double>(0,2),ty=m.at<double>(1,2);
+    const int used=int(std::count(inliers.begin(),inliers.end(),1));
+    // The second mode's frame in the first mode's pixels: what it shows beyond (or inside) the first.
+    const double x0=(0-tx)/scale,x1=(o.compareWidth-tx)/scale,y0=(0-ty)/scale,y1=(o.compareHeight-ty)/scale;
+    std::cout<<std::fixed<<std::setprecision(4)
+             <<o.compareWidth<<'x'<<o.compareHeight<<" = "<<scale<<" x "<<o.camera.width<<'x'<<o.camera.height
+             <<" + ("<<std::setprecision(1)<<tx<<", "<<ty<<"), rotation "<<std::setprecision(3)<<angle<<" deg; "
+             <<used<<" of "<<pa.size()<<" matches agree\n"<<std::setprecision(1)
+             <<"In "<<o.camera.width<<'x'<<o.camera.height<<" pixels the second mode spans x "<<x0<<".."<<x1<<", y "<<y0<<".."<<y1
+             <<std::setprecision(3)<<" (width x"<<(x1-x0)/o.camera.width<<", height x"<<(y1-y0)/o.camera.height<<" of the first)\n";
+    return 0;
+}
 }
 int main(int argc,char** argv) try {
     const auto o=arguments(argc,argv);
+#if defined(__APPLE__) // Homebrew's OpenCV (docs/madoverse/macos-port.md)
+    if(std::string(CV_VERSION)!=cv::getVersionString())
+        throw std::runtime_error("capture utility requires matching OpenCV headers and runtime");
+#else
     if(std::string(CV_VERSION)!="4.6.0"||cv::getVersionString()!="4.6.0")
         throw std::runtime_error("capture utility requires OpenCV 4.6.0 headers and runtime");
+#endif
+    if(o.compareWidth) {std::signal(SIGINT,stop);std::signal(SIGTERM,stop);return compareModes(o);}
     if(!o.checkImage.empty()) {
         const auto image=cv::imread(o.checkImage,cv::IMREAD_COLOR);
         if(image.empty())throw std::runtime_error("cannot read check image");
@@ -156,13 +253,43 @@ int main(int argc,char** argv) try {
     CameraPreview preview;
     std::string lastCheck="not checked yet";
     portal::CameraCaptureSummary summary;
+    // --faces: the tracker's detector input (640 px wide) and the verified model.
+    cv::Ptr<cv::FaceDetectorYN> detector;
+    std::unique_ptr<portal::tracking_detail::DetectorInput> detectorInput;
+    uint64_t probeFrames=0,faceChecks=0,faceFrames=0;double scoreSum=0,detectMsSum=0,detectMsMax=0;
+    cv::VideoWriter videoWriter;std::ofstream frameTimes;uint64_t recorded=0; // --record-video
+    if(!o.facesModel.empty()) {
+        portal::verifyYunetModel(o.facesModel,o.facesManifest);
+        detectorInput=std::make_unique<portal::tracking_detail::DetectorInput>(o.camera.width/o.camera.decodeScale,o.camera.height/o.camera.decodeScale,640);
+        detector=cv::FaceDetectorYN::create(o.facesModel,"",detectorInput->size,0.6f);
+    }
     std::cout<<"Opening "<<o.camera.device<<" at requested "<<o.camera.width<<'x'<<o.camera.height
              <<(o.probe?"; acquisition probe only, no images will be saved.\n":
+                o.recordVideo?"; recording the frames losslessly until the timeout (Ctrl-C stops).\n":
                 (o.snapshot?"; save one raw frame after 1s; no board detection.\n":
                             "; hold the complete board in view and change its pose between saves.\n"))<<std::flush;
     try {
         summary=portal::captureCameraFrames(o.camera,[&](const cv::Mat& image,int64_t received) {
             if(stopping)return false;
+            if(o.recordVideo) {
+                if(!videoWriter.isOpened()) {
+                    videoWriter.open((directory/"video.mkv").string(),cv::CAP_FFMPEG,cv::VideoWriter::fourcc('F','F','V','1'),
+                                     o.camera.requestedFps,image.size(),true);
+                    if(!videoWriter.isOpened())throw std::runtime_error("cannot open the lossless video writer (OpenCV FFmpeg, FFV1)");
+                    frameTimes.open(directory/"frames.csv");
+                    frameTimes<<"frame,capture_ns\n";
+                }
+                videoWriter.write(image);
+                frameTimes<<recorded++<<','<<received<<'\n';
+                return true;
+            }
+            if(o.probe&&detector&&probeFrames++%3==0) {
+                const int64_t started=portal::monotonicNowNs();
+                cv::Mat faces;detector->detect(detectorInput->prepare(image),faces);
+                const double ms=double(portal::monotonicNowNs()-started)*1e-6;
+                ++faceChecks;detectMsSum+=ms;detectMsMax=std::max(detectMsMax,ms);
+                if(faces.rows>0) {++faceFrames;scoreSum+=faces.at<float>(0,14);}
+            }
             if(o.probe)return true;
             if(o.snapshot) {
                 if(!snapshotFirstNs)snapshotFirstNs=received;
@@ -190,6 +317,13 @@ int main(int argc,char** argv) try {
             return !stopping&&saved<o.count;
         },[] {return stopping!=0;});
     } catch(const std::exception& error) {report(o,saved,"fail",error.what(),summary);throw;}
+    if(o.recordVideo) {
+        videoWriter.release();frameTimes.close();
+        report(o,0,recorded?"video_saved":"incomplete",stopping?"interrupted":(recorded?"":"no frames before timeout"),summary);
+        std::cout<<"Saved "<<recorded<<" frames losslessly to "<<fs::absolute(directory/"video.mkv")<<" with capture times in frames.csv; "
+                 <<"it shows the face: delete it after use\n";
+        return recorded?0:2;
+    }
     if(o.snapshot) {
         const bool complete=saved==1;
         report(o,saved,complete?"snapshot_saved":"incomplete",stopping?"interrupted":
@@ -202,9 +336,14 @@ int main(int argc,char** argv) try {
         const bool complete=!stopping&&summary.decoded>0;
         report(o,0,complete?"acquisition_ok":"incomplete",stopping?"interrupted":
                (summary.decoded?"":"no decoded frames before timeout"),summary);
+        if(detector)
+            std::cout<<"YuNet "<<portal::requiredYunetModel().release<<" on "<<faceChecks<<" frames ("<<detectorInput->size.width<<'x'
+                     <<detectorInput->size.height<<"): a face in "<<faceFrames<<", mean score "<<(faceFrames?scoreSum/faceFrames:0)
+                     <<", detection "<<(faceChecks?detectMsSum/faceChecks:0)<<" ms mean, "<<detectMsMax<<" ms max\n";
         std::cout<<"Decoded "<<summary.decoded<<" frames in "<<summary.elapsedSeconds<<"s; format="<<summary.pixelFormat
                  <<"; observed decoded Hz="<<(summary.elapsedSeconds>0?double(summary.decoded)/summary.elapsedSeconds:0)
                  <<"; metadata="<<fs::absolute(directory/"session.json")
+                 <<(summary.timing.empty()?"":"; "+summary.timing)
                  <<"; no images saved; calibration and face tracking have not been performed\n";
         return complete?0:2;
     }

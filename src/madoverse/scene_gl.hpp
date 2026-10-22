@@ -4,8 +4,7 @@
 // on the thread that owns the OpenGL context). SPEC 12.1-12.3.
 #include "madoverse/scene.hpp"
 
-#define GL_GLEXT_PROTOTYPES 1
-#include <GL/glcorearb.h>
+#include "madoverse/gl.hpp"
 
 #include <array>
 #include <map>
@@ -46,6 +45,8 @@ struct SurfaceDraw {
     const MotionFrame* motion = nullptr;   // the cycle's procedural motion (same for every surface)
     bool forceDisplacement = false;        // validation: every displacing effect at its amplitude
     std::array<float, 2> forcedDirection{1, 0};
+    // Nodes moved this cycle: their own view-projection (the view's times the node's transform).
+    const std::vector<std::pair<std::string, std::array<float, 16>>>* nodeViewProjections = nullptr;
 };
 
 class SceneGpu {

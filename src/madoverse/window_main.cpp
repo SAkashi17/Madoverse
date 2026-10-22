@@ -4,6 +4,9 @@
 #include "madoverse/diagnostics.hpp"
 #include "madoverse/geometry.hpp"
 #include "madoverse/gl_probe.hpp"
+#include "madoverse/json.hpp"
+#include "portal/yunet_model.hpp"
+#include "madoverse/display_presenter.hpp"
 #include "madoverse/preview.hpp"
 #include "madoverse/window_app.hpp"
 
@@ -13,6 +16,8 @@
 
 #include <cmath>
 #include <csignal>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -26,7 +31,15 @@
 namespace {
 
 constexpr const char* kVersion = "0.6.0-m6";
+#if defined(__APPLE__)
+// macOS (docs/madoverse/macos-port.md): Homebrew's OpenCV; headers and runtime must agree, and
+// the pinned models are checked by loading them (--doctor does not open them).
+constexpr const char* kRequiredOpenCv = CV_VERSION;
+constexpr const char* kPlatform = "macos";
+#else
 constexpr const char* kRequiredOpenCv = "4.6.0";
+constexpr const char* kPlatform = "linux";
+#endif
 
 enum Exit { kOk = 0, kUsage = 1, kInvalidConfig = 2, kEnvironment = 3, kOutput = 4 };
 
@@ -48,7 +61,7 @@ const char* boolean(bool value) { return value ? "true" : "false"; }
 void usage(std::ostream& out) {
     out << "madoverse-window " << kVersion << ": Madoverse display core (phase 1)\n"
            "  --version            print the version\n"
-           "  --doctor             check OpenCV and an EGL surfaceless OpenGL 3.3 Core context; JSON on stdout\n"
+           "  --doctor             check OpenCV and a headless OpenGL 3.3 Core context (EGL / CGL); JSON on stdout\n"
            "  --check-config PATH  validate a screens JSON (or a legacy layout); JSON summary on stdout\n"
            "  --diagnose-geometry PATH --output DIR [--eye X,Y,Z]\n"
            "                       draw the geometry diagnostics (5 cm ruler, room grid, seam bars, near/far posts)\n"
@@ -56,11 +69,14 @@ void usage(std::ostream& out) {
            "                       The default eye is the reference eye.\n"
            "  --run --screens PATH [--runtime PATH] [--mode fixed|mouse|trajectory|replay|camera]\n"
            "        [--eye X,Y,Z] [--replay RENDER_EYE_LOG] [--cameras PATH --model PATH --model-manifest PATH] [--viewer PATH]\n"
+           "        [--face-mesh face_landmarks_detector.tflite --face-mesh-manifest PATH] (camera: dense landmarks, OpenCV 4.8+)\n"
+           "        [--hand-models DIR] (camera: hand_detector.tflite, hand_landmarks_detector.tflite and hand-models.manifest;\n"
+           "                       a pinch takes hold of the pack's grabbable node, OpenCV 4.8+)\n"
            "        [--tracking-config PATH]\n"
            "        [--serve] [--port N] [--frames N] [--output DIR] [--record DIR] [--web-root DIR]\n"
            "        [--pack DIR | --scene ID[@VERSION] | --video PATH [--audio PATH]] [--library DIR] [--output-png]\n"
            "        [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
-           "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks]\n"
+           "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks] [--present]\n"
            "                       run the display core: render foundation_lab through every surface and publish\n"
            "                       complete frame sets; --serve opens the loopback HTTP API and /view/<id> pages.\n"
            "                       --video shows a video on a plane behind the anchor surface (one decoder for all\n"
@@ -90,13 +106,17 @@ int doctor() {
               << "  \"app\": \"madoverse-window\",\n"
               << "  \"version\": " << quote(kVersion) << ",\n"
               << "  \"phase\": 1,\n"
+              << "  \"platform\": " << quote(kPlatform) << ",\n"
               << "  \"ok\": " << boolean(ok) << ",\n"
               << "  \"camera_opened\": false,\n"
               << "  \"opencv\": {\"headers\": " << quote(CV_VERSION) << ", \"runtime\": " << quote(runtime)
               << ", \"required\": " << quote(kRequiredOpenCv) << ", \"match\": " << boolean(opencvMatch) << "},\n"
+              << "  \"yunet\": {\"release\": " << quote(portal::requiredYunetModel().release) << ", \"model\": "
+              << quote(portal::requiredYunetModel().filename) << ", \"manifest\": " << quote(portal::requiredYunetModel().manifestName) << "},\n"
               << "  \"gl\": {\n"
               << "    \"ok\": " << boolean(gl.ok) << ",\n"
               << "    \"error\": " << quote(gl.error) << ",\n"
+              << "    \"context_api\": " << quote(gl.contextApi) << ",\n"
               << "    \"egl_version\": " << quote(gl.eglVersion) << ",\n"
               << "    \"vendor\": " << quote(gl.vendor) << ",\n"
               << "    \"renderer\": " << quote(gl.renderer) << ",\n"
@@ -224,8 +244,51 @@ int diagnoseGeometry(const std::string& path, const std::string& outputDir, cons
 
 } // namespace
 
+// Madoverse.app (macOS, 2026-10-22): started from the Finder with no arguments, the Window takes its
+// arguments from ~/Library/Application Support/Madoverse/app.json ({"schema_version": 1, "args": [...]},
+// written by scripts/install-app.sh), writes its output to ~/Library/Logs/Madoverse/madoverse-window.log
+// and shows failures in a message box.
+bool gAppMode = false;
+
+std::vector<std::string> appArguments(const std::string& executable) {
+    const char* home = std::getenv("HOME");
+    const std::filesystem::path config = std::filesystem::path(home ? home : "") / "Library/Application Support/Madoverse/app.json";
+    const std::filesystem::path logs = std::filesystem::path(home ? home : "") / "Library/Logs/Madoverse";
+    std::error_code error;
+    std::filesystem::create_directories(logs, error);
+    if (!error) {
+        const std::string log = (logs / "madoverse-window.log").string();
+        if (std::freopen(log.c_str(), "a", stdout)) std::freopen(log.c_str(), "a", stderr);
+        std::cout << "---- Madoverse.app " << executable << "\n" << std::flush;
+    }
+    std::ifstream in(config);
+    if (!in) throw std::runtime_error("設定ファイル " + config.string() + " がありません。リポジトリで make install-app を実行してください。");
+    std::stringstream text;
+    text << in.rdbuf();
+    const madoverse::Json root = madoverse::Json::parse(text.str());
+    const madoverse::Json* list = root.isObject() ? root.find("args") : nullptr;
+    if (!list || !list->isArray()) throw std::runtime_error(config.string() + " に \"args\"（文字列の配列）がありません。");
+    std::vector<std::string> out;
+    for (const auto& a : list->items()) {
+        if (!a.isString()) throw std::runtime_error(config.string() + " の \"args\" は文字列の配列にしてください。");
+        out.push_back(a.string());
+    }
+    return out;
+}
+
 int main(int argc, char** argv) {
-    const std::vector<std::string> args(argv + 1, argv + argc);
+    std::vector<std::string> args(argv + 1, argv + argc);
+    // Launched from the Finder: no arguments (old macOS passed one -psn_...).
+    const std::string executable = argc > 0 ? argv[0] : "";
+    if ((args.empty() || (args.size() == 1 && args[0].rfind("-psn_", 0) == 0)) && executable.find(".app/Contents/MacOS/") != std::string::npos) {
+        gAppMode = true;
+        try {
+            args = appArguments(executable);
+        } catch (const std::exception& e) {
+            madoverse::DisplayPresenter::alert("Madoverse を起動できませんでした", e.what());
+            return kUsage;
+        }
+    }
     if (args.size() == 1 && args[0] == "--version") {
         std::cout << "madoverse-window " << kVersion << "\n";
         return kOk;
@@ -238,6 +301,7 @@ int main(int argc, char** argv) {
     if (args.size() == 2 && args[0] == "--check-config") return checkConfig(args[1]);
     if (!args.empty() && args[0] == "--run") {
         madoverse::WindowOptions o;
+        bool present = false; // --present: the Window's own full-screen display (macOS)
         bool valid = true;
         for (size_t i = 1; valid && i < args.size(); ++i) {
             const std::string& key = args[i];
@@ -262,6 +326,9 @@ int main(int argc, char** argv) {
                 else if (key == "--tracking-config") o.trackingConfigPath = value();
                 else if (key == "--model") o.modelPath = value();
                 else if (key == "--model-manifest") o.modelManifestPath = value();
+                else if (key == "--face-mesh") o.faceMeshPath = value();
+                else if (key == "--face-mesh-manifest") o.faceMeshManifestPath = value();
+                else if (key == "--hand-models") o.handModelsDir = value();
                 else if (key == "--serve") o.serve = true;
                 else if (key == "--port") o.port = std::stoi(value());
                 else if (key == "--frames") o.frames = std::stoi(value());
@@ -291,6 +358,7 @@ int main(int argc, char** argv) {
                     valid = o.audioBackend == "default" || o.audioBackend == "null" || o.audioBackend == "none";
                 } else if (key == "--media-replay") o.mediaReplayPath = value();
                 else if (key == "--test-hooks") o.testHooks = true;
+                else if (key == "--present") present = true;
                 else valid = false;
             } catch (...) {
                 valid = false;
@@ -298,6 +366,7 @@ int main(int argc, char** argv) {
         }
         if (!valid || o.screensPath.empty() || o.frames < 0 || o.port < -1 || o.port > 65535 || (!o.serve && o.frames == 0)) {
             usage(std::cerr);
+            if (gAppMode) madoverse::DisplayPresenter::alert("Madoverse を起動できませんでした", "app.json の \"args\" が正しくありません（ログ：~/Library/Logs/Madoverse/）。");
             return kUsage;
         }
         std::signal(SIGINT, [](int) { madoverse::requestWindowStop(); });
@@ -305,6 +374,20 @@ int main(int argc, char** argv) {
         std::signal(SIGHUP, [](int) { madoverse::requestWindowReload(); });
         std::signal(SIGPIPE, SIG_IGN);
         try {
+            if (present) {
+                // macOS: the application loop on this (main) thread, the Window on a worker.
+                return madoverse::DisplayPresenter::run([&](madoverse::DisplayPresenter& presenter) {
+                    o.presenter = &presenter;
+                    try {
+                        madoverse::WindowApp app(o);
+                        return app.run();
+                    } catch (const std::exception& e) {
+                        std::cerr << "madoverse-window: " << e.what() << "\n";
+                        if (gAppMode) madoverse::DisplayPresenter::alert("Madoverse を起動できませんでした", e.what());
+                        return 5;
+                    }
+                });
+            }
             madoverse::WindowApp app(o);
             return app.run();
         } catch (const std::exception& e) {

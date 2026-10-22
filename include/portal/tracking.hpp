@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+namespace cv { class Mat; }
+
 namespace portal {
 
 enum class TrackingState { unacquired, tracking, holding, waiting, recovering };
@@ -64,6 +66,9 @@ struct TrackingConfig {
     double holdSeconds=0.20,recoverSeconds=0.25,longLossSeconds=0.75;
     int recoveryObservations=3;
     double minConfidence=0.85,maxReprojectionRmsPx=5.0,maxSpeedMps=3.0;
+    // Optional: the reprojection limit on the face (millimetres at the eye's depth) instead of pixels,
+    // so a near face, whose model misfit is larger in pixels, is not rejected (0: the pixel limit).
+    double maxReprojectionRmsMm=0;
     double maxAbsYawDegrees=75.0,maxAssociationDistanceM=0.30;
     double ambiguityDistanceM=0.03;
 };
@@ -71,6 +76,7 @@ TrackingConfig loadTrackingConfig(const std::string& path);
 struct EyeCandidate {
     Vec3 eyeWorldM;
     double confidence=1.0,reprojectionRmsPx=0,cameraDepthM=1.0,yawDegrees=0;
+    double reprojectionRmsM=0; // the same error on the face (rms x depth / focal length; 0: unknown)
     // Association also uses image rectangle/landmarks when present (pixel coordinates).
     std::array<double,4> rectanglePx{};
     std::array<std::array<double,2>,5> landmarksPx{};
@@ -105,6 +111,10 @@ private:
     int64_t lastInputNs_=-1,lastAcceptedNs_=-1,recoveryStartNs_=-1;
     int64_t notBeforeCaptureNs_=0;
     int recoveryCount_=0;
+    // Re-acquisition after a long loss: one face seen this many times in a row near reacquireEye_.
+    int reacquireCount_=0;
+    Vec3 reacquireEye_{};
+    int64_t reacquireNs_=-1;
     bool targetSet_=false,longLossReset_=false,lastAcceptedWasTracking_=false;
     void lose(int64_t now,const std::string& reason,bool ambiguous=false);
 };
@@ -129,6 +139,7 @@ struct PoseEstimate {
     bool valid=false;
     Vec3 eyeWorldM;
     double reprojectionRmsPx=0,cameraDepthM=0,yawDegrees=0;
+    double reprojectionRmsM=0; // reprojectionRmsPx at the eye's depth: rms x depth / focal length
     std::array<double,3> rotationVector{},translationM{};
     bool warmStarted=false; // the kept solution came from the previous pose
     int landmarksUsed=0;
@@ -170,6 +181,9 @@ private:
     PoseEstimate last_;
     std::array<std::array<double,2>,5> lastLandmarks_{};
     int64_t lastNs_=0;
+    bool haveWhole_=false;        // whole (five-point) faces: the reference of partial faces
+    PoseEstimate whole_;          // the last one
+    double wholeDepthScale_=0;    // its eye distance from five points over that from its two eyes
     uint64_t warm_=0;
 };
 
@@ -196,10 +210,30 @@ private:
     std::vector<EyeSample> samples_;
 };
 
+// One hand seen by the camera (2026-10-22): its 21 points in the image, how far apart the thumb and
+// index finger tips are, and where the pinch (between those tips) and the palm are in W (from the
+// model's metric hand points posed against the image points with the camera's calibration).
+struct HandPose {
+    std::array<std::array<double,2>,21> imagePx{};
+    double presence=0,rightHanded=0,pinchM=0;
+    bool posed=false,tracked=false;
+    Vec3 pinchWorldM{},palmWorldM{};
+};
+
 struct CameraTrackerOptions {
     // Optional: every inference result (all face candidates of one frame, after PnP) before the
     // internal engine. Madoverse feeds these to its own eye provider; called on the inference thread.
-    std::function<void(uint64_t sequence,int64_t receivedNs,int64_t completedNs,const std::vector<EyeCandidate>&)> onObservation;
+    // receivedNs: the frame's time, its capture time stamp where the camera gives one
+    // (captureTimeKnown, macOS), else its receipt (SPEC 10.3).
+    std::function<void(uint64_t sequence,int64_t receivedNs,int64_t completedNs,const std::vector<EyeCandidate>&,
+                       bool captureTimeKnown)> onObservation;
+    // Optional: every processed frame (BGR, the decoded size) on the inference thread, for a live view
+    // that is shown and never saved (the start-up alignment, 2026-10-22). Keep it short.
+    std::function<void(const cv::Mat&)> onPreview;
+    // Optional hands (portal::HandTracker, OpenCV 4.8+): the two models and their manifest, and the
+    // hands of every processed frame (after its face observation, so the face is not delayed).
+    std::string handDetectorPath,handLandmarksPath,handManifestPath;
+    std::function<void(uint64_t sequence,int64_t receivedNs,int64_t completedNs,const std::vector<HandPose>& hands)> onHands;
     std::string device="/dev/video0",modelPath,modelManifestPath,calibrationPath,observationLogPath;
     int width=1280,height=720; // the capture mode requested from the camera
     // 1, 2, 4 or 8: frames are decoded (MJPEG, in the DCT domain) or resized (YUYV) to width/scale x
@@ -216,6 +250,11 @@ struct CameraTrackerOptions {
     // Landmarks: the detector runs on every detectInterval-th frame; frames in between follow the
     // landmarks with optical flow (1: detect every frame). The pose solver starts from the last pose.
     int detectInterval=1;
+    // On detector frames, the weight of the previous points carried by optical flow (0..0.9,
+    // FaceLandmarker): lowers the detector's frame-to-frame noise without lag. 0: off.
+    double landmarkFusion=0;
+    // Optional dense mesh after the detector (portal::FaceMesh, OpenCV 4.8+): its model and manifest.
+    std::string faceMeshPath,faceMeshManifestPath;
     bool warmStartPose=false;
     Vec3 referenceEye{0,0,0.8};
     TrackingConfig tracking;
@@ -231,6 +270,7 @@ struct TrackingMetrics {
     uint64_t detectedFrames=0,flowFrames=0,flowLost=0,warmStarts=0;
     uint64_t detectionMisses=0,partialFaces=0; // detector found nothing while flow kept the face; faces with < 5 points
     std::string captureControls;           // what the camera accepted (exposure, priority)
+    std::string captureTiming;             // the camera's own lag (macOS: capture time stamp to delivery)
     double minPoseReprojectionRmsPx=0,maxPoseReprojectionRmsPx=0;
     int detectorWidth=0,detectorHeight=0;
 };

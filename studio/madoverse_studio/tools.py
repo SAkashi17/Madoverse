@@ -5,8 +5,10 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import select
 import signal
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -23,13 +25,40 @@ def _die_with_parent(parent: int):
     Studio never leaves a tool writing into a job's work directory. A Studio that died between the
     fork and the prctl sends nothing, so the child checks that its parent is still the Studio."""
     def run():
-        try:
-            ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL, 0, 0, 0)
-        except OSError:
-            pass
+        if sys.platform == "darwin":
+            _guard_on_macos(parent)
+        else:
+            try:
+                ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGKILL, 0, 0, 0)
+            except OSError:
+                pass
         if os.getppid() != parent:
             os._exit(1)
     return run
+
+
+def _guard_on_macos(parent: int):
+    """macOS has no PR_SET_PDEATHSIG: a guard process (forked by the child before exec, in the tool's
+    own session) waits with kqueue for the Studio or the tool to exit; when the Studio goes first it
+    kills the tool's process group. A Studio already gone fails the registration: kill at once."""
+    tool = os.getpid()  # the session leader; exec keeps the pid
+    if os.fork() != 0:
+        return
+    try:
+        os.closerange(0, 1024)  # hold none of the tool's pipes open
+        queue = select.kqueue()
+        events = [select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT) for pid in (parent, tool)]
+        try:
+            queue.control(events, 0)
+            fired = queue.control(None, 1)
+            studio_gone = any(e.ident == parent for e in fired)
+        except OSError:
+            studio_gone = True
+        if studio_gone:
+            os.killpg(tool, signal.SIGKILL)
+    except BaseException:
+        pass
+    os._exit(0)
 
 
 class Runner:

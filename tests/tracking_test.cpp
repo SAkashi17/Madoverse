@@ -1,5 +1,6 @@
 #include "portal/tracking.hpp"
 #include "../src/tracking/detector_input.hpp"
+#include "portal/yunet_model.hpp"
 #include <opencv2/calib3d.hpp>
 #include <cmath>
 #include <cstdio>
@@ -66,6 +67,16 @@ void states() {
     auto depth=candidate();depth.cameraDepthM=-1;s=gated.process(3,ns(1.1),ns(1.105),{depth});require(s.rejectionReason=="behind_camera","positive camera depth gate");
     auto yaw=candidate();yaw.yawDegrees=90;s=gated.process(4,ns(1.15),ns(1.155),{yaw});require(s.rejectionReason=="head_orientation","orientation gate");
     auto reproj=candidate();reproj.reprojectionRmsPx=7;s=gated.process(5,ns(1.2),ns(1.205),{reproj});require(s.rejectionReason=="reprojection_error","reprojection gate");
+    {   // The limit on the face (mm at the eye's depth): a near face misfits more in pixels, not in millimetres.
+        TrackingConfig mmConfig;mmConfig.maxReprojectionRmsMm=8;
+        TrackingEngine mm({0,0,.8},mmConfig);mm.process(1,ns(1),ns(1.001),{candidate()});
+        auto near=candidate();near.reprojectionRmsPx=12;near.reprojectionRmsM=.004;
+        s=mm.process(2,ns(1.05),ns(1.055),{near});require(s.accepted,"12 px but 4 mm on the face passes the 8 mm limit");
+        near.reprojectionRmsM=.009;s=mm.process(3,ns(1.1),ns(1.105),{near});require(s.rejectionReason=="reprojection_error","9 mm on the face fails the 8 mm limit");
+        near.reprojectionRmsM=0;s=mm.process(4,ns(1.15),ns(1.155),{near});require(s.rejectionReason=="reprojection_error","unknown millimetres: the pixel limit");
+        bool rejected=false;mmConfig.maxReprojectionRmsMm=-1;try {TrackingEngine bad({0,0,.8},mmConfig);}catch(...) {rejected=true;}
+        require(rejected,"a negative millimetre limit is rejected");
+    }
     TrackingEngine speed({0,0,.8});speed.process(1,ns(1),ns(1.001),{candidate()});
     s=speed.process(2,ns(1.01),ns(1.015),{candidate({.1,0,.8})});require(s.rejectionReason=="implausible_speed","actual elapsed time speed gate");
     TrackingEngine gap({0,0,.8});const auto first=gap.process(1,ns(1),ns(1.001),{candidate()});
@@ -141,7 +152,7 @@ void resetAfterLoss() {
     const auto first=t.process(1,ns(1),ns(1.01),{candidate()});
     t.process(2,ns(1.05),ns(1.06),{});t.advance(ns(2));
     auto s=t.process(3,ns(2.1),ns(2.11),{candidate({.65,0,.8})});
-    require(!s.accepted&&s.rejectionReason=="target_mismatch","loss must not silently switch to a distant face");
+    require(!s.accepted&&s.rejectionReason=="target_reacquiring","loss must not silently switch to a distant face");
     t.resetTarget(ns(2.2));
     const auto reset=t.latest();
     require(reset.state==TrackingState::unacquired&&near(reset.eyeFilteredWorldM,{0,0,.8}),"explicit reset waits at reference eye");
@@ -225,10 +236,11 @@ void modelGate() {
     require(bounded,"oversized camera options rejected before model or camera access");
     const auto directory=std::filesystem::path("/tmp")/("portal-model-gate-"+std::to_string(getpid()));
     std::filesystem::create_directories(directory);
-    CameraTrackerOptions options;options.modelPath=(directory/"face_detection_yunet_2022mar.onnx").string();options.modelManifestPath=(directory/"manifest.txt").string();
+    const YunetModel yunet=requiredYunetModel(); // 2022mar with OpenCV 4.6, 2023mar from 4.8
+    CameraTrackerOptions options;options.modelPath=(directory/yunet.filename).string();options.modelManifestPath=(directory/"manifest.txt").string();
     const auto attempt=[&](const std::string& data,const std::string& digest) {
         {std::ofstream file(options.modelPath,std::ios::binary);file<<data;}
-        {std::ofstream file(options.modelManifestPath);file<<"model_filename=face_detection_yunet_2022mar.onnx\nsource_commit=7e062e54cf5410c09b795ff71b4a255e58498c79\nsha256="<<digest<<'\n';}
+        {std::ofstream file(options.modelManifestPath);file<<"model_filename="<<yunet.filename<<"\nsource_commit="<<yunet.sourceCommit<<"\nsha256="<<digest<<'\n';}
         try {CameraTracker tracker(options);tracker.start();}catch(const std::exception& e) {return std::string(e.what());}
         return std::string("unexpected start");
     };
@@ -237,6 +249,42 @@ void modelGate() {
     require(attempt(std::string(1000000,'a'),"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0").find("requires measured or explicitly approximate tracking calibration")!=std::string::npos,"SHA-256 million-a multiblock vector");
     require(attempt("abc",std::string(64,'1')).find("SHA-256 mismatch")!=std::string::npos,"modified model digest rejected");
     std::filesystem::remove_all(directory);
+}
+// After a long loss one face that stays in place for recovery_observations is a new target; a short
+// loss, a face that does not stay, or several faces never switch (the viewer back elsewhere).
+void reacquireAfterLongLoss() {
+    {
+        TrackingEngine t({0,0,.8});
+        auto s=t.process(1,ns(1),ns(1.01),{candidate()});
+        const auto generation=s.targetGeneration;
+        s=t.process(2,ns(1.5),ns(1.51),{candidate({.5,0,.8})});
+        require(!s.accepted&&s.rejectionReason=="target_mismatch","a short loss never switches to a distant face");
+        for(int i=0;i<2;i++) {
+            s=t.process(3+i,ns(2+i*.04),ns(2.01+i*.04),{candidate({.5,0,.8})});
+            require(!s.accepted&&s.rejectionReason=="target_reacquiring","re-acquisition waits for consecutive observations");
+        }
+        s=t.advance(ns(2.06));
+        require(s.rejectionReason=="target_reacquiring","with inputs arriving, aging keeps the real rejection reason");
+        s=t.process(5,ns(2.08),ns(2.09),{candidate({.5,0,.8})});
+        require(s.accepted&&s.state==TrackingState::tracking&&s.targetGeneration==generation+1&&near(s.eyeRawWorldM,{.5,0,.8}),
+                "one face seen three times after a long loss is the new target");
+        s=t.process(6,ns(2.12),ns(2.13),{candidate({.51,0,.8})});
+        require(s.accepted&&s.state==TrackingState::tracking,"the new target is tracked");
+        s=t.advance(ns(2.5));
+        require(s.rejectionReason=="input_stale","no input within the hold time is input_stale");
+    }
+    {
+        TrackingEngine t({0,0,.8});
+        t.process(1,ns(1),ns(1.01),{candidate()});
+        for(int i=0;i<5;i++) {
+            const auto s=t.process(2+i,ns(2+i*.04),ns(2.01+i*.04),{candidate({.5,0,.8}),candidate({-.5,0,.8})});
+            require(!s.accepted,"two faces after a long loss never re-acquire");
+        }
+        auto s=t.process(10,ns(2.4),ns(2.41),{candidate({.5,0,.8})});
+        s=t.process(11,ns(2.44),ns(2.45),{candidate({-.4,0,.8})});
+        s=t.process(12,ns(2.48),ns(2.49),{candidate({.5,0,.8})});
+        require(!s.accepted&&s.rejectionReason=="target_reacquiring","a face that jumps around restarts the count");
+    }
 }
 void runtimeConfig() {
     const auto config=loadTrackingConfig("config/sample/tracking-runtime.json");
@@ -249,10 +297,17 @@ void runtimeConfig() {
         {std::ofstream out(path);out<<malformed;}
         bool rejected=false;try {loadTrackingConfig(path);}catch(...) {rejected=true;}require(rejected,"negative, nonfinite, and mistyped runtime limits rejected");
     }
+    {   // max_reprojection_rms_mm is optional (0: the pixel limit).
+        require(config.maxReprojectionRmsMm==0,"no millimetre limit by default");
+        auto withMm=baseline;const auto offset=withMm.find("\"max_speed_mps\"");require(offset!=std::string::npos,"runtime fixture insertion point");
+        withMm.insert(offset,"\"max_reprojection_rms_mm\": 8.0, ");
+        {std::ofstream out(path);out<<withMm;}
+        require(loadTrackingConfig(path).maxReprojectionRmsMm==8,"max_reprojection_rms_mm loads");
+    }
     std::remove(path.c_str());
 }
 }
 int main() {
-    try {filtering();states();presentation();detectorCoordinates();resetAfterLoss();briefRejection();pose();replay();modelGate();runtimeConfig();std::cout<<"T11 PASS: timestamps, short rejection resumes established target, full recovery after ambiguity/long gap, bounded render interpolation without prediction, resized detector coordinates/PnP depth, association, explicit reset with in-flight cutoff and unchanged gates, One Euro, CSV replay, model SHA-256, runtime configuration (no camera opened)\n";return 0;}
+    try {filtering();states();presentation();detectorCoordinates();resetAfterLoss();briefRejection();pose();replay();modelGate();reacquireAfterLongLoss();runtimeConfig();std::cout<<"T11 PASS: timestamps, short rejection resumes established target, full recovery after ambiguity/long gap, bounded render interpolation without prediction, resized detector coordinates/PnP depth, association, explicit reset with in-flight cutoff and unchanged gates, re-acquisition after a long loss, One Euro, CSV replay, model SHA-256, runtime configuration (no camera opened)\n";return 0;}
     catch(const std::exception& e) {std::cerr<<"tracking test failed: "<<e.what()<<'\n';return 1;}
 }

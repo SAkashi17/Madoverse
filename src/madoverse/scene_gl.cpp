@@ -508,7 +508,11 @@ void SceneGpu::uploadVideos(const std::vector<std::pair<std::string, std::shared
 void SceneGpu::drawNode(const PreparedNode& node, const Mesh& mesh, const SurfaceDraw& target, float fade, bool coverage) {
     const auto& u = coverage ? programs_.nc : programs_.n;
     glUseProgram(coverage ? programs_.nodeCoverage : programs_.node);
-    glUniformMatrix4fv(u.viewProjection, 1, GL_FALSE, target.viewProjection);
+    const float* viewProjection = target.viewProjection;
+    if (target.nodeViewProjections)
+        for (const auto& [id, vp] : *target.nodeViewProjections)
+            if (id == node.id) viewProjection = vp.data();
+    glUniformMatrix4fv(u.viewProjection, 1, GL_FALSE, viewProjection);
     const std::string mainId = !node.mainBinding.empty() ? node.mainBinding : node.mainTexture;
     const bool hasMain = !mainId.empty(), hasDynamic = !node.dynamicBinding.empty();
     glUniform1i(u.hasMain, hasMain ? 1 : 0);

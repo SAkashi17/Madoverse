@@ -927,6 +927,46 @@ void t53ZModes() {
             nearly(z, 0.8 + 0.5 * (reference.filter({0, 0, input}, i * kFrameNs).z - 0.8), 1e-12, "T53 smoothed mouse z");
         }
         nearly(s.frame(40 * kFrameNs).renderEyeWorldM.z, z, 0, "T53 a repeated render time keeps the smoothed z");
+        // z_smoothing_beta: the cutoff rises with the distance's speed, so a step is followed sooner.
+        EyeProviderConfig fast = smoothed;
+        fast.zSmoothing.beta = 20;
+        EyeProvider f(l2(), fast);
+        portal::OneEuroFilter fastReference({0.3, 20.0, 1.0});
+        double zFast = 0;
+        for (int i = 1; i <= 40; ++i) {
+            const double input = i < 20 ? 0.7 : 1.0;
+            f.setManualEye({0.0, 0.0, input}, EyeSource::mouse, 0);
+            zFast = f.frame(i * kFrameNs).renderEyeWorldM.z;
+            nearly(zFast, 0.8 + 0.5 * (fastReference.filter({0, 0, input}, i * kFrameNs).z - 0.8), 1e-12, "T53 smoothed z with beta");
+        }
+        expect(zFast > z + 0.01, "T53 beta follows a step of the distance sooner");
+        // z_smoothing kalman: a steady approach is followed without the low-pass lag; a gap starts again.
+        ZKalman zk;
+        portal::OneEuroFilter low({0.5, 0.0, 1.0});
+        double zk1 = 0, lo = 0, truth = 0;
+        for (int i = 0; i <= 46; ++i) { // 2 s at 23 Hz, 0.2 m/s
+            const int64_t t = int64_t(i) * 43'478'261;
+            truth = 0.8 - 0.2 * double(t) * 1e-9;
+            zk1 = zk.filter(truth, t, 0.06, 1.0, 250'000'000);
+            lo = low.filter({0, 0, truth}, t).z;
+        }
+        expect(std::abs(zk1 - truth) < 0.01 && lo - truth > 0.04, "T53 Kalman z follows a 0.2 m/s approach (" + std::to_string((zk1 - truth) * 1e3) +
+                                                                     " mm) where 0.5 Hz lags (" + std::to_string((lo - truth) * 1e3) + " mm)");
+        nearly(zk.filter(0.5, 3'000'000'000, 0.06, 1.0, 250'000'000), 0.5, 0, "T53 Kalman z restarts after a gap");
+        // z_smoothing adaptive: +-2 cm of wavering at rest stays within a few mm; a 0.3 m/s approach is followed.
+        ZAdaptive calm, approach;
+        double calmMin = 1, calmMax = 0, za = 0;
+        for (int i = 0; i <= 92; ++i) {
+            const int64_t t = int64_t(i) * 43'478'261;
+            const double wavering = 0.6 + 0.02 * std::sin(double(i) * 0.9);
+            const double c = calm.filter(wavering, t, 0.03, 1.0, 250'000'000, 0.5, 8, 0.1, 0.3);
+            if (i > 23) calmMin = std::min(calmMin, c), calmMax = std::max(calmMax, c);
+            truth = 0.8 - 0.3 * double(t) * 1e-9;
+            za = approach.filter(truth, t, 0.03, 1.0, 250'000'000, 0.5, 8, 0.1, 0.3);
+        }
+        expect(calmMax - calmMin < 0.008, "T53 adaptive z: 4 cm of wavering moves the distance " + std::to_string((calmMax - calmMin) * 1e3) + " mm");
+        expect(std::abs(za - truth) < 0.02 && approach.cutoffHz > 7.9,
+               "T53 adaptive z: a 0.3 m/s approach is followed (" + std::to_string((za - truth) * 1e3) + " mm, cutoff " + std::to_string(approach.cutoffHz) + " Hz)");
     }
     // Switching: immediate during a fade, otherwise z moves over 0.5 s; a switch during a switch is continuous.
     {
@@ -1135,6 +1175,137 @@ double stddev(const std::vector<double>& v) {
     return std::sqrt(sq / double(v.size()));
 }
 
+// SPEC 10.4 (2026-10-22): prediction to the display. At constant speed the render eye is where the
+// eye will be when the picture is seen (render time + display latency), beyond the newest
+// observation; the measurement mode is unchanged.
+void t54PredictionToDisplay() {
+    auto motion = [](double s) { return s < 0.5 ? -0.15 : s < 1.5 ? -0.15 + 0.3 * (s - 0.5) : 0.15; };
+    for (double hz : {15.0, 30.0}) {
+        EyeProviderConfig on;
+        on.extrapolationCapNs = 200 * kMs;
+        on.predictToDisplay = true;
+        on.displayLatencyNs = 30 * kMs;
+        const Run b = runMotion(on, hz, motion, 2.5);
+        double lead = 0, overshoot = 0;
+        int moving = 0;
+        bool beyond = false;
+        for (size_t i = 0; i < b.eyes.size(); ++i) {
+            const RenderEye& r = b.eyes[i];
+            const double s = double(r.renderNs - 1'000'000'000) * 1e-9;
+            expect(r.extrapolationNs <= 200 * kMs, "T54 prediction within the cap");
+            if (r.extrapolationNs > r.renderNs - r.observedNs) beyond = true;
+            if (s > 0.9 && s < 1.45) {
+                lead += (r.renderEyeWorldM.x - b.truthX[i]) / 0.3;
+                ++moving;
+            }
+            if (s >= 1.5) overshoot = std::max(overshoot, r.renderEyeWorldM.x - 0.15);
+        }
+        lead /= moving;
+        std::cout << "T54 prediction to the display, " << hz << " Hz, 0.3 m/s, 30 ms display latency: the render eye leads by "
+                  << lead * 1e3 << " ms; largest overshoot after the stop " << overshoot * 1e3 << " mm (synthetic, noise-free)\n";
+        expect(beyond, "T54 the prediction goes beyond the newest observation");
+        nearly(lead, 0.030, 0.005, "T54 at constant speed the render eye is where the eye is when the picture is seen");
+        expect(overshoot > 0 && overshoot <= 0.3 * 0.2 + 1e-6, "T54 the overshoot after a stop stays within speed x cap");
+    }
+    // Display smoothing (the shown eye's spring): at constant speed it still leads by the display
+    // latency (velocity feed-forward); the steps a new observation brings become far smaller.
+    {
+        EyeProviderConfig sharp, smooth;
+        sharp.extrapolationCapNs = smooth.extrapolationCapNs = 200 * kMs;
+        sharp.predictToDisplay = smooth.predictToDisplay = true;
+        sharp.displayLatencyNs = smooth.displayLatencyNs = 30 * kMs;
+        smooth.displaySmoothingNs = 40 * kMs;
+        auto wobble = [](double s) { return 0.12 * std::sin(2 * M_PI * 0.8 * s); }; // a fast side to side movement
+        const Run a = runMotion(sharp, 23, wobble, 4, 0.3), b = runMotion(smooth, 23, wobble, 4, 0.3);
+        auto jerk = [](const Run& r) {
+            double sum = 0;
+            int n = 0;
+            for (size_t i = 60; i < r.eyes.size(); ++i) {
+                const double d2 = r.eyes[i].renderEyeWorldM.x - 2 * r.eyes[i - 1].renderEyeWorldM.x + r.eyes[i - 2].renderEyeWorldM.x;
+                sum += d2 * d2;
+                ++n;
+            }
+            return std::sqrt(sum / n) * 1e3;
+        };
+        const double ja = jerk(a), jb = jerk(b);
+        std::cout << "T54 display smoothing 40 ms, 23 Hz camera, 0.8 Hz +-12 cm movement: judder (rms second difference) " << ja << " -> " << jb
+                  << " mm per render cycle\n";
+        expect(jb < ja / 3, "T54 display smoothing removes most of the per-observation steps");
+        const Run c = runMotion(smooth, 30, [](double s) { return s < 0.5 ? -0.15 : s < 1.5 ? -0.15 + 0.3 * (s - 0.5) : 0.15; }, 2.5);
+        double lead = 0;
+        int moving = 0;
+        for (size_t i = 0; i < c.eyes.size(); ++i) {
+            const double s = double(c.eyes[i].renderNs - 1'000'000'000) * 1e-9;
+            if (s > 1.1 && s < 1.45) {
+                lead += (c.eyes[i].renderEyeWorldM.x - c.truthX[i]) / 0.3;
+                ++moving;
+            }
+        }
+        lead /= moving;
+        nearly(lead, 0.030, 0.006, "T54 with display smoothing a steady movement still leads by the display latency");
+    }
+    // Kalman estimator: at constant speed the shown eye leads by the display latency only (no filter
+    // lag to make up), so the prediction is shorter than the One Euro one; a stop is passed by less.
+    {
+        EyeProviderConfig oneEuro, kalman;
+        oneEuro.extrapolationCapNs = kalman.extrapolationCapNs = 200 * kMs;
+        oneEuro.predictToDisplay = kalman.predictToDisplay = true;
+        oneEuro.displayLatencyNs = kalman.displayLatencyNs = 30 * kMs;
+        kalman.kalman = true;
+        kalman.kalmanAccel = 1.0;
+        auto ramp = [](double s) { return s < 0.5 ? -0.15 : s < 1.5 ? -0.15 + 0.3 * (s - 0.5) : 0.15; };
+        const Run a = runMotion(oneEuro, 23, ramp, 2.5), b = runMotion(kalman, 23, ramp, 2.5);
+        double lead = 0, horizonA = 0, horizonB = 0, overshootA = 0, overshootB = 0;
+        int moving = 0;
+        for (size_t i = 0; i < b.eyes.size(); ++i) {
+            const double s = double(b.eyes[i].renderNs - 1'000'000'000) * 1e-9;
+            if (s > 1.1 && s < 1.45) {
+                lead += (b.eyes[i].renderEyeWorldM.x - b.truthX[i]) / 0.3;
+                horizonA += double(a.eyes[i].extrapolationNs) * 1e-9;
+                horizonB += double(b.eyes[i].extrapolationNs) * 1e-9;
+                ++moving;
+            }
+            if (s >= 1.5) {
+                overshootA = std::max(overshootA, a.eyes[i].renderEyeWorldM.x - 0.15);
+                overshootB = std::max(overshootB, b.eyes[i].renderEyeWorldM.x - 0.15);
+            }
+            if (s > 0.6) expect(b.eyes[i].selection.rfind("tracking_kalman", 0) == 0 || b.eyes[i].state != "tracking", "T54 the Kalman eye is used while tracking");
+        }
+        lead /= moving;
+        horizonA /= moving;
+        horizonB /= moving;
+        std::cout << "T54 Kalman estimator, 23 Hz, 0.3 m/s: leads by " << lead * 1e3 << " ms; prediction " << horizonA * 1e3 << " -> " << horizonB * 1e3
+                  << " ms; overshoot after the stop " << overshootA * 1e3 << " -> " << overshootB * 1e3 << " mm (One Euro -> Kalman, synthetic)\n";
+        nearly(lead, 0.030, 0.008, "T54 with the Kalman estimator a steady movement leads by the display latency");
+        expect(horizonB < horizonA * 0.75, "T54 the Kalman prediction is shorter (no filter lag to make up)");
+        expect(overshootB < overshootA, "T54 the Kalman eye passes a stop by less");
+        // The outlier gate: a single wrong observation (5 cm aside) barely moves the gated eye.
+        {
+            EyeProviderConfig open = kalman, gated = kalman;
+            gated.kalmanGateSigma = 4;
+            auto still = [](double s) { return std::abs(s - 1.0) < 0.02 ? 0.07 : 0.02; }; // one observation 5 cm aside at 1 s
+            const Run a = runMotion(open, 23, still, 2), g = runMotion(gated, 23, still, 2);
+            double worstA = 0, worstG = 0;
+            for (size_t i = 0; i < a.eyes.size(); ++i) {
+                const double s = double(a.eyes[i].renderNs - 1'000'000'000) * 1e-9;
+                if (s < 0.8) continue;
+                worstA = std::max(worstA, std::abs(a.eyes[i].renderEyeWorldM.x - 0.02));
+                worstG = std::max(worstG, std::abs(g.eyes[i].renderEyeWorldM.x - 0.02));
+            }
+            std::cout << "T54 Kalman gate 4 sigma, one observation 5 cm aside: the eye moves " << worstA * 1e3 << " -> " << worstG * 1e3 << " mm\n";
+            expect(worstG < 0.005 && worstG < worstA / 3, "T54 the Kalman gate leaves a single outlier out");
+        }
+        EyeProviderConfig bad = kalman;
+        bad.kalmanAccel = 0;
+        expectThrows([&] { EyeProvider p(l2(), bad); }, "kalman", "T54 Kalman settings are checked");
+    }
+    {
+        EyeProviderConfig bad;
+        bad.displayLatencyNs = 150 * kMs;
+        expectThrows([&] { EyeProvider p(l2(), bad); }, "display latency", "T54 display latency is 0..100 ms");
+    }
+}
+
 void t54Smoothness() {
     // Constant speed (0.3 m/s), then a stop: the extrapolation shortens the lag, never passes
     // the stop and never extends past the cap or the latest observation.
@@ -1182,7 +1353,8 @@ void t54Smoothness() {
         RenderEye r;
         for (int i = 0; i < 30; ++i) {
             t += kFrameNs;
-            provider.observe(monoObservation(L, ++seq, {face("cam_primary", seq, t, project(L, facePoints(L, {-0.15 + 0.01 * i, 0.12, 0.85}, 0)))}, t,
+            ++seq;
+            provider.observe(monoObservation(L, seq, {face("cam_primary", seq, t, project(L, facePoints(L, {-0.15 + 0.01 * i, 0.12, 0.85}, 0)))}, t,
                                              t + 15 * kMs));
             r = provider.frame(t + 20 * kMs);
         }
@@ -1459,6 +1631,21 @@ void t55PeekingRange() {
                "T55 builder: a partial face is a candidate near the edge");
         expect(!monoObservation(L, 2, {cut}, kFrameNs, kFrameNs + 15 * kMs).candidates[0].rejectionReason.empty(),
                "T55 without the previous pose (cold replay) a partial face is rejected");
+        // After a fast move (no warm start from the previous landmarks) and long after the last whole face,
+        // a partial face is solved from the last whole face: its orientation and the eyes' spacing.
+        portal::FacePoseSolver solver(L);
+        const portal::LandmarkVisibility all{{true, true, true, true, true}}, mouthCut{{true, true, true, false, false}};
+        expect(solver.solve({l}, {all}, 0)[0].valid, "T55 solver: the whole face");
+        const Vec3 far = eye + Vec3{0.06, -0.02, -0.25};
+        const auto jumped = solver.solve({project(L, facePoints(L, far, 10))}, {mouthCut}, 5'000'000'000);
+        expect(jumped[0].valid && jumped[0].warmStarted, "T55 solver: a partial face 25 cm nearer, 5 s later");
+        nearly(portal::length(jumped[0].eyeWorldM - far), 0, 3e-3, "T55 solver: partial face eye within 3 mm");
+        portal::FacePoseSolver cold(L);
+        expect(cold.solve({project(L, facePoints(L, far, 10))}, {mouthCut}, 0)[0].reason == "partial_face_without_previous_pose",
+               "T55 solver: no whole face yet, no partial face");
+        const portal::PoseEstimate whole = portal::estimateFacePose(L, l);
+        nearly(whole.reprojectionRmsM, whole.reprojectionRmsPx * whole.cameraDepthM / (0.5 * (L.cameraMatrix[0] + L.cameraMatrix[4])), 1e-12,
+               "T55 reprojection error on the face = px x depth / focal length");
     }
     // Near the image edge: within half a face width of the border, or partly outside.
     expect(portal::faceNearImageEdge({40, 300, 100, 120}, 1280, 720) && !portal::faceNearImageEdge({60, 300, 100, 120}, 1280, 720) &&
@@ -1721,6 +1908,7 @@ int main() {
         t29Replay();
         t53ZModes();
         t54Smoothness();
+        t54PredictionToDisplay();
         t29ReplayWithModes();
         t55PeekingRange();
     } catch (const std::exception& e) {

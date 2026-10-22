@@ -49,8 +49,9 @@ class Launcher(unittest.TestCase):
         cameras.write_text(json.dumps({"schema_version": 1}))
         window = self.exec_start(self.install()["madoverse-window"])
         self.assertEqual(window[window.index("--mode") + 1], "camera")
-        self.assertEqual(window[window.index("--cameras") + 1], str(cameras))
-        self.assertTrue(window[window.index("--model") + 1].endswith("face_detection_yunet_2022mar.onnx"))
+        self.assertEqual(window[window.index("--cameras") + 1], str(cameras.resolve()))
+        release = "2023mar" if sys.platform == "darwin" else "2022mar"  # what the Window's OpenCV reads
+        self.assertTrue(window[window.index("--model") + 1].endswith(f"face_detection_yunet_{release}.onnx"))
         verify = shutil.which("systemd-analyze")
         if verify:
             run = subprocess.run([verify, "--user", "verify", *[str(p) for p in (self.directory / "units").glob("*.service")]],
