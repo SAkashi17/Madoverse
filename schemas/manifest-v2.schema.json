@@ -34,6 +34,10 @@
       "enum": ["fixed", "smoothed", "tracked"],
       "description": "SPEC 10.6. Omitted: the Window decides from the nearest geometry seen through a required surface (>= 1.5 m fixed, 0.5-1.5 m smoothed, < 0.5 m tracked)."
     },
+    "turn_with_lid": {
+      "type": "boolean",
+      "description": "Default true. false: the Window never turns this scene for the lid (runtime screen_tilt): a Door-mode landscape is drawn as through an upright window, its horizon at the eye's height."
+    },
     "screen_tilt_deg": {
       "type": "number",
       "minimum": -30,

@@ -9,6 +9,7 @@
 #import <AppKit/AppKit.h>
 #import <OpenGL/OpenGL.h>
 
+#include <cmath>
 #include <stdexcept>
 #include <thread>
 
@@ -131,7 +132,7 @@ void DisplayPresenter::alert(const std::string& title, const std::string& messag
     else dispatch_sync(dispatch_get_main_queue(), show);
 }
 
-DisplayPresenter::Info DisplayPresenter::attach(void* nativeContext) {
+DisplayPresenter::Info DisplayPresenter::attach(void* nativeContext, double surfaceAspect) {
     auto& p = *impl_;
     p.cgl = static_cast<CGLContextObj>(nativeContext);
     __block Info info;
@@ -148,10 +149,12 @@ DisplayPresenter::Info DisplayPresenter::attach(void* nativeContext) {
             failure = "no built-in display (the Window's screen is the MacBook's own)";
             return;
         }
-        // Below the notch: the band beside it is the menu bar's (safeAreaInsets.top), as in a
-        // full-screen browser; the screens file describes this area (screens-mbp14.json).
+        // The whole panel, over the menu bar and the notch (screens-mbp14-full.json), or below the
+        // notch as in a full-screen browser (screens-mbp14.json): whichever the screens file describes.
         NSRect frame = builtin.frame;
-        frame.size.height -= builtin.safeAreaInsets.top;
+        const double whole = frame.size.width / frame.size.height;
+        const double below = frame.size.width / (frame.size.height - builtin.safeAreaInsets.top);
+        if (surfaceAspect > 0 && std::abs(surfaceAspect - below) < std::abs(surfaceAspect - whole)) frame.size.height -= builtin.safeAreaInsets.top;
         impl->window = [[MadoverseDisplayWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless
                                                                    backing:NSBackingStoreBuffered defer:NO screen:builtin];
         impl->window.level = NSScreenSaverWindowLevel; // over the Dock and every other window

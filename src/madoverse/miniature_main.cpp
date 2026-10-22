@@ -13,6 +13,11 @@
 // space (planets, a small moon, an asteroid belt and a satellite floating in a starry box) or
 // aquarium (sand, rocks, seaweed, coral, fish and bubbles in water). The id is miniature_KIND.
 //
+// Door mode (2026-10-23): --kind door-fuji|door-sea --far VIEW.png --sky SKY.png [--far-hfov DEG]
+// [--far-turn AZ,EL] [--horizon-drop DEG] [--landscape NAME]: a far landscape (a perspective render
+// and a 360 sky from madoverse-render-landscape, scenes/landscapes/README.md) seen past a near railing
+// and plants. The id is door_fuji or door_sea.
+//
 // --output writes the pack into DIR (shown with madoverse-window --pack DIR); --library writes
 // DIR/ID/1 (ID miniature_island by default). Surface A (the anchor) must be axis-aligned in the
 // plane z = 0 of W.
@@ -25,6 +30,10 @@
 // is open, and the box's floor and ceiling start at the screen's bottom and top edges.
 #include "madoverse/geometry.hpp"
 #include "madoverse/pack.hpp"
+
+#include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -82,6 +91,15 @@ Colour mix(const Colour& a, const Colour& b, double t) { return {a.r + (b.r - a.
 Colour scale(const Colour& c, double k) { return {c.r * k, c.g * k, c.b * k}; }
 double linear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 
+// The baked light of the Door scenes (2026-10-23): the far landscape's sun and sky colour the near
+// things. Unset (the miniatures), the light is a fixed sun from the upper left front.
+struct BakeLight {
+    bool set = false;
+    Vec3 sun{0, 1, 0};                                        // towards the sun
+    Colour sunColour{1, 1, 1}, sky{1, 1, 1};                  // multipliers of the albedo
+};
+BakeLight gBakeLight;
+
 // Flat-shaded triangles with baked light. Colours go to the GLB as linear RGBA.
 struct Mesh {
     MeshData data;
@@ -108,8 +126,16 @@ struct Mesh {
         }
         n = portal::normalized(n);
         static const Vec3 sun = portal::normalized(Vec3{-0.5, 0.85, 0.3});
-        const double diffuse = std::max(0.0, portal::dot(n, sun)), sky = 0.5 + 0.5 * n.y;
-        const Colour shaded = scale(colour, (0.42 + 0.62 * diffuse) * (0.86 + 0.14 * sky) * contact);
+        Colour shaded;
+        if (gBakeLight.set) {
+            const double diffuse = std::max(0.0, portal::dot(n, gBakeLight.sun)), sky = (0.7 + 0.3 * n.y) * contact;
+            const Colour& L = gBakeLight.sunColour;
+            const Colour& A = gBakeLight.sky;
+            shaded = {colour.r * (A.r * sky + L.r * diffuse), colour.g * (A.g * sky + L.g * diffuse), colour.b * (A.b * sky + L.b * diffuse)};
+        } else {
+            const double diffuse = std::max(0.0, portal::dot(n, sun)), sky = 0.5 + 0.5 * n.y;
+            shaded = scale(colour, (0.42 + 0.62 * diffuse) * (0.86 + 0.14 * sky) * contact);
+        }
         vertex(a, shaded);
         vertex(b, shaded);
         vertex(c, shaded);
@@ -224,17 +250,29 @@ struct House {
 bool clipped(const std::string& node) { return node == "box" || node == "terrain" || node == "sand"; }
 bool grabbable(const std::string& node) { return node == "moon"; }
 
+// Door mode (2026-10-22): the far landscape as images (assets), its nodes before the meshes, files
+// to copy into the pack, the pitch of S (T_W_S: the horizon lowered by -pitch degrees) and no turn
+// for the lid.
+struct DoorExtras {
+    std::string assets, nodes;
+    std::vector<std::pair<fs::path, std::string>> files; // source -> path in the pack
+    double pitchDeg = 0;
+    std::string provenance; // further sources (JSON objects, comma separated)
+};
+
 std::string manifestJson(const std::string& id, const std::string& title, double tiltDeg, const std::vector<std::string>& nodes,
-                         const portal::Vec3& vmin, const portal::Vec3& vmax) {
+                         const portal::Vec3& vmin, const portal::Vec3& vmax, const DoorExtras* door = nullptr) {
     // T_W_S: p_W = (x, y cos t - z sin t, y sin t + z cos t) for the level frame G (see the header).
-    const double c = std::cos(tiltDeg * kPi / 180), s = std::sin(tiltDeg * kPi / 180);
+    const double turn = door ? door->pitchDeg : tiltDeg;
+    const double c = std::cos(turn * kPi / 180), s = std::sin(turn * kPi / 180);
     std::ostringstream m;
     m << std::setprecision(10) << "{\n\"schema_version\":2,\"id\":\"" << id << "\",\"version\":1,\"title\":\"" << title << "\",\n"
       << "\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
-      << "\"eye_z_mode\":\"tracked\",\"screen_tilt_deg\":" << tiltDeg << ",\"T_W_S\":[[1,0,0,0],[0," << c << ',' << -s << ",0],[0," << s << ',' << c
+      << "\"eye_z_mode\":\"tracked\",\"screen_tilt_deg\":" << (door ? 0.0 : tiltDeg) << (door ? ",\"turn_with_lid\":false" : "")
+      << ",\"T_W_S\":[[1,0,0,0],[0," << c << ',' << -s << ",0],[0," << s << ',' << c
       << ",0],[0,0,0,1]],\n"
       << "\"supported_eye_volume\":{\"min_m\":[" << vmin.x << ',' << vmin.y << ',' << vmin.z << "],\"max_m\":[" << vmax.x << ',' << vmax.y << ','
-      << vmax.z << "]},\n\"assets\":[],\n\"nodes\":[\n";
+      << vmax.z << "]},\n\"assets\":[" << (door ? door->assets : "") << "],\n\"nodes\":[\n" << (door && !door->nodes.empty() ? door->nodes + ",\n" : "");
     for (size_t i = 0; i < nodes.size(); ++i)
         m << " {\"id\":\"" << nodes[i] << "\",\"geometry\":\"mesh\",\"mesh\":\"meshes/" << nodes[i] << ".glb\""
           << (clipped(nodes[i]) ? ",\"screen_clipped\":true" : "") << (grabbable(nodes[i]) ? ",\"grabbable\":true" : "") << "}"
@@ -247,10 +285,15 @@ std::string manifestJson(const std::string& id, const std::string& title, double
 // Writes the pack: one GLB per part, the manifest and the provenance (staging, then rename).
 // Returns the number of triangles.
 size_t writePack(const madoverse::Screens& screens, const fs::path& out, const std::string& id, const std::string& title, double tiltDeg, uint64_t seed,
-                 const std::string& kind, const std::vector<std::pair<std::string, const Mesh*>>& parts) {
+                 const std::string& kind, const std::vector<std::pair<std::string, const Mesh*>>& parts, const DoorExtras* door = nullptr) {
     const fs::path staging = out.parent_path() / (out.filename().string() + ".staging");
     fs::remove_all(staging);
     fs::create_directories(staging / "meshes");
+    if (door)
+        for (const auto& [from, to] : door->files) {
+            fs::create_directories((staging / to).parent_path());
+            fs::copy_file(from, staging / to, fs::copy_options::overwrite_existing);
+        }
     std::vector<std::string> names;
     size_t total = 0;
     for (const auto& [name, mesh] : parts) {
@@ -263,10 +306,11 @@ size_t writePack(const madoverse::Screens& screens, const fs::path& out, const s
         vmin = screens.observationVolume.min;
         vmax = screens.observationVolume.max;
     }
-    std::ofstream(staging / "manifest.json") << manifestJson(id, title, tiltDeg, names, vmin, vmax);
+    std::ofstream(staging / "manifest.json") << manifestJson(id, title, tiltDeg, names, vmin, vmax, door);
     std::ofstream(staging / "provenance.json")
         << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\",\"tool\":\"madoverse-make-miniature\",\"kind\":\"" << kind
-        << "\",\"seed\":" << seed << ",\"tilt_deg\":" << tiltDeg << ",\"license\":\"same as the repository\"}]}\n";
+        << "\",\"seed\":" << seed << ",\"tilt_deg\":" << tiltDeg << ",\"license\":\"same as the repository\"}"
+        << (door && !door->provenance.empty() ? "," + door->provenance : "") << "]}\n";
     madoverse::loadPackManifest(staging.string()); // refuse to publish a manifest this code cannot read
     fs::remove_all(out);
     fs::create_directories(out.parent_path());
@@ -921,17 +965,271 @@ void buildAquarium(const madoverse::Screens& screens, const fs::path& out, uint6
               << " m, lid tilted back " << tiltDeg << " degrees\n";
 }
 
+
+// ---- Door mode: a far landscape (images) seen past a near railing (2026-10-22) ------------------
+// The user: "the landscape should look very far away; only what is plainly near, like a balcony
+// railing, behaves as in the peeking mode". The landscape is a picture 1.5 km away (a perspective
+// render centred where it looks, plus a 360 sky for the rest), so its directions do not change as
+// the head moves; the railing and plants are real-size geometry just behind the glass. The scene
+// is not turned for the lid (turn_with_lid false: as through an upright window) and its horizon
+// sits a few degrees below the eye.
+struct DoorOptions {
+    fs::path far, sky;          // the perspective landscape and the 360x180 sky (PNG)
+    double farHfov = 100, farAz = 0, farEl = 0, horizonDrop = 4;
+    std::string landscape;      // scenes/landscapes/<name>, for the provenance
+};
+
+// A closed box between lo and hi.
+void boxMesh(Mesh& m, const Vec3& lo, const Vec3& hi, const Colour& c, double contact = 1.0) {
+    const Vec3 in = (lo + hi) * 0.5;
+    const Vec3 p[8] = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z},
+                       {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}};
+    m.litQuad(p[0], p[1], p[2], p[3], c, in, contact);
+    m.litQuad(p[4], p[5], p[6], p[7], c, in);
+    m.litQuad(p[0], p[1], p[5], p[4], c, in);
+    m.litQuad(p[1], p[2], p[6], p[5], c, in);
+    m.litQuad(p[2], p[3], p[7], p[6], c, in);
+    m.litQuad(p[3], p[0], p[4], p[7], c, in);
+}
+
+// A turned (lathe) shape about the vertical line through (x, z): radius r(f) at height y0 + f (y1 - y0).
+void latheMesh(Mesh& m, double x, double z, double y0, double y1, const std::vector<std::pair<double, double>>& profile, int segments, const Colour& c) {
+    for (size_t k = 0; k + 1 < profile.size(); ++k) {
+        const double ya = y0 + (y1 - y0) * profile[k].first, yb = y0 + (y1 - y0) * profile[k + 1].first;
+        const double ra = profile[k].second, rb = profile[k + 1].second;
+        const Vec3 in{x, (ya + yb) / 2, z};
+        for (int i = 0; i < segments; ++i) {
+            const double a0 = 2 * kPi * i / segments, a1 = 2 * kPi * (i + 1) / segments;
+            m.litQuad({x + ra * std::cos(a0), ya, z + ra * std::sin(a0)}, {x + ra * std::cos(a1), ya, z + ra * std::sin(a1)},
+                      {x + rb * std::cos(a1), yb, z + rb * std::sin(a1)}, {x + rb * std::cos(a0), yb, z + rb * std::sin(a0)}, c, in);
+        }
+    }
+    const double rt = profile.back().second; // the top: a flat disc facing up
+    for (int i = 0; i < segments; ++i) {
+        const double a0 = 2 * kPi * i / segments, a1 = 2 * kPi * (i + 1) / segments;
+        m.lit({x, y1, z}, {x + rt * std::cos(a0), y1, z + rt * std::sin(a0)}, {x + rt * std::cos(a1), y1, z + rt * std::sin(a1)}, c, {x, y1 - 0.01, z});
+    }
+}
+
+// A flat leaf, seen from both sides: a polygon around c in the plane normal to n, its tip along up.
+// Maple: five pointed lobes; Oval: a plain leaf; Bract: a bougainvillea bract (wide, heart-like).
+enum class LeafShape { Maple, Oval, Bract };
+void leaf(Mesh& m, const Vec3& c, const Vec3& n, const Vec3& up, double r, LeafShape shape, const Colour& colour) {
+    const Vec3 nn = portal::normalized(n);
+    const Vec3 u = portal::normalized(up - nn * portal::dot(up, nn)), v = portal::cross(nn, u);
+    std::vector<std::pair<double, double>> rim; // (angle from the tip, radius / r)
+    if (shape == LeafShape::Maple) {
+        for (int k = 0; k < 10; ++k) {
+            const double lobe = k % 2 == 0 ? (k == 4 || k == 6 ? 0.66 : 1.0) : 0.46;
+            rim.push_back({2 * kPi * k / 10, lobe});
+        }
+    } else if (shape == LeafShape::Oval) {
+        rim = {{0, 1.0}, {kPi / 4, 0.62}, {kPi / 2, 0.42}, {3 * kPi / 4, 0.36}, {kPi, 0.45}, {5 * kPi / 4, 0.36}, {3 * kPi / 2, 0.42}, {7 * kPi / 4, 0.62}};
+    } else {
+        rim = {{0, 1.0}, {kPi / 5, 0.85}, {kPi / 2, 0.62}, {4 * kPi / 5, 0.32}, {kPi, 0.12}, {6 * kPi / 5, 0.32}, {3 * kPi / 2, 0.62}, {9 * kPi / 5, 0.85}};
+    }
+    // Both faces in the same plane: the Window's depth bias lets the side facing the eye win.
+    std::vector<Vec3> p;
+    for (const auto& [a, k] : rim) p.push_back(c + (u * std::cos(a) + v * std::sin(a)) * (r * k));
+    const Vec3 front = c - nn * 1e-4, back = c + nn * 1e-4;
+    for (size_t i = 0; i < p.size(); ++i) {
+        const Vec3& a = p[i];
+        const Vec3& b = p[(i + 1) % p.size()];
+        m.lit(c, a, b, colour, front);
+        m.lit(c, a, b, scale(colour, 0.8), back);
+    }
+}
+
+// Leaves along a few arching twigs from a corner of the window, from `from` towards `to` (W, behind
+// the glass). Maple: clusters of star leaves in the autumn colours; bougainvillea: flowers of three
+// bracts among plain green leaves.
+enum class Branches { Maple, Bougainvillea };
+void branchesMesh(Mesh& m, Rng& rng, const Vec3& from, const Vec3& to, int branches, int clusters, Branches kind, const std::vector<Colour>& colours,
+                  const Colour& green, const Colour& twig, double size) {
+    for (int b = 0; b < branches; ++b) {
+        const Vec3 a = from + Vec3{rng.range(-0.02, 0.02), rng.range(-0.02, 0.02), rng.range(-0.03, 0.03)};
+        const Vec3 e = to + Vec3{rng.range(-0.05, 0.05), rng.range(-0.035, 0.035), rng.range(-0.05, 0.05)};
+        const Vec3 sag{0, -rng.range(0.01, 0.05), 0};
+        auto at = [&](double t) { return a + (e - a) * t + sag * (4 * t * (1 - t)); };
+        for (int k = 0; k < 12; ++k) { // the twig: thin slabs along the curve, thinner towards its end
+            const Vec3 p = at(k / 12.0), q = at((k + 1) / 12.0);
+            const Vec3 side{0, 0, 0.0012 * (1.0 - 0.5 * k / 12.0)};
+            slab(m, p - side, q - side, q + side, p + side, 0.0012 * (1.0 - 0.5 * k / 12.0), twig);
+        }
+        for (int c = 0; c < clusters; ++c) {
+            const double t = rng.range(0.12, 1.0);
+            const Vec3 centre = at(t) + Vec3{rng.range(-0.01, 0.01), rng.range(-0.008, 0.006), rng.range(-0.01, 0.01)};
+            const Vec3 along = portal::normalized(at(std::min(1.0, t + 0.05)) - at(std::max(0.0, t - 0.05)));
+            auto facing = [&] { return Vec3{rng.range(-0.7, 0.7), rng.range(-0.1, 0.9), rng.range(0.35, 1.0)}; };
+            auto pick = [&] { return colours[size_t(rng.next() * double(colours.size())) % colours.size()]; };
+            if (kind == Branches::Maple) {
+                const int n = 4 + int(rng.next() * 4);
+                for (int k = 0; k < n; ++k) {
+                    const Vec3 p = centre + Vec3{rng.range(-1, 1), rng.range(-0.8, 0.8), rng.range(-1, 1)} * (size * 1.6);
+                    const Vec3 up = along * rng.range(0.3, 1.0) + Vec3{0, rng.range(-1.0, 0.2), 0} + Vec3{rng.range(-0.5, 0.5), 0, 0};
+                    leaf(m, p, facing(), up, size * rng.range(0.9, 1.3), LeafShape::Maple, scale(pick(), rng.range(0.85, 1.1)));
+                }
+            } else {
+                for (int k = 0; k < 3; ++k) { // green leaves
+                    const Vec3 p = centre + Vec3{rng.range(-1, 1), rng.range(-0.8, 0.6), rng.range(-1, 1)} * (size * 1.8);
+                    leaf(m, p, facing(), along + Vec3{rng.range(-0.6, 0.6), rng.range(-0.6, 0.3), 0}, size * rng.range(1.0, 1.4), LeafShape::Oval,
+                         scale(green, rng.range(0.8, 1.15)));
+                }
+                const int flowers = 2 + int(rng.next() * 3);
+                for (int f = 0; f < flowers; ++f) {
+                    const Vec3 fc = centre + Vec3{rng.range(-1, 1), rng.range(-0.6, 0.8), rng.range(-1, 1)} * (size * 1.4);
+                    const Vec3 axis = portal::normalized(facing());
+                    const Vec3 side = portal::normalized(portal::cross(axis, Vec3{0.3, 1, 0.1}));
+                    const Colour col = scale(pick(), rng.range(0.85, 1.1));
+                    for (int k = 0; k < 3; ++k) { // three bracts around the flower, each tilted out a little
+                        const double ang = 2 * kPi * k / 3 + rng.range(-0.2, 0.2);
+                        const Vec3 dir = side * std::cos(ang) + portal::cross(axis, side) * std::sin(ang);
+                        leaf(m, fc + dir * (size * 0.55), axis + dir * 0.6, dir, size * 0.75, LeafShape::Bract, col);
+                    }
+                }
+            }
+        }
+    }
+}
+
+void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t seed, const std::string& kind, const std::string& id,
+               const std::string& title, const DoorOptions& o) {
+    const portal::Surface* a = madoverse::findSurface(screens, screens.anchorSurfaceId);
+    if (!a) throw std::runtime_error("the screens have no anchor surface");
+    if (!fs::is_regular_file(o.far) || !fs::is_regular_file(o.sky)) throw std::runtime_error("door: --far and --sky must be PNG files");
+    const cv::Mat far = cv::imread(o.far.string(), cv::IMREAD_UNCHANGED), sky = cv::imread(o.sky.string(), cv::IMREAD_UNCHANGED);
+    if (far.empty() || sky.empty() || sky.cols != 2 * sky.rows) throw std::runtime_error("door: unreadable images, or a sky that is not 2:1");
+    Rng rng(seed);
+    // S is W turned down by the horizon drop (T_W_S below): build the near things in W, store them in S.
+    const double pitch = -o.horizonDrop * kPi / 180;
+    auto toS = [&](const Vec3& w) { return Vec3{w.x, w.y * std::cos(pitch) + w.z * std::sin(pitch), -w.y * std::sin(pitch) + w.z * std::cos(pitch)}; };
+    // The near things are lit like the landscape: its sun (azimuth and elevation in the render, less
+    // the render's view turn) and sky.
+    auto sunTowards = [&](double azDeg, double elDeg) {
+        const double az = (azDeg - o.farAz) * kPi / 180, el = elDeg * kPi / 180;
+        return Vec3{std::cos(el) * std::sin(az), std::sin(el), -std::cos(el) * std::cos(az)};
+    };
+    Mesh railing, plants;
+    const double reach = 1.6;
+    if (kind == "door-sea") {
+        // A slim white stone balustrade (cap, moulding, turned balusters every 16 cm, plinth) 42 to
+        // 53 cm behind the glass, a terracotta pot of geraniums on it at the left, bougainvillea from
+        // the upper right. Lit from in front by the low sun (backlit), warm sky light.
+        gBakeLight = {true, sunTowards(-11, 2.4), {1.05, 0.66, 0.38}, {1.02, 0.90, 0.84}};
+        const double top = -0.085, zFront = -0.42, zBack = -0.53, zMid = (zFront + zBack) / 2;
+        const Colour stone{0.96, 0.93, 0.87}, shade{0.88, 0.84, 0.78}, terracotta{0.84, 0.50, 0.33};
+        boxMesh(railing, {-reach, top - 0.035, zBack}, {reach, top, zFront}, stone);
+        boxMesh(railing, {-reach, top - 0.047, zBack + 0.012}, {reach, top - 0.035, zFront - 0.012}, shade);
+        boxMesh(railing, {-reach, top - 0.70, zBack}, {reach, top - 0.63, zFront}, shade);
+        const std::vector<std::pair<double, double>> profile = {{0, 0.031}, {0.05, 0.031}, {0.09, 0.023}, {0.17, 0.019}, {0.30, 0.028}, {0.45, 0.036},
+                                                                {0.57, 0.032}, {0.69, 0.020}, {0.80, 0.016}, {0.88, 0.023}, {0.95, 0.027}, {1.0, 0.027}};
+        for (double x = -reach + 0.05; x < reach; x += 0.16) latheMesh(railing, x, zMid, top - 0.63, top - 0.047, profile, 16, stone);
+        // The pot (on the cap) and the geraniums: leaves, and red flower heads on short stalks.
+        const double px = -0.25, pz = zMid, py = top;
+        latheMesh(plants, px, pz, py, py + 0.075, {{0, 0.036}, {0.08, 0.038}, {0.84, 0.048}, {0.87, 0.054}, {1.0, 0.054}}, 20, terracotta);
+        cone(plants, px, pz, py + 0.069, py + 0.071, 0.048, 0.0, 20, {0.30, 0.22, 0.16});
+        for (int k = 0; k < 24; ++k) {
+            const double ang = rng.range(0, 2 * kPi), rad = rng.range(0.0, 0.06);
+            const Vec3 p{px + rad * std::cos(ang), py + 0.075 + rng.range(0.0, 0.04), pz + rad * std::sin(ang)};
+            leaf(plants, p, {std::cos(ang) * 0.5, 1.0, std::sin(ang) * 0.5 + 0.3}, {std::cos(ang), 0.2, std::sin(ang)}, rng.range(0.015, 0.021),
+                 LeafShape::Oval, scale(Colour{0.22, 0.42, 0.16}, rng.range(0.8, 1.15)));
+        }
+        for (int f = 0; f < 6; ++f) {
+            const double ang = rng.range(0, 2 * kPi), rad = rng.range(0.0, 0.04);
+            const Vec3 base{px + rad * std::cos(ang) * 0.5, py + 0.075, pz + rad * std::sin(ang) * 0.5};
+            const Vec3 head{px + rad * std::cos(ang), py + rng.range(0.12, 0.16), pz + rad * std::sin(ang)};
+            slab(plants, base - Vec3{0.0012, 0, 0}, head - Vec3{0.0012, 0, 0}, head + Vec3{0.0012, 0, 0}, base + Vec3{0.0012, 0, 0}, 0.002, {0.25, 0.40, 0.18});
+            for (int k = 0; k < 9; ++k)
+                ball(plants, head + Vec3{rng.range(-1, 1), rng.range(-0.6, 0.8), rng.range(-1, 1)} * 0.009, rng.range(0.0045, 0.0065), 0.8,
+                     scale(Colour{0.88, 0.12, 0.16}, rng.range(0.85, 1.1)), rng);
+        }
+        branchesMesh(plants, rng, {0.30, 0.17, -0.12}, {0.08, 0.075, -0.24}, 6, 8, Branches::Bougainvillea,
+                     {{0.86, 0.13, 0.52}, {0.93, 0.25, 0.62}, {0.78, 0.10, 0.45}, {0.95, 0.38, 0.68}}, {0.24, 0.45, 0.18}, {0.36, 0.27, 0.19}, 0.0085);
+    } else {
+        // A weathered wooden lookout rail 75 to 80 cm behind the glass: a handrail over slats every
+        // 11 cm (the town below shows between them), a post right of the middle; a maple branch from
+        // the upper right. Lit by the rising sun from the left.
+        gBakeLight = {true, sunTowards(-62, 3.4), {1.0, 0.72, 0.48}, {0.92, 0.92, 1.0}};
+        const double top = -0.135, zFront = -0.75, zBack = -0.80;
+        const Colour wood{0.66, 0.54, 0.41}, slat{0.58, 0.47, 0.35};
+        boxMesh(railing, {-reach, top - 0.03, zBack}, {reach, top, zFront}, wood);
+        for (double x = -reach + 0.03; x < reach; x += 0.11) boxMesh(railing, {x - 0.0125, top - 0.9, zBack + 0.012}, {x + 0.0125, top - 0.03, zFront - 0.012}, slat);
+        for (double x : {-0.74, 0.30, 1.34}) boxMesh(railing, {x - 0.035, top - 1.0, zBack - 0.006}, {x + 0.035, top - 0.03, zFront + 0.006}, slat);
+        branchesMesh(plants, rng, {0.27, 0.18, -0.12}, {0.07, 0.085, -0.24}, 6, 9, Branches::Maple,
+                     {{0.86, 0.22, 0.10}, {0.93, 0.42, 0.10}, {0.80, 0.12, 0.08}, {0.95, 0.65, 0.18}}, {0.86, 0.30, 0.10}, {0.35, 0.24, 0.16}, 0.0075);
+    }
+    gBakeLight = {};
+    // Store the near things in S.
+    for (Mesh* m : {&railing, &plants})
+        for (size_t i = 0; i + 2 < m->data.positions.size(); i += 3) {
+            const Vec3 q = toS({m->data.positions[i], m->data.positions[i + 1], m->data.positions[i + 2]});
+            m->data.positions[i] = float(q.x), m->data.positions[i + 1] = float(q.y), m->data.positions[i + 2] = float(q.z);
+        }
+    // The far landscape: a plate 1.5 km away facing where the render looked, and the sky behind.
+    // The landscapes are rendered turned to what they show (--view-turn, the sky too), so the plate
+    // faces straight ahead at the render's elevation.
+    const double D = 1500, az = 0.0, el = o.farEl * kPi / 180;
+    auto turn = [&](Vec3 v) { // up by the elevation, then right by the azimuth (the renderer's view turn)
+        v = {v.x, v.y * std::cos(el) + v.z * std::sin(el), -v.y * std::sin(el) + v.z * std::cos(el)};
+        return Vec3{v.x * std::cos(az) - v.z * std::sin(az), v.y, v.x * std::sin(az) + v.z * std::cos(az)};
+    };
+    const double hw = D * std::tan(o.farHfov * kPi / 360), hh = hw * double(far.rows) / double(far.cols);
+    const Vec3 c = turn({0, 0, -D}), r = turn({1, 0, 0}), u = turn({0, 1, 0});
+    auto v3 = [](const Vec3& p) {
+        std::ostringstream t;
+        t << std::setprecision(10) << '[' << p.x << ',' << p.y << ',' << p.z << ']';
+        return t.str();
+    };
+    // The plate's border fades out (straight alpha over 6 % of its size) into the sky, which shows the
+    // same landscape from the same eye: no hard edge where an oblique look passes the plate.
+    cv::Mat feathered;
+    {
+        cv::Mat bgr = far.channels() == 4 ? far : cv::Mat();
+        if (far.channels() == 3) cv::cvtColor(far, feathered, cv::COLOR_BGR2BGRA);
+        else if (far.channels() == 4) feathered = bgr.clone();
+        else throw std::runtime_error("door: --far must be a colour PNG");
+        const double band = 0.06;
+        for (int y = 0; y < feathered.rows; ++y)
+            for (int x = 0; x < feathered.cols; ++x) {
+                const double fx = std::min(x + 0.5, feathered.cols - x - 0.5) / (band * feathered.cols);
+                const double fy = std::min(y + 0.5, feathered.rows - y - 0.5) / (band * feathered.rows);
+                const double w = smoothstep(0.0, 1.0, std::min(1.0, std::min(fx, fy)));
+                feathered.at<cv::Vec4b>(y, x)[3] = uint8_t(std::lround(255 * w));
+            }
+    }
+    const fs::path featheredPath = out.parent_path() / (out.filename().string() + ".far.png");
+    fs::create_directories(out.parent_path());
+    cv::imwrite(featheredPath.string(), feathered);
+    DoorExtras door;
+    door.pitchDeg = -o.horizonDrop;
+    door.files = {{featheredPath, "media/far.png"}, {o.sky, "media/sky.png"}};
+    door.assets = "\n {\"id\":\"sky\",\"kind\":\"image\",\"path\":\"media/sky.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"},"
+                  "\n {\"id\":\"far\",\"kind\":\"image\",\"path\":\"media/far.png\",\"transfer\":\"srgb\",\"alpha\":\"straight\"}\n";
+    door.nodes = " {\"id\":\"sky\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"sky\"},\n"
+                 " {\"id\":\"far\",\"geometry\":\"plane\",\"asset_id\":\"far\",\"corners_m\":{\"bottom_left\":" + v3(c - r * hw - u * hh) +
+                 ",\"bottom_right\":" + v3(c + r * hw - u * hh) + ",\"top_left\":" + v3(c - r * hw + u * hh) + "},\"opaque\":false}";
+    std::ostringstream prov;
+    prov << "{\"origin\":\"authored\",\"tool\":\"madoverse-render-landscape\",\"scene\":\"" << o.landscape
+         << "\",\"license\":\"CC0-1.0\",\"far_hfov_deg\":" << o.farHfov << ",\"far_turn_deg\":[" << o.farAz << ',' << o.farEl << "]}";
+    door.provenance = prov.str();
+    const size_t total = writePack(screens, out, id, title, 0, seed, kind, {{"railing", &railing}, {"plants", &plants}}, &door);
+    fs::remove(featheredPath);
+    std::cout << out.string() << ": " << kind << ", " << total << " triangles, far " << far.cols << 'x' << far.rows << " (hfov " << o.farHfov
+              << "), sky " << sky.cols << 'x' << sky.rows << ", horizon " << o.horizonDrop << " degrees down\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     std::string screensPath, output, library, id, title, kind = "island";
     uint64_t seed = 7;
     double depth = 0.34, tilt = 0, islandDepth = 0.10;
+    DoorOptions door;
     try {
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i];
             if (key == "--help" || key == "-h") {
-                std::cout << "usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T]\n";
+                std::cout << "usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME]\n";
                 return 0;
             }
             if (i + 1 >= argc) throw std::runtime_error("missing value for " + key);
@@ -944,26 +1242,39 @@ int main(int argc, char** argv) {
             else if (key == "--tilt-deg") tilt = std::stod(value);
             else if (key == "--kind") kind = value;
             else if (key == "--island-z") islandDepth = std::stod(value);
+            else if (key == "--far") door.far = value;
+            else if (key == "--sky") door.sky = value;
+            else if (key == "--far-hfov") door.farHfov = std::stod(value);
+            else if (key == "--far-turn") {
+                if (std::sscanf(value.c_str(), "%lf,%lf", &door.farAz, &door.farEl) != 2) throw std::runtime_error("--far-turn takes AZIMUTH,ELEVATION");
+            } else if (key == "--horizon-drop") door.horizonDrop = std::stod(value);
+            else if (key == "--landscape") door.landscape = value;
             else if (key == "--id") id = value;
             else if (key == "--title") title = value;
             else throw std::runtime_error("unknown option " + key);
         }
         if (screensPath.empty() || output.empty() == library.empty())
-            throw std::runtime_error("usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T]");
+            throw std::runtime_error("usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME]");
         if (!(depth >= 0.15 && depth <= 1.0)) throw std::runtime_error("--depth-m must be 0.15..1.0");
         if (!(tilt >= -10 && tilt <= 45)) throw std::runtime_error("--tilt-deg must be -10..45");
-        if (kind != "island" && kind != "space" && kind != "aquarium") throw std::runtime_error("--kind must be island, space or aquarium");
+        const bool doorKind = kind == "door-fuji" || kind == "door-sea";
+        if (kind != "island" && kind != "space" && kind != "aquarium" && !doorKind)
+            throw std::runtime_error("--kind must be island, space, aquarium, door-fuji or door-sea");
+        if (doorKind && (door.far.empty() || door.sky.empty())) throw std::runtime_error("--kind door-* needs --far PNG and --sky PNG (madoverse-render-landscape)");
+        if (!(door.horizonDrop >= -20 && door.horizonDrop <= 20) || !(door.farHfov > 10 && door.farHfov < 170)) throw std::runtime_error("--horizon-drop -20..20, --far-hfov 10..170");
         if (!(islandDepth >= 0.06 && islandDepth <= depth - 0.08)) throw std::runtime_error("--island-z must be 0.06..depth-0.08 m");
-        if (id.empty()) id = "miniature_" + kind;
+        if (id.empty()) id = doorKind ? (kind == "door-fuji" ? "door_fuji" : "door_sea") : "miniature_" + kind;
         if (title.empty()) {
             std::ostringstream o;
-            o << (kind == "island" ? "ミニチュアの島の町" : kind == "space" ? "ミニチュアの宇宙" : "ミニチュアの水槽") << "（画面の傾き" << tilt << "°）";
+            if (doorKind) o << (kind == "door-fuji" ? "どこでもドア：富士山の夜明け" : "どこでもドア：地中海のバルコニー");
+            else o << (kind == "island" ? "ミニチュアの島の町" : kind == "space" ? "ミニチュアの宇宙" : "ミニチュアの水槽") << "（画面の傾き" << tilt << "°）";
             title = o.str();
         }
         const fs::path out = output.empty() ? fs::path(library) / id / "1" : fs::path(output);
         const madoverse::Screens screens = madoverse::loadScreens(screensPath);
         if (kind == "island") build(screens, fs::absolute(out), seed, depth, tilt, id, title, islandDepth);
         else if (kind == "space") buildSpace(screens, fs::absolute(out), seed, depth, tilt, id, title);
+        else if (doorKind) buildDoor(screens, fs::absolute(out), seed, kind, id, title, door);
         else buildAquarium(screens, fs::absolute(out), seed, depth, tilt, id, title);
     } catch (const std::exception& e) {
         std::cerr << "madoverse-make-miniature: " << e.what() << "\n";

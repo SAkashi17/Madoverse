@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "world_units": "meters",
+  "calibration_status": "sample",
+  "world_anchor_surface_id": "A",
+  "reference_eye_world_m": [
+    0.0,
+    0.0,
+    0.5
+  ],
+  "min_eye_distance_m": 0.05,
+  "required_surface_ids": [
+    "A"
+  ],
+  "observation_volume_m": {
+    "min_m": [
+      -0.5,
+      -0.3,
+      0.2
+    ],
+    "max_m": [
+      0.5,
+      0.4,
+      1.2
+    ]
+  },
+  "adjacency_tolerance_m": 0.005,
+  "surfaces": [
+    {
+      "id": "A",
+      "bottom_left_m": [
+        -0.1512,
+        -0.0982,
+        0.0
+      ],
+      "bottom_right_m": [
+        0.1512,
+        -0.0982,
+        0.0
+      ],
+      "top_left_m": [
+        -0.1512,
+        0.0982,
+        0.0
+      ],
+      "output_size_px": [
+        1512,
+        982
+      ],
+      "enabled": true
+    }
+  ],
+  "adjacency": []
+}

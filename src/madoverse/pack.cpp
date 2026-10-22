@@ -146,7 +146,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     if (!root.isObject()) bad("manifest", "expected an object");
     allowKeys(root, "manifest",
               {"schema_version", "id", "version", "title", "representation", "depth_level", "origin", "world_units", "T_W_S", "source_camera",
-               "supported_eye_volume", "eye_z_mode", "screen_tilt_deg", "timeline", "assets", "nodes", "quality", "provenance_file", "motion_file",
+               "supported_eye_volume", "eye_z_mode", "screen_tilt_deg", "turn_with_lid", "timeline", "assets", "nodes", "quality", "provenance_file", "motion_file",
                "sound_file"});
     PackManifest p;
     p.directory = directory;
@@ -171,6 +171,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         p.screenTiltDeg = real(*t, "screen_tilt_deg");
         if (!(p.screenTiltDeg >= -30 && p.screenTiltDeg <= 60)) bad("screen_tilt_deg", "must be -30..60");
     }
+    if (const Json* t = root.find("turn_with_lid")) p.turnWithLid = flag(*t, "turn_with_lid");
     const std::map<std::string, std::string> level{
         {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"layered_scene_image", "D2"}, {"world_scene", "D3"}};
     if (level.at(p.representation) != p.depthLevel)

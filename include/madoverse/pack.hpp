@@ -62,6 +62,7 @@ struct PackManifest {
     EyeBox supportedEyeVolume{};
     std::optional<std::string> eyeZMode; // fixed | smoothed | tracked (SPEC 6.4, 10.6); unset: from the geometry
     double screenTiltDeg = 0;         // how far back the anchor screen leaned for T_W_S (0: upright; runtime screen_tilt)
+    bool turnWithLid = true;          // false: never turned for the lid (a Door-mode landscape, drawn as through an upright window)
     bool hasTimeline = false;
     int64_t durationNs = 0;
     bool loop = true, loopTrimLastFrame = false;

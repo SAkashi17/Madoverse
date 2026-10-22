@@ -67,7 +67,7 @@ APP_SRC = src/main.cpp src/geometry/geometry.cpp src/geometry/config.cpp $(TRACK
 
 ifeq ($(UNAME_S),Darwin)
 # The predecessor app (build/portal, the frozen path tracer) is not ported to macOS.
-all: build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import build/madoverse-eye-tune build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-make-window-lab build/madoverse-lid-angle build/madoverse-video-track
+all: build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import build/madoverse-eye-tune build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-make-window-lab build/madoverse-lid-angle build/madoverse-video-track build/madoverse-render-landscape
 
 # The lid (hinge) angle sensor, read-only (docs/madoverse/macos-port.md, chapter 5).
 build/madoverse-lid-angle: src/madoverse/lid_angle_main.cpp src/madoverse/lid_angle.cpp include/madoverse/lid_angle.hpp | build
@@ -180,6 +180,10 @@ build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp src/madoverse
 
 # The synthesized starter sound library (M10, SPEC 5.9): madoverse-make-sounds DIR.
 # The peeking-mode prototype (SPEC 20.2): a procedural miniature island town behind surface A.
+# The procedural landscapes of the Door-mode samples (scenes/landscapes/, CC0): rendered offline on the GPU.
+build/madoverse-render-landscape: src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp include/madoverse/gl.hpp include/madoverse/gl_context.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
 build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 

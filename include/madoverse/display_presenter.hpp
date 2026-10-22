@@ -28,9 +28,11 @@ public:
     DisplayPresenter& operator=(const DisplayPresenter&) = delete;
 
     // Render thread: show the default framebuffer of this context (macOS: a double-buffered
-    // CGLContextObj) full screen below the notch on the built-in display, synchronised to the
-    // display refresh. Throws when there is no built-in display.
-    Info attach(void* nativeContext);
+    // CGLContextObj) full screen on the built-in display, synchronised to the display refresh:
+    // the whole panel (with the notch band) or the part below the notch, whichever is nearer in
+    // shape to surfaceAspect (the anchor surface's width / height; 0: the whole panel). Throws when
+    // there is no built-in display.
+    Info attach(void* nativeContext, double surfaceAspect = 0);
     // Render thread: put what was drawn on the screen (waits for the display refresh).
     void flush();
 

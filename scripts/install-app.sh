@@ -31,9 +31,9 @@ import sys
 root, config = Path(sys.argv[1]), Path(sys.argv[2])
 cal, models = root / 'local/mac-calibration', root / 'local/models'
 files = {
-    '--screens': root / 'config/sample/madoverse/screens-mbp14.json',
+    '--screens': root / 'config/sample/madoverse/screens-mbp14-full.json',  # the whole panel, with the notch band
     '--runtime': cal / 'runtime-present.json',
-    '--cameras': cal / 'cameras-mesh.json',
+    '--cameras': cal / 'cameras-mesh-full.json',
     '--tracking-config': cal / 'tracking-runtime.json',
     '--viewer': cal / 'viewer.json',
     '--model': models / 'face_detection_yunet_2023mar.onnx',

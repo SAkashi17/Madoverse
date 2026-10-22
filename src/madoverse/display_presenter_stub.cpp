@@ -14,7 +14,7 @@ DisplayPresenter::~DisplayPresenter() = default;
 int DisplayPresenter::run(const std::function<int(DisplayPresenter&)>&) {
     throw std::runtime_error("--present (the Window's own display) is macOS only; use --serve and a browser");
 }
-DisplayPresenter::Info DisplayPresenter::attach(void*) { throw std::runtime_error("--present is macOS only"); }
+DisplayPresenter::Info DisplayPresenter::attach(void*, double) { throw std::runtime_error("--present is macOS only"); }
 void DisplayPresenter::flush() {}
 void DisplayPresenter::alert(const std::string& title, const std::string& message) { std::cerr << title << ": " << message << "\n"; }
 

@@ -43,6 +43,7 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 | `origin` | 文字列 | ○ | `authored`、`imported`、`generated` |
 | `world_units` | 文字列 | ○ | `meters` |
 | `T_W_S` | 4×4数値 | | 行優先。素材座標SからWへ。回転×一様な縮尺＋平行移動、最終行 `[0,0,0,1]`、鏡像不可。既定は単位行列 |
+| `turn_with_lid` | 真偽 | | 既定true。falseは、蓋の角度（実行設定 `screen_tilt`）で景色を回さない。どこでもドアモードの遠い風景は、立てた窓から見るように描く（地平線を眼の高さに。2026-10-22） |
 | `screen_tilt_deg` | 数値 | | `T_W_S` を作ったときに基準の画面が後ろへ傾いていた角度（垂直から、−30〜60°）。既定0＝垂直。実行設定 `screen_tilt` が `lid_sensor`（または数値）のとき、Windowはその差だけ景色を基準の画面の水平な中心線のまわりに回す（水平な景色を、蓋を動かしても水平に保つ、2026-10-22） |
 | `source_camera` | オブジェクト | | `hfov_deg`（0〜180）、`hfov_source`（`metadata`・`user`・`specified`・`estimated`・`measured`） |
 | `supported_eye_volume` | オブジェクト | ○ | `min_m`・`max_m`（Wの直方体、各軸 min < max） |

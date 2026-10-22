@@ -311,7 +311,20 @@ make install-app      # build/Madoverse.app を作り、~/Applications に入れ
   景色は前回のもの（実行設定 `startup_scene`）。Escで終了、N/Pで景色、Rで顔合わせのやり直し、スペースで顔合わせの省略。
 - 出力は `~/Library/Logs/Madoverse/madoverse-window.log`、起動の失敗は日本語のメッセージボックスで出す。
 - 署名はアドホック（`codesign -s -`）。カメラの許可はアプリ自身（`local.madoverse.window`）に付き、作り直すと署名が変わるので再び確認されることがある。
+- 全画面（2026-10-22、利用者「画面の上部に余白が残らない全画面に。ノッチは気にしなくていい」）：表示は、画面の設定の縦横比に近い方
+  （画面全体＝ノッチの帯を含む、またはノッチの下）を選ぶ。アプリは `screens-mbp14-full.json`（302.4×196.4 mm、中心が3.2 mm上）と
+  `local/mac-calibration/cameras-mesh-full.json`（カメラの `T_W_C` を3.2 mm下げた `tracking-half-mesh-full.yml`、較正の世代3）を使う。
+  ミニチュアはこの画面で作り直す（箱の天井が新しい上端に合う）。
 - Webの部品（`/control` など）はビルド時のリポジトリの場所から読む（`PORTAL_RESOURCE_ROOT`）。リポジトリを動かしたら作り直す。アイコンは未定（利用者、あとでデザインを考える）。
+
+### どこでもドアモード（2026-10-23、利用者「風景がめっちゃ遠くにあるように」「手すりだけ覗き込みモードと同じ挙動に」「地中海のバルコニーも」）
+
+- ライブラリ `local/mac-library` に `door_fuji`（夜明けの富士、木の展望柵ともみじ）と `door_sea`（夕暮れの地中海の港町、白い石の欄干・ゼラニウムの鉢・ブーゲンビリア）。
+  窓ではN／Pで切り替える。各約48 MB（遠景7680×4320と空4096×2048のPNG）。
+- 遠景は `scenes/landscapes/`（GLSL、CC0）を `build/madoverse-render-landscape` で描いたもの。作り方は [scenes/landscapes/README.md](../../scenes/landscapes/README.md)。
+  Apple M3で富士は約1分、地中海は約2分半（8サンプル）。
+- 検証：`madoverse-window --validate-pack`（`screens-mbp14-full.json`）で2つとも指摘なし。見え方の確認は `--render-preview` の画像だけ（ソフト上の確認。実機で頭を動かした見え方は利用者の確認待ち）。
+- Macの空きは約9 GB（2026-10-23）。大きな描画や取込の前に確かめる。
 
 ### 残り
 

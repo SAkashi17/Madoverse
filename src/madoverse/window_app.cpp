@@ -1412,6 +1412,7 @@ struct WindowApp::Impl {
             // runtime screen_tilt: the scene turns by the lid's tilt minus the tilt it was made for.
             const double made = activePack ? activePack->screenTiltDeg : 0;
             double tilt = made;
+            const bool turns = !activePack || activePack->turnWithLid;
             if (runtime.screenTilt == "fixed") tilt = runtime.screenTiltFixedDeg;
             else if (runtime.screenTilt == "lid_sensor") {
                 if (!lidTried) {
@@ -1423,8 +1424,8 @@ struct WindowApp::Impl {
                     tilt = std::clamp(lidMonitor->angleDeg() - 90, -30.0, 60.0);
             }
             screenTiltNow.store(tilt);
-            sceneTurnNow.store(tilt - made);
-            family.sceneTurnRad = (tilt - made) * M_PI / 180;
+            sceneTurnNow.store(turns ? tilt - made : 0.0);
+            family.sceneTurnRad = turns ? (tilt - made) * M_PI / 180 : 0.0;
             if (const portal::Surface* a = findSurface(screens, screens.anchorSurfaceId)) family.sceneTurnPivot = (a->b + a->c) * 0.5;
         }
         updateGrab(now, family);
@@ -2130,7 +2131,9 @@ struct WindowApp::Impl {
         renderer->setBufferPool(pool);
         renderer->configure(screens, surfaceSetGeneration);
         if (options.presenter) {
-            presentInfo = options.presenter->attach(renderer->nativeContext());
+            const portal::Surface* anchor = findSurface(screens, screens.anchorSurfaceId);
+            presentInfo = options.presenter->attach(renderer->nativeContext(),
+                                                   anchor ? portal::length(anchor->b - anchor->a) / portal::length(anchor->c - anchor->a) : 0);
             publishEvery = std::max<uint64_t>(1, uint64_t(std::llround(presentInfo.refreshHz / runtime.renderTargetHz)));
             std::cout << "madoverse-window: showing surface " << screens.anchorSurfaceId << " on the built-in display, "
                       << presentInfo.drawableWidth << "x" << presentInfo.drawableHeight << " px at " << presentInfo.refreshHz
