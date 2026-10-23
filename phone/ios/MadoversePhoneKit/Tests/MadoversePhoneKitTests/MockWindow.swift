@@ -8,7 +8,7 @@ import Security
 @testable import MadoversePhoneKit
 
 /// A self-signed P-256 identity made with the system's openssl in a temporary directory and imported in memory only.
-struct TestIdentity {
+struct TestIdentity: @unchecked Sendable { // SecIdentity is an immutable CF object
     let identity: SecIdentity
     let fingerprint: String
 
@@ -75,7 +75,9 @@ final class MockWindow: @unchecked Sendable {
     private var tokens = Set<String>()
     private var busy = false
     private var active: NWConnection?
-    private var greeted = Set<ObjectIdentifier>()
+    private var connections: [Int: NWConnection] = [:]
+    private var nextConnectionID = 0
+    private var greeted = Set<Int>()
     private var markerIDs = [0, 1, 2, 3]
 
     init(identity: TestIdentity) {
@@ -117,7 +119,8 @@ final class MockWindow: @unchecked Sendable {
 
     func stop() {
         queue.sync {
-            active?.cancel()
+            for conn in connections.values { conn.cancel() }
+            connections.removeAll()
             active = nil
             listener?.cancel()
         }
@@ -166,17 +169,20 @@ final class MockWindow: @unchecked Sendable {
 
     private func accept(_ conn: NWConnection) {
         accepted += 1
+        let id = nextConnectionID
+        nextConnectionID += 1
+        connections[id] = conn
         conn.stateUpdateHandler = { _ in }
         conn.start(queue: queue)
-        receive(on: conn)
+        receive(on: conn, id: id)
     }
 
-    private func receive(on conn: NWConnection) {
+    private func receive(on conn: NWConnection, id: Int) {
         conn.receiveMessage { [weak self] data, context, _, error in
             guard let self else { return }
-            if error != nil { self.ended(conn); return }
+            if error != nil { self.ended(conn, id: id); return }
             guard let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata else {
-                if data == nil { self.ended(conn) }
+                if data == nil { self.ended(conn, id: id) }
                 return
             }
             switch metadata.opcode {
@@ -186,25 +192,26 @@ final class MockWindow: @unchecked Sendable {
                 case .protocolCode(let d): self.closeCodesFromPhone.append(d.rawValue)
                 @unknown default: break
                 }
-                self.ended(conn)
+                self.ended(conn, id: id)
                 return
             case .binary:
                 self.violations.append("binary frame")
             case .text:
-                self.handle(data ?? Data(), from: conn)
+                self.handle(data ?? Data(), from: conn, id: id)
             default:
                 break
             }
-            self.receive(on: conn)
+            self.receive(on: conn, id: id)
         }
     }
 
-    private func ended(_ conn: NWConnection) {
+    private func ended(_ conn: NWConnection, id: Int) {
         if active === conn { active = nil }
+        connections[id] = nil
         conn.cancel()
     }
 
-    private func handle(_ data: Data, from conn: NWConnection) {
+    private func handle(_ data: Data, from conn: NWConnection, id: Int) {
         let now = HostClock.seconds()
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             violations.append("not a JSON object")
@@ -213,7 +220,6 @@ final class MockWindow: @unchecked Sendable {
         let type = object["type"] as? String ?? "?"
         violations.append(contentsOf: Self.check(object, bytes: data.count).map { "\(type): \($0)" })
         received.append(Received(type: type, object: object, bytes: data.count, time: now))
-        let id = ObjectIdentifier(conn)
         if !greeted.contains(id) {
             guard type == "hello" else {
                 violations.append("\(type) before hello")
@@ -229,7 +235,8 @@ final class MockWindow: @unchecked Sendable {
         case "ping":
             let seq = object["seq"] as? Int ?? -1
             let t = (object["t_phone_ns"] as? NSNumber)?.int64Value ?? 0
-            Self.sendText("{\"v\":1,\"type\":\"pong\",\"seq\":\(seq),\"t_phone_ns\":\(t),\"t_window_ns\":\(HostClock.nowNs())}", on: conn)
+            let tw = HostClock.nowNs()
+            Self.sendText("{\"v\":1,\"type\":\"pong\",\"seq\":\(seq),\"t_phone_ns\":\(t),\"t_window_ns\":\(tw),\"t_window_rx_ns\":\(Int64(now * 1e9)),\"t_window_tx_ns\":\(tw)}", on: conn)
         default:
             break
         }
@@ -324,8 +331,14 @@ final class MockWindow: @unchecked Sendable {
                 }
             } else { problems.append("markers") }
         case "ping":
-            keys(o, ["v", "type", "seq", "t_phone_ns"], "ping")
+            keys(o, o["last_pong"] == nil ? ["v", "type", "seq", "t_phone_ns"] : ["v", "type", "seq", "t_phone_ns", "last_pong"], "ping")
             if !isInt(o["seq"]) || !isInt(o["t_phone_ns"]) { problems.append("ping fields") }
+            if let last = o["last_pong"] {
+                if let l = last as? [String: Any] {
+                    keys(l, ["seq", "t_phone_rx_ns"], "last_pong")
+                    if !isInt(l["seq"]) || !isInt(l["t_phone_rx_ns"]) { problems.append("last_pong fields") }
+                } else { problems.append("last_pong") }
+            }
         default:
             problems.append("unknown type")
         }

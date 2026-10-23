@@ -72,8 +72,13 @@ final class ProtocolTests: XCTestCase {
     }
 
     func testPing() throws {
-        let data = try OutgoingMessage.ping(seq: 3, phoneTimeNs: 99).encoded()
-        XCTAssertEqual(String(decoding: data, as: UTF8.self), "{\"v\":1,\"type\":\"ping\",\"seq\":3,\"t_phone_ns\":99}")
+        let first = try OutgoingMessage.ping(seq: 0, phoneTimeNs: 99, lastPong: nil).encoded()
+        XCTAssertEqual(String(decoding: first, as: UTF8.self), "{\"v\":1,\"type\":\"ping\",\"seq\":0,\"t_phone_ns\":99}")
+        let data = try OutgoingMessage.ping(seq: 3, phoneTimeNs: 99, lastPong: LastPong(seq: 2, phoneReceiveNs: 98)).encoded()
+        XCTAssertEqual(String(decoding: data, as: UTF8.self),
+                       "{\"v\":1,\"type\":\"ping\",\"seq\":3,\"t_phone_ns\":99,\"last_pong\":{\"seq\":2,\"t_phone_rx_ns\":98}}")
+        XCTAssertEqual(MockWindow.check(try object(data), bytes: data.count), [])
+        XCTAssertEqual(MockWindow.check(try object(first), bytes: first.count), [])
     }
 
     func testSelectionKeepsKnownIDsThenLargest() {
@@ -103,7 +108,7 @@ final class ProtocolTests: XCTestCase {
              .cleared(Cleared(figureID: "drop", label: "雫", figuresCleared: 2, figuresTotal: 3))),
             ("{\"v\":1,\"type\":\"notice\",\"code\":\"phone_lost\",\"text\":\"箱のまわりの印をスマートフォンで映してください\"}",
              .notice(Notice(code: "phone_lost", text: "箱のまわりの印をスマートフォンで映してください"))),
-            ("{\"v\":1,\"type\":\"pong\",\"seq\":7,\"t_phone_ns\":123456789012345678,\"t_window_ns\":987654321}",
+            ("{\"v\":1,\"type\":\"pong\",\"seq\":7,\"t_phone_ns\":123456789012345678,\"t_window_ns\":987654321,\"t_window_rx_ns\":987654000,\"t_window_tx_ns\":987654321}",
              .pong(Pong(seq: 7, phoneTimeNs: 123_456_789_012_345_678, windowTimeNs: 987_654_321))),
         ]
         for (text, expected) in cases {

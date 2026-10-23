@@ -51,10 +51,21 @@ public struct Hello: Equatable, Sendable {
     }
 }
 
+/// The last `pong` the phone received and when (the phone's clock): the Window's t4 for the round trip and clock offset.
+public struct LastPong: Equatable, Sendable {
+    public var seq: UInt64
+    public var phoneReceiveNs: Int64
+
+    public init(seq: UInt64, phoneReceiveNs: Int64) {
+        self.seq = seq
+        self.phoneReceiveNs = phoneReceiveNs
+    }
+}
+
 public enum OutgoingMessage: Equatable, Sendable {
     case hello(Hello)
     case markers(seq: UInt64, frame: MarkerFrame)
-    case ping(seq: UInt64, phoneTimeNs: Int64)
+    case ping(seq: UInt64, phoneTimeNs: Int64, lastPong: LastPong?)
 }
 
 public enum EncodeError: Error, Equatable {
@@ -110,10 +121,13 @@ extension OutgoingMessage {
             list += "]"
             w.raw(list)
             w.end()
-        case .ping(let seq, let phoneTimeNs):
+        case .ping(let seq, let phoneTimeNs, let lastPong):
             w.begin(type: "ping")
             w.key("seq"); w.raw(String(seq))
             w.key("t_phone_ns"); w.raw(String(phoneTimeNs))
+            if let lastPong {
+                w.key("last_pong"); w.raw("{\"seq\":\(lastPong.seq),\"t_phone_rx_ns\":\(lastPong.phoneReceiveNs)}")
+            }
             w.end()
         }
         let data = Data(w.text.utf8)

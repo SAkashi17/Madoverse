@@ -66,6 +66,8 @@ public final class PhoneLink: @unchecked Sendable {
         /// More unfinished sends than this and new `markers` are dropped instead of queued (latest wins).
         public var maxPendingSends = 2
         public var maxProtocolErrors = 3
+        /// A connection that stays without a protocol error this long clears the count of errors.
+        public var protocolErrorsForgetAfter: Double = 10
         public var backoff = Backoff()
 
         public init() {}
@@ -112,6 +114,8 @@ public final class PhoneLink: @unchecked Sendable {
     private var pingSeq: UInt64 = 0
     private var pendingSends = 0
     private var lastReceive = 0.0
+    private var connectedAt = 0.0
+    private var lastPong: LastPong?
     private var markerLimiter = SlidingWindowLimiter(limit: PhoneProtocol.maxMarkersMessagesPerSecond)
     private var sendLimiter = SlidingWindowLimiter(limit: PhoneProtocol.maxSentMessagesPerSecond)
     private var receiveLimiter = SlidingWindowLimiter(limit: PhoneProtocol.windowMessagesPerSecond)
@@ -299,7 +303,8 @@ public final class PhoneLink: @unchecked Sendable {
     }
 
     private func received(_ data: Data) {
-        let now = HostClock.seconds()
+        let receivedNs = HostClock.nowNs()
+        let now = Double(receivedNs) / 1e9
         lastReceive = now
         guard receiveLimiter.allow(now: now) else {
             violation("more than \(PhoneProtocol.windowMessagesPerSecond) messages a second")
@@ -325,7 +330,8 @@ public final class PhoneLink: @unchecked Sendable {
             violation("second welcome")
             return
         case .pong(let pong):
-            stats.roundTripMs = Double(HostClock.nowNs() - pong.phoneTimeNs) / 1e6
+            stats.roundTripMs = Double(receivedNs - pong.phoneTimeNs) / 1e6
+            lastPong = LastPong(seq: pong.seq, phoneReceiveNs: receivedNs)
         default:
             break
         }
@@ -355,10 +361,11 @@ public final class PhoneLink: @unchecked Sendable {
             return
         }
         welcomed = true
+        connectedAt = HostClock.seconds()
         backoff.reset()
-        protocolErrors = 0
         frameSeq = 0
         pingSeq = 0
+        lastPong = nil
         dictionary = welcome.dictionary
         knownIDs = Set(welcome.markerIDs)
         markerLimiter.reset()
@@ -468,11 +475,15 @@ public final class PhoneLink: @unchecked Sendable {
         let gen = generation
         timer.setEventHandler { [weak self] in
             guard let self, gen == self.generation, self.welcomed else { return }
-            if HostClock.seconds() - self.lastReceive > self.configuration.silenceTimeout {
+            let now = HostClock.seconds()
+            if now - self.lastReceive > self.configuration.silenceTimeout {
                 self.retry("no answer from the Window")
                 return
             }
-            _ = self.transmit(.ping(seq: self.pingSeq, phoneTimeNs: HostClock.nowNs()), isMarkers: false)
+            if self.protocolErrors > 0, now - self.connectedAt > self.configuration.protocolErrorsForgetAfter {
+                self.protocolErrors = 0
+            }
+            _ = self.transmit(.ping(seq: self.pingSeq, phoneTimeNs: HostClock.nowNs(), lastPong: self.lastPong), isMarkers: false)
             self.pingSeq += 1
             self.stats.markersPerSecond = self.markersThisSecond
             self.markersThisSecond = 0
