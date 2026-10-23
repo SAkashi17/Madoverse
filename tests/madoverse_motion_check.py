@@ -95,7 +95,7 @@ class Motion(unittest.TestCase):
         motion_schema = json.loads((ROOT / "schemas" / "motion.schema.json").read_text())
         by_type = {e["properties"]["type"]["const"]: e for e in motion_schema["properties"]["effects"]["items"]["oneOf"]}
         self.assertEqual(set(by_type), {"sky_drift", "cloud_shadow", "water_ripple", "foliage_sway", "mist", "particles", "light_drift", "video_patch",
-                                        "glass_drops"})
+                                        "glass_drops", "glow"})
         seen = set()
         for pack in ("motion_loop", "rain_lab"):
             motion = json.loads((self.library / pack / "1" / "motion.json").read_text())
@@ -106,7 +106,8 @@ class Motion(unittest.TestCase):
                 self.assertTrue(set(effect) <= set(entry["properties"]), effect)
                 self.assertTrue(set(entry["required"]) <= set(effect), effect)
                 seen.add(effect["type"])
-        self.assertEqual(seen, set(by_type), "motion_loop and rain_lab use every type")
+        # glow (M15, the trick-art game) is checked by madoverse-trick-judge-test and madoverse_trick_check.py.
+        self.assertEqual(seen, set(by_type) - {"glow"}, "motion_loop and rain_lab use every type but glow")
 
     def test_t56_validate_with_motion_phases(self):
         for pack in ("motion_lab", "motion_loop", "rain_lab"):

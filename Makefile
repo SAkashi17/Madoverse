@@ -171,6 +171,9 @@ MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o bui
 # What madoverse-test builds only on macOS (the app's icon tool).
 MADOVERSE_MAC_TEST_BIN = build/madoverse-make-icon
 endif
+# The trick-art game (M15, SPEC 6.10): trick.json, its checks, the judge and the pack's game in W.
+MADOVERSE_TRICK_SRC = src/madoverse/trick.cpp src/madoverse/trick_judge.cpp src/madoverse/trick_pack.cpp
+MADOVERSE_WINDOW_SRC += $(MADOVERSE_TRICK_SRC)
 build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) src/madoverse/scene_gl.hpp build/miniaudio.o build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(OPENSSL_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(OPENSSL_LIBS) $(MINIAUDIO_LIBS) build/cgltf.o
 
@@ -246,8 +249,8 @@ build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp src/madoverse
 build/madoverse-render-landscape: src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp include/madoverse/gl.hpp include/madoverse/gl_context.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
-	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/procedural_mesh.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/procedural_mesh.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 # The stereo mode's floating island and trick-art figures (M15, docs/madoverse/stereo-island.md), the
 # phone-camera view put together from three rendered screens, and the checks of trick.json.
@@ -257,6 +260,10 @@ build/madoverse-make-island: src/madoverse/island_main.cpp $(MADOVERSE_ISLAND_SR
 
 build/madoverse-phone-view: src/madoverse/phone_view_main.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/phone_view_main.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+
+# The judge (T63), the cues of motion.json and sound.json, the pack check of the game and the progress file.
+build/madoverse-trick-judge-test: tests/madoverse_trick_judge_test.cpp $(MADOVERSE_TRICK_SRC) src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_trick_judge_test.cpp $(MADOVERSE_TRICK_SRC) src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 build/madoverse-trick-test: tests/madoverse_trick_test.cpp $(MADOVERSE_ISLAND_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_trick_test.cpp $(MADOVERSE_ISLAND_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
@@ -286,7 +293,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-make-markers build/madoverse-phone-test build/madoverse-phone-mock
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-marker-pose-test
@@ -297,6 +304,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	./build/madoverse-sound-test
 	./build/madoverse-pack-test
 	./build/madoverse-trick-test
+	./build/madoverse-trick-judge-test
 	./build/madoverse-app-strip-test
 	$(GL_TEST_ENV) ./build/madoverse-render-test
 	$(GL_TEST_ENV) ./build/madoverse-scene-test
@@ -311,6 +319,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_sound_check.py
 	$(PYTHON) tests/madoverse_miniature_check.py
 	$(PYTHON) tests/madoverse_island_check.py
+	$(PYTHON) tests/madoverse_trick_check.py
 	$(PYTHON) tests/madoverse_modes_check.py
 	$(PYTHON) tests/madoverse_markers_check.py
 	$(PYTHON) tests/madoverse_phone_check.py

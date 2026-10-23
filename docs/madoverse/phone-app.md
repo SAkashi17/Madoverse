@@ -1,0 +1,109 @@
+# 立体視モードのスマホのアプリ（iPhone、`phone/ios/`、M14、2026-10-23）
+
+SPEC 3.3節・10.7節・13.6節・18.2節（T64）・19章（M14）のスマホのアプリの最初の版。ブランチ `claude/phone-app-ios-8bbe7c`。
+使い方は [phone/ios/README.md](../../phone/ios/README.md)。数値はすべてこのMacでの合成・模擬の結果で、**実際のiPhoneの合格ではない**（SPEC 0.5節）。
+実機の項目（T64の実機）はすべて not_run。
+
+## 1. 状況
+
+| 部分 | 状況 |
+|---|---|
+| 通信の形（2章） | 決めた。Window側（m14-phone-gateway セッション）が合わせると返事をくれ、その依頼で `ping` に `last_pong` を足した |
+| 送受信の部品 `MadoversePhoneKit`（OSの部品だけ） | 作った。試験20件 pass |
+| アプリ本体（カメラ・照準・案内・ヒント・クリアの演出と振動・QRのペアリング・設定） | 作った。シミュレーター用（OpenCVなし）と実機用（OpenCVあり、署名なし）のビルドが通り、シミュレーターで起動して画面が崩れないことを確かめた |
+| 印の検出（OpenCV 5.0.0 の ArUco） | 作った。合成の画像の試験 pass（4章） |
+| OpenCV for iOS | **利用者の了承（2026-10-23、5.0.0）を得て取得**し、SHA-256を照合した。`docs/dependencies.md` に記録 |
+| 実機（iPhone）での確認 | not_run（5章の手順で利用者と行う） |
+
+## 2. 通信の形（v1）
+
+SPEC 13.6節の項目に、フィールド名を決めたもの。Window側の実装も同じ形に合わせる（共有メモ `phone-protocol-v1.md`、m14-phone-gateway の `docs/madoverse/phone-gateway.md` 4章）。
+
+- QRコード：UTF-8 の JSON 1行（512バイトまで）
+  `{"madoverse":"phone-pairing","v":1,"host":"192.168.1.20","port":8767,"cert_sha256":"<16進64字>","code":"<16進32字>","expires_unix":…,"name":"Mac"}`。
+  `cert_sha256` は証明書（葉）のDERのSHA-256。`expires_unix`・`name` は表示用で任意。未知のキーは無視する。
+- 接続：`wss://<host>:<port>/phone`、TLS 1.3だけ。スマホは葉の証明書のSHA-256を比べるだけ（名前・期限・連鎖は見ない）。指紋が違えば何も送らずに止まる。
+  テキストのフレーム1つ＝JSONの物体1つ、4096バイトまで、全件に `"v":1` と `"type"`。最初はスマホの `hello`（1回）。
+- スマホ→Window（Windowは未知のキーを拒否する）：
+  - `hello`：`app_version`、`device_name`（64字まで）、`device_token`（16進64字）か `pairing_code`（16進32字）のどちらか一方、
+    `camera`（`width`・`height`、センサーの向き）、`dictionary`。
+  - `markers`：`seq`（接続ごとに0から、送らなかったフレームの分も進む）、`t_capture_ns`（ホストの時計）、
+    `image`（`width`・`height`・`orientation_deg` 0/90/180/270、時計回り。アプリは縦向き固定なので90）、`intrinsics`（`fx`・`fy`・`cx`・`cy`、小数2桁）、
+    `markers`（0〜24個、`id` と `corners` `[[x,y]×4]`：印刷した印の左上・右上・右下・左下、画像の左上が原点、画素の中心が整数（OpenCVの決まり）、小数2桁）。
+    印がないフレームも `[]` で送る。24個を超えたら、`welcome` の配置のidを先に、次に大きい順に残す。
+  - `ping`：`seq`、`t_phone_ns`（`t_capture_ns` と同じ時計）、任意の `last_pong`（`seq`・`t_phone_rx_ns`：前に受けた `pong` とそれを受けた時刻。
+    Windowが往復時間と時計のずれを求める t4。接続の最初とまだ `pong` がない間は省く）。1秒ごと。
+- Window→スマホ（既知の種類の余分なキーは無視する）：`welcome`（`dictionary`・`marker_ids`・`mode`・`state`、ペアリングコードで来たときだけ `device_token`）、
+  `pose_status`（`ok`・`reason`・`markers_used`・`rms_px`（任意）・`state`）、`game`（`figures_total`・`figures_cleared`・`figure_id`（任意）・`hold` 0〜1・`hint` 0〜1）、
+  `cleared`（`figure_id`・`label`・`figures_cleared`・`figures_total`）、`notice`（`code`、`text`（任意）。`"code":"none"` で消す）、
+  `pong`（`seq`・`t_phone_ns`・`t_window_ns`。`t_window_rx_ns`・`t_window_tx_ns` は無視）。
+  スマホは、未知の種類・必須のない・型の違う・4096バイト超・1秒に120件超を受けたら4000で閉じる。
+- 終了コード：4000 `protocol`（待って再接続。3回続けば止める。10秒健全に続けば数え直す）、4001 `pairing_code_rejected`（止めてQRの読み直し）、
+  4002 `device_unknown`（トークンを消してQRの読み直し）、4003 `busy`・4004 `mode_closed`・ほかの切断（待って再接続：0.5秒から倍々で最大5秒、±20%の揺らぎ）。
+  `welcome` が5秒来ない、Windowから4秒何も来ない（`ping` には必ず `pong` が来る）ときも、つなぎ直す。
+- スマホの送信の上限：`markers` 1秒に60件、全部で1秒に110件。未完了の送信が2件あれば `markers` は捨てて待たせない（新しいものが勝つ）。
+
+## 3. 作り（`phone/ios/`）
+
+- `MadoversePhoneKit`（Swift 6、iOS 17・macOS 15）：`PhoneProtocol.swift`（書き出しと厳しい読み取り）、`Pairing.swift`（QR、`PairingRecord`、
+  キーチェーン：この端末だけ・最初のロック解除の後・同期しない）、`PhoneLink.swift`（Network の `NWConnection` で WebSocket over TLS 1.3、
+  証明書の固定、hello/welcome、ping、再接続、上限。状態はすべて1本の直列のキューに置く）、`Limits.swift`（窓の上限、再接続の間隔、ホストの時計）、
+  `Markers.swift`（1フレームの内容と、24個への絞り込み）。
+- アプリ（SwiftUI、縦向き固定、iOS 17）：
+  - カメラ（`CameraController`）：背面の広角、1920×1440で60 fps（なければ1920×1080の60 fps）、YUV（全範囲）、手ぶれ補正なし、回さない（センサーの向き）。
+    毎フレームの内部の行列（`isCameraIntrinsicMatrixDeliveryEnabled`。ないときは画角から求め、設定画面に出す）、取得時刻はセッションの時計からホストの時計へ。
+    遅れたフレームは捨てる。連続オートフォーカス（近距離に限る）。QRは同じセッションの `AVCaptureMetadataOutput` で、ペアリングの間だけ読む。
+  - 画面：映像を全画面（aspect fill。画面の中心＝画像の中心＝照準）、照準の輪（`hold` の弧、`hint` で光る）、上に接続と映っている印の数、下に案内
+    （カメラの問題→接続の問題→`notice`→検出なし→`pose_status` の理由）と図形の数、クリアの演出（広がる輪と「クリア」、図形の名前）。
+    振動：クリアと登録で成功、`phone_lost` で警告、`hold` が4分の1進むごとに軽く。ヒントの音：近いほど高く速い短い音（最大1オクターブ上）、
+    クリアで3音のチャイム。音は ambient（消音スイッチで消え、ほかの音を止めない）。画面を暗くしない。バックグラウンドでカメラと接続を止める。
+  - 設定：接続先（Macの名前・アドレス・証明書の指紋の先頭）、QRの読み直し、ペアリングの解除、検出器、カメラの画像と内部の出所、診断の表示
+    （fps、検出の時間、送信の件数、間引き、往復時間、カメラの内部、姿勢の状態。記録はしない）、プライバシーの説明。
+  - 検出：`ArucoCore.cpp`（C++。OpenCV の objdetect があるときだけ中身。`CORNER_REFINE_SUBPIX`、Macの試験と同じ設定）→ `MDVArucoDetector.mm`
+    （YUVのYの面をその場で読む。写さない・残さない）→ Swift の `MarkerDetecting`（OpenCVなしなら `NoMarkerDetector`）。
+  - `Info.plist`：カメラ（映像は印を探すのに使うだけで、送るのは印の番号と角の座標だけ、保存しない）とローカルネットワークの説明文。
+  - 署名とバンドルidは git に入れない `Config/Local.xcconfig`。OpenCV は `Vendor/opencv.xcconfig` があるときだけ、実機用のビルドにリンクする。
+- プライバシー：映像はWindowへ送らない（送るメッセージの形を模擬Windowが厳しく確かめる。4章）。映像・位置を保存しない（ファイルへの書き出しはない。
+  キーチェーンにペアリングの記録だけ）。ログに端末トークン・コード・角の座標を出さない。
+
+## 4. 試験と結果（2026-10-23、このMac：macOS 26.6.2、Xcode 27.1、Swift 6.4）
+
+| 試験 | コマンド | 結果 |
+|---|---|---|
+| メッセージの形と上限（10件）：helloのキー、markersの形・大きさ（24個で2.6 KB未満）・小数2桁、不正なフレームを書かない、ping と `last_pong`、24個への絞り込み、Windowの6種の読み取り（余分なキーは無視）、不正な20種の拒否、QRの読み取りと不正8種の拒否、上限と再接続の間隔、画角からの内部 | `cd phone/ios/MadoversePhoneKit && swift test` | **pass** |
+| 模擬Windowとの接続（10件）：ペアリングとトークンの保存、切断後と `mode_closed` の後の自動の再接続、アプリの再起動でトークンだけでつながる、停止は通常の close（1000）、コードの再使用と期限切れの拒否、取り消されたトークン（4002でペアリングを消す）、違う指紋（何も送らずに止まる）、busy（待ってつながる）、200 Hzで渡しても `markers` は1秒に60件以下・全体で111件以下・形が正しい・`seq` が増える、約60件/秒送れる、40個の印を24個に（配置のidを残す）、ping に `last_pong`、Windowのメッセージがアプリに届く、Windowの不正（`show_markers`）で4000で閉じ3回で止まる、4096バイト超と1秒に120件超で切る、ペアリングの解除 | 同上（合わせて20件、約5.5秒） | **pass**（20件、失敗0）。初回は模擬Windowの誤り（接続の識別に再利用される `ObjectIdentifier` を使った）と、試験の後に接続を止めていなかったことで5件 fail。直して pass |
+| 模擬Windowがループバックだけに結ぶこと | 試験の最中の `lsof -iTCP -sTCP:LISTEN` | **pass**（`127.0.0.1:<port>` だけ） |
+| 印の検出（合成）：`madoverse-make-markers` の印50種を、iPhoneの広角に似せたカメラ（1920×1440、fx 1450 px）の前に3Dの正方形として置き（1辺20〜170 px、傾き0〜60°）、2倍で4×4の標本で描いて縮小、ぼかし0.6 px、雑音2階調、むらのある照明と散らかった背景。40フレーム・480枚。アプリと同じ `ArucoCore.cpp`・`MDVArucoDetector.mm` を 420f の `CVPixelBuffer`（行の詰め物つき）で通す | `phone/ios/scripts/test-detector-macos.sh` | **pass**：1辺25 px以上 413/413（100%）、20〜25 px 57/67、取り違え0、角の誤差 中央値 **0.216 px**・p95 **0.640 px**・最大 2.85 px。1フレーム 中央値5.4〜9.4 ms（このMac、ほかの作業の負荷で変わる）。印のない散らかった画像で誤検出0。知らない辞書を断る |
+| 参考：ArUco 3 の速い探し方 | 同上 | 報告：413枚中251枚（61%）しか見つけず（20〜25 pxは0）、取り違え0。時間は約半分。**アプリでは使わない** |
+| アプリのビルド（シミュレーター、Debug、OpenCVなし） | `xcodebuild … -destination 'generic/platform=iOS Simulator' build` | **pass**（警告なし） |
+| アプリのビルド（実機、Release、署名なし、OpenCV 5.0.0） | `xcodebuild … -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` | **pass**（警告なし。実行ファイル約5.6 MB、OpenCVは core と objdetect の ArUco だけが入る） |
+| シミュレーターで起動 | `xcrun simctl install/launch`、画面の写し | **pass**（落ちない。カメラがないので「背面の広角カメラがありません」、未ペアリング、QRの枠）。確かめた後にアプリを消した |
+| OpenCV for iOS の取得 | `phone/ios/scripts/fetch-opencv-ios.sh` | **pass**：44136996バイト、SHA-256一致 |
+
+検出の試験は Mac の OpenCV 5.0.0（Homebrew）での結果で、iPhone の OpenCV 5.0.0 は同じ版・同じコードだが、iPhone の上では測っていない（not_run）。
+
+## 5. 実機での確認（T64の実機の項目、すべて not_run）
+
+利用者と一緒に行う。結果は測ったものだけを書く。
+
+1. 準備：`fetch-opencv-ios.sh`、`Local.xcconfig`（チームとバンドルid）、iPhone で実行。Window側の待受（m14-phone-gateway）ができてから。
+2. **カメラの内部の確かめ**：設定画面の「カメラの内部」が「カメラから毎フレーム」か。診断の表示の「内部」で、`cx`・`cy` が画像の中心（959.5・719.5）に近いか
+   （AVFoundation の内部の行列が、送る画像の寸法に対する値であることの確かめ。違えばWindowの再投影誤差が大きくなる）。
+3. 印の検出：箱に貼った印を、距離（0.15〜1 m）と角度（0〜75°）ごとに映し、検出率、静止したiPhoneでの角の揺れ（標準偏差）、
+   Windowの `pose_status` の `rms_px`、1フレームの検出の時間（診断の表示）。
+4. 送信の頻度：診断の「送信 件/秒」が60に近いか、間引きの数。カメラの fps と検出の時間（16.7 msを超えれば60 Hzに届かない。
+   そのときは解像度を下げるか、速い探し方を印の大きさの条件つきで使うかを決める）。
+5. 映像を送らないこと：Mac側で受けたメッセージの記録（Windowのログ）に `hello`・`markers`・`ping` 以外がなく、大きさが4 KiB以下であること。
+   アプリの容量（設定アプリのストレージ）が使っても増えないこと（保存しない）。
+6. 見失いと再接続の案内：印を隠す（`phone_lost` の案内と振動）、Wi-Fiを切る・Windowを再起動する（「つなぎ直しています…」から自動で戻る）、
+   Macで登録を取り消す（「登録が取り消されました」）、期限の切れたQRを読む（「ペアリングできませんでした」）。
+7. クリアの演出：M15のゲームで、`hold` の弧、ヒントの光と音、クリアの輪・文字・振動・チャイム。
+
+## 6. 残ること・決めてもらうこと
+
+- Window側の待受（PhoneGateway、m14-phone-gateway セッション）とつないだ確かめ。両方ができたら、Window側の模擬スマホとこのアプリの模擬Windowだけでなく、
+  ループバックで本物どうしをつなぐ試験を足すとよい。
+- 実機の確認（5章）。とくに60 Hzに届くか（このMacで1フレーム5〜9 ms。iPhone は測っていない）。
+- シミュレーターでは検出なし（OpenCV 5.0.0 の配布物にシミュレーター用の arm64 がない）。要るなら、CMake を入れてソースからシミュレーター用を組むかを利用者が決める。
+- 印が画角にない間のつなぎ（保持のまま。ARKitを足すかは実機の測定の後に利用者が決める、phone-markers.md 4章）。
+- レンズの歪み：今はWindowが歪みなしで解く。実機の再投影誤差が大きければ、印の角から Mac で `calibrateCamera`（phone-markers.md 8章）。

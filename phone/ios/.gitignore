@@ -1,0 +1,5 @@
+.build/
+xcuserdata/
+/Vendor/
+/Config/Local.xcconfig
+/build/
