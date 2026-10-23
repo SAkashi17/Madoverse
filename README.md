@@ -57,6 +57,7 @@ scripts/fetch-segmentation-model.sh   # 写真の動き用の領域分割（M9�
 ./build/madoverse-make-sounds ~/.local/share/madoverse/sounds   # 環境音の初期ライブラリ（M10、合成、CC0。Studioが初回に自動で作る）
 ./build/madoverse-import inspect 写真.jpg --projection perspective --hfov 65   # 画像の検査（M9）
 ./build/madoverse-eye-tune --synthetic --screens config/sample/madoverse/screens-l2.json   # 視点の設定の比較（M7。実機は記録したランドマークで）
+./build/madoverse-make-markers --layout config/sample/madoverse/markers-stereo.json --output local/markers --check   # 立体視モードの箱に貼る印（M14、docs/madoverse/phone-markers.md）
 make madoverse-test
 ```
 
