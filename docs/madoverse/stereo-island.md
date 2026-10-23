@@ -140,6 +140,32 @@ python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く
 
 ## 7. M13のマージ後にすること
 
+### 7.0 進み具合（2026-10-23、ブランチ `claude/stereo-cg-cleanup-4fde48`、利用者の外出で途中まで）
+
+| 項目 | 状態 |
+|---|---|
+| v3の写しをやめる（`--v3-copy`・`island_main.cpp` の v3 の形の検査・プレビューのスクリプトの写しの経路） | 済み。`loadPackManifest` で読み直して `checkPackContent` に通す。報告の `v3_copy` もなくした |
+| `tests/madoverse_island_check.py` を v4 のパックで直接 `--validate-pack`（`experience` が stereo・`source` pack・`turn_with_lid` false）、manifestを `schemas/manifest-v4.schema.json` と照合（小さな検査器に allOf・anyOf・oneOf・not・if/then・minLength・booleanを足し、pattern は JSON Schema どおり先頭に固定しない形に直した。立体視で禁じる5つの変更を不合格にすることも確かめる） | 済み |
+| 部品の一本化（`miniature_main.cpp` の Rng・ノイズ・Colour・向きを内側の点で決める三角形・prism・cone・ball・slab を `procedural_mesh.cpp` に。三角形は向きを決めた時の法線と接地の暗さ（contact）を持ち、光は部品ができてから焼く。塗った空は `painted`。扉の光は焼く時に選ぶ） | 済み。miniatureの `prism` の側面の接地の暗さ0.8は呼ぶ側で明示 |
+| 出力が変わらないこと | 済み（下の表） |
+| `docs/madoverse/pack-format.md` へ `trick.json` の章（3節）と立体視のパックの書き方を移し、ここから先を示す。2・4・5節の `--v3-copy`・写しの記述を直す | **残り** |
+| `make madoverse-test` 全体 | **残り**（not_run） |
+
+試験の結果（このMac、Apple clang 21、arm64）：
+
+| 試験 | 結果 |
+|---|---|
+| `make`（全体） | pass（警告は `normalize.cpp` の既存の1件だけ） |
+| `MADOVERSE_MINIATURE_REFERENCE=変更前のビルド python3 tests/madoverse_miniature_check.py`（新しい試験 `test_same_files_as_the_reference_build`：island・space・aquarium・door-fuji・door-sea・door-rain と、傾き20°・12°、別の種、奥行き0.5 m の10通りを、変更前のビルドと全ファイルのSHA-256で比べる） | pass（5件）。手で比べても6種43ファイル・別の条件28ファイルが一致 |
+| `python3 tests/madoverse_island_check.py` | pass（7件。雲の流れの描画費用 7.6 ms は4 ms超えのメモ、判定しない） |
+| `madoverse-make-island` の出力（種1、種3のハート・三日月・雫） | 変更前と85ファイルすべて一致、報告は `pack`・`v3_copy` 以外一致 |
+| `build/madoverse-trick-test`・`make madoverse-test` の残り | not_run |
+| `scripts/stereo-island-preview.py`（v4のパックを直接描く） | not_run（構文の確認だけ） |
+
+再開するとき：(1) `make madoverse-test`（`tests/madoverse_studio_check.py` は固定のポートなので、ほかのセッションと重なって落ちたら単独で走らせ直す）、
+(2) `python3 scripts/stereo-island-preview.py --out build/stereo-island` で v4 のパックを直接描けることを確かめる、(3) pack-format.md への移動と、この文書の2・4・5節の直し。
+
+
 - manifest v4 の `experience: {"mode":"stereo","game_file":"trick.json"}` が読めるようになったら、v3の写しをやめ、v4のパックで直接
   `--validate-pack`・`--render-preview` する（`--v3-copy` と preview スクリプトの写しの経路を外す）。`island_main.cpp` の「v3の形で読む」検査も
   `loadPackManifest` に戻す。

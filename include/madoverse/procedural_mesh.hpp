@@ -1,14 +1,10 @@
 #pragma once
 
-// Procedural low-poly meshes with baked light, for the generators of authored packs. The renderer
-// has no lighting (SPEC 12.4), so sun, sky and contact shade are baked into vertex colours.
-//
-// Copied from the private helpers of src/madoverse/miniature_main.cpp (Rng, value noise, Colour,
-// the lit triangle oriented away from an inside point, prism, cone, ball) for the stereo-mode island
-// (madoverse-make-island, M15) while M13 rewrites that file in parallel (2026-10-23). The copy bakes
-// the light after the geometry is complete (so shadows can see every occluder) instead of per
-// triangle. After M13 is merged, madoverse-make-miniature should use this file instead of its own
-// copies (docs/madoverse/stereo-island.md, "after M13").
+// Procedural low-poly meshes with baked light, shared by the generators of authored packs
+// (madoverse-make-miniature, madoverse-make-island). The renderer has no lighting (SPEC 12.4), so sun,
+// sky and contact shade are baked into vertex colours: a BakedMesh keeps its triangles (each turned to
+// face away from a point inside its shape, with its albedo) and is baked once the geometry is complete,
+// with the generator's own light (so shadows can see every occluder).
 #include "madoverse/pack.hpp"
 
 #include <algorithm>
@@ -45,40 +41,50 @@ Colour add(const Colour& a, const Colour& b);
 double srgbToLinear(double c);
 double linearToSrgb(double c);
 
-// A flat-shaded triangle: counter-clockwise seen from outside, with its own albedo.
+// A flat-shaded triangle, counter-clockwise seen from outside, with its own albedo; or a painted one
+// (unlit, a colour per vertex, counter-clockwise seen from the front).
 struct Triangle {
     Vec3 a, b, c;
     Colour albedo;
-    Vec3 normal() const; // outward unit normal
+    Vec3 normal;         // outward unit normal (lit triangles)
+    double contact = 1;  // the contact shade given with it (1: none), for a light that uses it
+    bool painted = false;
+    Colour ca, cb, cc;   // painted: the colours of a, b and c
     Vec3 centre() const { return (a + b + c) / 3.0; }
 };
 
-// The light baked into a triangle: shade(centre, outward unit normal, albedo) -> sRGB colour.
-using Shader = std::function<Colour(const Vec3& centre, const Vec3& normal, const Colour& albedo)>;
+// The light baked into a lit triangle -> sRGB colour.
+using Shader = std::function<Colour(const Triangle&)>;
 
 class BakedMesh {
 public:
     // The triangle is turned to face away from `inside` (a point inside the closed shape it belongs
-    // to), so a shape's winding never has to be worked out by hand.
-    void lit(Vec3 a, Vec3 b, Vec3 c, const Colour& albedo, const Vec3& inside);
-    void litQuad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Colour& albedo, const Vec3& inside);
+    // to), so a shape's winding never has to be worked out by hand. Degenerate ones are left out.
+    void lit(Vec3 a, Vec3 b, Vec3 c, const Colour& albedo, const Vec3& inside, double contact = 1.0);
+    void litQuad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Colour& albedo, const Vec3& inside, double contact = 1.0);
+    // Unlit, a colour per vertex (a painted sky), counter-clockwise seen from the front.
+    void painted(const Vec3& a, const Vec3& b, const Vec3& c, const Colour& ca, const Colour& cb, const Colour& cc);
     void append(const BakedMesh& other);
     const std::vector<Triangle>& triangles() const { return triangles_; }
     bool empty() const { return triangles_.empty(); }
-    // Flat colours, linear RGBA, three vertices per triangle (MeshData for writeGlb).
+    // Linear RGBA, three vertices per triangle (MeshData for writeGlb): the lit triangles flat in the
+    // colour of shade, the painted ones in their own colours.
     MeshData bake(const Shader& shade) const;
-    // Geometry only (colours of the albedo), for the checks of the generator.
+    // Geometry only (lit triangles in their albedo), for the checks of the generator.
     MeshData geometry() const;
 
 private:
     std::vector<Triangle> triangles_;
 };
 
-// A prism: polygon `ring` (around its centroid) from y0 to y1, the sides and the top; the bottom
-// is closed only when asked (it usually stands in something).
-void prism(BakedMesh& m, const std::vector<Vec3>& ring, double y0, double y1, const Colour& side, const Colour& top, bool bottom = false);
+// A prism: polygon `ring` (around its centroid) from y0 to y1, the sides (with the contact shade
+// sideContact) and the top. The bottom is left open (it stands on or in something).
+void prism(BakedMesh& m, const std::vector<Vec3>& ring, double y0, double y1, const Colour& side, const Colour& top, double sideContact = 1.0);
 // A closed cone (or frustum with rTop > 0) of n sides around a vertical axis.
 void cone(BakedMesh& m, double cx, double cz, double y0, double y1, double r0, double rTop, int n, const Colour& colour, double phase = 0);
+// A low-poly ball around c: an icosahedron of radius r, each vertex 0.88..1.12 of it (rng), flattened
+// by `squash` in y.
+void ball(BakedMesh& m, const Vec3& c, double r, double squash, const Colour& colour, Rng& rng);
 // An icosphere (subdivided `levels` times) with radii (rx, ry, rz) around c; displace(unit direction)
 // scales the radius, colour(unit direction, point) gives each facet's albedo.
 void icosphere(BakedMesh& m, const Vec3& c, const Vec3& radii, int levels, const std::function<double(const Vec3&)>& displace,

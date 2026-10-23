@@ -2,8 +2,9 @@
 // SPEC 20.2, 2026-10-22): a small island town in a box behind surface A, 10..30 cm deep, at
 // about 1:1000 (a house is 1 cm). The box's walls continue the edges of surface A backwards, so
 // the screen is the opening of the box; the walls and the ceiling are a painted sky, the floor is
-// the sea. Everything is low-poly GLB with vertex colours: the renderer has no lighting (SPEC
-// 12.4), so a sun from the upper left, a sky term and contact shading are baked into the colours.
+// the sea. Everything is low-poly GLB with vertex colours (the parts of procedural_mesh.hpp, shared
+// with madoverse-make-island): the renderer has no lighting (SPEC 12.4), so a sun from the upper left,
+// a sky term and contact shading are baked into the colours once a part is built.
 // Deterministic for a seed. Nothing is downloaded.
 //
 //   madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium]
@@ -33,6 +34,7 @@
 // is open, and the box's floor and ceiling start at the screen's bottom and top edges.
 #include "madoverse/geometry.hpp"
 #include "madoverse/pack.hpp"
+#include "madoverse/procedural_mesh.hpp"
 #include "madoverse/sound_library.hpp"
 
 #include <opencv2/core.hpp>
@@ -57,140 +59,42 @@ using madoverse::MeshData;
 using portal::Vec3;
 
 namespace {
-constexpr double kPi = 3.14159265358979323846;
+using namespace madoverse::procedural;
 
-struct Rng {
-    uint64_t state;
-    explicit Rng(uint64_t seed) : state(seed * 0x9E3779B97F4A7C15ull + 1) {}
-    double next() { // splitmix64 -> [0, 1)
-        uint64_t z = (state += 0x9E3779B97F4A7C15ull);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-        return double((z ^ (z >> 31)) >> 11) * 0x1.0p-53;
-    }
-    double range(double a, double b) { return a + (b - a) * next(); }
-};
-
-// Smooth value noise in [0, 1].
-double hash2(int x, int y, uint32_t seed) {
-    uint32_t h = uint32_t(x) * 374761393u + uint32_t(y) * 668265263u + seed * 2246822519u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return double((h ^ (h >> 16)) & 0xFFFFFF) / double(0xFFFFFF);
-}
-double noise(double x, double y, uint32_t seed) {
-    const int xi = int(std::floor(x)), yi = int(std::floor(y));
-    const double fx = x - xi, fy = y - yi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
-    const double a = hash2(xi, yi, seed), b = hash2(xi + 1, yi, seed), c = hash2(xi, yi + 1, seed), d = hash2(xi + 1, yi + 1, seed);
-    return (a * (1 - u) + b * u) * (1 - v) + (c * (1 - u) + d * u) * v;
-}
-double smoothstep(double e0, double e1, double x) {
-    const double t = std::clamp((x - e0) / (e1 - e0), 0.0, 1.0);
-    return t * t * (3 - 2 * t);
-}
-
-struct Colour {
-    double r, g, b; // sRGB 0..1
-};
-Colour mix(const Colour& a, const Colour& b, double t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t}; }
-Colour scale(const Colour& c, double k) { return {c.r * k, c.g * k, c.b * k}; }
-double linear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
-
-// The baked light of the Door scenes (2026-10-23): the far landscape's sun and sky colour the near
-// things. Unset (the miniatures), the light is a fixed sun from the upper left front.
+// The baked light (SPEC 12.4). The miniatures: a fixed sun from the upper left front. The Door scenes
+// (2026-10-23): the far landscape's sun and sky colour the near things.
 struct BakeLight {
     bool set = false;
     Vec3 sun{0, 1, 0};                                        // towards the sun
     Colour sunColour{1, 1, 1}, sky{1, 1, 1};                  // multipliers of the albedo
 };
-BakeLight gBakeLight;
 
-// Flat-shaded triangles with baked light. Colours go to the GLB as linear RGBA.
-struct Mesh {
-    MeshData data;
-    void vertex(const Vec3& p, const Colour& srgb) {
-        data.positions.insert(data.positions.end(), {float(p.x), float(p.y), float(p.z)});
-        data.colours.insert(data.colours.end(), {float(std::min(1.0, linear(std::clamp(srgb.r, 0.0, 1.0)))),
-                                                 float(std::min(1.0, linear(std::clamp(srgb.g, 0.0, 1.0)))),
-                                                 float(std::min(1.0, linear(std::clamp(srgb.b, 0.0, 1.0)))), 1.0f});
-        data.indices.push_back(uint32_t(data.indices.size()));
-    }
-    // Unlit, a colour per vertex (the painted sky). Counter-clockwise seen from the front.
-    void painted(const Vec3& a, const Vec3& b, const Vec3& c, const Colour& ca, const Colour& cb, const Colour& cc) {
-        vertex(a, ca);
-        vertex(b, cb);
-        vertex(c, cc);
-    }
-    // Lit by the baked sun. The triangle is turned to face away from `inside` (a point inside the
-    // closed shape it belongs to), so a shape's winding never has to be worked out by hand.
-    void lit(Vec3 a, Vec3 b, Vec3 c, const Colour& colour, const Vec3& inside, double contact = 1.0) {
-        Vec3 n = portal::cross(b - a, c - a);
-        if (portal::dot(n, (a + b + c) / 3.0 - inside) < 0) {
-            std::swap(b, c);
-            n = -n;
-        }
-        n = portal::normalized(n);
+Shader shaderOf(const BakeLight& light) {
+    return [light](const Triangle& t) {
+        const Vec3& n = t.normal;
+        const Colour& colour = t.albedo;
+        const double contact = t.contact;
         static const Vec3 sun = portal::normalized(Vec3{-0.5, 0.85, 0.3});
         Colour shaded;
-        if (gBakeLight.set) {
-            const double diffuse = std::max(0.0, portal::dot(n, gBakeLight.sun)), sky = (0.7 + 0.3 * n.y) * contact;
-            const Colour& L = gBakeLight.sunColour;
-            const Colour& A = gBakeLight.sky;
+        if (light.set) {
+            const double diffuse = std::max(0.0, portal::dot(n, light.sun)), sky = (0.7 + 0.3 * n.y) * contact;
+            const Colour& L = light.sunColour;
+            const Colour& A = light.sky;
             shaded = {colour.r * (A.r * sky + L.r * diffuse), colour.g * (A.g * sky + L.g * diffuse), colour.b * (A.b * sky + L.b * diffuse)};
         } else {
             const double diffuse = std::max(0.0, portal::dot(n, sun)), sky = 0.5 + 0.5 * n.y;
             shaded = scale(colour, (0.42 + 0.62 * diffuse) * (0.86 + 0.14 * sky) * contact);
         }
-        vertex(a, shaded);
-        vertex(b, shaded);
-        vertex(c, shaded);
-    }
-    void litQuad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Colour& colour, const Vec3& inside, double contact = 1.0) {
-        lit(a, b, c, colour, inside, contact);
-        lit(a, c, d, colour, inside, contact);
-    }
-    size_t triangles() const { return data.indices.size() / 3; }
-};
+        return shaded;
+    };
+}
 
-// A closed prism: polygon `ring` (counter-clockwise from above, around `centre`) from y0 to y1,
-// with its own colours for the sides and the top. The bottom is left open (it stands on something).
-void prism(Mesh& m, const std::vector<Vec3>& ring, double y0, double y1, const Colour& side, const Colour& top, double contactBottom = 0.8) {
-    Vec3 centre;
-    for (const auto& p : ring) centre = centre + p;
-    centre = centre / double(ring.size());
-    const Vec3 inside{centre.x, (y0 + y1) / 2, centre.z};
-    for (size_t i = 0; i < ring.size(); ++i) {
-        const Vec3& p = ring[i];
-        const Vec3& q = ring[(i + 1) % ring.size()];
-        m.litQuad({p.x, y0, p.z}, {q.x, y0, q.z}, {q.x, y1, q.z}, {p.x, y1, p.z}, side, inside, contactBottom);
-        m.lit({centre.x, y1, centre.z}, {p.x, y1, p.z}, {q.x, y1, q.z}, top, inside);
-    }
-}
-// A closed cone (or frustum with rTop > 0) of n sides.
-void cone(Mesh& m, double cx, double cz, double y0, double y1, double r0, double rTop, int n, const Colour& colour, double phase = 0) {
-    const Vec3 inside{cx, y0 + 0.3 * (y1 - y0), cz};
-    for (int i = 0; i < n; ++i) {
-        const double a0 = phase + 2 * kPi * i / n, a1 = phase + 2 * kPi * (i + 1) / n;
-        const Vec3 p0{cx + r0 * std::cos(a0), y0, cz + r0 * std::sin(a0)}, p1{cx + r0 * std::cos(a1), y0, cz + r0 * std::sin(a1)};
-        m.lit({cx, y0, cz}, p0, p1, colour, inside); // the base: seen from below where a crown overhangs
-        if (rTop <= 0) m.lit(p0, p1, {cx, y1, cz}, colour, inside);
-        else {
-            const Vec3 q0{cx + rTop * std::cos(a0), y1, cz + rTop * std::sin(a0)}, q1{cx + rTop * std::cos(a1), y1, cz + rTop * std::sin(a1)};
-            m.litQuad(p0, p1, q1, q0, colour, inside);
-            m.lit({cx, y1, cz}, q0, q1, colour, inside);
-        }
-    }
-}
-// A low-poly ball: an icosahedron, flattened by `squash` in y.
-void ball(Mesh& m, const Vec3& c, double r, double squash, const Colour& colour, Rng& rng) {
-    const double t = (1 + std::sqrt(5.0)) / 2;
-    std::vector<Vec3> v = {{-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}, {0, -1, t}, {0, 1, t}, {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
-    const int f[20][3] = {{0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
-                          {3, 9, 4}, {3, 4, 2}, {3, 2, 6}, {3, 6, 8}, {3, 8, 9}, {4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1}};
-    for (auto& p : v) {
-        const double k = r * (0.88 + 0.24 * rng.next()) / std::sqrt(1 + t * t);
-        p = {c.x + p.x * k, c.y + p.y * k * squash, c.z + p.z * k};
-    }
-    for (const auto& tri : f) m.lit(v[size_t(tri[0])], v[size_t(tri[1])], v[size_t(tri[2])], colour, c);
+// The parts of a pack baked with one light.
+std::vector<std::pair<std::string, MeshData>> bakeParts(const std::vector<std::pair<std::string, const BakedMesh*>>& parts, const BakeLight& light = {}) {
+    const Shader shade = shaderOf(light);
+    std::vector<std::pair<std::string, MeshData>> out;
+    for (const auto& [name, mesh] : parts) out.push_back({name, mesh->bake(shade)});
+    return out;
 }
 
 // ---- The island ----------------------------------------------------------------------------
@@ -293,7 +197,7 @@ std::string manifestJson(const std::string& id, const std::string& title, double
 // Writes the pack: one GLB per part, the manifest and the provenance (staging, then rename).
 // Returns the number of triangles.
 size_t writePack(const madoverse::Screens& screens, const fs::path& out, const std::string& id, const std::string& title, double tiltDeg, uint64_t seed,
-                 const std::string& kind, const std::vector<std::pair<std::string, const Mesh*>>& parts, const DoorExtras* door = nullptr) {
+                 const std::string& kind, const std::vector<std::pair<std::string, MeshData>>& parts, const DoorExtras* door = nullptr) {
     const fs::path staging = out.parent_path() / (out.filename().string() + ".staging");
     fs::remove_all(staging);
     fs::create_directories(staging / "meshes");
@@ -305,9 +209,9 @@ size_t writePack(const madoverse::Screens& screens, const fs::path& out, const s
     std::vector<std::string> names;
     size_t total = 0;
     for (const auto& [name, mesh] : parts) {
-        madoverse::writeGlb((staging / "meshes" / (name + ".glb")).string(), mesh->data, {0, 0, 0});
+        madoverse::writeGlb((staging / "meshes" / (name + ".glb")).string(), mesh, {0, 0, 0});
         names.push_back(name);
-        total += mesh->triangles();
+        total += mesh.indices.size() / 3;
     }
     Vec3 vmin{-0.5, -0.3, 0.2}, vmax{0.5, 0.4, 1.2};
     if (screens.hasObservationVolume) {
@@ -373,7 +277,7 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
     const Vec3 harbourDir = portal::normalized(Vec3{-0.62, 0, 0.78});
 
     // ---- Box: a painted sky on the walls and the ceiling (unlit).
-    Mesh box;
+    BakedMesh box;
     const Colour horizon{0.99, 0.90, 0.78}, mid{0.78, 0.87, 0.96}, zenith{0.47, 0.67, 0.91};
     auto skyAt = [&](double y, double shade) {
         const double t = std::clamp((y - yB) / (yT - yB), 0.0, 1.0);
@@ -401,7 +305,7 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
     }
 
     // ---- Terrain and sea: one heightfield over the floor of the box, 3 mm cells.
-    Mesh terrain;
+    BakedMesh terrain;
     {
         const double cell = 0.003;
         const double xL = a->a.x - 0.002, xR = a->b.x + 0.002, zB = -depth - 0.002; // under the walls
@@ -432,7 +336,7 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
     }
 
     // ---- Houses along the roads, mostly on the harbour side.
-    Mesh town;
+    BakedMesh town;
     std::vector<House> houses;
     {
         const Colour walls[] = {{0.96, 0.93, 0.86}, {0.97, 0.97, 0.95}, {0.97, 0.89, 0.64}, {0.72, 0.84, 0.92}, {0.94, 0.75, 0.72}, {0.88, 0.92, 0.80}};
@@ -523,9 +427,9 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
         const Vec3 side{-harbourDir.z, 0, harbourDir.x};
         const Vec3 p0 = shore - harbourDir * 0.006, p1 = shore + harbourDir * 0.026;
         const std::vector<Vec3> deck = {p0 - side * 0.0022, p1 - side * 0.0022, p1 + side * 0.0022, p0 + side * 0.0022};
-        prism(town, deck, yB - 0.001, yB + 0.0024, scale(wood, 0.85), wood);
+        prism(town, deck, yB - 0.001, yB + 0.0024, scale(wood, 0.85), wood, 0.8);
     }
-    Mesh boats;
+    BakedMesh boats;
     {
         const Colour hulls[] = {{0.95, 0.95, 0.93}, {0.78, 0.22, 0.20}, {0.25, 0.40, 0.65}, {0.95, 0.85, 0.40}};
         const Colour sail{0.98, 0.97, 0.94}, mast{0.45, 0.35, 0.25};
@@ -539,7 +443,7 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
             const Vec3 ux{std::cos(yaw), 0, std::sin(yaw)}, uz{-ux.z, 0, ux.x};
             auto at = [&](double u, double v) { return Vec3{x + ux.x * u + uz.x * v, 0, z + ux.z * u + uz.z * v}; };
             const std::vector<Vec3> hull = {at(-len / 2, -wid / 2), at(len * 0.25, -wid / 2), at(len / 2, 0), at(len * 0.25, wid / 2), at(-len / 2, wid / 2)};
-            prism(boats, hull, yB - 0.0008, yB + 0.0018, hulls[placed % 4], scale(hulls[placed % 4], 0.9));
+            prism(boats, hull, yB - 0.0008, yB + 0.0018, hulls[placed % 4], scale(hulls[placed % 4], 0.9), 0.8);
             const double mx = x + ux.x * (-len * 0.05), mz = z + ux.z * (-len * 0.05);
             cone(boats, mx, mz, yB + 0.0018, yB + 0.0150, 0.00035, 0.00035, 4, mast);
             // The sail: a thin wedge (closed, so it is front-facing from both sides).
@@ -556,7 +460,7 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
     }
 
     // ---- Trees: conifers on the hill, round trees in the grass; never on roads, houses or sand.
-    Mesh trees;
+    BakedMesh trees;
     {
         const Colour trunk{0.45, 0.33, 0.22};
         int placed = 0;
@@ -585,7 +489,7 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
     }
 
     // ---- Clouds drifting between the town and the viewer (static in this prototype).
-    Mesh clouds;
+    BakedMesh clouds;
     {
         const Colour white{0.98, 0.98, 1.0};
         const Vec3 centres[] = {{-0.075, -0.030, -0.150 + shift}, {0.070, -0.012, -0.265 + shift}, {-0.010, 0.010, -0.315 + shift}};
@@ -599,7 +503,7 @@ void build(const madoverse::Screens& screens, const fs::path& out, uint64_t seed
     }
 
     const size_t total = writePack(screens, out, id, title, tiltDeg, seed, "island",
-                                   {{"box", &box}, {"terrain", &terrain}, {"town", &town}, {"trees", &trees}, {"boats", &boats}, {"clouds", &clouds}});
+                                   bakeParts({{"box", &box}, {"terrain", &terrain}, {"town", &town}, {"trees", &trees}, {"boats", &boats}, {"clouds", &clouds}}));
     std::cout << out.string() << ": " << houses.size() << " houses, " << total << " triangles, box " << (xR - xL) << " x " << (yT - yB) << " x "
               << depth << " m, lid tilted back " << tiltDeg << " degrees\n";
 }
@@ -635,7 +539,7 @@ Frame frameOf(const madoverse::Screens& screens, double depth, double tiltDeg) {
 
 // The inside of the box painted (unlit) with colour(p) per vertex, in cells of about 1 cm: the back
 // wall, the side walls, the ceiling and (floor) the floor; the faces reach 2 mm past each other.
-void paintBox(Mesh& box, const Frame& f, bool floor, const std::function<Colour(const Vec3&)>& colour) {
+void paintBox(BakedMesh& box, const Frame& f, bool floor, const std::function<Colour(const Vec3&)>& colour) {
     const double o = 0.002;
     const double xL = f.xL - o, xR = f.xR + o, yB = f.yB - o, yT = f.yT + o, zB = f.zB - o, zF = f.zBox;
     // A face from origin along u (nu cells) and v (nv cells); u x v points into the box.
@@ -657,7 +561,7 @@ void paintBox(Mesh& box, const Frame& f, bool floor, const std::function<Colour(
 }
 
 // An ellipsoid c + u cos(lat) cos(lon) + v sin(lat) + w cos(lat) sin(lon), lit, coloured per facet.
-void ellipsoid(Mesh& m, const Vec3& c, const Vec3& u, const Vec3& v, const Vec3& w, int segments, int rings,
+void ellipsoid(BakedMesh& m, const Vec3& c, const Vec3& u, const Vec3& v, const Vec3& w, int segments, int rings,
                const std::function<Colour(double lat, double lon)>& colour) {
     auto at = [&](double lat, double lon) { return c + u * (std::cos(lat) * std::cos(lon)) + v * std::sin(lat) + w * (std::cos(lat) * std::sin(lon)); };
     for (int j = 0; j < rings; ++j)
@@ -670,24 +574,12 @@ void ellipsoid(Mesh& m, const Vec3& c, const Vec3& u, const Vec3& v, const Vec3&
             if (j + 1 < rings) m.lit(a, cc, d, col, c);
         }
 }
-void sphere(Mesh& m, const Vec3& c, double r, int segments, int rings, const std::function<Colour(double lat, double lon)>& colour) {
+void sphere(BakedMesh& m, const Vec3& c, double r, int segments, int rings, const std::function<Colour(double lat, double lon)>& colour) {
     ellipsoid(m, c, {r, 0, 0}, {0, r, 0}, {0, 0, r}, segments, rings, colour);
 }
 
-// A thin closed slab over the quad a b c d (thickness t along its normal): seen from both sides.
-void slab(Mesh& m, const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, double t, const Colour& colour) {
-    const Vec3 n = portal::normalized(portal::cross(b - a, d - a)) * (t / 2), inside = (a + b + c + d) / 4.0;
-    const Vec3 A = a + n, B = b + n, C = c + n, D = d + n, a2 = a - n, b2 = b - n, c2 = c - n, d2 = d - n;
-    m.litQuad(A, B, C, D, colour, inside);
-    m.litQuad(a2, b2, c2, d2, colour, inside);
-    m.litQuad(A, B, b2, a2, colour, inside);
-    m.litQuad(B, C, c2, b2, colour, inside);
-    m.litQuad(C, D, d2, c2, colour, inside);
-    m.litQuad(D, A, a2, d2, colour, inside);
-}
-
 // A thin closed triangle (a fin): seen from both sides.
-void fin(Mesh& m, const Vec3& a, const Vec3& b, const Vec3& c, double t, const Colour& colour) {
+void fin(BakedMesh& m, const Vec3& a, const Vec3& b, const Vec3& c, double t, const Colour& colour) {
     const Vec3 n = portal::normalized(portal::cross(b - a, c - a)) * (t / 2), inside = (a + b + c) / 3.0;
     m.lit(a + n, b + n, c + n, colour, inside);
     m.lit(a - n, b - n, c - n, colour, inside);
@@ -705,7 +597,7 @@ void buildSpace(const madoverse::Screens& screens, const fs::path& out, uint64_t
     // No box: the window opens onto space. The sky is a dark dome 1.9 km away and the stars are small
     // squares 1.5 km away, so a head movement of 30 cm shifts them by about a pixel: they keep their
     // direction like stars at infinity (an image background would be too coarse for single-pixel stars).
-    Mesh box;
+    BakedMesh box;
     {
         // Around -z (into the screen), past the hemisphere: with the lid leaning back, a view down through the
         // window reaches up to 90 degrees + the tilt from -z of the level frame.
@@ -746,7 +638,7 @@ void buildSpace(const madoverse::Screens& screens, const fs::path& out, uint64_t
         }
     }
     // A banded gas giant at the back right.
-    Mesh planets;
+    BakedMesh planets;
     {
         const Vec3 c{0.072, 0.012, -0.255};
         const Colour cream{0.93, 0.86, 0.72}, tan{0.80, 0.62, 0.42}, rust{0.70, 0.40, 0.25};
@@ -780,7 +672,7 @@ void buildSpace(const madoverse::Screens& screens, const fs::path& out, uint64_t
         }
     }
     // The small planet near the glass, low on the left: blue sea, green land, white poles.
-    Mesh moon;
+    BakedMesh moon;
     {
         const double r = 0.016, y = -0.040;
         const Vec3 c{-0.090, y, f.front(y, r)};
@@ -793,7 +685,7 @@ void buildSpace(const madoverse::Screens& screens, const fs::path& out, uint64_t
         });
     }
     // The asteroid belt: from low at the front right to high at the back left.
-    Mesh rocks;
+    BakedMesh rocks;
     {
         const Colour greys[] = {{0.55, 0.52, 0.48}, {0.45, 0.42, 0.40}, {0.62, 0.57, 0.50}, {0.50, 0.46, 0.42}};
         const Vec3 from{0.125, -0.062, -0.02}, to{-0.12, 0.055, -0.31};
@@ -809,7 +701,7 @@ void buildSpace(const madoverse::Screens& screens, const fs::path& out, uint64_t
         }
     }
     // A satellite near the glass, low on the right: a gold body and two blue solar panels.
-    Mesh satellite;
+    BakedMesh satellite;
     {
         const double y = -0.050, half = 0.006;
         const Vec3 c{0.070, y, f.front(y, 0.012) - 0.004};
@@ -828,7 +720,7 @@ void buildSpace(const madoverse::Screens& screens, const fs::path& out, uint64_t
         cone(satellite, c.x, c.z, y + 0.018, y + 0.021, 0.0035, 0.0, 10, frame);
     }
     const size_t total = writePack(screens, out, id, title, tiltDeg, seed, "space",
-                                   {{"box", &box}, {"planets", &planets}, {"moon", &moon}, {"rocks", &rocks}, {"satellite", &satellite}});
+                                   bakeParts({{"box", &box}, {"planets", &planets}, {"moon", &moon}, {"rocks", &rocks}, {"satellite", &satellite}}));
     std::cout << out.string() << ": space, " << total << " triangles, box " << (f.xR - f.xL) << " x " << (f.yT - f.yB) << " x " << depth
               << " m, lid tilted back " << tiltDeg << " degrees\n";
 }
@@ -839,7 +731,7 @@ void buildAquarium(const madoverse::Screens& screens, const fs::path& out, uint6
     const Frame f = frameOf(screens, depth, tiltDeg);
     Rng rng(seed);
     const uint32_t s32 = uint32_t(seed);
-    Mesh box;
+    BakedMesh box;
     paintBox(box, f, false, [&](const Vec3& p) {
         const double t = std::clamp((p.y - f.yB) / (f.yT - f.yB), 0.0, 1.0);
         const Colour bottom{0.06, 0.28, 0.44}, top{0.48, 0.80, 0.90}, surface{0.80, 0.95, 1.0};
@@ -854,7 +746,7 @@ void buildAquarium(const madoverse::Screens& screens, const fs::path& out, uint6
         const double h = 0.006 * noise(x * 14 + 2, z * 14, s32 + 11) + 0.0035 * noise(x * 38, z * 38 + 7, s32 + 12) + 0.0006 * std::sin(x * 260 + 30 * z);
         return h * smoothstep(glass, glass - 0.05, z) - 0.001;
     };
-    Mesh sand;
+    BakedMesh sand;
     {
         const double cell = 0.004, xL = f.xL - 0.002, xR = f.xR + 0.002, zB = f.zB - 0.002;
         const int nx = int(std::ceil((xR - xL) / cell)), nz = int(std::ceil((f.zBox - zB) / cell));
@@ -870,7 +762,7 @@ void buildAquarium(const madoverse::Screens& screens, const fs::path& out, uint6
     }
     auto floorAt = [&](double x, double z) { return f.yB + sandHeight(x, z); };
     // Rocks: a few piles, one of them near the glass.
-    Mesh rocks;
+    BakedMesh rocks;
     {
         const Colour greys[] = {{0.50, 0.48, 0.46}, {0.40, 0.40, 0.42}, {0.58, 0.52, 0.46}};
         const Vec3 piles[] = {{-0.100, 0, -0.265}, {0.105, 0, -0.085}, {0.015, 0, -0.205}, {-0.120, 0, -0.045}};
@@ -885,7 +777,7 @@ void buildAquarium(const madoverse::Screens& screens, const fs::path& out, uint6
             }
     }
     // Seaweed: ribbons swaying up from the sand, some right behind the glass.
-    Mesh plants;
+    BakedMesh plants;
     {
         const Colour greens[] = {{0.20, 0.55, 0.28}, {0.30, 0.65, 0.30}, {0.16, 0.45, 0.30}, {0.45, 0.65, 0.25}};
         int placed = 0;
@@ -932,7 +824,7 @@ void buildAquarium(const madoverse::Screens& screens, const fs::path& out, uint6
         }
     }
     // Fish at every depth, a few right behind the glass.
-    Mesh fish;
+    BakedMesh fish;
     {
         struct Kind {
             Colour body, stripe;
@@ -968,7 +860,7 @@ void buildAquarium(const madoverse::Screens& screens, const fs::path& out, uint6
         }
     }
     const size_t total = writePack(screens, out, id, title, tiltDeg, seed, "aquarium",
-                                   {{"box", &box}, {"sand", &sand}, {"rocks", &rocks}, {"plants", &plants}, {"fish", &fish}});
+                                   bakeParts({{"box", &box}, {"sand", &sand}, {"rocks", &rocks}, {"plants", &plants}, {"fish", &fish}}));
     std::cout << out.string() << ": aquarium, " << total << " triangles, box " << (f.xR - f.xL) << " x " << (f.yT - f.yB) << " x " << depth
               << " m, lid tilted back " << tiltDeg << " degrees\n";
 }
@@ -989,7 +881,7 @@ struct DoorOptions {
 };
 
 // A closed box between lo and hi.
-void boxMesh(Mesh& m, const Vec3& lo, const Vec3& hi, const Colour& c, double contact = 1.0) {
+void boxMesh(BakedMesh& m, const Vec3& lo, const Vec3& hi, const Colour& c, double contact = 1.0) {
     const Vec3 in = (lo + hi) * 0.5;
     const Vec3 p[8] = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {lo.x, lo.y, hi.z},
                        {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}};
@@ -1002,7 +894,7 @@ void boxMesh(Mesh& m, const Vec3& lo, const Vec3& hi, const Colour& c, double co
 }
 
 // A turned (lathe) shape about the vertical line through (x, z): radius r(f) at height y0 + f (y1 - y0).
-void latheMesh(Mesh& m, double x, double z, double y0, double y1, const std::vector<std::pair<double, double>>& profile, int segments, const Colour& c) {
+void latheMesh(BakedMesh& m, double x, double z, double y0, double y1, const std::vector<std::pair<double, double>>& profile, int segments, const Colour& c) {
     for (size_t k = 0; k + 1 < profile.size(); ++k) {
         const double ya = y0 + (y1 - y0) * profile[k].first, yb = y0 + (y1 - y0) * profile[k + 1].first;
         const double ra = profile[k].second, rb = profile[k + 1].second;
@@ -1023,7 +915,7 @@ void latheMesh(Mesh& m, double x, double z, double y0, double y1, const std::vec
 // A flat leaf, seen from both sides: a polygon around c in the plane normal to n, its tip along up.
 // Maple: five pointed lobes; Oval: a plain leaf; Bract: a bougainvillea bract (wide, heart-like).
 enum class LeafShape { Maple, Oval, Bract };
-void leaf(Mesh& m, const Vec3& c, const Vec3& n, const Vec3& up, double r, LeafShape shape, const Colour& colour) {
+void leaf(BakedMesh& m, const Vec3& c, const Vec3& n, const Vec3& up, double r, LeafShape shape, const Colour& colour) {
     const Vec3 nn = portal::normalized(n);
     const Vec3 u = portal::normalized(up - nn * portal::dot(up, nn)), v = portal::cross(nn, u);
     std::vector<std::pair<double, double>> rim; // (angle from the tip, radius / r)
@@ -1053,7 +945,7 @@ void leaf(Mesh& m, const Vec3& c, const Vec3& n, const Vec3& up, double r, LeafS
 // the glass). Maple: clusters of star leaves in the autumn colours; bougainvillea: flowers of three
 // bracts among plain green leaves.
 enum class Branches { Maple, Bougainvillea };
-void branchesMesh(Mesh& m, Rng& rng, const Vec3& from, const Vec3& to, int branches, int clusters, Branches kind, const std::vector<Colour>& colours,
+void branchesMesh(BakedMesh& m, Rng& rng, const Vec3& from, const Vec3& to, int branches, int clusters, Branches kind, const std::vector<Colour>& colours,
                   const Colour& green, const Colour& twig, double size) {
     for (int b = 0; b < branches; ++b) {
         const Vec3 a = from + Vec3{rng.range(-0.02, 0.02), rng.range(-0.02, 0.02), rng.range(-0.03, 0.03)};
@@ -1118,13 +1010,14 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
         const double az = (azDeg - o.farAz) * kPi / 180, el = elDeg * kPi / 180;
         return Vec3{std::cos(el) * std::sin(az), std::sin(el), -std::cos(el) * std::cos(az)};
     };
-    Mesh railing, plants;
+    BakedMesh railing, plants;
+    BakeLight light;
     const double reach = 1.6;
     if (kind == "door-rain") {
         // A dark, rain-soaked wooden veranda rail 55 to 60 cm behind the glass (a top rail, square
         // balusters every 12 cm, a lower rail), hydrangeas in front of it at the lower left, a branch of
         // green maple from the upper right. Overcast: light from the whole sky, a little more from above.
-        gBakeLight = {true, portal::normalized(Vec3{0.1, 1.0, 0.35}), {0.22, 0.23, 0.24}, {0.50, 0.52, 0.56}};
+        light = {true, portal::normalized(Vec3{0.1, 1.0, 0.35}), {0.22, 0.23, 0.24}, {0.50, 0.52, 0.56}};
         const double top = -0.12, zFront = -0.55, zBack = -0.60, zMid = (zFront + zBack) / 2;
         const Colour wet{0.30, 0.22, 0.16}, wetDark{0.24, 0.18, 0.13};
         boxMesh(railing, {-reach, top - 0.035, zBack}, {reach, top, zFront}, wet);
@@ -1165,7 +1058,7 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
         // A slim white stone balustrade (cap, moulding, turned balusters every 16 cm, plinth) 42 to
         // 53 cm behind the glass, a terracotta pot of geraniums on it at the left, bougainvillea from
         // the upper right. Lit from in front by the low sun (backlit), warm sky light.
-        gBakeLight = {true, sunTowards(-11, 2.4), {1.05, 0.66, 0.38}, {1.02, 0.90, 0.84}};
+        light = {true, sunTowards(-11, 2.4), {1.05, 0.66, 0.38}, {1.02, 0.90, 0.84}};
         const double top = -0.085, zFront = -0.42, zBack = -0.53, zMid = (zFront + zBack) / 2;
         const Colour stone{0.96, 0.93, 0.87}, shade{0.88, 0.84, 0.78}, terracotta{0.84, 0.50, 0.33};
         boxMesh(railing, {-reach, top - 0.035, zBack}, {reach, top, zFront}, stone);
@@ -1199,7 +1092,7 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
         // A weathered wooden lookout rail 75 to 80 cm behind the glass: a handrail over slats every
         // 11 cm (the town below shows between them), a post right of the middle; a maple branch from
         // the upper right. Lit by the rising sun from the left.
-        gBakeLight = {true, sunTowards(-62, 3.4), {1.0, 0.72, 0.48}, {0.92, 0.92, 1.0}};
+        light = {true, sunTowards(-62, 3.4), {1.0, 0.72, 0.48}, {0.92, 0.92, 1.0}};
         const double top = -0.135, zFront = -0.75, zBack = -0.80;
         const Colour wood{0.66, 0.54, 0.41}, slat{0.58, 0.47, 0.35};
         boxMesh(railing, {-reach, top - 0.03, zBack}, {reach, top, zFront}, wood);
@@ -1208,13 +1101,15 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
         branchesMesh(plants, rng, {0.27, 0.18, -0.12}, {0.07, 0.085, -0.24}, 6, 9, Branches::Maple,
                      {{0.86, 0.22, 0.10}, {0.93, 0.42, 0.10}, {0.80, 0.12, 0.08}, {0.95, 0.65, 0.18}}, {0.86, 0.30, 0.10}, {0.35, 0.24, 0.16}, 0.0075);
     }
-    gBakeLight = {};
-    // Store the near things in S.
-    for (Mesh* m : {&railing, &plants})
-        for (size_t i = 0; i + 2 < m->data.positions.size(); i += 3) {
-            const Vec3 q = toS({m->data.positions[i], m->data.positions[i + 1], m->data.positions[i + 2]});
-            m->data.positions[i] = float(q.x), m->data.positions[i + 1] = float(q.y), m->data.positions[i + 2] = float(q.z);
+    // Bake the light in W, then store the near things in S.
+    std::vector<std::pair<std::string, MeshData>> nearParts = bakeParts({{"railing", &railing}, {"plants", &plants}}, light);
+    for (auto& part : nearParts) {
+        std::vector<float>& p = part.second.positions;
+        for (size_t i = 0; i + 2 < p.size(); i += 3) {
+            const Vec3 q = toS({p[i], p[i + 1], p[i + 2]});
+            p[i] = float(q.x), p[i + 1] = float(q.y), p[i + 2] = float(q.z);
         }
+    }
     // The far landscape: a plate 1.5 km away facing where the render looked, and the sky behind.
     // The landscapes are rendered turned to what they show (--view-turn, the sky too), so the plate
     // faces straight ahead at the render's elevation.
@@ -1297,7 +1192,7 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
            << rain.license << "\",\"author\":\"" << rain.author << "\",\"sha256\":\"" << rain.sha256 << "\"}";
         door.provenance += sp.str();
     }
-    const size_t total = writePack(screens, out, id, title, 0, seed, kind, {{"railing", &railing}, {"plants", &plants}}, &door);
+    const size_t total = writePack(screens, out, id, title, 0, seed, kind, nearParts, &door);
     fs::remove(featheredPath);
     if (!work.empty()) fs::remove_all(work);
     std::cout << out.string() << ": " << kind << ", " << total << " triangles, far " << far.cols << 'x' << far.rows << " (hfov " << o.farHfov
