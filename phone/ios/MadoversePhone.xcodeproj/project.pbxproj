@@ -1,0 +1,248 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		4D5650000000000000000016 /* MadoversePhoneKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4D5650000000000000000015 /* MadoversePhoneKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		4D5650000000000000000004 /* MadoversePhone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MadoversePhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D5650000000000000000007 /* MadoversePhone.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = MadoversePhone.xcconfig; sourceTree = "<group>"; };
+		4D5650000000000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		4D5650000000000000000009 /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		4D5650000000000000000005 /* MadoversePhone */ = {isa = PBXFileSystemSynchronizedRootGroup; path = MadoversePhone; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4D5650000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4D5650000000000000000016 /* MadoversePhoneKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4D5650000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				4D5650000000000000000005 /* MadoversePhone */,
+				4D5650000000000000000006 /* Config */,
+				4D5650000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4D5650000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4D5650000000000000000004 /* MadoversePhone.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		4D5650000000000000000006 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				4D5650000000000000000007 /* MadoversePhone.xcconfig */,
+				4D5650000000000000000009 /* Local.xcconfig.example */,
+				4D5650000000000000000008 /* Info.plist */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4D565000000000000000000A /* MadoversePhone */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D565000000000000000000B /* Build configuration list for PBXNativeTarget "MadoversePhone" */;
+			buildPhases = (
+				4D5650000000000000000011 /* Sources */,
+				4D5650000000000000000012 /* Frameworks */,
+				4D5650000000000000000013 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4D5650000000000000000005 /* MadoversePhone */,
+			);
+			name = MadoversePhone;
+			packageProductDependencies = (
+				4D5650000000000000000015 /* MadoversePhoneKit */,
+			);
+			productName = MadoversePhone;
+			productReference = 4D5650000000000000000004 /* MadoversePhone.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4D5650000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2710;
+				LastUpgradeCheck = 2710;
+				TargetAttributes = {
+					4D565000000000000000000A = {
+						CreatedOnToolsVersion = 27.1;
+					};
+				};
+			};
+			buildConfigurationList = 4D565000000000000000000E /* Build configuration list for PBXProject "MadoversePhone" */;
+			developmentRegion = ja;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				ja,
+				Base,
+			);
+			mainGroup = 4D5650000000000000000002;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4D5650000000000000000014 /* XCLocalSwiftPackageReference "MadoversePhoneKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4D5650000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4D565000000000000000000A /* MadoversePhone */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4D5650000000000000000013 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4D5650000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		4D565000000000000000000C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D5650000000000000000007 /* MadoversePhone.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		4D565000000000000000000D /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4D5650000000000000000007 /* MadoversePhone.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
+		4D565000000000000000000F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		4D5650000000000000000010 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4D565000000000000000000B /* Build configuration list for PBXNativeTarget "MadoversePhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D565000000000000000000C /* Debug */,
+				4D565000000000000000000D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D565000000000000000000E /* Build configuration list for PBXProject "MadoversePhone" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4D565000000000000000000F /* Debug */,
+				4D5650000000000000000010 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4D5650000000000000000014 /* XCLocalSwiftPackageReference "MadoversePhoneKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = MadoversePhoneKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4D5650000000000000000015 /* MadoversePhoneKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MadoversePhoneKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 4D5650000000000000000001 /* Project object */;
+}
