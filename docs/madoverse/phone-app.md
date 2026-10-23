@@ -109,6 +109,10 @@ SPEC 13.6節の項目に、フィールド名を決めたもの。Window側の�
 
 - Windowの実際の待受との試験（4章）は、M14の直し（9dfd8b6：閉じるフレームの後に少し待つ、`welcome` の前に `notice` を送らない）が要る。
   9dfd8b6 が `madoverse-phase1` に入ったら、このブランチに取り込んで、このworktreeの Window で流し直す。
+- M14のブランチには、同じ不具合への一部の直し（a00baa4：閉じるフレームを先に見る、0.2秒待つ。読み切りはない）が `phone/ios/` に入っている。
+  このブランチ（20c6075）と `PhoneLink.swift`・`MockWindow.swift`・この文書で衝突する。解き方：3つともこのブランチの版を使い、M14の試験2件
+  （`testCloseCodeWinsOverTheEndOfTheConnection`・`testRejectedCodeWinsOverTheEndOfTheConnection`、自動でマージされる）を残す。
+  2026-10-24 に一時的な worktree で試し、`swift test` 23件 pass を確かめた（M14のセッションにも知らせた）。
 - 実機の確認（5章）。とくに60 Hzに届くか（このMacで1フレーム5〜9 ms。iPhone は測っていない）。
 - シミュレーターでは検出なし（OpenCV 5.0.0 の配布物にシミュレーター用の arm64 がない）。要るなら、CMake を入れてソースからシミュレーター用を組むかを利用者が決める。
 - 印が画角にない間のつなぎ（保持のまま。ARKitを足すかは実機の測定の後に利用者が決める、phone-markers.md 4章）。
