@@ -220,8 +220,8 @@ build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp src/madoverse
 build/madoverse-render-landscape: src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp include/madoverse/gl.hpp include/madoverse/gl_context.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/landscape_render_main.cpp src/madoverse/gl_context.cpp -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
-	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/procedural_mesh.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/miniature_main.cpp src/madoverse/procedural_mesh.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 # The stereo mode's floating island and trick-art figures (M15, docs/madoverse/stereo-island.md), the
 # phone-camera view put together from three rendered screens, and the checks of trick.json.

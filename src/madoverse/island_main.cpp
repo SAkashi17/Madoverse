@@ -11,14 +11,14 @@
 // here from the seed (deterministic, CC0); nothing is downloaded. The look is inspired by the sky
 // islands of a well-known game, but every shape, colour and layout is Madoverse's own.
 //
-//   madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--v3-copy DIR] [--report FILE]
+//   madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE]
 //                         [--seed N] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]
 //
 // --output writes the pack (manifest v4, experience {"mode":"stereo","game_file":"trick.json"},
-// SPEC 6.9); --library writes DIR/ID/1. Until M13 is merged the Window reads no stereo pack, so
-// --v3-copy also writes the same pack as manifest v3 without the experience (and without trick.json)
-// for --validate-pack and --render-preview. --report writes the placement of the figures and the
-// results of the checks (a)-(e) of SPEC 6.10 (also printed on stdout).
+// SPEC 6.9; docs/madoverse/pack-format.md 2.6 and 11); --library writes DIR/ID/1. The pack is read
+// back as the Window reads it and passes its static checks before it is published. --report writes
+// the placement of the figures and the results of the checks (a)-(e) of SPEC 6.10 (also printed on
+// stdout).
 //
 // Figures (--figures, at least one, at most one per required surface is the intent: figure k is seen
 // through required surface k mod n): drop (雫), star (星), key (鍵), heart (ハート), crescent (三日月).
@@ -31,8 +31,8 @@
 // and every rock covers exactly its cell from the viewpoint. Seen from elsewhere the near and the far
 // rocks slide apart.
 //
-// Shared parts (mesh, noise, colours) are in procedural_mesh.cpp, a copy of the helpers of
-// madoverse-make-miniature made while M13 rewrites that tool; to be joined after M13 is merged.
+// Shared parts (mesh, noise, colours, baking the light) are in procedural_mesh.cpp, with
+// madoverse-make-miniature.
 #include "madoverse/geometry.hpp"
 #include "madoverse/http.hpp"
 #include "madoverse/pack.hpp"
@@ -942,7 +942,7 @@ bool coneClear(const Vec3& eye, const Vec3& axis, double halfAngle, const std::v
 }
 
 struct Options {
-    std::string screensPath, output, library, v3Copy, report, id = "stereo_island", title;
+    std::string screensPath, output, library, report, id = "stereo_island", title;
     uint64_t seed = 1;
     std::vector<std::string> figures{"drop", "star", "key"};
     double toleranceDeg = 4;
@@ -1224,12 +1224,12 @@ void writeSky(const fs::path& colourPath, const fs::path& maskPath, int width, c
 }
 
 // ---- The pack ----------------------------------------------------------------------------------------
-std::string manifestJson(int schemaVersion, const Options& o, const madoverse::EyeBox& volume, const std::vector<std::string>& meshNodes) {
+std::string manifestJson(const Options& o, const madoverse::EyeBox& volume, const std::vector<std::string>& meshNodes) {
     std::ostringstream m;
-    m << std::setprecision(10) << "{\n\"schema_version\":" << schemaVersion << ",\"id\":" << madoverse::jsonQuote(o.id) << ",\"version\":1,\"title\":" << madoverse::jsonQuote(o.title)
-      << ",\n\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n";
-    if (schemaVersion >= 4) m << "\"experience\":{\"mode\":\"stereo\",\"game_file\":\"trick.json\"},\n";
-    m << "\"turn_with_lid\":false,\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
+    m << std::setprecision(10) << "{\n\"schema_version\":4,\"id\":" << madoverse::jsonQuote(o.id) << ",\"version\":1,\"title\":" << madoverse::jsonQuote(o.title)
+      << ",\n\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
+      << "\"experience\":{\"mode\":\"stereo\",\"game_file\":\"trick.json\"},\n"
+      << "\"turn_with_lid\":false,\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
       << "\"supported_eye_volume\":{\"min_m\":" << vec(volume.min) << ",\"max_m\":" << vec(volume.max) << "},\n"
       << "\"assets\":[{\"id\":\"sky\",\"kind\":\"image\",\"path\":\"media/sky.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}],\n"
       << "\"nodes\":[\n {\"id\":\"sky\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"sky\"}";
@@ -1381,22 +1381,25 @@ int run(Options o) {
         const double h = p.y - island.topY(p.x, p.z);
         return 0.62 + 0.38 * smoothstep(0.0, 0.08 * island.R, h);
     };
-    const Shader groundShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) {
+    const Shader groundShader = [&](const Triangle& t) {
+        const Vec3 c = t.centre(), &n = t.normal;
         const bool shadowed = n.y > 0 && parts.shade.blocked(c + n * 0.0008, light.sun);
-        return lightUp(light, n, albedo, shadowed ? 0.0 : 1.0, n.y > 0.2 ? aoGround(c) : 1.0);
+        return lightUp(light, n, t.albedo, shadowed ? 0.0 : 1.0, n.y > 0.2 ? aoGround(c) : 1.0);
     };
-    const Shader ruinShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) {
+    const Shader ruinShader = [&](const Triangle& t) {
+        const Vec3 c = t.centre(), &n = t.normal;
         const bool shadowed = parts.shade.blocked(c + n * 0.0008, light.sun);
-        return lightUp(light, n, albedo, shadowed ? 0.25 : 1.0, aoHeight(c));
+        return lightUp(light, n, t.albedo, shadowed ? 0.25 : 1.0, aoHeight(c));
     };
-    const Shader objectShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) { return lightUp(light, n, albedo, 1.0, aoHeight(c)); };
-    const Shader waterShader = [&](const Vec3&, const Vec3& n, const Colour& albedo) {
+    const Shader objectShader = [&](const Triangle& t) { return lightUp(light, t.normal, t.albedo, 1.0, aoHeight(t.centre())); };
+    const Shader waterShader = [&](const Triangle& t) {
         // Water is lit from all around (and a little self-luminous foam): mostly the albedo.
-        return mix(lightUp(light, n, albedo, 0.7, 1.4), albedo, 0.55);
+        return mix(lightUp(light, t.normal, t.albedo, 0.7, 1.4), t.albedo, 0.55);
     };
-    const Shader rockShader = [&](const Vec3& c, const Vec3& n, const Colour& albedo) {
-        Colour a = albedo;
-        if (n.y > 0.86 && noise3(c * 260.0, seed32 + 900) > 0.5) a = multiply(Colour{0.62, 0.80, 0.45}, scale(albedo, 1.0 / 0.74));
+    const Shader rockShader = [&](const Triangle& t) {
+        const Vec3 c = t.centre(), &n = t.normal;
+        Colour a = t.albedo;
+        if (n.y > 0.86 && noise3(c * 260.0, seed32 + 900) > 0.5) a = multiply(Colour{0.62, 0.80, 0.45}, scale(t.albedo, 1.0 / 0.74));
         return lightUp(light, n, a, 1.0, 1.0);
     };
 
@@ -1435,31 +1438,19 @@ int run(Options o) {
     const std::string trickText = madoverse::trickJson(game);
     madoverse::parseTrickJson(trickText); // refuse to publish what the parser would refuse
     std::ofstream(staging / "trick.json") << trickText;
-    // The Window reads no manifest v4 stereo pack before M13: check everything else through the v3 form.
-    const std::string v4 = manifestJson(4, o, screens.observationVolume, meshNodes), v3 = manifestJson(3, o, screens.observationVolume, meshNodes);
-    std::ofstream(staging / "manifest.json") << v4;
-    const madoverse::PackManifest asV3 = madoverse::parsePackManifest(v3, staging.string());
-    const madoverse::PackCheck content = madoverse::checkPackContent(asV3, &screens);
+    std::ofstream(staging / "manifest.json") << manifestJson(o, screens.observationVolume, meshNodes);
+    // Read it back as the Window does and refuse to publish a pack that fails the static checks.
+    const madoverse::PackCheck content = madoverse::checkPackContent(madoverse::loadPackManifest(staging.string()), &screens);
     if (!content.ok()) {
         std::string why;
         for (const auto& issue : content.issues) why += " " + issue.where + ": " + issue.message + ";";
         throw std::runtime_error("the pack fails its static checks:" + why);
     }
-    if (!o.v3Copy.empty()) {
-        const fs::path copy = fs::absolute(o.v3Copy), copyStaging = copy.parent_path() / (copy.filename().string() + ".staging");
-        fs::remove_all(copyStaging);
-        fs::create_directories(copyStaging.parent_path());
-        fs::copy(staging, copyStaging, fs::copy_options::recursive);
-        fs::remove(copyStaging / "trick.json");
-        std::ofstream(copyStaging / "manifest.json", std::ios::trunc) << v3;
-        madoverse::loadPackManifest(copyStaging.string());
-        publish(copyStaging, copy);
-    }
     publish(staging, out);
 
     // The report: where the figures are and how they did.
     std::ostringstream r;
-    r << std::boolalpha << std::setprecision(6) << "{\"pack\":" << madoverse::jsonQuote(out.string()) << ",\"v3_copy\":" << madoverse::jsonQuote(o.v3Copy.empty() ? "" : fs::absolute(o.v3Copy).string())
+    r << std::boolalpha << std::setprecision(6) << "{\"pack\":" << madoverse::jsonQuote(out.string())
       << ",\"seed\":" << o.seed << ",\"attempt\":" << attempt << ",\"triangles\":" << triangles << ",\"mesh_nodes\":" << meshNodes.size() << ",\"island_centre\":" << vec(island.centre)
       << ",\"island_radius_m\":" << island.R << ",\"sun_direction\":" << vec(light.sun) << ",\"box\":{\"min_m\":" << vec(box.lo) << ",\"max_m\":" << vec(box.hi) << "}"
       << ",\"overview_eye\":" << vec(screens.observationVolume.min + (screens.observationVolume.max - screens.observationVolume.min) * 0.72) << ",\"figures\":[";
@@ -1488,7 +1479,7 @@ int run(Options o) {
 }
 
 const char* kUsage =
-    "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--v3-copy DIR] [--report FILE] [--seed N]\n"
+    "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
     "                             [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
     "  figures: drop, star, key, heart, crescent (one per required surface in turn)\n"
     "  exit 0: written and every figure passes SPEC 6.10 (a)-(e); 3: written but a check failed; 1: error\n";
@@ -1509,7 +1500,6 @@ int main(int argc, char** argv) {
             if (key == "--screens") o.screensPath = value;
             else if (key == "--output") o.output = value;
             else if (key == "--library") o.library = value;
-            else if (key == "--v3-copy") o.v3Copy = value;
             else if (key == "--report") o.report = value;
             else if (key == "--seed") {
                 size_t used = 0;

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Pictures of the stereo-mode island as the phone's camera would see them (M15, a development aid).
 
-Builds the island (madoverse-make-island: the v4 pack and its v3 copy), renders the three screens with
-the Window's renderer from chosen eyes (madoverse-window --render-preview on the v3 copy) and puts them
+Builds the island (madoverse-make-island: the manifest v4 stereo pack), renders the three screens with
+the Window's renderer from chosen eyes (madoverse-window --render-preview on that pack) and puts them
 onto a pinhole camera at that eye (madoverse-phone-view). For every figure: its viewpoint (the figure
 forms), two eyes 15 degrees off around the figure (the rocks fall apart); and one overview of the island.
 Everything goes to build/stereo-island/ (or --out): synthetic pictures to look at, not a hardware or a
@@ -67,7 +67,7 @@ def main():
     env = dict(os.environ, XDG_STATE_HOME=str(state))
 
     report_path = out / "report.json"
-    run([BUILD / "madoverse-make-island", "--screens", args.screens, "--output", out / "pack", "--v3-copy", out / "pack-v3",
+    run([BUILD / "madoverse-make-island", "--screens", args.screens, "--output", out / "pack",
          "--report", report_path, "--seed", args.seed, "--figures", args.figures], env)
     report = json.loads(report_path.read_text())
     screens = json.loads(Path(args.screens).read_text())
@@ -93,7 +93,7 @@ def main():
     pictures = []
     for name, eye, look, up, label in views:
         render = out / "render" / name
-        run([BUILD / "madoverse-window", "--render-preview", "--screens", args.screens, "--pack", out / "pack-v3", "--eye", ",".join(f"{x:.6f}" for x in eye),
+        run([BUILD / "madoverse-window", "--render-preview", "--screens", args.screens, "--pack", out / "pack", "--eye", ",".join(f"{x:.6f}" for x in eye),
              "--output", render], env)
         picture = out / "phone" / f"{name}.png"
         run([BUILD / "madoverse-phone-view", "--screens", args.screens, "--preview", render, "--eye", ",".join(f"{x:.6f}" for x in eye),
