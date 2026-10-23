@@ -119,30 +119,58 @@ int main(int argc, char** argv) {
             const madoverse::SurfaceFrame f = madoverse::surfaceFrame(*s);
             if (portal::dot(eye - f.origin, f.normal) <= screens.layout.minEyeDistance) continue; // its back: not seen
             const Vec3 d = s->b + (s->c - s->a);
+            // A quad in W, cut by the camera's near plane (1 cm) and projected; empty when all of it is behind.
+            auto projected = [&](const std::vector<Vec3>& quad) {
+                std::vector<Vec3> kept;
+                for (size_t i = 0; i < quad.size(); ++i) {
+                    const Vec3& p = quad[i];
+                    const Vec3& q = quad[(i + 1) % quad.size()];
+                    const double dp = portal::dot(p - eye, camera.forward) - 0.01, dq = portal::dot(q - eye, camera.forward) - 0.01;
+                    if (dp >= 0) kept.push_back(p);
+                    if ((dp >= 0) != (dq >= 0)) kept.push_back(p + (q - p) * (dp / (dp - dq)));
+                }
+                std::vector<cv::Point2d> out;
+                for (const auto& p : kept) {
+                    cv::Point2d x;
+                    if (camera.project(p, x)) out.push_back(x);
+                }
+                return out;
+            };
+            auto fill = [&](cv::Mat& target, const std::vector<cv::Point2d>& polygon, const cv::Scalar& colour) {
+                std::vector<cv::Point> poly;
+                for (const auto& p : polygon) poly.push_back({int(std::lround(p.x * 16)), int(std::lround(p.y * 16))});
+                if (poly.size() >= 3) cv::fillConvexPoly(target, poly, colour, cv::LINE_AA, 4);
+            };
             // The bezel: 1 cm around the active area, a little lighter than the room.
             const Vec3 r = f.axisR * 0.01, u = f.axisU * 0.01;
-            std::vector<cv::Point2d> bezel(4), active(4);
-            bool front = camera.project(s->a - r - u, bezel[0]) && camera.project(s->b + r - u, bezel[1]) && camera.project(d + r + u, bezel[2]) &&
-                         camera.project(s->c - r + u, bezel[3]);
-            front = front && camera.project(s->c, active[0]) && camera.project(d, active[1]) && camera.project(s->b, active[2]) && camera.project(s->a, active[3]);
-            if (!front) continue;
-            std::vector<cv::Point> poly;
-            for (const auto& p : bezel) poly.push_back({int(std::lround(p.x * 16)), int(std::lround(p.y * 16))});
-            cv::fillConvexPoly(picture, poly, cv::Scalar(20, 20, 22), cv::LINE_AA, 4);
+            const std::vector<cv::Point2d> bezel = projected({s->a - r - u, s->b + r - u, d + r + u, s->c - r + u});
+            const std::vector<cv::Point2d> active = projected({s->a, s->b, d, s->c});
+            if (active.size() < 3) continue;
+            fill(picture, bezel, cv::Scalar(20, 20, 22));
             const fs::path file = fs::path(previewDir) / point / (s->id + ".png");
             const cv::Mat screen = cv::imread(file.string(), cv::IMREAD_COLOR);
             if (screen.empty()) {
                 std::cerr << "madoverse-phone-view: no picture for surface " << s->id << " (" << file.string() << "), drawn dark\n";
                 continue;
             }
-            // Picture corners (top-left, top-right, bottom-right, bottom-left) to the projected c, d, b, a.
-            const std::vector<cv::Point2f> from = {{0, 0}, {float(screen.cols), 0}, {float(screen.cols), float(screen.rows)}, {0, float(screen.rows)}};
-            std::vector<cv::Point2f> to;
-            for (const auto& p : active) to.push_back(cv::Point2f(float(p.x), float(p.y)));
-            const cv::Mat h = cv::getPerspectiveTransform(from, to);
-            cv::Mat warped, mask;
+            // The screen is a plane: one homography from its picture (row 0 is the top edge c-d) to the camera,
+            // fitted to the points of a 5 x 5 grid on the screen that lie in front of the camera.
+            std::vector<cv::Point2f> from, to;
+            for (int j = 0; j < 5; ++j)
+                for (int i = 0; i < 5; ++i) {
+                    const double uu = i / 4.0, vv = j / 4.0;
+                    const Vec3 p = s->a + (s->b - s->a) * uu + (s->c - s->a) * vv;
+                    cv::Point2d x;
+                    if (portal::dot(p - eye, camera.forward) < 0.01 || !camera.project(p, x)) continue;
+                    from.push_back(cv::Point2f(float(uu * screen.cols), float((1 - vv) * screen.rows)));
+                    to.push_back(cv::Point2f(float(x.x), float(x.y)));
+                }
+            if (from.size() < 4) continue;
+            const cv::Mat h = cv::findHomography(from, to, 0);
+            if (h.empty()) continue;
+            cv::Mat warped, mask(picture.size(), CV_8UC1, cv::Scalar(0));
             cv::warpPerspective(screen, warped, h, picture.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT);
-            cv::warpPerspective(cv::Mat(screen.size(), CV_8UC1, cv::Scalar(255)), mask, h, picture.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT);
+            fill(mask, active, cv::Scalar(255));
             cv::threshold(mask, mask, 127, 255, cv::THRESH_BINARY);
             warped.copyTo(picture, mask);
             ++drawn;

@@ -66,6 +66,8 @@ bool segmentHitsMesh(const Vec3& from, const Vec3& to, const MeshData& mesh, dou
 // v turned by `angleDeg` away from itself, towards the direction at `azimuthDeg` around it (0: towards up).
 Vec3 tiltedDirection(const Vec3& v, const Vec3& up, double angleDeg, double azimuthDeg);
 
+// Whether p lies in the box the required surfaces enclose (the bounds of their corners), grown by margin.
+bool insideBox(const Screens& screens, const Vec3& p, double margin);
 // Whether the viewpoint ranges of two figures share an eye (sampled over both ranges; SPEC 6.10 (e)).
 bool trickRangesOverlap(const TrickFigure& a, const TrickFigure& b);
 
@@ -83,7 +85,7 @@ struct TrickFigureCheck {
     std::string id;
     bool piecesExist = false;         // (a)
     bool visible = false;             // (b) every piece through one surface, inside its edges, nothing in front
-    bool reachable = false;           // (c) the centre of the range inside the observation range
+    bool reachable = false;           // (c) the centre of the range inside the observation range and outside the box
     bool scatteredOff = false;        // (d) no off view forms the figure
     bool apart = false;               // (e) no other figure's range overlaps this one
     bool holdsInside = false;         // the figure still matches at half its tolerance and over its distance range (not in SPEC 6.10)

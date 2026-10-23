@@ -222,12 +222,16 @@ class Island(unittest.TestCase):
             self.assertEqual(len(result["off_overlaps"]), 8)
             self.assertLess(max(result["off_overlaps"]), 0.5, "(d) 12 degrees off, the rocks do not form the figure")
             seen_through.append(result["surface"])
-            # (c) again: the centre of the range is inside the observation range and in front of every screen.
+            # (c) again: the centre of the range is inside the observation range, outside the box, and in front
+            # of the screen the figure is seen through (SPEC 6.10 (c), 10.7: the other screens may face away).
             middle = sum(figure["distance_m"]) / 2
             eye = [c + d * middle for c, d in zip(figure["center_m"], figure["view_direction"])]
             self.assertTrue(all(volume["min_m"][k] <= eye[k] <= volume["max_m"][k] for k in range(3)), eye)
-            for face in faces.values():
-                self.assertGreater(dot(sub(eye, face["a"]), face["n"]), screens["min_eye_distance_m"])
+            corners = [s[key] for s in screens["surfaces"] for key in ("bottom_left_m", "bottom_right_m", "top_left_m")]
+            lo = [min(c[k] for c in corners) for k in range(3)]
+            hi = [max(c[k] for c in corners) for k in range(3)]
+            self.assertFalse(all(lo[k] - 0.05 < eye[k] < hi[k] + 0.05 for k in range(3)), f"{eye} outside the box")
+            self.assertGreater(dot(sub(eye, faces[result["surface"]]["a"]), faces[result["surface"]]["n"]), screens["min_eye_distance_m"])
             # (a) and (b) again from the GLBs: every vertex of every piece behind every screen and seen through
             # the figure's screen, at least 5 mm inside its edges.
             face = faces[result["surface"]]

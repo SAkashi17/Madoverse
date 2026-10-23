@@ -962,7 +962,7 @@ PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size
         Vec3 eye, axis;
         double tIn, tOut, score, halfAngle;
     };
-    for (const double halfDeg : {6.5, 5.8, 5.2, 4.6, 4.0}) {
+    for (const double halfDeg : {9.5, 8.5, 7.5, 6.5, 5.8, 5.2, 4.6, 4.0}) {
         const double half = radians(halfDeg), tanHalf = std::tan(half);
         std::vector<Candidate> candidates;
         int counts[6] = {0, 0, 0, 0, 0, 0}; // eyes, fitting cones, deep enough, clear of the island, not hiding, apart
@@ -973,8 +973,9 @@ PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size
                     const Vec3 eye{volume.min.x + (volume.max.x - volume.min.x) * (0.06 + 0.88 * ix / (ne - 1)),
                                    volume.min.y + (volume.max.y - volume.min.y) * (0.06 + 0.88 * iy / (ne - 1)),
                                    volume.min.z + (volume.max.z - volume.min.z) * (0.06 + 0.88 * iz / (ne - 1))};
-                    if (!madoverse::checkObservation(screens, {volume}, eye).inside) continue;
-                    if (dot(eye - face.origin, face.normal) < 0.08) continue;
+                    // Outside the box, in front of this surface (SPEC 6.10 (c)); the other surfaces may face away.
+                    if (madoverse::insideBox(screens, eye, 0.05)) continue;
+                    if (dot(eye - face.origin, face.normal) < 0.12) continue; // the phone 12 cm or more from its screen
                     ++counts[0];
                     for (int iu = 0; iu < nq; ++iu)
                         for (int iv = 0; iv < nq; ++iv) {
@@ -1039,9 +1040,9 @@ PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size
                                 overlaps = overlaps || madoverse::trickRangesOverlap(guess, wide);
                             }
                             if (overlaps) continue;
-                            // Away from where one naturally stands (the middle of the observation range) and from the
+                            // Away from where one naturally stands (the screens' reference eye, seeing all of them) and from the
                             // other figures' viewpoints, so each figure has to be looked for.
-                            const Vec3 natural = madoverse::center(volume);
+                            const Vec3 natural = screens.layout.referenceEye;
                             if (degrees(angleBetween(-axis, natural - guess.centre)) < 4 * o.toleranceDeg) continue;
                             bool close = false;
                             for (const auto& p : placed) close = close || degrees(angleBetween(-axis, p.trick.viewDirection)) < 4 * o.toleranceDeg;

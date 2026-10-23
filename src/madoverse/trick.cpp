@@ -115,6 +115,24 @@ std::vector<Vec3> uniqueVertices(const MeshData& m) {
     return out;
 }
 
+} // namespace
+
+bool insideBox(const Screens& screens, const Vec3& p, double margin) {
+    Vec3 lo{1e30, 1e30, 1e30}, hi{-1e30, -1e30, -1e30};
+    bool any = false;
+    for (const auto& id : screens.requiredSurfaceIds)
+        if (const Surface* s = findSurface(screens, id)) {
+            any = true;
+            for (const Vec3& q : {s->a, s->b, s->c, s->b + (s->c - s->a)}) {
+                lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+                hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+            }
+        }
+    return any && p.x > lo.x - margin && p.y > lo.y - margin && p.z > lo.z - margin && p.x < hi.x + margin && p.y < hi.y + margin && p.z < hi.z + margin;
+}
+
+namespace {
+
 // Whether eye is inside the viewpoint range of the figure.
 bool inRange(const TrickFigure& f, const Vec3& eye) {
     const Vec3 d = eye - f.centre;
@@ -338,12 +356,19 @@ std::vector<TrickFigureCheck> checkTrickGeometry(const TrickGame& game, const Sc
         }
         const Vec3 eye = f.eye();
         const double middle = (f.distanceMin + f.distanceMax) / 2;
-        // (c) The centre of the range can be reached: inside the observation range, in front of every required surface.
-        std::vector<EyeBox> volumes;
-        if (screens.hasObservationVolume) volumes.push_back(screens.observationVolume);
-        const EyeCheck reach = checkObservation(screens, volumes, eye);
-        c.reachable = reach.inside;
-        if (!c.reachable) problem("(c) the centre of the range " + vec(eye) + ": " + reach.reason);
+        // (c) The centre of the range can be reached (SPEC 6.10, 10.7): inside the observation range and outside
+        // the box. That it is in front of the surface the figure is seen through is part of (b). A surface the
+        // phone sees from behind is simply not seen; the Window's general rule (every required surface in front,
+        // checkObservation, SPEC 6.3) is stricter and M14 has to allow this for the stereo mode.
+        c.reachable = true;
+        if (screens.hasObservationVolume && !contains(screens.observationVolume, eye)) {
+            c.reachable = false;
+            problem("(c) the centre of the range " + vec(eye) + " is outside the observation range");
+        }
+        if (insideBox(screens, eye, screens.layout.minEyeDistance)) {
+            c.reachable = false;
+            problem("(c) the centre of the range " + vec(eye) + " is inside the box of the screens");
+        }
         if (!c.piecesExist) {
             out.push_back(c);
             continue;
