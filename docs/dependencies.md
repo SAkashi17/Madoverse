@@ -64,3 +64,9 @@ OpenCV 5の `FaceDetectorYN` は YuNet 2022mar を読めないので、macOSで�
 利用者の許可で取得（2026-10-22、[model-manifest.md](model-manifest.md)）。TFLiteの読込はOpenCV 4.8以降（UbuntuのOpenCV 4.6では使えない）。
 手のモデル（任意、`--hand-models`）：MediaPipe Hand Landmarker（`hand_landmarker.task` 版1の中の `hand_detector.tflite`・`hand_landmarks_detector.tflite`、
 SHA-256 `945f713b…`・`6acda74a…`）、重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の写真。利用者の許可で取得（2026-10-22）。
+
+## スマホのアプリ（立体視モード、予定）
+
+- OpenCV for iOS（Apache-2.0）：印刷したArUcoの検出だけに使う（core・imgproc・objdetect）。「OSの部品だけ」の唯一の例外（利用者の決定、2026-10-23、SPEC 3.3節）。
+  まだ取得していない。取得するときは、版とSHA-256を固定した明示の取得（通常のビルドや起動では取らない）にし、ここに版・ハッシュ・大きさを書く。
+- OSの部品：AVFoundation（カメラと内部の行列）、Vision、Network。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ（SPEC 10.7節）。
