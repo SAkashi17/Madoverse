@@ -136,6 +136,10 @@ Studio の試験のところで make が止まったので、その後ろの `te
 最後の2つの修正（窓モードへ戻るときに出来事の待ち行列を空にする、捨てた数をロックの中で読む）の後に、Windowを作り直して
 `tests/madoverse_phone_check.py`・`madoverse_modes_check.py`・`madoverse_window_app_check.py`・`madoverse_studio_relay_check.py` を走らせ直した：pass。
 
+`madoverse-phase1`（89e0f73：M15の判定、CGの後片付け、スマホのアプリ）を取り込んだ後（マージのコミット 19e8767。衝突は Makefile の `madoverse-test` の依存の行だけで、
+両方の試験を残した）：`make` pass、`make app` pass（ad-hoc署名、OpenSSL は Homebrew の openssl@4 にリンク）、`make madoverse-test` pass（約12分、Studio の試験を含む。
+従来どおり、領域分割・深度・YuNet のモデルを使う項目は not_run／skipped）。その後のコミット ff7d4a2 は SPEC.md・AGENTS.md・この文書だけ。
+
 ## 10. 残ること
 
 - 3画面とアプリのメニューでペアリングのQRを出す（`POST /api/v1/phone/pairing` の `qr_text` を `cv::QRCodeEncoder` などで絵にする）、端末の一覧と取消のメニュー
