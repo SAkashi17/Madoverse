@@ -137,18 +137,25 @@ struct MotionFrame {
 // backgroundNodeId: the direction background's node (its sky_drift drifts in longitude).
 // includeDisabled: validation's worst case (SPEC 5.9: the user may switch any effect on later).
 // cues: the cues so far (effects with a cue run only after one of theirs; null or empty: none).
+// rainScale: the user's rain (rainStrength): linked rain particles thin out or fill in with it.
 MotionFrame evaluateMotion(const MotionSpec& motion, int64_t timeNs, const Vec3& origin, const std::string& backgroundNodeId = "",
-                           bool includeDisabled = false, const std::vector<EffectCue>* cues = nullptr);
+                           bool includeDisabled = false, const std::vector<EffectCue>* cues = nullptr, double rainScale = 1);
 // The wind's gust at a time, 0 .. wind.gustStrength (shared by motion and sound, SPEC 6.8).
 double windGust(const MotionWind& wind, double timeS);
 // The rain's strength at a time (SPEC 12.8): the glass_drops intensity, swelling and easing slowly
 // (0.55 .. 1 of it over minutes) by the wind's seed. The same function for the drops, the rain
 // particles and the rain sounds of rain_link, so they rise and fall together.
-double rainStrength(const MotionEffect& glassDrops, const MotionWind& wind, double timeS);
+// userScale: the user's rain (SPEC 2.4; runtime glass_drops.scale, 0 no rain .. 2): it scales the
+// scene's intensity, which stays at most 1.
+double rainStrength(const MotionEffect& glassDrops, const MotionWind& wind, double timeS, double userScale = 1);
+// The glass_drops intensity with the user's scale (0 .. 1).
+double userIntensity(const MotionEffect& glassDrops, double userScale);
+constexpr double kMaxRainScale = 2;
 // For an id in the scene's rain_link (a particles effect or a sound bed or point source): the rain's
-// strength at that time relative to the glass_drops intensity (0.55 .. 1); 1 when not linked. A
-// switched-off glass_drops still links (only the drops go).
-double rainLinkScale(const MotionSpec& motion, const std::string& id, double timeS);
+// strength at that time relative to the scene's glass_drops intensity (0.55 .. 1 at the user's scale 1;
+// 0 with no rain, above 1 when the user asks for more); 1 when not linked. A switched-off glass_drops
+// still links (only the drops go).
+double rainLinkScale(const MotionSpec& motion, const std::string& id, double timeS, double userScale = 1);
 
 // The largest UV displacement an effect can produce on its node, in source pixels (SPEC 6.5:
 // the extra inpainted margin must cover it). 0 for effects that do not displace.

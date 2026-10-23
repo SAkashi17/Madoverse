@@ -73,7 +73,7 @@ macOS（Apple M3、GPU描画。SPEC 0.5により実機の合格には数えな�
 
 ## 5. 残したこと・決めたこと
 
-- 利用者の雨粒の**強さ**の調整（SPEC 2.4「On／Offと強さを変えられる」）：On／Offはライブラリの `switches`（既存の要素の一覧）でできる。強さを変える操作と保存先は作っていない（後続）。
+- 利用者の雨粒の**強さ**の調整（SPEC 2.4「On／Offと強さを変えられる」）：2026-10-24に足した（7章）。風景ごとのOn／Offはライブラリの `switches` のまま。
 - モードの切替は実行設定に保存しない（起動時のモードは `experience` のまま）。最後の風景はモードごとに覚える。
 - 雨の強さのゆらぎ（`intensity` の0.55〜1倍、約80秒の周期のノイズ）、雨粒の発生密度（0.8個/cm²×強さ、`max_drops` の1.5倍まで）、屈折の仮の奥行き40 mm は見え方を見て決めた初期値（[defaults.md](defaults.md)）。
 - door-* の題名から試作の「どこでもドア：」を外した（新しく作るパックだけ。利用者のライブラリのパックは変えない）。
@@ -95,3 +95,31 @@ build/madoverse-make-miniature --screens config/sample/madoverse/screens-mbp14-f
 確かめてほしいこと：窓モードで door_fuji・door_sea・door_rain を切り替えて、遠景が遠くに、手すりや植物が手前に見え、頭の動きで絵が滑らないか。
 雨の山里で、ガラスの雨粒が眼を動かしても画面に貼り付いて見えるか、粒の中に景色が逆さに映るか、大きな粒が流れ落ちるか、雨音と雨の強弱がそろっているか。
 メニューの「モード」で窓モードに印が付き、立体視モードが理由付きで選べないこと。数値の受入値（18.3節の「窓モードの描画」）は not_run のまま。
+
+## 7. 利用者の雨（2026-10-24、ブランチ `claude/m13-rain-strength`、madoverse-phase1 の 5b60306 から）
+
+SPEC 2.4「雨粒は風景ごとの既定に加え、利用者がOn／Offと強さを変えられる」。
+
+| 対象 | ファイル | 内容 |
+|---|---|---|
+| 強さの計算 | `motion.cpp`（`userIntensity`・`rainStrength`・`rainLinkScale`・`evaluateMotion` の `rainScale`）、`glass_drops.cpp` | 利用者の倍率（0〜2）を風景の `intensity` に掛ける（強さは1まで）。雨粒の数、`rain_link` の雨の粒子（倍率を下げると間引き、上げると最大で全部）が同じ関数でそろう |
+| 雨音 | `sound.cpp`（`followRainScale`） | Windowの倍率を混ぜる時に読む（すぐ変わる）。土台の音と点音源（点音源は鳴る時に掛けるので、作り置きの出来事にも効く）。倍率0で無音、2で最大+6 dB |
+| 描画 | `frame.hpp`（`glassDropsOn`・`rainScale`）、`raster.cpp`、`preview.cpp` | 巡回ごとの設定で描く。雨粒を消すと粒は描かない（雨と雨音は続く）。プレビューも同じ実行設定で描く（実表示と一致） |
+| 設定とAPI | `runtime.cpp`（`glass_drops: {"enabled", "scale"}`）、`window_app.cpp`（`POST /api/v1/glass-drops`、状態の `glass_drops_setting` と `glass_drops.shown`・`user_intensity`） | 状態を変える要求なので7.2節のHost・Origin・トークンの検査を通る。実行設定に保存し、次の起動でも同じ |
+| アプリ | `app_ui_macos.mm` | メニューバーの項目：風景に雨粒があるとき「ガラスの雨粒」のスイッチと「雨」のスライダー（0〜200、風景のまま100）。「操作」メニュー：「雨」（ガラスの雨粒のOn／Off、雨なし・弱い・ふつう・強い・とても強い）。どちらもAPIを呼ぶだけ |
+
+**保存先を実行設定にした理由**：音量と同じく、風景をまたいで効く見る人の好み（11.3節の「通常の操作として実行設定に保存」）であり、Windowだけで保存でき、Studioが止まっていても変えられる。
+`library.json` はStudioが書く（ライブラリの窓の要素のOn／Off）ので、Windowが同じファイルに書くと書き込みがぶつかる。風景ごとのOn／Offは今までどおり `library.json` の `switches`。
+記録再生は描画時の設定を記録しない（再生時の設定で描く）。
+
+| 試験 | 結果 |
+|---|---|
+| `./build/madoverse-pack-test`：実行設定の `glass_drops`（既定、読込、書き戻し、範囲外・未知のキー・型の拒否） | pass |
+| `./build/madoverse-scene-test`：倍率と強さ・共有の割合・雨の粒子の数・雨粒の数（CPU）、GPUで雨粒を消すと・雨なしで粒のない絵と同じ、雨を弱めると描く粒が減る | pass |
+| `./build/madoverse-sound-test`：倍率0.5で雨音−6 dB・つながった点音源も（作り置きでも）−6 dB、2で+6 dB、0で無音、つながっていない音は変わらない | pass |
+| `python3 tests/madoverse_motion_check.py`（`test_t59_status_and_pause`）：一時停止中に倍率0.1と2で描く粒の数、強さの表示、0で雨なし、Offで粒なし、実行設定への保存と次の起動、不正な本文の400、トークン・Originのない要求の403 | pass |
+| `make -j8`・`make app` | pass（警告は既存の `normalize.cpp` の1件。アプリは署名と検証まで） |
+| `make madoverse-test` | pass（終了0、13分6秒。skip 4件はどれも既存の条件：GPUが速い、YuNet・深度モデルがこのworktreeにない、ミニチュアの参照の比較は `MADOVERSE_MINIATURE_REFERENCE` がないとき） |
+
+アプリのメニューの見え方と操作、雨の見え方・聞こえ方（`window_1_macbook`）は利用者の確認待ち（not_run）。
+

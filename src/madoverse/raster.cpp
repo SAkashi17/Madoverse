@@ -397,10 +397,10 @@ struct RasterSceneRenderer::Impl {
 
     // SPEC 12.8: the drops on this surface's glass at the motion time, over what was drawn. Their cost
     // is the motion's (motion.max_cost_ms): validation measures it with the rest of the motion.
-    void drawGlassDrops(Target& t, const Surface& sf, const MotionEffect& g, const MotionWind& wind, int64_t timeNs, double fade) {
+    void drawGlassDrops(Target& t, const Surface& sf, const MotionEffect& g, const MotionWind& wind, int64_t timeNs, double fade, double rainScale) {
         const int64_t started = nowNs();
         const GlassSurface glass = glassSurfaceOf(sf);
-        const GlassDropsFrame f = evaluateGlassDrops(g, wind, timeNs, glass);
+        const GlassDropsFrame f = evaluateGlassDrops(g, wind, timeNs, glass, rainScale);
         counters.glassDrops += f.drops.size();
         counters.glassDropsDropped += uint64_t(f.dropped);
         counters.glassEvaluateMs += double(nowNs() - started) / 1e6;
@@ -754,7 +754,7 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
     std::optional<MotionFrame> motion;
     if (p.scene && p.scene->scene().motion && !family.motionOff)
         motion = evaluateMotion(*p.scene->scene().motion, family.motionTimeNs, p.scene->scene().motionOrigin, p.scene->scene().backgroundNodeId,
-                                family.forceDisplacement, &family.cues);
+                                family.forceDisplacement, &family.cues, family.rainScale);
     if (p.scene && !family.glows.empty() && !family.motionOff) {
         if (!motion) motion.emplace(); // a pack without motion.json still shows the game's light
         motion->glows.insert(motion->glows.end(), family.glows.begin(), family.glows.end());
@@ -803,8 +803,8 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
             p.scene->draw(draw, float(family.fade), coverage);
             // Raindrops on this surface's glass (SPEC 12.8): after the scene, fixed to the surface.
             if (!coverage && motion && p.scene->scene().motion)
-                if (const MotionEffect* glass = p.scene->scene().motion->glassDrops(); glass && glass->enabled)
-                    p.drawGlassDrops(t, sf, *glass, p.scene->scene().motion->wind, family.motionTimeNs, family.fade);
+                if (const MotionEffect* glass = p.scene->scene().motion->glassDrops(); glass && glass->enabled && family.glassDropsOn)
+                    p.drawGlassDrops(t, sf, *glass, p.scene->scene().motion->wind, family.motionTimeNs, family.fade, family.rainScale);
         } else if (!coverage) {
             glUseProgram(p.sceneProgram);
             glUniformMatrix4fv(p.viewProjectionLocation, 1, GL_FALSE, vp.data());

@@ -1652,7 +1652,11 @@ PBOとfenceを使い、直後のmapや毎フレームの `glFinish` で同期し
 位置・直径（小さい粒が多い）・寿命（25〜65秒）を決め、大きい粒の一部（約9%）は0.5〜6.5秒待ってから加速して流れる（傾きに比例、左右にわずかに蛇行）。流れる粒は通り道の粒を取り込んで大きくなり、
 跡に小さな粒を残す。描画は `raster.cpp` の面ごとの後処理：面の絵を写し取り、粒ごとの四角形で、縁で60°の水の球冠（n 1.33）で曲げた視線が平らなガラスを抜けた先を、写しから仮の奥行き40 mmで読む
 （`glassDropRefraction` と同じ式）。縁を暗く、空（面の上）の方向にハイライト、下側に少し光を集める。被覆の検査（P15）では描かない。雨の強さ（`rainStrength`）は `rain_link` の雨の粒子
-（間引き）と音（音量）と共有する。状態は `/api/v1/status` の `glass_drops`、指標は `render.glass_drops`・`glass_drops_dropped`・`glass_evaluate_ms`。実測（Apple M3、`--validate-pack`、
+（間引き）と音（音量）と共有する。状態は `/api/v1/status` の `glass_drops`、指標は `render.glass_drops`・`glass_drops_dropped`・`glass_evaluate_ms`。
+利用者の雨（2.4節「On／Offと強さを変えられる」、2026-10-24）：`POST /api/v1/glass-drops {"enabled": true|false, "scale": 0〜2}`（7.2節の検査を通す）。`scale` は各風景の
+`intensity` に掛ける倍率（1が風景のまま、0で雨なし、上限は強さ1）で、雨粒・`rain_link` の雨の粒子（間引き・最大で全部）・雨音（−∞〜+6 dB）がそろって変わる。`enabled` は雨粒だけを消す
+（雨と雨音は続く。風景ごとのOn／Offはライブラリの `switches` のまま）。保存先は実行設定 `glass_drops`（音量と同じく通常の操作、11.3節）：風景をまたぐ見る人の好みで、Studioが持つ
+`library.json` に書かずにWindowだけで保存でき、Studioが止まっていても変えられるため。プレビューも同じ実行設定で描く。記録再生は描画時の設定を記録しない（今の設定で描く）。実測（Apple M3、`--validate-pack`、
 雨の定常）：rain_lab 2面で動きの費用0.67 ms、door_rain（MacBook 1面）0.86 ms（上限4 ms。実機の受入ではない）。
 
 ---

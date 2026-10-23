@@ -100,6 +100,8 @@ struct Offline {
         f.frameSetNumber = number;
         f.motionTimeNs = timeNs;
         f.cues = cues;
+        f.glassDropsOn = runtime.glassDropsEnabled; // the user's rain, as the Window shows it (SPEC 2.4)
+        f.rainScale = runtime.rainScale;
         f.motionOff = motionOff;
         if (forced) {
             f.forceDisplacement = true;

@@ -9,6 +9,7 @@
 #include "madoverse/motion.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -106,6 +107,9 @@ public:
     // render() uses the cues set before it began.
     void setCues(std::vector<EffectCue> cues);
     std::vector<EffectCue> cues() const;
+    // The user's rain (SPEC 2.4; motion.hpp rainStrength): rain sounds of rain_link follow this scale,
+    // read as the sound is mixed (the Window changes it live). Unset: 1.
+    void followRainScale(std::shared_ptr<const std::atomic<double>> scale);
     // A bed's gain at a time, gust included.
     double bedGainDb(size_t bed, double timeS) const;
     const SoundSpec& spec() const { return spec_; }
@@ -136,6 +140,7 @@ private:
     double maxVoiceS_ = 0;
     mutable std::mutex cacheMutex_;
     mutable std::map<std::pair<size_t, int64_t>, std::optional<SoundEvent>> cache_;
+    std::shared_ptr<const std::atomic<double>> rainScale_;
     mutable std::mutex cueMutex_;
     std::shared_ptr<const std::vector<EffectCue>> cues_ = std::make_shared<std::vector<EffectCue>>();
 };

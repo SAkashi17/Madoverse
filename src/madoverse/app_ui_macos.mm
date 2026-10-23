@@ -2154,6 +2154,38 @@ static void Place(NSWindow* w, NSRect r) {
         });
         [menu addItem:[self controlRow:@[ label, slider, value ]]];
     }
+    // The raindrops on the glass, when the scene has them (SPEC 2.4): on or off, and how strong the rain is
+    // (0..200 % of the scene's own; the rain falling and its sound follow). The Window keeps both.
+    NSDictionary* rain = Dict(s[@"glass_drops_setting"]);
+    if (Dict(s[@"glass_drops"]) && rain) {
+        NSTextField* label = ThemeLabel(theme::body(theme::kMenuTextSize), theme::ink());
+        label.stringValue = @"ガラスの雨粒";
+        [label setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        MVSwitch* toggle = Switch(Bool(rain[@"enabled"]), @"ガラスの雨粒", ^(BOOL on) {
+            [weakSelf post:@"/api/v1/glass-drops" body:@{@"enabled" : @(on)}];
+        });
+        [menu addItem:[self controlRow:@[ label, toggle ]]];
+        NSTextField* strength = ThemeLabel(theme::body(theme::kMenuTextSize), theme::ink());
+        strength.stringValue = @"雨";
+        [strength.widthAnchor constraintEqualToConstant:theme::kMenuVolumeLabel].active = YES;
+        const long percent = lround(Num(rain[@"scale"], 1) * 100);
+        NSTextField* value = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+        value.stringValue = [NSString stringWithFormat:@"%ld", percent];
+        value.alignment = NSTextAlignmentRight;
+        [value.widthAnchor constraintEqualToConstant:theme::kMenuVolumeValue].active = YES;
+        NSSlider* slider = [NSSlider sliderWithValue:double(percent) minValue:0 maxValue:Num(rain[@"max_scale"], 2) * 100 target:nil action:nil];
+        slider.continuous = NO;
+        slider.controlSize = NSControlSizeSmall;
+        slider.trackFillColor = theme::accent();
+        Relabel(slider, @"雨の強さ（風景の雨を100として）");
+        [slider setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        __weak NSSlider* weakSlider = slider;
+        OnAction(slider, ^{
+            value.stringValue = [NSString stringWithFormat:@"%ld", lround(weakSlider.doubleValue)];
+            [weakSelf post:@"/api/v1/glass-drops" body:@{@"scale" : @(lround(weakSlider.doubleValue) / 100.0)}];
+        });
+        [menu addItem:[self controlRow:@[ strength, slider, value ]]];
+    }
     [menu addItem:NSMenuItem.separatorItem];
     // The windows and the rest of what was here (the strip, play and pause).
     [self add:menu title:self.display.isVisible ? @"窓を隠す" : @"窓を開く" action:@selector(toggleDisplay:) key:@"o"];
@@ -2249,6 +2281,23 @@ static void Place(NSWindow* w, NSRect r) {
     }
     volumeItem.submenu = volumes;
     volumeItem.enabled = audio != nil;
+    // The raindrops on the glass (SPEC 2.4): on or off, and the rain's strength (the scene's rain = ふつう).
+    NSDictionary* rain = Dict(s[@"glass_drops_setting"]);
+    NSMenuItem* rainItem = [menu addItemWithTitle:@"雨" action:nil keyEquivalent:@""];
+    NSMenu* rains = [[NSMenu alloc] initWithTitle:@"雨"];
+    rains.autoenablesItems = NO;
+    NSMenuItem* drops = [self add:rains title:@"ガラスの雨粒" action:@selector(toggleGlassDrops:) key:nil];
+    drops.state = Bool(rain[@"enabled"]) ? NSControlStateValueOn : NSControlStateValueOff;
+    [rains addItem:NSMenuItem.separatorItem];
+    const double scale = Num(rain[@"scale"], 1);
+    NSArray* steps = @[ @[ @"雨なし", @0 ], @[ @"弱い", @0.5 ], @[ @"ふつう（風景のまま）", @1 ], @[ @"強い", @1.5 ], @[ @"とても強い", @2 ] ];
+    for (NSArray* step in steps) {
+        NSMenuItem* item = [self add:rains title:step[0] action:@selector(setRainItem:) key:nil];
+        item.representedObject = step[1];
+        item.state = std::abs(scale - [step[1] doubleValue]) < 0.05 ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    rainItem.submenu = rains;
+    rainItem.enabled = Dict(s[@"glass_drops"]) != nil && rain != nil;
     [menu addItem:NSMenuItem.separatorItem];
     [self add:menu title:@"ライブラリと取込…" action:@selector(openLibrary:) key:@"l"];
     [self add:menu title:@"メインメニュー" action:@selector(showHomeFromMenu:) key:@"0"]; // ⌘H is the system's Hide
@@ -2334,6 +2383,13 @@ static void Place(NSWindow* w, NSRect r) {
 }
 - (void)setVolumePercent:(double)percent {
     [self post:[NSString stringWithFormat:@"/api/v1/playback?volume_db=%.1f", madoverse::volumeDbForPercent(percent)] body:@{}];
+}
+- (void)toggleGlassDrops:(id)sender {
+    (void)sender;
+    [self post:@"/api/v1/glass-drops" body:@{@"enabled" : @(!Bool(Dict(self.status[@"glass_drops_setting"])[@"enabled"]))}];
+}
+- (void)setRainItem:(NSMenuItem*)item {
+    [self post:@"/api/v1/glass-drops" body:@{@"scale" : item.representedObject}];
 }
 - (void)setVolumeItem:(NSMenuItem*)item {
     [self post:[NSString stringWithFormat:@"/api/v1/playback?volume_db=%@&mute=0", item.representedObject] body:@{}];

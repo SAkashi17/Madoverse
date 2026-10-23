@@ -89,6 +89,12 @@ struct RuntimeConfig : ViewpointSettings {
     int studioPort = 8766;
     // Procedural motion (SPEC 12.7): the most the motion may add to a cycle's drawing (all surfaces).
     double motionMaxCostMs = 4;
+    // The user's rain (SPEC 2.4: on top of each scene's own, the user turns the drops on the glass on or
+    // off and sets how strong): glass_drops.enabled and glass_drops.scale (0 no rain .. 2, times each
+    // scene's glass_drops intensity; the linked rain particles and sound follow). Normal operations,
+    // saved here like the volume (SPEC 11.3).
+    bool glassDropsEnabled = true;
+    double rainScale = 1;
     // Experience modes (SPEC 2.4, 6.9, 16.2): the mode at start (window | stereo) and each mode's
     // screens file (relative paths resolve against the runtime file's directory; see
     // runtimeRelativePath). A mode without one uses the Window's --screens (window) or is not

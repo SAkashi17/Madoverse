@@ -184,16 +184,18 @@ const MotionEffect* MotionSpec::glassDrops() const {
     return nullptr;
 }
 
-double rainStrength(const MotionEffect& g, const MotionWind& wind, double timeS) {
+double userIntensity(const MotionEffect& g, double userScale) { return std::clamp(g.intensity * std::clamp(userScale, 0.0, kMaxRainScale), 0.0, 1.0); }
+
+double rainStrength(const MotionEffect& g, const MotionWind& wind, double timeS, double userScale) {
     // A smooth swell over about a minute and a half, from the wind's seed: no state, any time.
     const double swell = noise1(timeS / 80.0, mix64(wind.seed) ^ 0x2545f4914f6cdd1dull);
-    return g.intensity * (0.55 + 0.45 * swell);
+    return userIntensity(g, userScale) * (0.55 + 0.45 * swell);
 }
 
-double rainLinkScale(const MotionSpec& m, const std::string& id, double timeS) {
+double rainLinkScale(const MotionSpec& m, const std::string& id, double timeS, double userScale) {
     const MotionEffect* g = m.glassDrops();
     if (!g || g->intensity <= 0 || std::find(g->rainLink.begin(), g->rainLink.end(), id) == g->rainLink.end()) return 1;
-    return rainStrength(*g, m.wind, timeS) / g->intensity;
+    return rainStrength(*g, m.wind, timeS, userScale) / g->intensity;
 }
 
 MotionSpec parseMotion(const std::string& jsonText) {
@@ -457,7 +459,7 @@ double maxDisplacementPx(const MotionEffect& e) {
 }
 
 MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye, const std::string& backgroundNodeId, bool includeDisabled,
-                           const std::vector<EffectCue>* cues) {
+                           const std::vector<EffectCue>* cues, double rainScale) {
     MotionFrame f;
     const double t = double(timeNs) * 1e-9;
     f.timeS = t;
@@ -534,7 +536,7 @@ MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye,
         case MotionType::particles: {
             const uint64_t base = mix64(seed ^ hashText(e.id));
             // Rain linked to the glass drops (rain_link) thins out as the rain eases (SPEC 12.8).
-            const double share = rainLinkScale(m, e.id, t);
+            const double share = rainLinkScale(m, e.id, t, rainScale);
             for (int i = 0; i < e.count; ++i) {
                 auto h = [&](int k) { return unit(mix64(base ^ (uint64_t(i) << 8) ^ uint64_t(k))); };
                 if (share < 1 && h(11) >= share) continue;

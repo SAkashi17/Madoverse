@@ -362,6 +362,10 @@ struct WindowApp::Impl {
     };
     std::optional<ViewpointChange> pendingViewpoint;
     std::atomic<bool> trackingReset{false}, trackingEnabled{true};
+    // The user's rain (SPEC 2.4; runtime glass_drops; POST /api/v1/glass-drops): every cycle draws with it,
+    // and the active scene's sound reads the scale as it mixes.
+    std::atomic<bool> glassDropsOn{true};
+    std::shared_ptr<std::atomic<double>> rainScale = std::make_shared<std::atomic<double>>(1.0);
     struct Viewport {
         double width = 0, height = 0, dpr = 0;
         uint64_t generation = 0;
@@ -390,6 +394,8 @@ struct WindowApp::Impl {
     // ---- setup -------------------------------------------------------------------------------
     void loadConfiguration() {
         runtime = loadRuntimeConfig(options.runtimePath);
+        glassDropsOn = runtime.glassDropsEnabled;
+        rainScale->store(runtime.rainScale);
         if (options.port >= 0) runtime.port = options.port;
         // The mode at start (SPEC 2.4): --experience, else runtime experience. One that is not available
         // falls back to the window mode with the reason in the status, unless it was asked for explicitly.
@@ -1050,7 +1056,9 @@ struct WindowApp::Impl {
                     budget -= std::min<uint64_t>(budget, clip->samples.size() * sizeof(float));
                     clips[a.id] = clip;
                 }
-            o.sound = std::make_shared<const SoundScene>(spec, clips, motion, pack->toWorld({0, 0, 0}), soundViewOf(checkScreens));
+            auto sound = std::make_shared<SoundScene>(spec, clips, motion, pack->toWorld({0, 0, 0}), soundViewOf(checkScreens));
+            sound->followRainScale(rainScale); // the user's rain (SPEC 2.4)
+            o.sound = sound;
         }
         o.durationNs = pack->durationNs;
         o.loop = pack->loop && options.loop;
@@ -1949,6 +1957,8 @@ struct WindowApp::Impl {
                 family.insetAlpha = alignPhase == AlignPhase::aligning ? 1.0 : std::max(0.0, 1.0 - double(now - alignBlendNs) / 800e6);
             }
         }
+        family.glassDropsOn = glassDropsOn.load(); // the user's rain (SPEC 2.4)
+        family.rainScale = rainScale->load();
         if (media.active) {
             family.mediaActive = true;
             family.contentTimeNs = media.contentTimeNs;
@@ -2383,9 +2393,14 @@ struct WindowApp::Impl {
                 sc = activeScene;
             }
             const MotionEffect* g = sc && sc->motion ? sc->motion->glassDrops() : nullptr;
+            const double scale = rainScale->load();
+            // The user's setting (SPEC 2.4) is shown with or without drops in the scene: the app's controls.
+            out << ",\"glass_drops_setting\":{\"enabled\":" << (glassDropsOn.load() ? "true" : "false") << ",\"scale\":" << scale << ",\"max_scale\":" << kMaxRainScale
+                << ",\"saved_to\":" << jsonQuote(options.runtimePath) << '}';
             if (g)
                 out << ",\"glass_drops\":{\"id\":" << jsonQuote(g->id) << ",\"enabled\":" << (g->enabled ? "true" : "false") << ",\"intensity\":" << g->intensity
-                    << ",\"strength\":" << rainStrength(*g, sc->motion->wind, double(lastMedia.loopIndex * (playback ? playback->durationNs() : 0) + lastMedia.contentTimeNs) * 1e-9)
+                    << ",\"shown\":" << (g->enabled && glassDropsOn.load() ? "true" : "false") << ",\"user_intensity\":" << userIntensity(*g, scale)
+                    << ",\"strength\":" << rainStrength(*g, sc->motion->wind, double(lastMedia.loopIndex * (playback ? playback->durationNs() : 0) + lastMedia.contentTimeNs) * 1e-9, scale)
                     << ",\"max_drops\":" << g->maxDrops << ",\"drawn\":" << rendererCounters.glassDrops << ",\"dropped\":" << rendererCounters.glassDropsDropped
                     << ",\"reduced\":" << (rendererCounters.glassDropsDropped > 0 ? "true" : "false") << '}';
             else out << ",\"glass_drops\":null";
@@ -2560,6 +2575,47 @@ struct WindowApp::Impl {
         } catch (const std::exception& e) {
             return error(400, e.what());
         }
+        return {204, "application/json", "", {}};
+    }
+
+    // POST /api/v1/glass-drops {"enabled": true|false, "scale": 0..2} (either or both; SPEC 2.4): the user's
+    // rain over every scene's own. Kept in runtime.json like the volume (SPEC 11.3), applied from the next
+    // cycle (the drops and the linked rain particles) and at once to the rain's sound.
+    HttpResponse handleGlassDrops(const HttpRequest& r) {
+        std::optional<bool> enabled;
+        std::optional<double> scale;
+        try {
+            const Json body = Json::parse(r.body);
+            if (!body.isObject() || body.members().empty()) return error(400, "{\"enabled\": true|false, \"scale\": 0..2} required (either or both)");
+            for (const auto& [key, value] : body.members()) {
+                if (key == "enabled") {
+                    if (!value.isBool()) return error(400, "enabled must be true or false");
+                    enabled = value.boolean();
+                } else if (key == "scale") {
+                    if (!value.isNumber() || !(value.number() >= 0 && value.number() <= kMaxRainScale)) return error(400, "scale must be 0..2");
+                    scale = value.number();
+                } else return error(400, "unknown key " + key);
+            }
+        } catch (const std::exception& e) {
+            return error(400, e.what());
+        }
+        if (!options.runtimePath.empty()) {
+            std::lock_guard<std::mutex> lock(runtimeSaveMutex);
+            try {
+                RuntimeConfig saved = loadRuntimeConfig(options.runtimePath);
+                if (enabled) saved.glassDropsEnabled = *enabled;
+                if (scale) saved.rainScale = *scale;
+                saveRuntimeConfig(saved, options.runtimePath);
+                ++runtimeSaves;
+                runtimeSaveError.clear();
+            } catch (const std::exception& e) {
+                runtimeSaveError = e.what();
+                return error(500, std::string("cannot save the runtime settings: ") + e.what());
+            }
+        }
+        if (enabled) glassDropsOn = *enabled;
+        if (scale) rainScale->store(*scale);
+        lastSnapshotNs = 0;
         return {204, "application/json", "", {}};
     }
 
@@ -2948,6 +3004,7 @@ struct WindowApp::Impl {
         }
         if (path == "/api/v1/playback" && r.method == "POST") return handlePlayback(r);
         if (path == "/api/v1/viewpoint" && r.method == "POST") return handleViewpoint(r);
+        if (path == "/api/v1/glass-drops" && r.method == "POST") return handleGlassDrops(r);
         if (path == "/api/v1/tracking" && r.method == "POST") {
             if (options.mode == "replay") return error(409, "the eye follows the recording during a replay");
             try {

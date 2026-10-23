@@ -211,6 +211,52 @@ class Motion(unittest.TestCase):
                              "T59 paused: the drops stand still")
         finally:
             self.assertEqual(server.stop()[0], 0)
+        # The user's rain (SPEC 2.4): POST /api/v1/glass-drops turns the drops on or off and scales the rain
+        # (the drops, the linked rain and its sound), kept in runtime.json; paused, so the counts compare.
+        runtime = self.directory / "runtime-rain.json"
+        runtime.write_text(json.dumps({"schema_version": 1, "app": "madoverse_window"}))
+        server = Server(self.screens, "--library", str(self.library), "--scene", "rain_lab", "--mode", "fixed", "--eye", "0,0,0.9",
+                        "--audio-backend", "null", "--runtime", str(runtime), env=self.env)
+        try:
+            status = server.wait_for(lambda: (lambda s: s if s["scene"]["pack_id"] == "rain_lab" and s["glass_drops"] and s["glass_drops"]["drawn"] > 0
+                                              else None)(server.json("/api/v1/status")), 20)
+            self.assertIsNotNone(status)
+            self.assertEqual(status["glass_drops_setting"]["enabled"], True)
+            self.assertEqual((status["glass_drops_setting"]["scale"], status["glass_drops_setting"]["max_scale"]), (1, 2))
+            self.assertEqual(server.request("/api/v1/playback?action=pause", "POST")[0], 204)
+            time.sleep(0.3)
+
+            def drawn(body):
+                self.assertEqual(server.request("/api/v1/glass-drops", "POST", body=body)[0], 204, body)
+                time.sleep(0.4)
+                return server.json("/api/v1/status")
+
+            light, heavy = drawn({"scale": 0.1}), drawn({"scale": 2})
+            self.assertLess(light["glass_drops"]["drawn"], heavy["glass_drops"]["drawn"], "less rain, fewer drops")
+            self.assertLessEqual(light["glass_drops"]["strength"], 0.08 + 1e-6, "the rain's strength follows the scale")
+            self.assertEqual((heavy["glass_drops"]["user_intensity"], heavy["glass_drops_setting"]["scale"]), (1, 2), "at most 1")
+            none = drawn({"scale": 0})
+            self.assertEqual((none["glass_drops"]["drawn"], none["glass_drops"]["strength"]), (0, 0), "no rain")
+            off = drawn({"scale": 1, "enabled": False})
+            self.assertEqual((off["glass_drops"]["drawn"], off["glass_drops"]["shown"], off["glass_drops_setting"]["enabled"]), (0, False, False),
+                             "the drops switched off by the user")
+            saved = json.loads(runtime.read_text())
+            self.assertEqual(saved["glass_drops"], {"enabled": False, "scale": 1}, "kept in runtime.json like the volume")
+            for bad in ({}, {"scale": 3}, {"scale": -1}, {"enabled": "no"}, {"intensity": 1}):
+                self.assertEqual(server.request("/api/v1/glass-drops", "POST", body=bad)[0], 400, bad)
+            # A state-changing request: the Host, Origin and token checks (SPEC 7.2).
+            self.assertEqual(server.request("/api/v1/glass-drops", "POST", body={"scale": 2}, token=False)[0], 403)
+            self.assertEqual(server.request("/api/v1/glass-drops", "POST", body={"scale": 2}, headers={"Origin": "http://example.com"})[0], 403)
+            self.assertEqual(server.json("/api/v1/status")["glass_drops_setting"]["scale"], 1)
+        finally:
+            self.assertEqual(server.stop()[0], 0)
+        # The next start reads it back.
+        server = Server(self.screens, "--library", str(self.library), "--scene", "rain_lab", "--mode", "fixed", "--eye", "0,0,0.9",
+                        "--audio-backend", "null", "--runtime", str(runtime), env=self.env)
+        try:
+            self.assertEqual(server.json("/api/v1/status")["glass_drops_setting"]["enabled"], False)
+        finally:
+            self.assertEqual(server.stop()[0], 0)
         # The user's switch (library.json "switches", SPEC 2.4, 5.9) turns the drops off; the rain goes on.
         library = self.directory / "switched"
         shutil.copytree(self.library / "rain_lab", library / "rain_lab")

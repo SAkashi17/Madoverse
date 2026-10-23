@@ -43,7 +43,9 @@ struct GlassDropsFrame {
 };
 
 // The drops on one surface at a motion time (loop index x timeline + content time, SPEC 6.7).
-GlassDropsFrame evaluateGlassDrops(const MotionEffect& glassDrops, const MotionWind& wind, int64_t timeNs, const GlassSurface& surface);
+// userScale: the user's rain (SPEC 2.4; motion.hpp rainStrength): fewer or more drops fall.
+GlassDropsFrame evaluateGlassDrops(const MotionEffect& glassDrops, const MotionWind& wind, int64_t timeNs, const GlassSurface& surface,
+                                   double userScale = 1);
 
 // The lens of a drop (SPEC 12.8): a water cap whose edge meets the glass at 60 degrees, looked at
 // straight on. For a point at (rx, ry) of the drop's normalised radius (|r| <= 1, in the drop's own

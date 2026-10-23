@@ -633,6 +633,17 @@ void experienceModes() {
     badRuntime(R"({"schema_version":1,"phone":{"pairing_code_ttl_s":5}})", "phone.pairing_code_ttl_s", "the pairing code lives 30 s at least");
     badRuntime(R"({"schema_version":1,"phone":{"stale_ms":500,"lost_s":0.3}})", "phone.lost_s", "lost after stale");
     badRuntime(R"({"schema_version":1,"phone":{"enabled":"yes"}})", "phone.enabled must be true or false", "enabled is a flag");
+    // The user's rain (SPEC 2.4): glass_drops.enabled and .scale (0..2), saved and read back.
+    expect(defaults.glassDropsEnabled && defaults.rainScale == 1, "rain: the defaults (the drops on, the scene's own rain)");
+    std::ofstream(work / "runtime-rain.json") << R"({"schema_version":1,"glass_drops":{"enabled":false,"scale":1.5}})";
+    const RuntimeConfig rain = loadRuntimeConfig((work / "runtime-rain.json").string());
+    expect(!rain.glassDropsEnabled && rain.rainScale == 1.5, "rain: read");
+    const Json rainOut = Json::parse(runtimeConfigJson(rain));
+    expect(!rainOut.find("glass_drops")->find("enabled")->boolean() && rainOut.find("glass_drops")->find("scale")->number() == 1.5, "rain: written back");
+    badRuntime(R"({"schema_version":1,"glass_drops":{"scale":2.5}})", "glass_drops.scale must be 0..2", "at most twice the scene's rain");
+    badRuntime(R"({"schema_version":1,"glass_drops":{"scale":-0.1}})", "glass_drops.scale must be 0..2", "no negative rain");
+    badRuntime(R"({"schema_version":1,"glass_drops":{"intensity":1}})", "glass_drops.intensity", "unknown keys");
+    badRuntime(R"({"schema_version":1,"glass_drops":{"enabled":"no"}})", "glass_drops.enabled must be true or false", "enabled is a flag");
     badRuntime(R"({"schema_version":1,"phone":{"registration_frames":10}})", "phone.registration_frames", "registration_frames is gone (SPEC 16.2)");
     badRuntime(R"({"schema_version":1,"phone":{"pose_inlier_px":0.1}})", "phone.pose_inlier_px", "the inlier threshold is checked");
     badRuntime(R"({"schema_version":1,"phone":{"pose_inlier_px":3,"pose_max_rms_px":4}})", "phone.pose_max_rms_px", "the RMS limit is within the inlier threshold");

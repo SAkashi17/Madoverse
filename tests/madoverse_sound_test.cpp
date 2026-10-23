@@ -507,6 +507,28 @@ void rainLink() {
         refused = std::string(e.what()).find("rain_link thunder") != std::string::npos;
     }
     expect(refused, "T59 a rain_link that is neither in motion.json nor in sound.json is refused");
+
+    // The user's rain (SPEC 2.4): the Window's scale, followed live. The bed and a linked point source
+    // (whose events are cached) change with it; 0 is silence; the other bed stays.
+    SoundSpec withCalls = spec;
+    SoundPoint drip;
+    drip.id = "drip", drip.assetIds = {"hum"}, drip.azimuthDeg = 0, drip.gainDb = -10, drip.intervalS = {1, 2};
+    withCalls.points = {drip};
+    auto linked = std::make_shared<const MotionSpec>(parseMotion(R"({"schema_version":1,"wind":{"seed":3,"gust_strength":0},"effects":[
+        {"id":"drops","type":"glass_drops","intensity":0.4,"rain_link":["rain_bed","drip"]}]})"));
+    SoundScene live(withCalls, {{"rain", tone(300, 3, 0.3)}, {"hum", tone(220, 3, 0.3)}}, linked, {0, 0, 0}, SoundView{});
+    auto userScale = std::make_shared<std::atomic<double>>(1.0);
+    live.followRainScale(userScale);
+    const double at = 321.0, base = live.bedGainDb(0, at);
+    const double callBase = live.events(at, at + 30).at(0).gainDb;
+    userScale->store(0.5);
+    expect(std::abs(live.bedGainDb(0, at) - (base + 20 * std::log10(0.5))) < 1e-9 && live.bedGainDb(1, at) == -20,
+           "rain: half the rain, the rain bed 6 dB quieter, the other bed the same");
+    expect(std::abs(live.events(at, at + 30).at(0).gainDb - (callBase + 20 * std::log10(0.5))) < 1e-9, "rain: a linked call too (cached or not)");
+    userScale->store(2.0);
+    expect(std::abs(live.bedGainDb(0, at) - (base + 20 * std::log10(2.0))) < 1e-9, "rain: twice the rain (0.4 x 2 <= 1), 6 dB louder");
+    userScale->store(0.0);
+    expect(live.bedGainDb(0, at) <= -120 && live.bedGainDb(1, at) == -20, "rain: no rain, the rain bed silent");
 }
 
 int main() {
@@ -527,6 +549,6 @@ int main() {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n(work directory kept: " << work << ")\n";
         return 1;
     }
-    std::cout << "madoverse sound: " << checks << " checks passed (sound.json, T58 schedule/placement/beds/gusts/links/no clicks, T59 rain link, library, T57 rules)\n";
+    std::cout << "madoverse sound: " << checks << " checks passed (sound.json, T58 schedule/placement/beds/gusts/links/no clicks, T59 rain link, the user's rain, library, T57 rules)\n";
     return 0;
 }

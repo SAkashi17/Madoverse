@@ -322,11 +322,15 @@ double SoundScene::bedGainDb(size_t bed, double timeS) const {
 }
 
 // A rain sound linked to the glass drops (rain_link, SPEC 12.8) follows the rain's strength: its gain
-// at the glass_drops intensity, quieter as the rain eases (20 log10 of the share, 0 .. -5.2 dB).
+// at the glass_drops intensity, quieter as the rain eases (20 log10 of the share, 0 .. -5.2 dB), and
+// with the user's rain (SPEC 2.4): louder up to +6 dB at twice the rain, silent with none.
 double SoundScene::rainDb(const std::string& id, double timeS) const {
     if (!motion_) return 0;
-    return 20 * std::log10(std::max(0.05, rainLinkScale(*motion_, id, timeS)));
+    const double share = rainLinkScale(*motion_, id, timeS, rainScale_ ? rainScale_->load() : 1.0);
+    return share <= 1e-6 ? -120.0 : 20 * std::log10(std::max(0.05, share));
 }
+
+void SoundScene::followRainScale(std::shared_ptr<const std::atomic<double>> scale) { rainScale_ = std::move(scale); }
 
 // The bed repeats every loopFrames; its last crossfadeFrames are mixed (equal power) into its
 // head, so the joint continues the recording on both sides.
@@ -373,7 +377,7 @@ std::optional<SoundEvent> SoundScene::eventOf(size_t source, int64_t slot) const
         e.slot = slot;
         e.startS = start;
         e.assetId = p.assetIds[size_t(mix64(base ^ 2) % p.assetIds.size())];
-        e.gainDb = p.gainDb + (unit(mix64(base ^ 3)) - 0.5) * 4 + rainDb(p.id, start); // +-2 dB from call to call
+        e.gainDb = p.gainDb + (unit(mix64(base ^ 3)) - 0.5) * 4; // +-2 dB from call to call (the rain's share: when played)
         e.azimuthDeg = p.azimuthDeg.value_or(0);
         e.elevationDeg = p.elevationDeg.value_or(0);
         e.distanceM = p.distanceM.value_or(30);
@@ -423,8 +427,10 @@ std::vector<SoundEvent> SoundScene::events(double fromS, double toS) const {
         const int64_t first = std::max<int64_t>(0, int64_t(std::floor((fromS - quarter) / mean - 0.5)) - 1);
         const int64_t last = int64_t(std::floor((toS + quarter) / mean - 0.5)) + 1;
         for (int64_t k = first; k <= last; ++k) {
-            const auto e = eventOf(s, k);
-            if (e && e->startS >= fromS && e->startS < toS) out.push_back(*e);
+            auto e = eventOf(s, k);
+            if (!e || e->startS < fromS || e->startS >= toS) continue;
+            e->gainDb += rainDb(e->sourceId, e->startS);
+            out.push_back(*e);
         }
     }
     for (auto& e : cueEvents(cues(), fromS, toS))
@@ -514,8 +520,9 @@ void SoundScene::render(double start, double step, uint32_t frames, float* out) 
         const int64_t first = std::max<int64_t>(0, int64_t(std::floor((t0 - maxVoiceS_ - quarter) / mean - 0.5)) - 1);
         const int64_t last = int64_t(std::floor((t1 + quarter) / mean - 0.5)) + 1;
         for (int64_t k = first; k <= last; ++k) {
-            const auto e = eventOf(s, k);
+            auto e = eventOf(s, k);
             if (!e || e->startS > t1 || e->startS + e->durationS < t0) continue;
+            e->gainDb += rainDb(e->sourceId, e->startS); // the user's rain may change while the cache keeps the event
             play(*e);
         }
     }

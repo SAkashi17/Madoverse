@@ -223,6 +223,7 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     for (double g : c.viewpointGain) require(std::isfinite(g) && g >= 0.5 && g <= 3, "viewpoint.gain must be 0.5..3 per axis");
     require(std::isfinite(c.edgeDim) && c.edgeDim >= 0 && c.edgeDim <= 1, "viewpoint.edge_dim must be 0..1");
     require(std::isfinite(c.motionMaxCostMs) && c.motionMaxCostMs > 0 && c.motionMaxCostMs <= 100, "motion.max_cost_ms must be in (0, 100]");
+    require(std::isfinite(c.rainScale) && c.rainScale >= 0 && c.rainScale <= 2, "glass_drops.scale must be 0..2");
     require(isExperienceMode(c.experience), "experience must be window or stereo");
     for (const auto& [mode, path] : c.experienceScreens) {
         require(isExperienceMode(mode), "experience_screens." + mode + ": not a mode (window or stereo)");
@@ -287,7 +288,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
                                           "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
                                           "studio_port", "viewpoint", "viewpoint_profiles", "motion", "screen_tilt", "startup_alignment",
-                                          "experience", "experience_screens", "phone"};
+                                          "experience", "experience_screens", "phone", "glass_drops"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -420,6 +421,16 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             if (!ph["pose_inlier_px"].empty()) c.phone.poseInlierPx = number(ph["pose_inlier_px"], "phone.pose_inlier_px");
             if (!ph["pose_max_rms_px"].empty()) c.phone.poseMaxRmsPx = number(ph["pose_max_rms_px"], "phone.pose_max_rms_px");
         }
+        if (!root["glass_drops"].empty()) {
+            const auto g = root["glass_drops"];
+            require(g.isMap(), "runtime glass_drops must be an object");
+            for (const auto& n : g) require(n.name() == "enabled" || n.name() == "scale", "unknown runtime key: glass_drops." + n.name());
+            if (!g["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
+                require(g["enabled"].isInt() && (int(g["enabled"]) == 0 || int(g["enabled"]) == 1), "runtime: glass_drops.enabled must be true or false");
+                c.glassDropsEnabled = int(g["enabled"]) == 1;
+            }
+            if (!g["scale"].empty()) c.rainScale = number(g["scale"], "glass_drops.scale");
+        }
         if (!root["motion"].empty()) {
             const auto mo = root["motion"];
             require(mo.isMap(), "runtime motion must be an object");
@@ -499,6 +510,7 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ", \"port\": " << c.phone.port << ", \"pairing_code_ttl_s\": " << c.phone.pairingCodeTtlS << ", \"stale_ms\": " << c.phone.staleMs
         << ", \"lost_s\": " << c.phone.lostS << ", \"markers\": " << quotedPath(c.phone.markers) << ", \"pose_inlier_px\": " << c.phone.poseInlierPx
         << ", \"pose_max_rms_px\": " << c.phone.poseMaxRmsPx << '}';
+    out << ",\n  \"glass_drops\": {\"enabled\": " << (c.glassDropsEnabled ? "true" : "false") << ", \"scale\": " << c.rainScale << '}';
     out << ",\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();
 }

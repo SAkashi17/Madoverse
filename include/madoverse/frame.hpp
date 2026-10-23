@@ -91,6 +91,10 @@ struct ViewFamily {
     // Light the game adds this cycle (the hint, SPEC 6.10). Both the same for every surface of the cycle.
     std::vector<EffectCue> cues;
     std::vector<NodeGlow> glows;
+    // The user's rain (SPEC 2.4; runtime glass_drops): the drops on the glass on or off, and the scale of
+    // the scene's rain (0 none .. 2; the drops and the linked rain particles follow it).
+    bool glassDropsOn = true;
+    double rainScale = 1;
     std::string notice;               // a short notice for the windows (SPEC 14.1), empty when none
     bool forceDisplacement = false;
     std::array<float, 2> forcedDirection{1, 0};

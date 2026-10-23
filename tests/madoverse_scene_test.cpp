@@ -848,6 +848,29 @@ void glassDrops(RasterSceneRenderer& r) {
     const auto c0 = glassDropRefraction(0, 0), right = glassDropRefraction(0.5, 0), left = glassDropRefraction(-0.5, 0), up = glassDropRefraction(0, 0.8);
     expect(c0[0] == 0 && c0[1] == 0 && right[0] < -0.1 && std::abs(right[0] + left[0]) < 1e-12 && up[1] < right[0] && std::abs(right[1]) < 1e-12,
            "T59 the refraction: inverted, symmetric, stronger towards the rim");
+    // The user's rain (SPEC 2.4): a scale of the scene's intensity (at most 1), shared by the drops, the
+    // linked rain particles and the sound; 0 stops the rain.
+    expect(userIntensity(g, 1) == g.intensity && userIntensity(g, 0.5) == 0.45 && userIntensity(g, 2) == 1 && userIntensity(g, 0) == 0,
+           "rain: the user's scale of the scene's intensity, at most 1");
+    for (double ts : {12.5, 301.0, 977.0}) {
+        expect(std::abs(rainStrength(g, spec.wind, ts, 0.5) - 0.5 * rainStrength(g, spec.wind, ts)) < 1e-12 && rainStrength(g, spec.wind, ts, 0) == 0,
+               "rain: the strength follows the scale");
+        expect(std::abs(rainLinkScale(spec, "rain", ts, 2) - rainStrength(g, spec.wind, ts, 2) / g.intensity) < 1e-12 && rainLinkScale(spec, "rain", ts, 2) > rainLinkScale(spec, "rain", ts, 1) &&
+                   rainLinkScale(spec, "gulls", ts, 0) == 1,
+               "rain: the linked share grows with more rain (above 1 at a strong swell), an unlinked id stays 1");
+    }
+    auto rainCount = [&](double scale, int64_t ns) {
+        int n = 0;
+        for (const auto& p : evaluateMotion(spec, ns, {0, 0, 0.8}, "", false, nullptr, scale).particles) n += p.stretch > 1 ? 1 : 0;
+        return n;
+    };
+    expect(rainCount(0, t) == 0 && rainCount(0.5, t) < rainCount(1, t) && rainCount(1, t) < rainCount(2, t) && rainCount(2, t) <= 200,
+           "rain: no rain at 0, fewer drops of rain at 0.5, more at 2 (" + std::to_string(rainCount(0.5, t)) + ", " + std::to_string(rainCount(1, t)) + ", " +
+               std::to_string(rainCount(2, t)) + " of 200)");
+    expect(evaluateGlassDrops(g, spec.wind, t, upright, 0).drops.empty(), "rain: no rain, no drops on the glass");
+    expect(evaluateGlassDrops(g, spec.wind, t, small, 0.4).drops.size() < evaluateGlassDrops(g, spec.wind, t, small, 1).drops.size() &&
+               evaluateGlassDrops(g, spec.wind, t, small, 1).drops.size() < evaluateGlassDrops(g, spec.wind, t, small, 2).drops.size(),
+           "rain: fewer drops with less rain, more with more");
 
     // (2) On the GPU: the drops over a far striped plate, one surface at twice its output size.
     Screens big = one;
@@ -955,6 +978,34 @@ void glassDrops(RasterSceneRenderer& r) {
     };
     const auto m1 = mask(eye), m2 = mask(eye + Vec3{0.05, -0.03, -0.05}); // the plate still fills every view
     expect(m1.second > 1000 && m1.first == m2.first, "T59 the drops are fixed to the glass: the same pixels from another eye (" + std::to_string(m1.second) + ")");
+    // The user's rain (SPEC 2.4): the drops off, or no rain, leave the picture as without them; more rain
+    // draws more of the glass.
+    auto showRain = [&](bool on, double scale) {
+        static uint64_t number = 300000;
+        Shown out;
+        out.family.frameSetNumber = number++;
+        out.family.eye.renderEyeWorldM = eye;
+        out.family.packId = r.sceneId();
+        out.family.surfaceSetGeneration = 60;
+        out.family.drawSetCode = false;
+        out.family.motionTimeNs = when;
+        out.family.glassDropsOn = on;
+        out.family.rainScale = scale;
+        out.family.targets = planViews(big, eye).targets;
+        r.submit(out.family);
+        auto sets = r.poll(true);
+        if (sets.size() != 1) throw std::runtime_error("one set expected");
+        out.set = std::move(sets.front());
+        return out;
+    };
+    const auto withoutDrops = showAtOff(eye, true).surface("A").rgba;
+    expect(showRain(false, 1).surface("A").rgba == withoutDrops && r.counters().glassDrops == 0, "rain: the drops switched off by the user: none drawn");
+    expect(showRain(true, 0).surface("A").rgba == withoutDrops, "rain: no rain: none drawn");
+    showRain(true, 0.02); // the big glass holds max_drops (60) down to a light rain
+    const uint64_t fewer = r.counters().glassDrops;
+    showRain(true, 1);
+    const uint64_t usual = r.counters().glassDrops;
+    expect(fewer > 0 && fewer < usual, "rain: less rain, fewer drops drawn (" + std::to_string(fewer) + " < " + std::to_string(usual) + ")");
     r.configure(one, 61);
 }
 
@@ -981,6 +1032,6 @@ int main() {
         fs::remove_all(work);
         return 1;
     }
-    std::cout << "madoverse scenes: " << checks << " checks passed (T05b, T06b, T19, T20, background, GLB, fade, T56 motion, T59 glass drops)\n";
+    std::cout << "madoverse scenes: " << checks << " checks passed (T05b, T06b, T19, T20, background, GLB, fade, T56 motion, T59 glass drops, the user's rain)\n";
     return 0;
 }

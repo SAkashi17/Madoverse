@@ -78,10 +78,10 @@ std::array<double, 2> glassDropRefraction(double rx, double ry) {
     return {tx / tz, ty / tz};
 }
 
-GlassDropsFrame evaluateGlassDrops(const MotionEffect& g, const MotionWind& wind, int64_t timeNs, const GlassSurface& surface) {
+GlassDropsFrame evaluateGlassDrops(const MotionEffect& g, const MotionWind& wind, int64_t timeNs, const GlassSurface& surface, double userScale) {
     GlassDropsFrame f;
     const double t = double(timeNs) * 1e-9;
-    f.strength = rainStrength(g, wind, t);
+    f.strength = rainStrength(g, wind, t, userScale);
     if (surface.widthMm <= 0 || surface.heightMm <= 0 || g.maxDrops <= 0) return f;
     const double slope = std::hypot(surface.gravity[0], surface.gravity[1]);
     std::array<double, 2> down = slope > 1e-6 ? std::array<double, 2>{surface.gravity[0] / slope, surface.gravity[1] / slope} : std::array<double, 2>{0, -1};
@@ -99,7 +99,7 @@ GlassDropsFrame evaluateGlassDrops(const MotionEffect& g, const MotionWind& wind
     const int64_t firstSlot = std::max<int64_t>(0, lastSlot - int64_t(kLookBackS / kSlotS));
     for (int64_t k = firstSlot; k <= lastSlot; ++k) {
         const uint64_t slotBase = mix64(seed ^ mix64(uint64_t(k) * 0x9e3779b97f4a7c15ull + 1));
-        const double strength = rainStrength(g, wind, (double(k) + 0.5) * kSlotS);
+        const double strength = rainStrength(g, wind, (double(k) + 0.5) * kSlotS, userScale);
         const double steady = std::min(kDensityPerCm2 * areaCm2 * strength, 1.5 * g.maxDrops);
         const double expected = steady / kMeanLifeS * kSlotS;
         const int count = int(std::floor(expected + unit(mix64(slotBase ^ 0x51))));
