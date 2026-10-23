@@ -329,8 +329,10 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
         if (!root["max_media_cpu_bytes"].empty()) c.maxMediaCpuBytes = static_cast<uint64_t>(number(root["max_media_cpu_bytes"], "max_media_cpu_bytes"));
         if (!root["startup_alignment"].empty()) { // OpenCV reads JSON true/false as integers 1/0
             const auto n = root["startup_alignment"];
-            require(n.isInt() && (int(n) == 0 || int(n) == 1), "runtime: startup_alignment must be true or false");
-            c.startupAlignment = int(n) == 1;
+            const bool onRequest = n.isString() && static_cast<std::string>(n) == "on_request";
+            require(onRequest || (n.isInt() && (int(n) == 0 || int(n) == 1)), "runtime: startup_alignment must be true, false or \"on_request\"");
+            c.startupAlignment = onRequest || int(n) == 1;
+            c.startupAlignmentOnRequest = onRequest;
         }
         if (!root["screen_tilt"].empty()) { // "pack" | "lid_sensor" | degrees
             const auto t = root["screen_tilt"];
@@ -461,7 +463,7 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ", \"muted\": " << (c.audioMuted ? "true" : "false") << ", \"backend\": " << q(c.audioBackend)
         << ", \"duck_during_voice_db\": " << c.duckDuringVoiceDb << ", \"duck_auto_release_s\": " << c.duckAutoReleaseS << "},\n  \"library_dir\": "
         << q(c.libraryDir) << ",\n  \"startup_scene\": " << q(c.startupScene) << ",\n  \"scene_transition\": " << q(c.sceneTransition) << ",\n  \"studio_port\": " << c.studioPort
-        << ",\n  \"startup_alignment\": " << (c.startupAlignment ? "true" : "false")
+        << ",\n  \"startup_alignment\": " << (c.startupAlignmentOnRequest ? "\"on_request\"" : c.startupAlignment ? "true" : "false")
         << ",\n  \"screen_tilt\": " << (c.screenTilt == "fixed" ? [&] { std::ostringstream n; n << c.screenTiltFixedDeg; return n.str(); }() : q(c.screenTilt))
         << ",\n  \"viewpoint\": " << viewpointJson(c, kViewpointKeys);
     if (!c.viewpointProfiles.empty()) {

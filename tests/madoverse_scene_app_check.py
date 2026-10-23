@@ -363,8 +363,24 @@ class SceneWindow(unittest.TestCase):
             self.assertEqual(server.request("/api/v1/scenes/step", "POST", body={"step": 1})[0], 202)
             self.assertTrue(self.wait_scene(server, after), f"the next usable library scene after still_lab ({after})")
             self.assertEqual(server.request("/api/v1/alignment", "POST", body={"action": "restart"})[0], 409, "no alignment without the camera")
+            self.assertEqual(server.json("/api/v1/status")["alignment"]["start"], "off")
         finally:
             self.assertEqual(server.stop()[0], 0)
+
+    def test_alignment_on_request(self):
+        """startup_alignment "on_request" (ui-design-brief.md 4.4, S8): used but not started at start; true starts at once as
+        before; a wrong value stops the Window. The alignment itself needs the camera (not opened here): its start rule is
+        tested in madoverse-pack-test (alignmentStartsNow)."""
+        for value, start in (("on_request", "on_request"), (True, "startup"), (False, "off")):
+            server = self.server("screens-one.json", runtime=self.runtime(startup_alignment=value))
+            try:
+                alignment = server.json("/api/v1/status")["alignment"]
+                self.assertEqual((alignment["enabled"], alignment["start"], alignment["active"]), (value is not False, start, False), value)
+            finally:
+                self.assertEqual(server.stop()[0], 0)
+        with self.assertRaises(RuntimeError) as refused:
+            self.server("screens-one.json", runtime=self.runtime(startup_alignment="later"))
+        self.assertIn("startup_alignment", str(refused.exception))
 
     def test_startup_scene(self):
         server = self.server("screens-one.json")

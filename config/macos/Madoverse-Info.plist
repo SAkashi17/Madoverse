@@ -8,6 +8,8 @@
 	<string>Madoverse</string>
 	<key>CFBundleExecutable</key>
 	<string>Madoverse</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.madoverse.window</string>
 	<key>CFBundleInfoDictionaryVersion</key>

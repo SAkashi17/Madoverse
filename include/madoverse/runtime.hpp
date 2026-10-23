@@ -82,6 +82,9 @@ struct RuntimeConfig : ViewpointSettings {
     // the camera's view and two guide circles until the viewer's eyes sit on them for 1 s (or Space),
     // then move to the tracked eye over 0.8 s. R starts it again.
     bool startupAlignment = false;
+    // "on_request" (the app, 2026-10-23: Home first, the alignment when a mode starts): the alignment
+    // is used (startupAlignment true) but starts only when asked (POST /api/v1/alignment restart, R).
+    bool startupAlignmentOnRequest = false;
     // Studio (SPEC 7.2): the loopback port the /studio/api/v1 relay forwards to; 0: no Studio.
     int studioPort = 8766;
     // Procedural motion (SPEC 12.7): the most the motion may add to a cycle's drawing (all surfaces).
@@ -116,6 +119,10 @@ struct RuntimeConfig : ViewpointSettings {
 };
 
 // Defaults when path is empty. Relative paths in the file (none yet) resolve against it.
+// Whether the start-up alignment starts in this cycle: when asked (R, POST /api/v1/alignment
+// restart), or on the first cycle unless it waits to be asked (startup_alignment "on_request").
+inline bool alignmentStartsNow(bool onRequest, bool startedBefore, bool restartAsked) { return restartAsked || (!startedBefore && !onRequest); }
+
 RuntimeConfig loadRuntimeConfig(const std::string& path);
 void validateRuntimeConfig(const RuntimeConfig&);
 // Writes every setting (the format loadRuntimeConfig reads) atomically: volume and mute are

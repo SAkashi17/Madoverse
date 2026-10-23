@@ -15,6 +15,7 @@ SPEC 19章のM11の成果物。各既定値について、どこから来たか�
 | `audio.volume_db` | −6 dB | 環境音は控えめに（SPEC 11.3）。利用者が変えると保存 | 聞こえ方は未評価 |
 | `scene_transition` | 0.5秒の暗転 | SPEC 2.1（0.25秒＋0.25秒） | 実測：M5で切替中の巡回間隔36.5 ms以下 |
 | `studio_port` | 8766 | SPEC 7.2 | — |
+| `startup_alignment` | false（`true`：起動と同時、`"on_request"`：使うが頼まれた時に始める） | SPEC 10.5.1（カメラのモードだけ）。アプリ（Madoverse.app）は `"on_request"`：Home → モードを選んで始める → 顔合わせ → 窓（`ui-design-brief.md` 4.4、`scripts/install-app.sh` が書き換える）。始めるのは `POST /api/v1/alignment {"action": "restart"}` とR | 見え方・流れは実機の確認待ち |
 | `viewpoint.eye_z_mode` | auto | SPEC 10.6：窓から一番近い形状が1.5 m以上でfixed、0.5〜1.5 mでsmoothed、未満でtracked | 見え方は未評価（M12） |
 | `viewpoint_profiles` | なし（どのモードも `viewpoint` のまま） | 体験モード（`window`・`stereo`、SPEC 6.9）ごとに `viewpoint` のキーを上書きする（[modes.md](modes.md)）。窓モードのプロファイルの `eye_z_mode` はパックが名指ししないときの既定。`viewpoint.eye_z_mode` がauto以外ならそれが勝つ。立体視モードでは `eye_z_mode` と `gain` を使わない（書けば拒否、SPEC 10.7） | 見え方は未評価（M13） |
 | `experience` | `window` | 起動時の体験モード（SPEC 2.4）。選べないとき（面が足りない、立体視モードの面の設定・スマートフォンの設定がない）は窓モードで起動し、理由を状態に出す | — |

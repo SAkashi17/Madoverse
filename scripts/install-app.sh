@@ -39,6 +39,20 @@ root, config, rewrite = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3] == '--
 support = config.parent
 studio_config = support / 'studio.json'
 studio_command = [str(root / 'bin/madoverse-studio'), '--config', str(studio_config), 'serve']
+
+
+def alignment_on_request(runtime):
+    # The app opens on Home and aligns when a mode starts (docs/madoverse/ui-design-brief.md 4.4): a
+    # runtime that aligned at start (true) now aligns when asked. false and "on_request" are kept.
+    if not runtime.exists():
+        return
+    settings = json.loads(runtime.read_text())
+    if settings.get('startup_alignment') is True:
+        settings['startup_alignment'] = 'on_request'
+        runtime.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + '\n')
+        print(f'{runtime}: startup_alignment "on_request" (Home first, the alignment when a mode starts)')
+
+
 if rewrite or not studio_config.exists():
     studio = {
         'schema_version': 1,
@@ -55,6 +69,9 @@ else:
     print(f'kept {studio_config}')
 if config.exists() and not rewrite:
     current = json.loads(config.read_text())
+    args = current.get('args', [])
+    if '--runtime' in args[:-1]:
+        alignment_on_request(Path(args[args.index('--runtime') + 1]))
     if 'studio' not in current:
         current['studio'] = studio_command
         config.write_text(json.dumps(current, ensure_ascii=False, indent=2) + '\n')
@@ -84,4 +101,5 @@ for key, path in files.items():
 args += ['--audio-backend', 'none']
 config.write_text(json.dumps({'schema_version': 1, 'args': args, 'studio': studio_command}, ensure_ascii=False, indent=2) + '\n')
 print(f'wrote {config}')
+alignment_on_request(files['--runtime'])
 PY

@@ -629,6 +629,23 @@ void experienceModes() {
     badRuntime(R"({"schema_version":1,"phone":{"pairing_code_ttl_s":5}})", "phone.pairing_code_ttl_s", "the pairing code lives 30 s at least");
     badRuntime(R"({"schema_version":1,"phone":{"stale_ms":500,"lost_s":0.3}})", "phone.lost_s", "lost after stale");
     badRuntime(R"({"schema_version":1,"phone":{"enabled":"yes"}})", "phone.enabled must be true or false", "enabled is a flag");
+
+    // startup_alignment (ui-design-brief.md 4.4, S8): true, false or "on_request", kept as written.
+    std::ofstream(work / "runtime-align.json") << R"({"schema_version":1,"startup_alignment":"on_request"})";
+    const RuntimeConfig onRequest = loadRuntimeConfig((work / "runtime-align.json").string());
+    expect(onRequest.startupAlignment && onRequest.startupAlignmentOnRequest, "on_request: used, started when asked");
+    expect(Json::parse(runtimeConfigJson(onRequest)).find("startup_alignment")->string() == "on_request", "on_request is written back as such");
+    std::ofstream(work / "runtime-align.json") << R"({"schema_version":1,"startup_alignment":true})";
+    const RuntimeConfig atStart = loadRuntimeConfig((work / "runtime-align.json").string());
+    expect(atStart.startupAlignment && !atStart.startupAlignmentOnRequest, "true: at start, as before");
+    expect(Json::parse(runtimeConfigJson(atStart)).find("startup_alignment")->isBool(), "true is written back as true");
+    expect(!loadRuntimeConfig((work / "runtime-profiles.json").string()).startupAlignment, "unset: no alignment");
+    badRuntime(R"({"schema_version":1,"startup_alignment":"later"})", "startup_alignment must be true, false or \"on_request\"", "a wrong start");
+    badRuntime(R"({"schema_version":1,"startup_alignment":2})", "startup_alignment", "a number other than 0 and 1");
+    // When it starts: the first cycle unless it waits; whenever asked.
+    expect(alignmentStartsNow(false, false, false) && !alignmentStartsNow(false, true, false), "true: once, at the first cycle");
+    expect(!alignmentStartsNow(true, false, false) && !alignmentStartsNow(true, true, false), "on_request: not by itself");
+    expect(alignmentStartsNow(true, false, true) && alignmentStartsNow(true, true, true) && alignmentStartsNow(false, true, true), "restart: always");
 }
 
 int main() {

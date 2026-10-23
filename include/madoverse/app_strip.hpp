@@ -69,4 +69,72 @@ std::string sceneKind(bool builtin, const std::string& origin, const std::string
 // The top-left label: "#01 — 写真 · D2" (index 0: no number; no depth level: the kind alone).
 std::string sceneLabel(int index, const std::string& kind, const std::string& depthLevel);
 
+// ---- the library and import window (ui-design-brief.md 4.6, 4.8) -------------------------------
+
+// The library's filters: all, photos (imported pictures), miniatures (the peek mode) and favourites.
+enum class LibraryFilter { all, photos, miniatures, favourites };
+struct LibraryRow {
+    bool builtin = false, favourite = false;
+    std::string origin, representation, mode; // mode: the experience mode (empty: not known)
+};
+bool inLibraryFilter(LibraryFilter filter, const LibraryRow& row);
+
+// The import's five steps (Import.dc.html) from what is going on: a file waiting for its rights
+// confirmation, else the chosen job's state (empty: none).
+enum class ImportStep { drop = 1, rights, depth, look, added };
+ImportStep importStep(bool rightsPending, const std::string& jobState);
+const char* importHeadline(ImportStep step); // "Drop." .. "Added."
+// Where a job is among the import's stages (I1 .. I7, StageLabels), for the bar: index 1-based of
+// the stage being done (count when the job is past them all, 0 when it has not started).
+struct StageProgress {
+    int index = 0, count = 0;
+};
+StageProgress importStageProgress(const std::string& stage, const std::string& state);
+// The grid's columns in a width: as many tiles of at least minTile as fit with gap between them,
+// sharing the width (whole points).
+struct TileGrid {
+    int columns = 1;
+    double tileWidth = 0;
+};
+TileGrid tileGrid(double width, double minTile, double gap);
+// ---- the depth library (ui-design-brief.md 4.7, LibraryDepth.dc.html) ----------------------------
+
+// Where a pack floats: x, y in points around the middle and its depth z (0 front .. 0.8 back), from
+// its id alone (the same place however the library is ordered); a new import comes nearer the front.
+struct DepthCard {
+    double x = 0, y = 0, z = 0;
+};
+DepthCard depthPlace(const std::string& packId, bool isNew);
+// The view: where it looks (pan), how near (zoom 0.55 .. 2), and the eye's offset, -1 .. 1 each way.
+struct DepthView {
+    double camX = 0, camY = 0, zoom = 1, eyeX = 0, eyeY = 0;
+};
+constexpr double kDepthZoomMin = 0.55, kDepthZoomMax = 2;
+double clampDepthZoom(double zoom);
+// A card as drawn: its offset from the middle, scale, opacity, blur radius, the share of the edge
+// fringes it gets, and its order (higher in front). Chosen: lifted in front; under the pointer: a
+// little nearer; filtered out: sunk to the back, faint (0.14). Nearer cards move more with the eye.
+struct DepthPose {
+    double x = 0, y = 0, scale = 1, opacity = 1, blur = 0, fringe = 1;
+    int order = 0;
+};
+DepthPose depthPose(const DepthCard& card, const DepthView& view, bool inFilter, bool chosen, bool hover);
+
+// ---- the alignment's words (ui-design-brief.md 4.3, Align.dc.html) ------------------------------
+
+// From the status's alignment: the headline, the line over it, what to do, and the bar's word. The
+// thresholds and their order are the Window's own (SPEC 10.5.1, composeAlignmentInset): distance
+// beyond 40 mm first, then sideways beyond 20 mm, then up and down. offset: the eye minus the home
+// position in mm (x right, y up, z away from the screen).
+struct AlignmentWords {
+    std::string step, headline, guide, progress;
+    bool done = false;
+};
+AlignmentWords alignmentWords(bool face, bool aligned, double progress, double dxMm, double dyMm, double dzMm);
+
+// Whole days left before the Studio deletes a trashed pack (30 days after trashed_at), never below 0.
+int trashDaysLeft(double trashedAtS, double nowS);
+// trashed_at as the Studio writes it ("2026-10-23T01:02:03Z", UTC) in seconds since 1970; NaN if not.
+double parseUtcSeconds(const std::string& iso);
+
 } // namespace madoverse

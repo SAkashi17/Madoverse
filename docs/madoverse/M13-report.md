@@ -48,6 +48,21 @@ macOS（Apple M3、GPU描画。SPEC 0.5により実機の合格には数えな�
 
 `python3 tests/madoverse_studio_check.py` は固定のポートを使う。今回は他のセッションと重ならず1回で通った。
 
+### 3.1 madoverse-phase1（4e6b2fb、アプリのUI）の取り込み
+
+4e6b2fb（テーマ・操作帯・メニューバー・ライブラリと取込の窓・顔合わせの重ね・Home・奥行きのライブラリ・アイコン・`startup_alignment` の "on_request"）を
+このブランチにマージした。衝突は2つ：`app_ui_macos.mm`（4e6b2fb の新しいメニューの形を保ち、その上に「モード」を、メニューバーの項目と「操作」メニューの両方へ
+`modeMenuItem` として載せた）と `madoverse_pack_test.cpp`（M13の実行設定の試験と on_request の試験の両方を残し、試作のプロファイル名 `near` の行を `window` に）。
+ライブラリの窓は別のファイル（`library_window_macos.mm`）に移ったので、モードが変わった時の読み直しのために `MVLibraryController` に `refresh` の宣言を足した
+（`app_ui_shared_macos.h`）。`runtime.cpp`・`window_app.cpp` は自動で合わさり、on_request と M13 の設定が並ぶ（立体視モードでは眼が顔合わせの前に決まるので、R は窓モードに戻るまで待つ）。
+4e6b2fb の `library_window_macos.mm` は試作の `experience_mode`（peek・door）を読む箇所を残している（今のWindowは返さないので、種類は表現から決まる）。
+
+| コマンド | 結果 |
+|---|---|
+| `make -j8` | pass（48秒。警告は既存の `normalize.cpp` の1件） |
+| `make app` | pass（署名と検証まで） |
+| `make madoverse-test` | pass（終了0、9分29秒。`madoverse_icon_check.py` を含む。skip 3件は1章の表と同じ既存の条件） |
+
 ## 4. ゲートと実機
 
 | ゲート・項目 | 判定 |

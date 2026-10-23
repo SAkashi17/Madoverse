@@ -25,7 +25,7 @@ OPENCV_PC := $(shell $(PKG_CONFIG) --exists opencv4 2>/dev/null && echo opencv4 
 # -isystem: Homebrew's OpenCV headers are not -Wpedantic clean.
 NATIVE_FLAGS = $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags $(OPENCV_PC) 2>/dev/null))
 APPLE_FRAMEWORKS = -framework OpenGL -framework AppKit -framework AVFoundation -framework CoreMedia -framework CoreVideo \
-	-framework Foundation -framework IOKit -framework CoreFoundation -framework QuartzCore
+	-framework Foundation -framework IOKit -framework CoreFoundation -framework QuartzCore -framework CoreImage
 # An embedded Info.plist with the camera usage text: macOS asks the binary itself for camera access
 # when it is the responsible process (a launchd agent); from Terminal it asks for Terminal.
 APPLE_INFO_PLIST = -Wl,-sectcreate,__TEXT,__info_plist,config/macos/Info.plist
@@ -69,6 +69,16 @@ ifeq ($(UNAME_S),Darwin)
 # The predecessor app (build/portal, the frozen path tracer) is not ported to macOS.
 all: build/portal-calibrate build/portal-capture build/madoverse-window build/madoverse-calibrate build/madoverse-import build/madoverse-eye-tune build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-make-window-lab build/madoverse-lid-angle build/madoverse-video-track build/madoverse-render-landscape
 
+# Madoverse.app's icon (docs/madoverse/ui-design-brief.md 7.5): drawn by a small tool without a
+# window (Core Graphics, Core Text), then macOS's iconutil.
+build/madoverse-make-icon: src/madoverse/make_icon_main.mm | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc src/madoverse/make_icon_main.mm -o $@ -framework AppKit -framework CoreText -framework CoreGraphics -framework ImageIO
+
+build/AppIcon.icns: build/madoverse-make-icon
+	rm -rf build/AppIcon.iconset
+	./build/madoverse-make-icon build/AppIcon.iconset
+	iconutil -c icns -o $@ build/AppIcon.iconset
+
 # The lid (hinge) angle sensor, read-only (docs/madoverse/macos-port.md, chapter 5).
 build/madoverse-lid-angle: src/madoverse/lid_angle_main.cpp src/madoverse/lid_angle.cpp include/madoverse/lid_angle.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) src/madoverse/lid_angle_main.cpp src/madoverse/lid_angle.cpp -o $@ -framework IOKit -framework CoreFoundation
@@ -102,8 +112,16 @@ build/display_presenter_macos.o: src/madoverse/display_presenter_macos.mm includ
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/display_presenter_macos.mm -o $@
 
 # The app's own controls (docs/madoverse/app-ui.md): menu bar item, library and import window, control strip.
-build/app_ui_macos.o: src/madoverse/app_ui_macos.mm include/madoverse/app_ui_macos.h include/madoverse/app_theme_macos.h include/madoverse/app_strip.hpp include/madoverse/window_app.hpp | build
+build/app_ui_macos.o: src/madoverse/app_ui_macos.mm include/madoverse/app_ui_macos.h include/madoverse/app_ui_shared_macos.h include/madoverse/app_theme_macos.h include/madoverse/app_strip.hpp include/madoverse/window_app.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/app_ui_macos.mm -o $@
+
+# The depth library (ui-design-brief.md 4.7), the library window's second view.
+build/library_depth_macos.o: src/madoverse/library_depth_macos.mm include/madoverse/app_ui_shared_macos.h include/madoverse/app_theme_macos.h include/madoverse/app_strip.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/library_depth_macos.mm -o $@
+
+# The library and import window (ui-design-brief.md 4.6, 4.8).
+build/library_window_macos.o: src/madoverse/library_window_macos.mm include/madoverse/app_ui_shared_macos.h include/madoverse/app_theme_macos.h include/madoverse/app_strip.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/library_window_macos.mm -o $@
 
 build/camera_avfoundation.o: src/tracking/camera_avfoundation.mm src/tracking/camera_avfoundation.hpp include/portal/tracking.hpp | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/tracking/camera_avfoundation.mm -o $@
@@ -132,7 +150,9 @@ MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp
 	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
 	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp src/madoverse/thumbnails.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
 ifeq ($(UNAME_S),Darwin)
-MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o src/madoverse/app_strip.cpp
+MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o build/library_window_macos.o build/library_depth_macos.o src/madoverse/app_strip.cpp
+# What madoverse-test builds only on macOS (the app's icon tool).
+MADOVERSE_MAC_TEST_BIN = build/madoverse-make-icon
 endif
 build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) src/madoverse/scene_gl.hpp build/miniaudio.o build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(MINIAUDIO_LIBS) build/cgltf.o
@@ -220,7 +240,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN)
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-frameset-test
@@ -244,6 +264,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_modes_check.py
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py
+	$(PYTHON) tests/madoverse_icon_check.py
 	./build/madoverse-import-test
 	$(NODE) tests/madoverse_import_client_test.js
 	$(PYTHON) tests/madoverse_studio_check.py
@@ -328,10 +349,11 @@ model-test: build/model-check
 # its arguments from ~/Library/Application Support/Madoverse/app.json (scripts/install-app.sh writes it).
 # Signed ad hoc, so the camera permission is asked for the app itself (again after each rebuild).
 APP := build/Madoverse.app
-app: build/madoverse-window config/macos/Madoverse-Info.plist
+app: build/madoverse-window config/macos/Madoverse-Info.plist build/AppIcon.icns
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp config/macos/Madoverse-Info.plist $(APP)/Contents/Info.plist
+	cp build/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
 	cp build/madoverse-window $(APP)/Contents/MacOS/Madoverse
 	codesign --force --sign - --identifier local.madoverse.window $(APP)
 	codesign --verify $(APP)
