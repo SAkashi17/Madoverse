@@ -9,7 +9,7 @@ SPEC 3.3節の記録。版は2026-10-19に表示ホスト（Ubuntu 24.04.3 LTS�
 | 依存 | 版（パッケージ） | ライセンス | 用途 |
 |---|---|---|---|
 | g++ / make / pkgconf | 13.3.0（`13.3.0-6ubuntu2~24.04.1`）／4.3／1.8.1 | GPL（ツール） | C++17のビルド |
-| OpenCV | 4.6.0（`libopencv-dev 4.6.0+dfsg-13.1ubuntu1`） | Apache-2.0 | 設定のJSON読込、校正、PnP、YuNet、JPEG、検出の合間の特徴点の光学フロー（video、M7） |
+| OpenCV | 4.6.0（`libopencv-dev 4.6.0+dfsg-13.1ubuntu1`） | Apache-2.0 | 設定のJSON読込、校正、PnP、YuNet、JPEG、検出の合間の特徴点の光学フロー（video、M7）、印の角からのスマートフォンの姿勢（`solvePnP`・IPPE、M14）。印の生成と合成の検出の試験だけがArUcoを使う（4.7以降は objdetect、4.6 は opencv_contrib の `aruco`。Windowは使わない） |
 | EGL / OpenGL（libglvnd） | `libegl-dev`・`libgl-dev 1.7.0-1build1` | MIT系（Khronosヘッダー） | 画面なしのOpenGL 3.3 Coreコンテキスト |
 | Mesa | 25.2.8（`libgl1-mesa-dri`、`libegl-mesa0`） | MIT | Intel GPU（ARL）のドライバー。試験ではllvmpipe |
 | YuNet `face_detection_yunet_2022mar.onnx` | OpenCV Zoo `7e062e54…`、SHA-256 `50ef07f7…`、345478バイト | MIT | 顔の5点検出。OpenCV 4.6.0の `FaceDetectorYN` 用（4.8以降は別版のモデルが必要） |
@@ -64,3 +64,9 @@ OpenCV 5の `FaceDetectorYN` は YuNet 2022mar を読めないので、macOSで�
 利用者の許可で取得（2026-10-22、[model-manifest.md](model-manifest.md)）。TFLiteの読込はOpenCV 4.8以降（UbuntuのOpenCV 4.6では使えない）。
 手のモデル（任意、`--hand-models`）：MediaPipe Hand Landmarker（`hand_landmarker.task` 版1の中の `hand_detector.tflite`・`hand_landmarks_detector.tflite`、
 SHA-256 `945f713b…`・`6acda74a…`）、重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の写真。利用者の許可で取得（2026-10-22）。
+
+## スマホのアプリ（立体視モード、予定）
+
+- OpenCV for iOS（Apache-2.0）：印刷したArUcoの検出だけに使う（core・imgproc・objdetect）。「OSの部品だけ」の唯一の例外（利用者の決定、2026-10-23、SPEC 3.3節）。
+  まだ取得していない。取得するときは、版とSHA-256を固定した明示の取得（通常のビルドや起動では取らない）にし、ここに版・ハッシュ・大きさを書く。
+- OSの部品：AVFoundation（カメラと内部の行列）、Vision、Network。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ（SPEC 10.7節）。
