@@ -176,7 +176,13 @@ Studio の試験のところで make が止まったので、その後ろの `te
 落とすと、アプリが読み直しの案内を出さずに再試行を続ける。直し方の案：`receiveNext` で `.close` の metadata を error より先に見る、受け取った閉じるコードを
 覚えて、その後の接続の失敗をそのコードとして扱う（`phone/ios/MadoversePhoneKit/Sources/MadoversePhoneKit/PhoneLink.swift`、スマホのアプリの部分）。
 
-**アプリを直した後（2026-10-24）**：`PhoneLink` は、受け取ったメッセージが閉じるフレームなら error より先にその閉じるコードで動き、接続の失敗
+**スマホのアプリの直し（2026-10-24）**：アプリの直しは、スマホのアプリのセッションのブランチ `claude/phone-app-ios-8bbe7c` のコミット 20c6075 に入った
+（下と同じ直しに加えて、Network.framework が閉じるフレームの前の notice を誤り付きで返したときも受信をやめずに閉じるフレームまで読む。
+その報告では、5b60306 に 9dfd8b6 を重ねた Window との接続が3回とも 21/21 pass、試しの道具は `phone/ios/InteropTests/run-window-interop.py` に引き継がれた）。
+このブランチの a00baa4 のスマホ側の変更（PhoneLink.swift・MockWindow.swift・LinkTests.swift・phone-app.md）は、20c6075 とぶつからないように外した。
+下の段落は、このブランチで a00baa4 を試したときの記録。
+
+このブランチで試した直し（a00baa4、外した）：`PhoneLink` は、受け取ったメッセージが閉じるフレームなら error より先にその閉じるコードで動き、接続の失敗
 （`.waiting`・`.failed`）を受けたら0.2秒（`Configuration.closeGrace`）待ってから再試行にする（その間に閉じるフレームが届けばそれが勝つ）。
 `swift test` は22件 pass（閉じるフレームの直後に接続を終える模擬Windowの試験2件を足した。模擬Windowではこの順番が起きず、直す前から pass）。
 本物のWindowとの接続：8回のうち6回は21/21 pass、2回は20/21（4004 だけ）。直す前は4004が毎回落ちていた。
@@ -190,5 +196,5 @@ Studio の試験のところで make が止まったので、その後ろの `te
 - 3画面とアプリのメニューでペアリングのQRを出す（`POST /api/v1/phone/pairing` の `qr_text` を `cv::QRCodeEncoder` などで絵にする）、端末の一覧と取消のメニュー
   （表示とアプリの部分なので、そのセッションと分けて行う）。
 - M15：`PhoneView`（描画に使ったカメラの姿勢と内部）でのトリックアートの判定、`game`・`cleared` の送信。
-- スマホのアプリ：Network.framework が閉じるフレームを渡さずに接続を終える場合（9.1節、まれに4004）。実機の iPhone でも起きるかを確かめる。
+- スマホのアプリ：閉じるコードの直し（9.1節）は phone-app-ios の 20c6075 で madoverse-phase1 に入る予定。実機の iPhone でも確かめる。
 - 実機：iPhoneでの接続・遅延・精度・印が見える割合（phone-markers.md 4.3）、Kalmanの既定値の決め直し。Ubuntu でのビルドと試験。
