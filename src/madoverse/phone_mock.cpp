@@ -104,6 +104,8 @@ std::optional<std::string> MockPhone::receive(int timeoutMs) {
     if (r.kind == WebSocket::Read::closed || r.kind == WebSocket::Read::error) {
         closed_ = true;
         closeCode_ = r.closeCode;
+        ws_.reset(); // a phone ends the connection once closed (the Window waits for that)
+        stream_.reset();
     }
     return std::nullopt;
 }
