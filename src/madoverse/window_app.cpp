@@ -6,6 +6,9 @@
 #include "madoverse/lid_angle.hpp"
 #include "madoverse/json.hpp"
 #include "madoverse/pack.hpp"
+#include "madoverse/phone_eye.hpp"
+#include "madoverse/phone_gateway.hpp"
+#include "madoverse/phone_tls.hpp"
 #include "madoverse/playback.hpp"
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
@@ -286,6 +289,21 @@ struct WindowApp::Impl {
     };
     std::mutex modeCheckMutex;
     std::map<std::string, std::pair<int64_t, ModeCheck>> modeChecks; // by mode: checked at, result (2 s)
+    // ---- the stereo mode's phone (SPEC 10.7, 13.6; M14) ------------------------------------------
+    // The eye from the phone's marker corners (render thread), the listener (opened by the render thread,
+    // used by the HTTP threads under phoneMutex) and the events it delivers (phoneEventsMutex).
+    std::unique_ptr<PhoneEye> phoneEye;
+    std::string phoneEyeError;                          // why there is no phone eye (the markers' layout)
+    std::optional<PhoneTlsIdentity> phoneIdentity;
+    std::unique_ptr<PhoneTlsServer> phoneTls;
+    mutable std::mutex phoneMutex;
+    std::shared_ptr<PhoneGateway> phoneGateway;
+    std::string phoneError;                             // why the listener is not open (phoneMutex)
+    std::mutex phoneEventsMutex;
+    std::vector<PhoneEvent> phoneEvents;
+    uint64_t phoneEventsDropped = 0;
+    std::unique_ptr<PhoneLog> phoneLog;
+    std::string phoneNotice;                            // the notice the phone and the screens were last given
     std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
     SceneRequest activeRequest;
     uint64_t sceneCommits = 0, contentEpochBase = 0, lastContentEpoch = 1;
@@ -348,6 +366,7 @@ struct WindowApp::Impl {
         // Also on an exception from run(): decoder threads may be held by the stall hook, whose
         // mutex and condition variable would otherwise be destroyed before the sessions.
         if (http) http->stop();
+        stopPhone();
         stopBackground();
         releaseStall();
         playback.reset();
@@ -373,8 +392,6 @@ struct WindowApp::Impl {
                 experienceMode = "window";
             }
         }
-        if (experienceMode == "stereo" && options.mode == "replay")
-            throw std::runtime_error("a replay of the stereo mode needs the phone's poses (M14)");
         activeProfile = experienceMode;
         screensPathNow = screensPathFor(experienceMode);
         screens = loadScreens(screensPathNow);
@@ -540,8 +557,183 @@ struct WindowApp::Impl {
         config.edgeExtrapolationNs = int64_t(std::llround(vp.edgeExtrapolationMs * 1e6));
         config.extrapolationRestMps = vp.predictionRestMps;
         config.extrapolationFullMps = vp.predictionFullMps;
+        config.viewRule = viewRule();
         provider = std::make_unique<EyeProvider>(screens, config);
         if (activePack) provider->setMaterialVolumes({activePack->supportedEyeVolume});
+        makePhoneEye();
+    }
+
+    // ---- the stereo mode's phone ---------------------------------------------------------------------
+    // The stereo mode's screens admit eyes outside the box and leave out the surfaces seen from behind.
+    ViewRule viewRule() const { return experienceMode == "stereo" ? ViewRule::stereo : ViewRule::window; }
+    // The phone is the stereo mode's eye for the everyday inputs (camera, mouse); fixed and trajectory
+    // stay the exact and synthetic eyes (diagnostics, tests), replay the recording.
+    bool phoneInput() const { return experienceMode == "stereo" && (options.mode == "camera" || options.mode == "mouse"); }
+    std::string phoneDirectory() const {
+        if (!options.phoneDir.empty()) return expandHome(options.phoneDir);
+#if defined(__APPLE__)
+        return expandHome("~/Library/Application Support/Madoverse/phone");
+#else
+        return std::string(PORTAL_RESOURCE_ROOT) + "/local/phone";
+#endif
+    }
+    std::string markersPath() const { return runtimeRelativePath(options.runtimePath, runtime.phone.markers); }
+
+    // The eye's settings: the runtime phone keys, and the stereo profile's prediction keys when it sets them
+    // (otherwise the phone's own starting values, phone_eye.hpp).
+    PhoneEyeConfig phoneEyeConfig() const {
+        PhoneEyeConfig c;
+        c.staleNs = int64_t(std::llround(runtime.phone.staleMs * 1e6));
+        c.lostNs = int64_t(std::llround(runtime.phone.lostS * 1e9));
+        c.pose.inlierThresholdPx = runtime.phone.poseInlierPx;
+        c.pose.maxRmsPx = runtime.phone.poseMaxRmsPx;
+        const ViewpointSettings vp = runtime.viewpointFor("stereo");
+        const auto keys = runtime.viewpointProfileKeys.find("stereo");
+        auto sets = [&](const char* key) {
+            return keys != runtime.viewpointProfileKeys.end() && std::find(keys->second.begin(), keys->second.end(), key) != keys->second.end();
+        };
+        c.predictionCapNs = std::min<int64_t>(100'000'000, int64_t(std::llround(vp.renderTimeExtrapolationMs * 1e6)));
+        c.displayLatencyNs = std::clamp<int64_t>(int64_t(std::llround(vp.displayLatencyMs * 1e6)), 0, 100'000'000);
+        c.restMps = vp.predictionRestMps;
+        c.fullMps = vp.predictionFullMps;
+        if (sets("kalman_accel")) c.accel = vp.kalmanAccel;
+        if (sets("kalman_gate_sigma")) c.gateSigma = vp.kalmanGateSigma;
+        if (activePack) c.volumes = {activePack->supportedEyeVolume};
+        return c;
+    }
+
+    void makePhoneEye() {
+        phoneEye.reset();
+        phoneEyeError.clear();
+        if (experienceMode != "stereo") return;
+        try {
+            phoneEye = std::make_unique<PhoneEye>(screens, loadMarkerLayout(markersPath()), phoneEyeConfig());
+        } catch (const std::exception& e) {
+            phoneEyeError = e.what();
+            return;
+        }
+        // A phone already connected stays connected for the new eye (a reload, a new scene's settings).
+        std::shared_ptr<PhoneGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            g = phoneGateway;
+        }
+        if (g) {
+            const PhoneGatewayStatus st = g->status();
+            if (st.connected) phoneEye->apply(PhoneEvent{PhoneEvent::Kind::connected, nowNs(), st.deviceId, {}, 0, ""});
+        }
+    }
+
+    void pushPhoneEvent(PhoneEvent e) {
+        std::lock_guard<std::mutex> lock(phoneEventsMutex);
+        phoneEvents.push_back(std::move(e));
+        // Bounded: a stalled render thread keeps the newest second of frames (and every connection event).
+        if (phoneEvents.size() > 256) {
+            const auto old = std::find_if(phoneEvents.begin(), phoneEvents.end(), [](const PhoneEvent& x) { return x.kind == PhoneEvent::Kind::markers; });
+            if (old != phoneEvents.end()) {
+                phoneEvents.erase(old);
+                ++phoneEventsDropped;
+            }
+        }
+    }
+
+    // Opens the listener while the stereo mode's eye is the phone and phone.enabled and phone.interface are
+    // set (SPEC 13.6); closes it otherwise. Render thread (start-up, mode switches, reloads).
+    void updatePhone() {
+        std::shared_ptr<PhoneGateway> running;
+        {
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            running = phoneGateway;
+        }
+        const bool wanted = phoneInput() && runtime.phone.configured() && phoneEye;
+        if (!wanted) {
+            if (running) running->stop();
+            {
+                // What the closed listener delivered belongs to it: a later listener starts empty.
+                std::lock_guard<std::mutex> lock(phoneEventsMutex);
+                phoneEvents.clear();
+            }
+            if (running && phoneEye) phoneEye->apply(PhoneEvent{PhoneEvent::Kind::disconnected, nowNs(), "", {}, 0, ""});
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            phoneGateway.reset();
+            phoneError = !phoneInput() || !runtime.phone.configured() ? "" : phoneEyeError;
+            return;
+        }
+        if (running) return;
+        std::string error;
+        std::shared_ptr<PhoneGateway> g;
+        try {
+            if (!phoneTlsAvailable()) throw std::runtime_error("tls_unavailable: " + phoneTlsLibrary());
+            if (!phoneTls) {
+                phoneIdentity = loadOrCreatePhoneIdentity(phoneDirectory());
+                phoneTls = std::make_unique<PhoneTlsServer>(*phoneIdentity);
+            }
+            PhoneGatewayConfig c;
+            c.interface = runtime.phone.interface;
+            c.port = runtime.phone.port;
+            c.pairingTtlNs = int64_t(std::llround(runtime.phone.pairingCodeTtlS * 1e9));
+            c.devicesPath = (std::filesystem::path(phoneDirectory()) / "phone-devices.json").string();
+            c.transport = "tls";
+            c.fingerprint = phoneIdentity->fingerprint;
+            c.dictionary = phoneEye->layout().dictionary;
+            for (const auto& m : phoneEye->layout().markers) c.markerIds.push_back(m.id);
+            g = std::make_shared<PhoneGateway>(c, phoneTls->factory(5000), [this](PhoneEvent e) { pushPhoneEvent(std::move(e)); });
+            g->start(); // where it listens is in the status (experience.phone)
+        } catch (const std::exception& e) {
+            error = e.what();
+            g.reset();
+        }
+        std::lock_guard<std::mutex> lock(phoneMutex);
+        phoneGateway = g;
+        phoneError = error;
+    }
+
+    void stopPhone() {
+        std::shared_ptr<PhoneGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            g.swap(phoneGateway);
+        }
+        if (g) g->stop();
+    }
+
+    // The phone's eye for this cycle: the events delivered since the last one, in capture order (SPEC
+    // 10.7), then the eye; the phone hears how its pose is doing and the notices (lost, out of range).
+    RenderEye phoneFrame(int64_t now) {
+        std::vector<PhoneEvent> events;
+        {
+            std::lock_guard<std::mutex> lock(phoneEventsMutex);
+            events.swap(phoneEvents);
+        }
+        orderPhoneEvents(events);
+        if (phoneEye && !options.recordDir.empty() && !phoneLog)
+            phoneLog = std::make_unique<PhoneLog>((std::filesystem::path(options.recordDir) / "phone.jsonl").string());
+        if (phoneEye)
+            for (const auto& e : events) {
+                phoneEye->apply(e);
+                if (phoneLog) phoneLog->event(e, phoneEye->status());
+            }
+        if (!phoneEye || !trackingEnabled.load()) {
+            // No layout of the markers, or tracking off (SPEC 14.1): the common reference eye.
+            provider->setManualEye(screens.layout.referenceEye, EyeSource::reference, now, true);
+            return provider->frame(now);
+        }
+        const RenderEye r = phoneEye->frame(now);
+        if (phoneLog) phoneLog->frame(now, r);
+        std::shared_ptr<PhoneGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            g = phoneGateway;
+        }
+        const PhoneEyeStatus& st = phoneEye->status();
+        const std::string notice = st.state == "phone_lost" ? "phone_lost" : st.state == "outside_eyebox" ? "out_of_range" : "none";
+        if (notice != phoneNotice) {
+            if (notice == "phone_lost") notify(phoneCodeText("phone_lost")); // on the three screens too (SPEC 10.7)
+            if (g && st.connected) g->sendNotice(notice, notice == "none" ? "" : phoneCodeText(notice));
+            phoneNotice = notice;
+        }
+        if (g && st.connected) g->sendPoseStatus(phonePoseStatus(st));
+        return r;
     }
 
     void startCamera() {
@@ -1054,9 +1246,11 @@ struct WindowApp::Impl {
         contentEpochBase = lastContentEpoch; // the next scene's epochs continue after the last one used
         prepared.reset();
         provider->setMaterialVolumes(activePack ? std::vector<EyeBox>{activePack->supportedEyeVolume} : std::vector<EyeBox>{});
+        if (phoneEye) phoneEye->setMaterialVolumes(activePack ? std::vector<EyeBox>{activePack->supportedEyeVolume} : std::vector<EyeBox>{});
         // The new scene's depth-axis mode: at once while the picture is black, else over 0.5 s.
         sceneZ = incoming->zChoice;
         if (profileChanged || modeChanged) makeProvider(); // another mode's viewpoint settings and surfaces (filters start again)
+        if (modeChanged) updatePhone(); // the phone's listener is open only in the stereo mode (SPEC 13.6)
         provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
         if (playback) playback->setAudioTransition(0, 0);
         if (playback) playback->setAudioTransition(1, fadeNs() / 1e6);
@@ -1354,13 +1548,15 @@ struct WindowApp::Impl {
             return replay[replayIndex]; // exactly the logged render eye (SPEC 17.3)
         }
         if (experienceMode == "stereo") {
-            // The stereo mode's eye is the phone camera (SPEC 10.7), whose connection is M14: until a
-            // phone is connected every surface is drawn from the stereo screens' reference eye.
+            // The stereo mode's eye is the phone camera's optical centre (SPEC 10.7); the face camera is closed.
             if (options.mode == "camera") {
                 std::lock_guard<std::mutex> lock(cameraMutex);
                 cameraQueue.clear();
             }
-            provider->setManualEye(screens.layout.referenceEye, EyeSource::reference, now, true);
+            if (phoneInput()) return phoneFrame(now);
+            // --eye (exact) and the trajectory, with the stereo mode's range rule.
+            if (options.mode == "fixed") provider->setManualEye(*options.fixedEye, EyeSource::mouse, now, true);
+            else provider->setManualEye(trajectoryEye(manualVolume, double(now - startedNs) * 1e-9), EyeSource::trajectory, now);
             return provider->frame(now);
         }
         if (!trackingEnabled.load()) {
@@ -1744,7 +1940,7 @@ struct WindowApp::Impl {
         family.layoutGeneration = layoutGeneration;
         family.calibrationGeneration = calibrationGeneration;
         family.surfaceSetGeneration = surfaceSetGeneration;
-        const ViewPlan plan = planViews(screens, eye.renderEyeWorldM);
+        const ViewPlan plan = planViews(screens, eye.renderEyeWorldM, viewRule());
         family.targets = plan.targets;
         family.excluded = plan.excluded;
         family.requiredMissing = plan.requiredMissing;
@@ -1813,6 +2009,7 @@ struct WindowApp::Impl {
             if (sceneZ.source == "geometry")
                 sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens, modeZDefault(activePack.get(), experienceMode));
             makeProvider();
+            updatePhone();
             {
                 std::lock_guard<std::mutex> lock(modeCheckMutex);
                 modeChecks.clear(); // the screens files may have changed
@@ -1922,18 +2119,18 @@ struct WindowApp::Impl {
         }
         const ExperienceMode& def = *findExperienceMode(mode);
         const int surfaces = surfaceCount.load();
-        const std::string input = options.mode == "replay" ? "replay" : mode == "stereo" ? "reference" : !trackingEnabled.load() ? "reference" : options.mode;
+        const std::string input = options.mode == "replay"         ? "replay"
+                                  : !trackingEnabled.load()        ? "reference"
+                                  : mode == "stereo" && phoneInput() ? "phone"
+                                                                   : options.mode;
         std::ostringstream out;
         out << "{\"mode\":" << jsonQuote(mode) << ",\"title\":" << jsonQuote(def.title) << ",\"surfaces_required\":" << def.requiredSurfaces
             << ",\"surfaces\":" << surfaces << ",\"surfaces_ok\":" << (surfaces >= def.requiredSurfaces ? "true" : "false")
             << ",\"screens\":" << jsonQuote(screensPathNow) << ",\"eye_source\":" << jsonQuote(def.eyeSource) << ",\"eye_input\":" << jsonQuote(input)
             << ",\"switching\":" << (switching ? "true" : "false") << ",\"pending\":" << jsonQuote(pending) << ",\"switches\":" << switches
             << ",\"last_error\":" << jsonQuote(error);
-        // The phone (SPEC 13.6) and the game (6.10) are M14 and M15: no listener yet, so never connected.
-        if (mode == "stereo")
-            out << ",\"phone\":{\"state\":\"phone_disconnected\",\"configured\":" << (runtime.phone.configured() ? "true" : "false")
-                << ",\"listening\":false,\"interface\":" << jsonQuote(runtime.phone.interface) << ",\"port\":" << runtime.phone.port
-                << "},\"game\":{\"state\":\"not_started\"}";
+        // The phone (SPEC 6.9, 13.6) and the game (6.10, M15).
+        if (mode == "stereo") out << ",\"phone\":" << phoneJson() << ",\"game\":{\"state\":\"not_started\"}";
         else out << ",\"phone\":null,\"game\":null";
         out << ",\"modes\":[";
         bool first = true;
@@ -1947,6 +2144,50 @@ struct WindowApp::Impl {
         }
         out << "]}";
         return out.str();
+    }
+
+    // SPEC 6.9, 13.6: the connection, the pose (markers used, residuals), the state and its reason,
+    // the clock and the pairing. Never a token or a code. Render thread.
+    std::string phoneJson() {
+        std::shared_ptr<PhoneGateway> g;
+        std::string error;
+        {
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            g = phoneGateway;
+            error = phoneError;
+        }
+        const PhoneGatewayStatus gs = g ? g->status() : PhoneGatewayStatus{};
+        const PhoneEyeStatus es = phoneEye ? phoneEye->status() : PhoneEyeStatus{};
+        uint64_t dropped = 0;
+        {
+            std::lock_guard<std::mutex> lock(phoneEventsMutex);
+            dropped = phoneEventsDropped;
+        }
+        std::ostringstream o;
+        o << "{\"state\":" << jsonQuote(es.state) << ",\"reason\":" << jsonQuote(es.reason) << ",\"input\":" << (phoneInput() ? "true" : "false")
+          << ",\"configured\":" << (runtime.phone.configured() ? "true" : "false") << ",\"listening\":" << (gs.listening ? "true" : "false")
+          << ",\"interface\":" << jsonQuote(runtime.phone.interface) << ",\"address\":" << jsonQuote(gs.address)
+          << ",\"port\":" << (gs.listening ? gs.port : runtime.phone.port) << ",\"transport\":" << jsonQuote(gs.listening ? gs.transport : "")
+          << ",\"tls\":" << jsonQuote(phoneTlsLibrary()) << ",\"error\":" << jsonQuote(error) << ",\"markers_file\":" << jsonQuote(markersPath())
+          << ",\"markers_error\":" << jsonQuote(phoneEyeError) << ",\"connected\":" << (gs.connected ? "true" : "false") << ",\"device\":"
+          << (gs.connected ? "{\"id\":" + jsonQuote(gs.deviceId) + ",\"name\":" + jsonQuote(gs.deviceName) + "}" : std::string("null"))
+          << ",\"devices\":" << gs.devices << ",\"pairing\":{\"active\":" << (gs.pairingActive ? "true" : "false")
+          << ",\"expires_in_s\":" << gs.pairingExpiresInS << "},\"clock\":{\"synced\":" << (gs.clockSynced ? "true" : "false")
+          << ",\"method\":" << jsonQuote(gs.clockMethod) << ",\"offset_ms\":" << gs.clockOffsetMs << ",\"rtt_ms\":" << gs.clockRttMs
+          << ",\"exchanges\":" << gs.clockExchanges << "},\"pose\":{\"ok\":" << (es.lastOk ? "true" : "false") << ",\"reason\":" << jsonQuote(es.lastReason)
+          << ",\"markers_seen\":" << es.markersSeen << ",\"markers_used\":" << es.markersUsed << ",\"rms_px\":" << es.rmsPx << ",\"max_px\":" << es.maxPx
+          << ",\"sigma_mm\":" << es.positionSigmaMm << ",\"sigma_deg\":" << es.rotationSigmaDeg << ",\"planar\":" << (es.planar ? "true" : "false")
+          << ",\"age_ms\":" << es.poseAgeMs << ",\"time_source\":" << jsonQuote(es.timeSource) << "},\"counts\":{\"messages\":" << es.messages
+          << ",\"poses\":" << es.poses << ",\"failures\":" << es.failures << ",\"gated\":" << es.gated << ",\"out_of_order\":" << es.outOfOrder
+          << ",\"too_old\":" << es.tooOld << ",\"dropped\":" << dropped << ",\"connections\":" << gs.connections << ",\"pings\":" << gs.pings
+          << "},\"rejected\":{";
+        bool first = true;
+        for (const auto& [reason, count] : gs.rejected) {
+            o << (first ? "" : ",") << jsonQuote(reason) << ':' << count;
+            first = false;
+        }
+        o << "}}";
+        return o.str();
     }
 
     // SPEC 6.3, 10.5: the material's range, the installation's range and the camera's measured
@@ -1964,7 +2205,7 @@ struct WindowApp::Impl {
     std::string statusSnapshot() {
         std::ostringstream out;
         const auto latest = publisher->latest();
-        const ViewPlan plan = planViews(screens, lastEye.renderEyeWorldM);
+        const ViewPlan plan = planViews(screens, lastEye.renderEyeWorldM, viewRule());
         std::map<std::string, std::string> excluded(plan.excluded.begin(), plan.excluded.end());
         std::set<std::string> required(screens.requiredSurfaceIds.begin(), screens.requiredSurfaceIds.end());
         const int64_t now = nowNs();
@@ -2347,6 +2588,63 @@ struct WindowApp::Impl {
         return json(202, "{\"request_id\":" + big(requestId) + ",\"pack_id\":" + jsonQuote(req.packId) + ",\"version\":" + big(req.version) + "}");
     }
 
+    // The phone's pairing and devices (SPEC 13.6), on the loopback API only (the phone's listener has none):
+    //   POST /api/v1/phone/pairing           a new one-time code: the QR code's text (expires in pairing_code_ttl_s)
+    //   GET  /api/v1/phone/devices           the registered phones (no tokens: only their hashes are kept)
+    //   POST /api/v1/phone/devices/revoke    {"id": "..."}: the phone is disconnected and refused from now on
+    // State-changing requests pass the Host, Origin and session-token checks (SPEC 7.2) like every POST.
+    HttpResponse handlePhone(const HttpRequest& r) {
+        std::shared_ptr<PhoneGateway> g;
+        std::string why;
+        {
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            g = phoneGateway;
+            why = phoneError;
+        }
+        if (!g) return error(409, "the phone listener is not open (the stereo mode with phone.enabled and phone.interface)" + (why.empty() ? "" : ": " + why));
+        if (r.path == "/api/v1/phone/pairing" && r.method == "POST") {
+            try {
+                const PhonePairingInfo info = g->issuePairing();
+                const PhoneGatewayStatus st = g->status();
+                return json(200, "{\"qr_text\":" + jsonQuote(info.qrText) + ",\"expires_in_s\":" + std::to_string(double(info.expiresNs - nowNs()) * 1e-9) +
+                                     ",\"host\":" + jsonQuote(st.address) + ",\"port\":" + std::to_string(st.port) + ",\"cert_sha256\":" +
+                                     jsonQuote(st.fingerprint) + "}");
+            } catch (const std::exception& e) {
+                return error(409, e.what());
+            }
+        }
+        if (r.path == "/api/v1/phone/devices" && r.method == "GET") {
+            std::ostringstream o;
+            o << "{\"devices\":[";
+            bool first = true;
+            for (const PhoneDevice& d : g->devices()) {
+                o << (first ? "" : ",") << "{\"id\":" << jsonQuote(d.id) << ",\"name\":" << jsonQuote(d.name) << ",\"registered_unix_s\":" << d.registeredUnixS
+                  << ",\"last_connected_unix_s\":" << d.lastConnectedUnixS << ",\"revoked\":" << (d.revoked ? "true" : "false") << '}';
+                first = false;
+            }
+            o << "]}";
+            return json(200, o.str());
+        }
+        if (r.path == "/api/v1/phone/devices/revoke" && r.method == "POST") {
+            std::string id;
+            try {
+                const Json body = Json::parse(r.body);
+                const Json* v = body.isObject() ? body.find("id") : nullptr;
+                if (!v || !v->isString() || body.members().size() != 1) return error(400, "{\"id\": \"...\"} required");
+                id = v->string();
+            } catch (const std::exception&) {
+                return error(400, "{\"id\": \"...\"} required");
+            }
+            try {
+                if (!g->revoke(id)) return error(404, "no such phone (or revoked already)");
+            } catch (const std::exception& e) {
+                return error(500, e.what());
+            }
+            return {204, "application/json", "", {}};
+        }
+        return error(404, "unknown phone request");
+    }
+
     // POST /api/v1/experience {"mode": "window"|"stereo"} (SPEC 2.4, 6.9, 14.1): switches the mode in the
     // black, showing that mode's last scene (else its first pack, else the lab). 409 with the reason when
     // the mode cannot be chosen; 200 when it is the current mode already.
@@ -2537,6 +2835,7 @@ struct WindowApp::Impl {
         }
         if (path == "/api/v1/scenes/activate" && r.method == "POST") return handleActivate(r);
         if (path == "/api/v1/experience" && r.method == "POST") return handleExperience(r);
+        if (path.rfind("/api/v1/phone/", 0) == 0) return handlePhone(r);
         if (path == "/api/v1/eye" && r.method == "POST") {
             if (options.mode != "mouse") return error(409, "mouse input is only accepted in mouse mode");
             try {
@@ -2651,6 +2950,7 @@ struct WindowApp::Impl {
         cameraPaused = experienceMode == "stereo"; // the face camera is not used in the stereo mode (SPEC 10.7)
         if (options.mode == "camera") startCamera();
         lastEye = provider->last();
+        updatePhone(); // the stereo mode's listener, when its eye is the phone (SPEC 13.6)
         startBackground();
         if (options.serve) {
             http = std::make_unique<HttpServer>([this](const HttpRequest& r) { return handle(r); }, runtime.maxHttpConnections,
@@ -2715,6 +3015,7 @@ struct WindowApp::Impl {
         }
         recordPublished(nowNs());
         writeOutput();
+        stopPhone();
         if (http) http->stop();
         stopCameraSupervisor = true;
         if (cameraSupervisor.joinable()) cameraSupervisor.join();

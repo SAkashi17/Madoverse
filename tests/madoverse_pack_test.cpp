@@ -581,7 +581,7 @@ void experienceModes() {
     const fs::path path = work / "runtime-profiles.json";
     std::ofstream(path) << R"({"schema_version":1,"viewpoint":{"estimator":"kalman","z_smoothing_hz":0.4,"gain":[1.2,1,1]},
         "experience":"stereo","experience_screens":{"window":"screens-window.json","stereo":"/abs/screens-stereo.json"},
-        "phone":{"enabled":true,"interface":"en0","port":8770,"pairing_code_ttl_s":120,"stale_ms":100,"lost_s":3,"registration_frames":12},
+        "phone":{"enabled":true,"interface":"en0","port":8770,"pairing_code_ttl_s":120,"stale_ms":100,"lost_s":3,"markers":"box/markers.json","pose_inlier_px":3,"pose_max_rms_px":1.5},
         "viewpoint_profiles":{"window":{"eye_z_mode":"smoothed","z_smoothed_gain":1},"stereo":{"display_smoothing_ms":0}}})";
     const RuntimeConfig rc = loadRuntimeConfig(path.string());
     expect(rc.eyeZMode == "auto" && rc.zSmoothedGain == 0.5, "profiles: viewpoint itself is unchanged");
@@ -590,7 +590,9 @@ void experienceModes() {
     expect(st.eyeZMode == "auto" && st.zSmoothedGain == 0.5 && st.displaySmoothingMs == 0 && rc.viewpointFor("").estimator == "kalman",
            "profiles: stereo over viewpoint; no profile is viewpoint itself");
     expect(rc.experience == "stereo" && rc.experienceScreens.at("window") == "screens-window.json" && rc.phone.configured() && rc.phone.port == 8770 &&
-               rc.phone.pairingCodeTtlS == 120 && rc.phone.staleMs == 100 && rc.phone.lostS == 3 && rc.phone.registrationFrames == 12,
+               rc.phone.pairingCodeTtlS == 120 && rc.phone.staleMs == 100 && rc.phone.lostS == 3 && rc.phone.markers == "box/markers.json" &&
+               rc.phone.poseInlierPx == 3 && rc.phone.poseMaxRmsPx == 1.5 &&
+               runtimeRelativePath(path.string(), rc.phone.markers) == (work / "box/markers.json").string(),
            "runtime: experience, experience_screens and phone are read");
     expect(runtimeRelativePath(path.string(), "screens-window.json") == (work / "screens-window.json").string() &&
                runtimeRelativePath(path.string(), "/abs/screens-stereo.json") == "/abs/screens-stereo.json",
@@ -603,11 +605,13 @@ void experienceModes() {
            "runtime: the modes' settings are written back");
     std::ofstream(work / "runtime-roundtrip.json") << runtimeConfigJson(rc);
     const RuntimeConfig back = loadRuntimeConfig((work / "runtime-roundtrip.json").string());
-    expect(back.viewpointFor("window").zSmoothedGain == 1 && back.experience == "stereo" && back.phone.port == 8770 && back.experienceScreens.size() == 2,
+    expect(back.viewpointFor("window").zSmoothedGain == 1 && back.experience == "stereo" && back.phone.port == 8770 && back.experienceScreens.size() == 2 &&
+               back.phone.markers == "box/markers.json" && back.phone.poseMaxRmsPx == 1.5,
            "runtime: they read back");
     const RuntimeConfig defaults = loadRuntimeConfig("");
     expect(defaults.experience == "window" && defaults.experienceScreens.empty() && !defaults.phone.enabled && !defaults.phone.configured() &&
-               defaults.phone.port == 8767 && defaults.phone.pairingCodeTtlS == 300 && defaults.phone.staleMs == 150 && defaults.phone.lostS == 2,
+               defaults.phone.port == 8767 && defaults.phone.pairingCodeTtlS == 300 && defaults.phone.staleMs == 150 && defaults.phone.lostS == 2 &&
+               defaults.phone.markers == "markers-stereo.json" && defaults.phone.poseInlierPx == 4 && defaults.phone.poseMaxRmsPx == 2,
            "runtime: the defaults (window, the phone off; SPEC 16.2)");
     auto badRuntime = [&](const std::string& text, const std::string& fragment, const std::string& what) {
         std::ofstream(work / "runtime-bad.json") << text;
@@ -629,6 +633,10 @@ void experienceModes() {
     badRuntime(R"({"schema_version":1,"phone":{"pairing_code_ttl_s":5}})", "phone.pairing_code_ttl_s", "the pairing code lives 30 s at least");
     badRuntime(R"({"schema_version":1,"phone":{"stale_ms":500,"lost_s":0.3}})", "phone.lost_s", "lost after stale");
     badRuntime(R"({"schema_version":1,"phone":{"enabled":"yes"}})", "phone.enabled must be true or false", "enabled is a flag");
+    badRuntime(R"({"schema_version":1,"phone":{"registration_frames":10}})", "phone.registration_frames", "registration_frames is gone (SPEC 16.2)");
+    badRuntime(R"({"schema_version":1,"phone":{"pose_inlier_px":0.1}})", "phone.pose_inlier_px", "the inlier threshold is checked");
+    badRuntime(R"({"schema_version":1,"phone":{"pose_inlier_px":3,"pose_max_rms_px":4}})", "phone.pose_max_rms_px", "the RMS limit is within the inlier threshold");
+    badRuntime(R"({"schema_version":1,"phone":{"markers":3}})", "phone.markers must be a path", "the markers' layout is a path");
 
     // startup_alignment (ui-design-brief.md 4.4, S8): true, false or "on_request", kept as written.
     std::ofstream(work / "runtime-align.json") << R"({"schema_version":1,"startup_alignment":"on_request"})";

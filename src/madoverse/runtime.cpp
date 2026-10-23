@@ -237,7 +237,10 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     require(std::isfinite(ph.pairingCodeTtlS) && ph.pairingCodeTtlS >= 30 && ph.pairingCodeTtlS <= 3600, "phone.pairing_code_ttl_s must be 30..3600");
     require(std::isfinite(ph.staleMs) && ph.staleMs >= 20 && ph.staleMs <= 2000, "phone.stale_ms must be 20..2000");
     require(std::isfinite(ph.lostS) && ph.lostS >= 0.2 && ph.lostS <= 30 && ph.lostS * 1000 > ph.staleMs, "phone.lost_s must be 0.2..30 and longer than stale_ms");
-    require(ph.registrationFrames >= 3 && ph.registrationFrames <= 200, "phone.registration_frames must be 3..200");
+    require(!ph.markers.empty(), "phone.markers must name the markers' layout (markers-stereo.json)");
+    require(std::isfinite(ph.poseInlierPx) && ph.poseInlierPx >= 0.5 && ph.poseInlierPx <= 20, "phone.pose_inlier_px must be 0.5..20");
+    require(std::isfinite(ph.poseMaxRmsPx) && ph.poseMaxRmsPx >= 0.2 && ph.poseMaxRmsPx <= ph.poseInlierPx,
+            "phone.pose_max_rms_px must be 0.2..pose_inlier_px");
     for (const auto& [name, profile] : c.viewpointProfiles) {
         require(isExperienceMode(name), "viewpoint_profiles." + name + ": not a mode (window or stereo)");
         if (name == "stereo") {
@@ -389,7 +392,8 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
         if (!root["phone"].empty()) {
             const auto ph = root["phone"];
             require(ph.isMap(), "runtime phone must be an object");
-            const std::set<std::string> phoneKeys{"enabled", "interface", "port", "pairing_code_ttl_s", "stale_ms", "lost_s", "registration_frames"};
+            const std::set<std::string> phoneKeys{"enabled", "interface", "port", "pairing_code_ttl_s", "stale_ms", "lost_s", "markers",
+                                                  "pose_inlier_px", "pose_max_rms_px"};
             for (const auto& n : ph) require(phoneKeys.count(n.name()) > 0, "unknown runtime key: phone." + n.name());
             if (!ph["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
                 require(ph["enabled"].isInt() && (int(ph["enabled"]) == 0 || int(ph["enabled"]) == 1), "runtime: phone.enabled must be true or false");
@@ -406,10 +410,15 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                 out = static_cast<int>(v);
             };
             whole("port", c.phone.port);
-            whole("registration_frames", c.phone.registrationFrames);
             if (!ph["pairing_code_ttl_s"].empty()) c.phone.pairingCodeTtlS = number(ph["pairing_code_ttl_s"], "phone.pairing_code_ttl_s");
             if (!ph["stale_ms"].empty()) c.phone.staleMs = number(ph["stale_ms"], "phone.stale_ms");
             if (!ph["lost_s"].empty()) c.phone.lostS = number(ph["lost_s"], "phone.lost_s");
+            if (!ph["markers"].empty()) {
+                require(ph["markers"].isString(), "runtime: phone.markers must be a path");
+                c.phone.markers = static_cast<std::string>(ph["markers"]);
+            }
+            if (!ph["pose_inlier_px"].empty()) c.phone.poseInlierPx = number(ph["pose_inlier_px"], "phone.pose_inlier_px");
+            if (!ph["pose_max_rms_px"].empty()) c.phone.poseMaxRmsPx = number(ph["pose_max_rms_px"], "phone.pose_max_rms_px");
         }
         if (!root["motion"].empty()) {
             const auto mo = root["motion"];
@@ -488,7 +497,8 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
     }
     out << ",\n  \"phone\": {\"enabled\": " << (c.phone.enabled ? "true" : "false") << ", \"interface\": " << q(c.phone.interface)
         << ", \"port\": " << c.phone.port << ", \"pairing_code_ttl_s\": " << c.phone.pairingCodeTtlS << ", \"stale_ms\": " << c.phone.staleMs
-        << ", \"lost_s\": " << c.phone.lostS << ", \"registration_frames\": " << c.phone.registrationFrames << '}';
+        << ", \"lost_s\": " << c.phone.lostS << ", \"markers\": " << quotedPath(c.phone.markers) << ", \"pose_inlier_px\": " << c.phone.poseInlierPx
+        << ", \"pose_max_rms_px\": " << c.phone.poseMaxRmsPx << '}';
     out << ",\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();
 }

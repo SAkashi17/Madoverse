@@ -240,7 +240,7 @@ M13のファイル（`mode.cpp`・`pack.cpp`・`runtime.cpp`・`window_app.cpp`�
    失敗の理由（`no_markers`・`too_few_inliers`・`residual`（RMS 2 px超）・`distance`（いちばん近い印まで3 cm〜5 m の外）・`ambiguous`）。
 8. 1フレームの時間：印11枚で約0.45 ms（このMac、M3）。
 
-まだないもの：Windowへの組み込み（眼の出所 `phone`、平滑化と予測、状態とログ、記録再生）、PhoneGateway（13.6節の条件がそろうまで作らない）、スマホのアプリ。
+Windowへの組み込み（眼の出所 `phone`、平滑化と予測、状態とログ、記録再生）と PhoneGateway は M14 の続きで作った（[phone-gateway.md](phone-gateway.md)）。スマホのアプリは `phone/ios/`（別のブランチ）。
 
 ## 7. 試験と結果（2026-10-23、このMac、合成。実際のスマートフォンは not_run）
 
@@ -285,6 +285,5 @@ Ubuntuのビルドと実行は not_run（このMacで測った）。
 2. 実機で4.3の測定をした後、保持で絵が止まるのが気になれば、ARKitの相対の動きでつなぐか。
 3. OpenCV for iOS の版（取得の前に、版・大きさ・SHA-256を示して了承を得る）。
 
-残ること（M14）：Windowへの組み込み（M13のマージ後。実行設定は SPEC 16.2節に合わせ、`runtime.cpp` が今読む `phone.registration_frames` をやめて `phone.markers`・`pose_inlier_px`・`pose_max_rms_px` を読む）、立体視モードの眼の決まり（裏から見える面は描かない・箱の中は範囲外、stereo-island.md 1節）、
-PhoneGateway（TLS・ペアリング・登録した1台・模擬スマートフォン）、スマホのアプリ、スマートフォンのレンズの歪みの確かめ
+残ること（M14）：Windowへの組み込み・立体視モードの眼の決まり・PhoneGateway・模擬スマートフォンは作った（[phone-gateway.md](phone-gateway.md)）。残りは、スマホのアプリ（`phone/ios/`）、スマートフォンのレンズの歪みの確かめ
 （歪みなしでの再投影誤差が大きければ、多数のフレームの印の角から Mac の `calibrateCamera` で求める）、実機の測定（T61の実機・T64・18.3節、すべて not_run）。

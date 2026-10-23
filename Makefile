@@ -53,6 +53,22 @@ endif
 NODE ?= node
 FFMPEG_FLAGS = $(shell $(PKG_CONFIG) --cflags libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
 FFMPEG_LIBS = $(shell $(PKG_CONFIG) --libs libavformat libavcodec libavutil libswscale libswresample 2>/dev/null)
+# OpenSSL for the phone listener's TLS 1.3 (M14, the user's decision of 2026-10-23, docs/dependencies.md):
+# Homebrew's openssl@4 on macOS, libssl-dev on Ubuntu. Without it the Window builds with
+# phone_tls_stub.cpp and the stereo mode's listener stays closed (tls_unavailable).
+# (GNU make 3.81's $(shell) does not see exported variables: the search path is passed explicitly.)
+OPENSSL_PC_PATH := $(if $(HOMEBREW),$(HOMEBREW)/opt/openssl@4/lib/pkgconfig:$(HOMEBREW)/opt/openssl@3/lib/pkgconfig:)$(PKG_CONFIG_PATH)
+OPENSSL_PC = PKG_CONFIG_PATH="$(OPENSSL_PC_PATH)" $(PKG_CONFIG)
+HAVE_OPENSSL := $(shell $(OPENSSL_PC) --exists openssl 2>/dev/null && echo yes)
+ifeq ($(HAVE_OPENSSL),yes)
+OPENSSL_FLAGS = $(patsubst -I%,-isystem %,$(shell $(OPENSSL_PC) --cflags openssl 2>/dev/null))
+OPENSSL_LIBS = $(shell $(OPENSSL_PC) --libs openssl 2>/dev/null)
+PHONE_TLS_SRC = src/madoverse/phone_tls.cpp
+else
+PHONE_TLS_SRC = src/madoverse/phone_tls_stub.cpp
+endif
+# The stereo mode's phone (M14): its eye from the marker corners, the listener, TLS.
+MADOVERSE_PHONE_SRC = src/madoverse/phone_eye.cpp src/madoverse/phone_gateway.cpp src/madoverse/marker_pose.cpp $(PHONE_TLS_SRC)
 
 TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp src/tracking/landmark_flow.cpp src/tracking/face_landmarker.cpp src/tracking/face_mesh.cpp src/tracking/hand_tracker.cpp
 ifeq ($(UNAME_S),Darwin)
@@ -148,14 +164,15 @@ MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.
 MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp src/madoverse/gl_probe.cpp src/madoverse/gl_context.cpp src/madoverse/display_presenter_stub.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
 	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp \
 	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
-	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp src/madoverse/thumbnails.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
+	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp src/madoverse/thumbnails.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) \
+	$(MADOVERSE_PHONE_SRC)
 ifeq ($(UNAME_S),Darwin)
 MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o build/library_window_macos.o build/library_depth_macos.o src/madoverse/app_strip.cpp
 # What madoverse-test builds only on macOS (the app's icon tool).
 MADOVERSE_MAC_TEST_BIN = build/madoverse-make-icon
 endif
 build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) src/madoverse/scene_gl.hpp build/miniaudio.o build/cgltf.o | build check-native
-	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(MINIAUDIO_LIBS) build/cgltf.o
+	$(CXX) $(CPPFLAGS) -Ithird_party/miniaudio -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(OPENSSL_FLAGS) $(MADOVERSE_WINDOW_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(OPENSSL_LIBS) $(MINIAUDIO_LIBS) build/cgltf.o
 
 # The pure parts of the app's control strip (app_strip.hpp): plain C++, tested on Linux and macOS alike.
 build/madoverse-app-strip-test: tests/madoverse_app_strip_test.cpp src/madoverse/app_strip.cpp include/madoverse/app_strip.hpp | build
@@ -185,6 +202,15 @@ build/madoverse-marker-pose-test: tests/madoverse_marker_pose_test.cpp src/madov
 # Printable markers (ArUco: objdetect in OpenCV 4.7+, opencv_contrib's aruco in Ubuntu's 4.6).
 build/madoverse-make-markers: src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+
+# The phone's eye and listener (M14): T61, T62 and the T09/T29 runs with the phone, with the mock phone on
+# the loopback interface only (never a real-phone result, SPEC 0.5).
+MADOVERSE_PHONE_TEST_SRC = tests/madoverse_phone_test.cpp src/madoverse/phone_mock.cpp $(MADOVERSE_PHONE_SRC) src/madoverse/json.cpp $(MADOVERSE_TRACKING_SRC)
+build/madoverse-phone-test: $(MADOVERSE_PHONE_TEST_SRC) $(MADOVERSE_HEADERS) $(TRACKING_HEADERS) include/portal/calibration.hpp | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(OPENSSL_FLAGS) -DPORTAL_CALIBRATION_NO_MAIN $(MADOVERSE_PHONE_TEST_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(OPENSSL_LIBS)
+MADOVERSE_PHONE_MOCK_SRC = src/madoverse/phone_mock_main.cpp src/madoverse/phone_mock.cpp $(MADOVERSE_PHONE_SRC) src/madoverse/json.cpp src/madoverse/http.cpp $(MADOVERSE_GEOMETRY_SRC)
+build/madoverse-phone-mock: $(MADOVERSE_PHONE_MOCK_SRC) $(MADOVERSE_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(OPENSSL_FLAGS) $(MADOVERSE_PHONE_MOCK_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS) $(OPENSSL_LIBS)
 
 MADOVERSE_FRAMESET_SRC = src/madoverse/frameset.cpp
 build/madoverse-frameset-test: tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) $(MADOVERSE_HEADERS) | build check-native
@@ -260,10 +286,11 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-make-markers
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-make-markers build/madoverse-phone-test build/madoverse-phone-mock
 	./build/madoverse-geometry-test
 	./build/madoverse-tracking-test
 	./build/madoverse-marker-pose-test
+	./build/madoverse-phone-test
 	./build/madoverse-frameset-test
 	./build/madoverse-media-test
 	./build/madoverse-audio-test
@@ -286,6 +313,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_island_check.py
 	$(PYTHON) tests/madoverse_modes_check.py
 	$(PYTHON) tests/madoverse_markers_check.py
+	$(PYTHON) tests/madoverse_phone_check.py
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py
 	$(PYTHON) tests/madoverse_icon_check.py

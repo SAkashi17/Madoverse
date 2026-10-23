@@ -20,7 +20,8 @@ SPEC 19章のM11の成果物。各既定値について、どこから来たか�
 | `viewpoint_profiles` | なし（どのモードも `viewpoint` のまま） | 体験モード（`window`・`stereo`、SPEC 6.9）ごとに `viewpoint` のキーを上書きする（[modes.md](modes.md)）。窓モードのプロファイルの `eye_z_mode` はパックが名指ししないときの既定。`viewpoint.eye_z_mode` がauto以外ならそれが勝つ。立体視モードでは `eye_z_mode` と `gain` を使わない（書けば拒否、SPEC 10.7） | 見え方は未評価（M13） |
 | `experience` | `window` | 起動時の体験モード（SPEC 2.4）。選べないとき（面が足りない、立体視モードの面の設定・スマートフォンの設定がない）は窓モードで起動し、理由を状態に出す | — |
 | `experience_screens` | なし（窓モードは `--screens`、立体視モードは選べない） | モードごとの面の設定ファイル（実行設定のファイルからの相対パス） | — |
-| `phone` | `enabled` false、`interface` 空、`port` 8767、`pairing_code_ttl_s` 300、`stale_ms` 150、`lost_s` 2、`registration_frames` 10 | SPEC 16.2の値。M13は読んで検査するだけ（待受はM14） | — |
+| `phone` | `enabled` false、`interface` 空、`port` 8767、`pairing_code_ttl_s` 300、`stale_ms` 150、`lost_s` 2、`markers` `markers-stereo.json`（実行設定のファイルからの相対）、`pose_inlier_px` 4、`pose_max_rms_px` 2 | SPEC 16.2の値（`registration_frames` はやめた、M14）。待受とスマートフォンの眼は [phone-gateway.md](phone-gateway.md) | 合成と模擬スマートフォンだけ（実機は not_run） |
+| スマートフォンの眼のKalman（`phone_eye.hpp`） | 加速度の雑音 1、測定の雑音＝姿勢の1σ×5（下限1 mm）、門 4σ、予測は表示時刻へ上限100 ms、復帰0.3秒 | 合成（0.5 px、0.65 m、60 Hz）で、静止の速さの雑音の最大37 mm/s（予測の重みの下限40 mm/sの下）、0.3 m/sを50 ms遅れで受けて2.3 mm以内。`viewpoint_profiles.stereo` に `kalman_accel`・`kalman_gate_sigma` を書けばそれを使う | 実機の記録で決め直す |
 | `glass_drops`（motion.json） | `intensity` 0.5、`size_mm` [0.5, 4]、`max_drops` 400、`flow` true | SPEC 6.7。発生は面積あたり0.8個/cm²×雨の強さ（`max_drops` の1.5倍まで）、寿命25〜65秒、大きい粒の約9%が流れる。雨の強さは `intensity` の0.55〜1倍で数分かけてゆっくり変わる（`rain_link` で粒子・音と共有）。屈折は縁で60°の水の小さな球冠（n 1.33）と仮の奥行き40 mm | 見え方は未評価（M13、`window_1_macbook` で利用者が確認） |
 | `viewpoint.render_time_extrapolation_ms` | 100 | SPEC 10.4の上限。さらにOne Euroの時定数τで抑え、行き過ぎない（M7） | 合成で確認（T54）。実機の遅延は未測定 |
 | `viewpoint.gain` | 1, 1, 1 | 実物との幾何一致は等倍でだけ成り立つ（SPEC 10.5） | — |

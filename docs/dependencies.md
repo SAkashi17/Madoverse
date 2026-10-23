@@ -44,6 +44,18 @@ COCO系は画像ごとのFlickrのライセンスに従い、商用可とは言�
 OpenCV 4.6で確実に動く単純なCNN（MobileNetV2＋C1、ADE20K val mIoU 34.8%）として上のものを選んだ
 （SegFormerは重みがNVIDIAの非商用ライセンス、TopFormerはONNXの入手元がGoogle Driveのみ）。
 
+## 使用中（M14で追加、Window：立体視モードのスマートフォンの待受）
+
+| 依存 | 版 | ライセンス | 用途 |
+|---|---|---|---|
+| OpenSSL（libssl・libcrypto、`pkg-config openssl`） | macOS：Homebrew の `openssl@4` 4.0.3（FFmpeg が既に依存して入っている。取得元 https://openssl-library.org 、bottle）。Ubuntu 24.04：`libssl-dev` 3.0.13（`3.0.13-0ubuntu3.*`、apt。導入は利用者の操作） | Apache-2.0（`/opt/homebrew/opt/openssl@4/LICENSE.txt`） | PhoneGateway の TLS 1.3（SPEC 13.6）：初回に作る自己署名の証明書（EC P-256、`<private dir>/phone-tls-cert.pem`）と鍵（`phone-tls-key.pem`、0600）、待受の TLS 1.3 だけの接続、QRコードの `cert_sha256`（証明書のDERのSHA-256）。試験の模擬スマートフォンの TLS のクライアント（指紋で固定、ループバックだけ）。使うのは `madoverse-window` と `madoverse-phone-test`・`madoverse-phone-mock` だけ（`src/madoverse/phone_tls.cpp`） |
+
+利用者の了承（2026-10-23）：「M14のTLSは案A（OpenSSLをpkg-configで使う。macOSはHomebrewのopenssl@4、Ubuntuはlibssl-dev）で進めて。docs/dependencies.mdに版とライセンスを記録して」。
+比べた案：B（macOS の Network.framework・Security.framework。macOS だけで、秘密鍵がキーチェーンに入る）、C（mbedTLS 3.6 LTS の同梱）。
+`pkg-config openssl` が見つからないとき（Ubuntu で libssl-dev がない）は、PhoneGateway の TLS なしでビルドし（`src/madoverse/phone_tls_stub.cpp`）、
+立体視モードの待受は開かずに状態の `experience.phone.error` に `tls_unavailable`（libssl-dev を入れる案内）を出す。TLS の試験は not_run になる。
+SHA-1・SHA-256・base64（WebSocket の握手、端末トークンのハッシュ）は既存の FFmpeg の libavutil を使い、乱数は OS（`arc4random_buf`・`getrandom`）。
+
 採用しなかったもの（2026-10-20）：`ffmpeg` コマンドと `python3-venv`（上のとおり不要）、PyTorchとVideo Depth Anything Small
 （利用者の選択でMiDaS small＋OpenCV DNNにした。時間的な安定性を上げる候補として残す。Base・LargeはCC-BY-NC-4.0）。
 

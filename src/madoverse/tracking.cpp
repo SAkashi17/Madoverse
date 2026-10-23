@@ -158,13 +158,14 @@ const char* toString(EyeSource s) {
     case EyeSource::trajectory: return "trajectory";
     case EyeSource::replay: return "replay";
     case EyeSource::reference: return "reference"; // tracking off: the common reference eye (SPEC 14.1)
+    case EyeSource::phone: return "phone";         // the stereo mode's phone camera (SPEC 10.7)
     }
     throw std::invalid_argument("unknown eye source");
 }
 
 EyeSource eyeSourceFromString(const std::string& s) {
     for (EyeSource k : {EyeSource::none, EyeSource::monoPrimary, EyeSource::monoSecondary, EyeSource::stereo,
-                        EyeSource::mouse, EyeSource::trajectory, EyeSource::replay, EyeSource::reference})
+                        EyeSource::mouse, EyeSource::trajectory, EyeSource::replay, EyeSource::reference, EyeSource::phone})
         if (s == toString(k)) return k;
     throw std::runtime_error("unknown eye source: " + s);
 }
@@ -797,7 +798,7 @@ RenderEye EyeProvider::frame(int64_t nowNs) {
                                  : Vec3{reference.x + r.gain[0] * (real.x - reference.x), reference.y + r.gain[1] * (real.y - reference.y),
                                         reference.z + r.gain[2] * (real.z - reference.z)};
     // One gate for every surface: outside the observation range the last admitted eye is kept.
-    const EyeGate::Result gated = gate_.update(candidate, checkObservation(screens_, config_.volumes, candidate));
+    const EyeGate::Result gated = gate_.update(candidate, checkObservation(screens_, config_.volumes, candidate, config_.viewRule));
     r.renderEyeWorldM = gated.eye;
     if (gated.outsideEyebox) {
         r.state = "outside_eyebox";
