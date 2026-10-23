@@ -13,6 +13,7 @@ idと画像上の角・カメラの内部・取得時刻だけを、同じ Wi-Fi
 | `MadoversePhone.xcodeproj` | Xcode のプロジェクト（フォルダの同期。ファイルを足すとそのまま入る） |
 | `Config/` | ビルドの設定（`MadoversePhone.xcconfig`）、`Info.plist`、署名の見本（`Local.xcconfig.example`） |
 | `DetectorTests/`・`scripts/test-detector-macos.sh` | 印の検出の合成の画像の試験（Mac の OpenCV で同じコードを組む） |
+| `InteropTests/` | Window の実際の待受（ループバック）とアプリの `PhoneLink` をつなぐ試験 |
 | `scripts/fetch-opencv-ios.sh` | OpenCV for iOS 5.0.0 の明示の取得（版・大きさ・SHA-256を固定） |
 | `Vendor/`（git に入れない） | 取得した OpenCV と、それを使う設定 `opencv.xcconfig` |
 
@@ -42,8 +43,15 @@ cd phone/ios/MadoversePhoneKit && swift test
 phone/ios/scripts/test-detector-macos.sh
 ```
 
-前者は送受信の試験（20件。模擬Windowは 127.0.0.1 だけに結び、証明書は試験ごとに作って消す）、後者は印の検出の試験
+前者は送受信の試験（21件。模擬Windowは 127.0.0.1 だけに結び、証明書は試験ごとに作って消す）、後者は印の検出の試験
 （Homebrew の OpenCV と `madoverse-make-markers` の印。一時ディレクトリで行い、終われば消す）。どちらもカメラ・画面・LANを使わない。
+
+Window の実際の待受とつなぐ試験（21項目。`build/madoverse-window` を OpenSSL 入りでビルドしたチェックアウトを指す。Window は `lo0` だけに待ち受け、
+私的なディレクトリで動き、終われば消す）：
+
+```bash
+phone/ios/InteropTests/run-window-interop.py --window-repo .
+```
 
 ビルドの確かめ（署名なし）：
 
