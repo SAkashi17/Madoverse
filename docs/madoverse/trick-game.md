@@ -75,41 +75,42 @@ Windowの巡回への組み込みは、M14（眼の出所 `phone`）のマージ
 | `tests/madoverse_trick_check.py`（同） | 生成した島（v4）が `--validate-pack --screens screens-stereo.json` の `game` で3図形とも合格、`--screens` なしは `not_run`。存在しない部品・届かない視点・範囲の重なる図形・`cue` のない glow・未知の音で終了コード2。部品に `cue` 付きの glow を付けた島で、`--render-preview --cue` が同じ時刻・きっかけで同じ画（全面）、きっかけの前・効果の後・`cue` のない効果のきっかけ・未知のidはきっかけなしと同じ画、光る間は面Aで明るくなるだけ・暖色。スキーマが `glow`・`cues` を表す | pass（4件、15秒） |
 | `make madoverse-test` 全体 | 既存の試験と合わせて | pass（6節） |
 | クリアの演出の見た目（光の色・強さ・長さ）と音 | 利用者が見て決める | not_run（確認待ち） |
-| Windowの巡回での判定・`experience.game`・スマートフォンへの `game`・`cleared` | M14のマージ後 | not_run |
+| `tests/madoverse_game_check.py`（`make madoverse-test`、2026-10-24） | 立体視の Window（ループバックの待受、TLS、模擬スマートフォン）で、島の図形の視点へ15°外から近づいて保つ合成の軌跡の印の角を送り、スマートフォンが `game`（ヒントが上がる、保つ割合）と `cleared` を受け、`experience.game` が見つけた図形を数え、glow のきっかけがクリアの動きの時刻から始まり、進み具合のファイルに残り、やり直しで消える。記録の `game.jsonl` を `--game-replay` で再生すると、同じ図形が同じ描画の時刻・動きの時刻にクリアし、進み具合のファイルは書かれない。進み具合のファイルから始める、スマートフォンでない眼ではクリアしない、窓モードはゲームなし・やり直しは409 | pass（2件） |
 | 実機（iPhone・3画面）での判定 | stereo_mode_validated | not_run |
 
 いずれも合成の軌跡・合成のパック・ソフトの描画で、実機・実際のスマートフォンの合格ではない（SPEC 0.5節）。
 
-## 5. Windowへの組み込みの差し込み口（M14のマージ後）
+## 5. Windowへの組み込み（2026-10-24、`src/madoverse/window_app.cpp`）
 
-```cpp
-// 立体視のパックへ切り替えたとき（ゲームがあれば）
-TrickPack tp = loadTrickPack(pack);
-TrickProgressStore store(defaultTrickProgressPath());          // 記録再生では書かない
-TrickJudge judge(tp.game, tp.boundingRadii, store.found(pack.id, pack.version)); // 記録再生は記録の始めの見つけた図形から
-std::vector<EffectCue> motionCues, soundCues;                   // このパックを開いてからのきっかけ
+- **シーンの準備**（準備のスレッド）：立体視のパックに `game_file` があれば `loadTrickPack`（trick.json を T_W_S でWへ、メッシュをWで、外接球の半径）。
+  読めなければ警告にして、島は見られる（`experience.game.state` が `error`）。`sound.json` の混合（`SoundScene`）は、きっかけを渡すために持っておく。
+- **シーンの切替**（`commit` の `startGame`）：判定（`TrickJudge`）を、進み具合のファイル（`trick-progress.json`）のそのパック・版の見つけた図形から始める。
+  きっかけは捨てる。記録再生では、進み具合のファイルを読まず書かず、記録の `start` 行の見つけた図形から始める。
+- **巡回ごと**（`cycle` の `updateGame`、眼と動きの時刻が決まった後、`ViewFamily` を描画へ渡す前）：
+  - `TrickView`：`timeNs` は描画の眼の `renderNs`、`motionTimeNs` は巡回の動きの時刻。眼の出所が `phone` のときだけ、`PhoneEye::view()`（描画の眼＋平滑化した向き、
+    内部、`orientation_deg`）を使い、`tracking` は `view.valid` かつ姿勢の状態が `tracking`。ほかの入力（`--mode fixed`・`trajectory`）は追跡なしとして判定する（クリアしない）。
+  - 判定（`judge.update`）。クリアごとに：効果のきっかけ（動きは以後の `ViewFamily::cues`、音は `SoundScene::setCues`）、進み具合のファイル、3画面の知らせ
+    （仮の文：「雫を見つけました（1／3）」、全部で「…全部の図形を見つけました」）、スマートフォンへ `cleared`（`figure_id`・`label`・`figures_cleared`・`figures_total`）。
+  - 全面に同じ `cues`（クリアの効果）と `glows`（ヒントの光）を渡す。
+  - スマートフォンへ `game`（`figures_total`・`figures_cleared`・`figure_id`（保っている図形、なければヒントの図形）・`hold`（`held_s / hold_s`）・`hint`）を
+    10 Hzまでと、クリア・やり直しの直後に送る（形は phone-protocol-v1）。
+- **状態**：`/api/v1/status` の `experience.game`。`trickGameJson` の項目（`order`・`hint_mode`・`found`・`total`・`complete`・`figures`・`hint`・`holding`・`cleared_now`）に、
+  `cues`（`motion`・`sound`：始まった効果のidとその動きの時刻）・`state`（`playing`・`complete`）・`pack_id`・`version`・`clears`・`replay`・`progress_file`・`error`。
+  ゲームのない立体視のパックは `{"state":"none"}`（読めなければ `error`）、窓モードは `null`。
+- **やり直し**：`POST /api/v1/experience/game {"action":"reset"}`（ループバックのAPI、セッショントークン・Host・Originの検査は他の操作と同じ）。202。
+  ゲームがなければ409、記録再生中も409。次の巡回で判定・きっかけ・そのパックの版の進み具合を消し、知らせ（仮：「図形をはじめから探します」）。
+- **記録と記録再生**：`--record DIR` の立体視では `DIR/game.jsonl` も書く（版付きのJSON行：`start`（パック・版・見つけた図形）、巡回ごとの `view`（`render_ns`・`motion_ns`・
+  `tracking`・向き `r`・眼 `t`・内部 `k`・`rotation_deg`、17桁）、`clear`、`reset`）。`--mode replay --game-replay DIR/game.jsonl` は、描画の眼の記録の時刻
+  （`renderNs`）までの記録の `view` を順に全部判定へ入れる（巡回が飛んでも同じ巡回でクリアする）。クリアの時刻と動きの時刻は記録と同じで、効果も同じ動きの時刻から始まる。
+- 一時停止の間も判定は続き、効果は動きの時刻とともに止まる（再開で続く）。シーン・モードの切替でゲームは新しく始まる。
+- 模擬スマートフォン `madoverse-phone-mock` に `--path`（`t,ex,ey,ez,tx,ty,tz` の行、区分線形）・`--up`・`--orientation-deg` を足した（どれもなければ今までのカメラ）。
 
-// 巡回ごと（眼が決まった後、ViewFamily を作る前）
-TrickView v;  // timeNs = eye.renderNs、motionTimeNs = family.motionTimeNs、tracking = 眼の状態が phone の追跡中、
-              // worldFromCamera = {平滑化した向き, eye.renderEyeWorldM}、intrinsics・displayRotationDeg・shown = 最新の markers から
-TrickCycle c = judge.update(v);
-for (const TrickClear& k : c.cleared) {
-    store.markFound(pack.id, pack.version, k.figureId);
-    const TrickCues cues = trickClearCues(*judge.figure(k.figureId), k);
-    motionCues += cues.motion; soundCues += cues.sound;
-    soundScene->setCues(soundCues);                             // 音の混合へ
-    phone.send(cleared{k.figureId});                            // スマートフォンの演出・振動
-}
-family.cues = motionCues;
-if (!c.hintFigure.empty()) family.glows = trickHintGlows(*judge.figure(c.hintFigure), c.hint);
-status.experience.game = trickGameJson(judge, c);               // スマートフォンの game も同じ形（10 Hzまで）
-// やり直し：judge.reset(); store.reset(pack.id, pack.version); motionCues.clear(); soundCues.clear();
-```
+### 5.1 M14・スマホのアプリと合わせること
 
-- 眼のログ（M14の担当）には、判定を再現するために、向き・内部・画面の回転・見せている部分・追跡の状態を残す。記録再生はこれから `TrickView` を作り直す。
-- 切替（パック・モード）のときはきっかけを捨てる。一時停止の間も判定は続き、効果は動きの時刻とともに止まる（再開で続く）。
-- **M14・スマホのアプリと合わせること**：画面の回転の向き（ここでは「センサーの画像を時計回りに回す角度」）と、見せている部分 `shown` をスマートフォンが送ること
-  （`hello` か `markers`）。縦持ちの全画面（9:19.5）では短辺が1440から約890画素になり、画角の条件が大きく変わる。
+- 画面の回転：`markers` の `image.orientation_deg`（時計回り）をそのまま `displayRotationDeg` に使う（同じ向きの決まり）。
+- 画面に見せている部分（aspect fill の切り取り）は、今の通信の形（v1）にない。今は画像の全体で照準と画角を判定する。縦持ちの全画面（9:19.5）では、
+  見えている短辺は約890画素で、全体（1440画素）で判定すると、画面からはみ出す図形もクリアになりうる。送るなら `markers.image` に
+  `shown: [x, y, w, h]`（センサーの画素）を足す案（利用者・スマホのアプリのセッションと決める）。
 
 ## 6. 全体の試験（2026-10-23、macOS、ほかのセッションも同じMacでビルド・試験をしていた）
 

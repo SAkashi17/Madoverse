@@ -10,6 +10,8 @@
 #include "madoverse/phone_eye.hpp"
 #include "madoverse/phone_gateway.hpp"
 #include "madoverse/phone_tls.hpp"
+#include "madoverse/trick_judge.hpp"
+#include "madoverse/trick_pack.hpp"
 #include "madoverse/playback.hpp"
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
@@ -154,7 +156,98 @@ struct Incoming {
     std::vector<PackIssue> warnings;
     ZModeChoice zChoice{ZAxisMode::tracked, "builtin"}; // SPEC 10.6, decided while preparing
     std::optional<Screens> screens;                    // a mode switch: the new mode's screens (checked while preparing)
+    std::shared_ptr<SoundScene> sound;                 // sound.json's mix: the game's cues reach it (SPEC 6.8, 6.10)
+    std::shared_ptr<const TrickPack> game;             // the stereo pack's trick-art game in W (SPEC 6.10), or null
+    std::string gameError;                             // why a pack with a game has none
 };
+
+// The game's log (game.jsonl beside the render-eye log, SPEC 6.10, 17.3): the found figures when a game
+// starts, what the judge saw every cycle (the phone camera at the render eye, its intrinsics and screen
+// rotation, the tracking state, the cycle's motion time), clears and resets. A replay feeds the logged
+// views to a new judge, so it clears the same figures at the same times (17 significant digits).
+struct GameLogLine {
+    enum class Kind { start, view, clear, reset };
+    Kind kind = Kind::view;
+    TrickView view;                                    // view; clear and reset: timeNs and motionTimeNs
+    std::string packId, figureId;                      // start; clear
+    uint64_t version = 0;                              // start
+    std::set<std::string> found;                       // start
+};
+
+std::string gameLogText(const GameLogLine& l) {
+    std::ostringstream o;
+    o.precision(17);
+    const char* kinds[] = {"start", "view", "clear", "reset"};
+    o << "{\"v\":1,\"type\":\"" << kinds[int(l.kind)] << "\",\"render_ns\":" << l.view.timeNs << ",\"motion_ns\":" << l.view.motionTimeNs;
+    if (l.kind == GameLogLine::Kind::start) {
+        o << ",\"pack_id\":" << jsonQuote(l.packId) << ",\"version\":" << l.version << ",\"found\":[";
+        bool first = true;
+        for (const auto& f : l.found) {
+            o << (first ? "" : ",") << jsonQuote(f);
+            first = false;
+        }
+        o << ']';
+    } else if (l.kind == GameLogLine::Kind::clear) o << ",\"figure\":" << jsonQuote(l.figureId);
+    else if (l.kind == GameLogLine::Kind::view) {
+        const TrickView& v = l.view;
+        o << ",\"tracking\":" << (v.tracking ? "true" : "false") << ",\"r\":[";
+        for (size_t i = 0; i < 9; ++i) o << (i ? "," : "") << v.worldFromCamera.r[i];
+        o << "],\"t\":[" << v.worldFromCamera.t.x << ',' << v.worldFromCamera.t.y << ',' << v.worldFromCamera.t.z << "],\"k\":[" << v.intrinsics.width << ','
+          << v.intrinsics.height << ',' << v.intrinsics.fx << ',' << v.intrinsics.fy << ',' << v.intrinsics.cx << ',' << v.intrinsics.cy
+          << "],\"rotation_deg\":" << v.displayRotationDeg;
+    }
+    o << "}\n";
+    return o.str();
+}
+
+std::vector<GameLogLine> readGameLog(const std::string& path) {
+    std::ifstream in(path);
+    if (!in) throw std::runtime_error("cannot read the game log " + path);
+    std::vector<GameLogLine> out;
+    std::string text;
+    int number = 0;
+    auto num = [](const Json& j) { return j.number(); };
+    auto integer = [](const Json* j) { return j ? std::stoll(j->numberText()) : 0LL; };
+    while (std::getline(in, text)) {
+        ++number;
+        if (text.empty()) continue;
+        try {
+            const Json j = Json::parse(text);
+            const std::string type = j.find("type")->string();
+            GameLogLine l;
+            l.view.timeNs = integer(j.find("render_ns"));
+            l.view.motionTimeNs = integer(j.find("motion_ns"));
+            if (type == "start") {
+                l.kind = GameLogLine::Kind::start;
+                l.packId = j.find("pack_id")->string();
+                l.version = uint64_t(integer(j.find("version")));
+                for (const auto& f : j.find("found")->items()) l.found.insert(f.string());
+            } else if (type == "view") {
+                const Json& r = *j.find("r");
+                const Json& t = *j.find("t");
+                const Json& k = *j.find("k");
+                l.view.tracking = j.find("tracking")->boolean();
+                for (size_t i = 0; i < 9; ++i) l.view.worldFromCamera.r[i] = num(r.items().at(i));
+                l.view.worldFromCamera.t = {num(t.items().at(0)), num(t.items().at(1)), num(t.items().at(2))};
+                l.view.intrinsics.width = int(num(k.items().at(0)));
+                l.view.intrinsics.height = int(num(k.items().at(1)));
+                l.view.intrinsics.fx = num(k.items().at(2));
+                l.view.intrinsics.fy = num(k.items().at(3));
+                l.view.intrinsics.cx = num(k.items().at(4));
+                l.view.intrinsics.cy = num(k.items().at(5));
+                l.view.displayRotationDeg = int(num(*j.find("rotation_deg")));
+            } else if (type == "clear") {
+                l.kind = GameLogLine::Kind::clear;
+                l.figureId = j.find("figure")->string();
+            } else if (type == "reset") l.kind = GameLogLine::Kind::reset;
+            else continue;
+            out.push_back(std::move(l));
+        } catch (const std::exception& e) {
+            throw std::runtime_error(path + " line " + std::to_string(number) + ": " + e.what());
+        }
+    }
+    return out;
+}
 
 } // namespace
 
@@ -315,6 +408,27 @@ struct WindowApp::Impl {
     uint64_t phoneEventsDropped = 0;
     std::unique_ptr<PhoneLog> phoneLog;
     std::string phoneNotice;                            // the notice the phone and the screens were last given
+
+    // ---- the trick-art game (SPEC 6.10, F61; M15) ------------------------------------------------
+    // The judge runs on the render thread with the phone camera each cycle was drawn for; the status
+    // (experience.game) is kept as text under gameMutex for the HTTP threads.
+    std::shared_ptr<const TrickPack> gamePack;
+    std::unique_ptr<TrickJudge> judge;
+    std::string gamePackId;
+    uint64_t gamePackVersion = 0;
+    std::shared_ptr<SoundScene> gameSound;              // the scene's sound.json mix (cue sounds)
+    std::vector<EffectCue> gameMotionCues, gameSoundCues; // the clears' effects so far in this scene
+    std::unique_ptr<TrickProgressStore> progress;       // found figures (not in a replay)
+    std::string gameError;
+    std::unique_ptr<std::ofstream> gameLog;             // record: game.jsonl
+    std::vector<GameLogLine> gameReplay;                // replay: the recorded game log
+    size_t gameReplayNext = 0;
+    TrickCycle lastGameCycle;
+    int64_t lastGameSentNs = 0;
+    uint64_t gameClears = 0;
+    std::atomic<bool> gameResetRequested{false};
+    mutable std::mutex gameMutex;
+    std::string gameStatus = "null";
     std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
     SceneRequest activeRequest;
     uint64_t sceneCommits = 0, contentEpochBase = 0, lastContentEpoch = 1;
@@ -426,6 +540,10 @@ struct WindowApp::Impl {
             if (mediaReplay.size() != replay.size())
                 throw std::runtime_error("media log and render-eye log differ in length (" + std::to_string(mediaReplay.size()) + " vs " +
                                          std::to_string(replay.size()) + " cycles)");
+        }
+        if (!options.gameReplayPath.empty()) {
+            if (options.mode != "replay") throw std::runtime_error("--game-replay needs --mode replay");
+            gameReplay = readGameLog(options.gameReplayPath); // the trick-art game's views (SPEC 6.10, 17.3)
         }
         libraryDir = expandHome(!options.libraryDir.empty() ? options.libraryDir : runtime.libraryDir);
         if (!options.viewerPath.empty()) {
@@ -759,6 +877,227 @@ struct WindowApp::Impl {
         return r;
     }
 
+    // ---- the trick-art game (SPEC 6.10, F61; M15) ------------------------------------------------
+    // A committed scene's game: the judge starts from the figures already found (the progress file; a
+    // replay from the recording's start of the same pack) and the clears' effects start over.
+    void startGame(const Incoming& in) {
+        judge.reset();
+        gameMotionCues.clear();
+        gameSoundCues.clear();
+        lastGameCycle = {};
+        gameSound = in.sound;
+        gamePack = in.game;
+        gameError = in.gameError;
+        gamePackId = in.pack ? in.pack->id : "";
+        gamePackVersion = in.pack ? in.pack->version : 0;
+        if (gamePack && experienceMode == "stereo") {
+            std::set<std::string> found;
+            if (options.mode == "replay") {
+                gameReplayNext = gameReplay.size();
+                for (size_t i = 0; i < gameReplay.size(); ++i)
+                    if (gameReplay[i].kind == GameLogLine::Kind::start && gameReplay[i].packId == gamePackId && gameReplay[i].version == gamePackVersion) {
+                        found = gameReplay[i].found;
+                        gameReplayNext = i + 1;
+                        break;
+                    }
+            } else {
+                try {
+                    if (!progress) progress = std::make_unique<TrickProgressStore>(defaultTrickProgressPath());
+                    found = progress->found(gamePackId, gamePackVersion);
+                } catch (const std::exception& e) {
+                    gameError = std::string("progress: ") + e.what(); // play on without remembering
+                    progress.reset();
+                }
+            }
+            judge = std::make_unique<TrickJudge>(gamePack->game, gamePack->boundingRadii, found);
+            GameLogLine start;
+            start.kind = GameLogLine::Kind::start;
+            start.view.timeNs = nowNs();
+            start.packId = gamePackId;
+            start.version = gamePackVersion;
+            start.found = judge->cleared();
+            writeGameLog(start);
+        }
+        publishGame();
+    }
+
+    void writeGameLog(const GameLogLine& line) {
+        if (options.recordDir.empty()) return;
+        if (!gameLog) {
+            std::filesystem::create_directories(options.recordDir);
+            gameLog = std::make_unique<std::ofstream>((std::filesystem::path(options.recordDir) / "game.jsonl").string(), std::ios::app);
+        }
+        *gameLog << gameLogText(line);
+        if (line.kind != GameLogLine::Kind::view) gameLog->flush();
+    }
+
+    // Once per render cycle, after the eye and the motion time are fixed: the judge sees the phone camera
+    // the cycle is drawn for (a replay: every recorded view up to this cycle's recorded time, so clears
+    // land on the same cycles), the clears start their effects, and every surface gets the same cues and
+    // hint light (SPEC 6.10, 7.3).
+    void updateGame(const RenderEye& eye, ViewFamily& family) {
+        if (gameResetRequested.exchange(false)) resetGame(eye.renderNs, family.motionTimeNs);
+        if (!judge) return;
+        std::vector<TrickView> views;
+        if (options.mode == "replay") {
+            while (gameReplayNext < gameReplay.size() && gameReplay[gameReplayNext].kind != GameLogLine::Kind::start &&
+                   gameReplay[gameReplayNext].view.timeNs <= eye.renderNs) {
+                const GameLogLine& l = gameReplay[gameReplayNext++];
+                if (l.kind == GameLogLine::Kind::view) views.push_back(l.view);
+                else if (l.kind == GameLogLine::Kind::reset) {
+                    for (const auto& v : views) judgeView(v);
+                    views.clear();
+                    resetGame(l.view.timeNs, l.view.motionTimeNs);
+                }
+            }
+        } else {
+            TrickView v;
+            v.timeNs = eye.renderNs;
+            v.motionTimeNs = family.motionTimeNs;
+            v.worldFromCamera.t = eye.renderEyeWorldM;
+            if (phoneInput() && phoneEye && eye.source == EyeSource::phone) {
+                const PhoneView pv = phoneEye->view();
+                v.tracking = pv.valid && phoneEye->status().state == "tracking";
+                v.worldFromCamera = pv.worldFromCamera;
+                v.intrinsics = pv.intrinsics;
+                v.displayRotationDeg = pv.orientationDeg;
+            }
+            views.push_back(v);
+        }
+        for (const auto& v : views) judgeView(v);
+        family.cues = gameMotionCues;
+        if (const TrickFigure* f = judge->figure(lastGameCycle.hintFigure)) family.glows = trickHintGlows(*f, lastGameCycle.hint);
+        publishGame();
+        sendGame(eye.renderNs, false);
+    }
+
+    void judgeView(const TrickView& v) {
+        lastGameCycle = judge->update(v);
+        GameLogLine line;
+        line.view = v;
+        writeGameLog(line);
+        for (const TrickClear& k : lastGameCycle.cleared) clearFigure(k);
+    }
+
+    // A figure found (SPEC 6.10): its effects start at the clear's motion time, the progress file
+    // remembers it (not in a replay), the screens and the phone say so.
+    void clearFigure(const TrickClear& k) {
+        const TrickFigure* f = judge->figure(k.figureId);
+        if (!f) return;
+        ++gameClears;
+        const TrickCues cues = trickClearCues(*f, k);
+        gameMotionCues.insert(gameMotionCues.end(), cues.motion.begin(), cues.motion.end());
+        if (!cues.sound.empty()) {
+            gameSoundCues.insert(gameSoundCues.end(), cues.sound.begin(), cues.sound.end());
+            if (gameSound) gameSound->setCues(gameSoundCues);
+        }
+        GameLogLine line;
+        line.kind = GameLogLine::Kind::clear;
+        line.view.timeNs = k.timeNs;
+        line.view.motionTimeNs = k.motionTimeNs;
+        line.figureId = k.figureId;
+        writeGameLog(line);
+        if (progress && options.mode != "replay") {
+            try {
+                progress->markFound(gamePackId, gamePackVersion, k.figureId);
+            } catch (const std::exception& e) {
+                gameError = std::string("progress: ") + e.what();
+            }
+        }
+        const std::string label = f->title.empty() ? f->id : f->title;
+        const size_t total = judge->game().figures.size(), found = judge->cleared().size();
+        notify(judge->complete() ? label + "を見つけました。全部の図形を見つけました" : label + "を見つけました（" + std::to_string(found) + "／" + std::to_string(total) + "）");
+        if (std::shared_ptr<PhoneGateway> g = connectedGateway()) {
+            std::ostringstream o;
+            o << "{\"v\":1,\"type\":\"cleared\",\"figure_id\":" << jsonQuote(f->id) << ",\"label\":" << jsonQuote(label) << ",\"figures_cleared\":" << found
+              << ",\"figures_total\":" << total << '}';
+            g->sendJson(o.str());
+        }
+        sendGame(k.timeNs, true);
+    }
+
+    // Play again (POST /api/v1/experience/game {"action": "reset"}): every figure hidden again, the
+    // effects stopped, the progress of this pack's version forgotten (a replay repeats a recorded reset).
+    void resetGame(int64_t timeNs, int64_t motionTimeNs) {
+        if (!judge) return;
+        judge->reset();
+        lastGameCycle = {};
+        gameMotionCues.clear();
+        gameSoundCues.clear();
+        if (gameSound) gameSound->setCues({});
+        if (progress && options.mode != "replay") {
+            try {
+                progress->reset(gamePackId, gamePackVersion);
+            } catch (const std::exception& e) {
+                gameError = std::string("progress: ") + e.what();
+            }
+        }
+        GameLogLine line;
+        line.kind = GameLogLine::Kind::reset;
+        line.view.timeNs = timeNs;
+        line.view.motionTimeNs = motionTimeNs;
+        writeGameLog(line);
+        notify("図形をはじめから探します");
+        sendGame(timeNs, true);
+    }
+
+    std::shared_ptr<PhoneGateway> connectedGateway() {
+        std::shared_ptr<PhoneGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(phoneMutex);
+            g = phoneGateway;
+        }
+        return g && g->status().connected ? g : nullptr;
+    }
+
+    // The phone's "game" (SPEC 13.6, at most 10 Hz): the figures found, the figure being held (or hinted),
+    // how much of hold_s has passed and the hint's strength (its sound rises with it).
+    void sendGame(int64_t now, bool force) {
+        if (!judge || (!force && now - lastGameSentNs < 100'000'000)) return;
+        std::shared_ptr<PhoneGateway> g = connectedGateway();
+        if (!g) return;
+        lastGameSentNs = now;
+        const TrickCycle& c = lastGameCycle;
+        const std::string figure = !c.holding.empty() ? c.holding : c.hintFigure;
+        double hold = 0;
+        if (const TrickFigure* f = judge->figure(c.holding)) hold = f->holdS > 0 ? std::min(1.0, c.heldS / f->holdS) : 1.0;
+        std::ostringstream o;
+        o << std::setprecision(4) << "{\"v\":1,\"type\":\"game\",\"figures_total\":" << judge->game().figures.size()
+          << ",\"figures_cleared\":" << judge->cleared().size();
+        if (!figure.empty()) o << ",\"figure_id\":" << jsonQuote(figure);
+        o << ",\"hold\":" << hold << ",\"hint\":" << c.hint << '}';
+        g->sendJson(o.str());
+    }
+
+    // experience.game (SPEC 6.9, 6.10) for the status: the judge's view plus the pack, the progress file
+    // and why there is no game.
+    void publishGame() {
+        std::string text = "null";
+        if (judge) {
+            text = trickGameJson(*judge, lastGameCycle);
+            text.pop_back();
+            // The clears' effects so far, each from its clear's motion time (SPEC 6.7, 6.8).
+            auto cues = [](const std::vector<EffectCue>& list) {
+                std::string out = "[";
+                for (const auto& c : list) out += (out.size() > 1 ? "," : "") + std::string("{\"id\":") + jsonQuote(c.id) + ",\"start_ns\":" + std::to_string(c.startNs) + "}";
+                return out + "]";
+            };
+            text += ",\"cues\":{\"motion\":" + cues(gameMotionCues) + ",\"sound\":" + cues(gameSoundCues) + "}";
+            text += ",\"state\":" + jsonQuote(judge->complete() ? "complete" : "playing") + ",\"pack_id\":" + jsonQuote(gamePackId) +
+                    ",\"version\":" + std::to_string(gamePackVersion) + ",\"clears\":" + std::to_string(gameClears) +
+                    ",\"replay\":" + (options.mode == "replay" ? "true" : "false") + ",\"progress_file\":" +
+                    jsonQuote(progress ? progress->path() : "") + ",\"error\":" + jsonQuote(gameError) + "}";
+        } else if (experienceMode == "stereo")
+            text = "{\"state\":" + jsonQuote(gameError.empty() ? "none" : "error") + ",\"pack_id\":" + jsonQuote(gamePackId) + ",\"error\":" + jsonQuote(gameError) + "}";
+        std::lock_guard<std::mutex> lock(gameMutex);
+        gameStatus = std::move(text);
+    }
+
+    std::string gameJson() const {
+        std::lock_guard<std::mutex> lock(gameMutex);
+        return gameStatus;
+    }
+
     void startCamera() {
         const CamerasConfig cameras = loadCamerasConfig(options.camerasPath);
         if (cameras.mode != "mono_pnp")
@@ -1050,7 +1389,8 @@ struct WindowApp::Impl {
                     budget -= std::min<uint64_t>(budget, clip->samples.size() * sizeof(float));
                     clips[a.id] = clip;
                 }
-            o.sound = std::make_shared<const SoundScene>(spec, clips, motion, pack->toWorld({0, 0, 0}), soundViewOf(checkScreens));
+            in->sound = std::make_shared<SoundScene>(spec, clips, motion, pack->toWorld({0, 0, 0}), soundViewOf(checkScreens));
+            o.sound = in->sound;
         }
         o.durationNs = pack->durationNs;
         o.loop = pack->loop && options.loop;
@@ -1066,6 +1406,16 @@ struct WindowApp::Impl {
             if (!in->playback->waitFirstFrames(5000)) throw std::runtime_error("the first pictures of " + pack->id + " were not decoded");
         }
         in->scene = std::make_shared<PreparedScene>(prepareScene(*pack, in->playback ? in->playback->videoInfos() : std::map<std::string, VideoInfo>{}));
+        // The trick-art game (SPEC 6.10): trick.json and the meshes in W for the judge. A game that cannot be
+        // read leaves the island to look at (a warning; --validate-pack says what is wrong).
+        if (!pack->experience.gameFile.empty()) {
+            try {
+                in->game = std::make_shared<const TrickPack>(loadTrickPack(*pack));
+            } catch (const std::exception& e) {
+                in->gameError = e.what();
+                in->warnings.push_back({"warning", "game", e.what()});
+            }
+        }
         in->pack = pack;
         return in;
     }
@@ -1274,6 +1624,7 @@ struct WindowApp::Impl {
         sceneZ = incoming->zChoice;
         if (profileChanged || modeChanged) makeProvider(); // another mode's viewpoint settings and surfaces (filters start again)
         if (modeChanged) updatePhone(); // the phone's listener is open only in the stereo mode (SPEC 13.6)
+        startGame(*incoming);           // the trick-art game of a stereo pack (SPEC 6.10)
         provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
         if (playback) playback->setAudioTransition(0, 0);
         if (playback) playback->setAudioTransition(1, fadeNs() / 1e6);
@@ -1967,6 +2318,7 @@ struct WindowApp::Impl {
         family.targets = plan.targets;
         family.excluded = plan.excluded;
         family.requiredMissing = plan.requiredMissing;
+        updateGame(eye, family); // the trick-art game: judged on this cycle's eye, its cues and hint light for every surface
         if (presenting) family.drawSetCode = false; // it would flicker on the display every publishEvery cycles
         if (options.timecode) family.timecode = int64_t(cycles & 0xffffu);
         if (publish && !publisher->begin(headerOf(family))) {
@@ -2231,7 +2583,7 @@ struct WindowApp::Impl {
             << ",\"switching\":" << (switching ? "true" : "false") << ",\"pending\":" << jsonQuote(pending) << ",\"switches\":" << switches
             << ",\"last_error\":" << jsonQuote(error);
         // The phone (SPEC 6.9, 13.6) and the game (6.10, M15).
-        if (mode == "stereo") out << ",\"phone\":" << phoneJson() << ",\"game\":{\"state\":\"not_started\"}";
+        if (mode == "stereo") out << ",\"phone\":" << phoneJson() << ",\"game\":" << gameJson();
         else out << ",\"phone\":null,\"game\":null";
         out << ",\"modes\":[";
         bool first = true;
@@ -2774,6 +3126,22 @@ struct WindowApp::Impl {
                              ",\"version\":" + big(req.version) + "}");
     }
 
+    // POST /api/v1/experience/game {"action": "reset"} (SPEC 6.10): play the stereo pack's game again from
+    // the start (the found figures of this pack's version are forgotten). 409 without a game or in a replay.
+    HttpResponse handleGame(const HttpRequest& r) {
+        if (options.mode == "replay") return error(409, "the game follows the recording during a replay");
+        try {
+            const Json body = Json::parse(r.body);
+            const Json* a = body.isObject() ? body.find("action") : nullptr;
+            if (!a || !a->isString() || body.members().size() != 1 || a->string() != "reset") return error(400, "{\"action\": \"reset\"} required");
+        } catch (const std::exception& e) {
+            return error(400, e.what());
+        }
+        if (gameJson().find("\"figures\"") == std::string::npos) return error(409, "the current scene has no trick-art game");
+        gameResetRequested.store(true);
+        return json(202, "{\"action\":\"reset\"}");
+    }
+
     // GET /api/v1/scenes/thumbnail?pack_id=ID&version=N: a small JPEG of a library pack (the app's
     // library window); 202 while it is being rendered, 422 when it cannot be.
     HttpResponse handleThumbnail(const HttpRequest& r) {
@@ -2933,6 +3301,7 @@ struct WindowApp::Impl {
         }
         if (path == "/api/v1/scenes/activate" && r.method == "POST") return handleActivate(r);
         if (path == "/api/v1/experience" && r.method == "POST") return handleExperience(r);
+        if (path == "/api/v1/experience/game" && r.method == "POST") return handleGame(r);
         if (path.rfind("/api/v1/phone/", 0) == 0) return handlePhone(r);
         if (path == "/api/v1/eye" && r.method == "POST") {
             if (options.mode != "mouse") return error(409, "mouse input is only accepted in mouse mode");

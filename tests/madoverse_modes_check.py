@@ -178,7 +178,8 @@ class Modes(unittest.TestCase):
             self.assertEqual(reply["pack_id"], "stereo_lab", "the stereo mode's first pack")
             e = status["experience"]
             self.assertEqual((e["surfaces"], e["surfaces_ok"], e["eye_source"], e["eye_input"], e["switches"]), (3, True, "phone", "phone", 1))
-            self.assertEqual((e["phone"]["state"], e["phone"]["listening"], e["game"]["state"]), ("phone_disconnected", False, "not_started"))
+            # stereo_lab has no trick.json: no game (M15; a pack with one shows its figures, madoverse_game_check.py).
+            self.assertEqual((e["phone"]["state"], e["phone"]["listening"], e["game"]["state"]), ("phone_disconnected", False, "none"))
             self.assertEqual([s["id"] for s in status["surfaces"]], ["A", "B", "C"])
             self.assertGreater(int(status["screens"]["surface_set_generation"]), int(before["screens"]["surface_set_generation"]))
             self.assertTrue(e["screens"].endswith("screens-stereo.json"))
