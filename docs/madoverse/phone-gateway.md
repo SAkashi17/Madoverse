@@ -11,7 +11,8 @@
   docs/dependencies.mdに版とライセンスを記録して」。版・ライセンス・使う所は [dependencies.md](../dependencies.md) の「M14で追加」。
   `pkg-config openssl` がないとき（Ubuntu で libssl-dev がない）は、TLS なし（`phone_tls_stub.cpp`）でビルドし、立体視モードの待受は開かずに
   状態の `experience.phone.error` に `tls_unavailable`（libssl-dev を入れる案内）を出す（作りやすい方として、ビルドを止めない方にした）。
-- **SPEC 3.3節と AGENTS.md の改訂の案**（まだ書いていない。利用者の了承の後に書く）：AGENTS.md の Window の行の
+- **SPEC 3.3節と AGENTS.md の改訂**（利用者の了承「Add the OpenSSL sentence to SPEC 3.3 and AGENTS.md as proposed in phone-gateway.md section 1.」、2026-10-24。書いた）。
+  合わせて、両方の「Windowの依存は増やさない」は「印の角からの姿勢のためには増やさない」と読めるように直した。書いた案：AGENTS.md の Window の行の
   「... vendored miniaudio 0.11.21 for media (M4).」の後に「OpenSSL 3 (Ubuntu libssl-dev 3.0.13, macOS Homebrew openssl@4 4.0.3, Apache-2.0) only for
   the stereo mode's phone listener's TLS 1.3 (M14, the user's decision of 2026-10-23); without it the Window builds without the listener.」を足す。
   SPEC 3.3節の Window の依存に同じ内容の一文（「立体視モードのスマートフォンの待受のTLS 1.3だけに OpenSSL（Apache-2.0）を使う。ない環境では待受なしでビルドする」）。
@@ -137,7 +138,6 @@ Studio の試験のところで make が止まったので、その後ろの `te
 
 ## 10. 残ること
 
-- SPEC 3.3節と AGENTS.md の OpenSSL の一文（1章の案）を、利用者の了承の後に書く。
 - 3画面とアプリのメニューでペアリングのQRを出す（`POST /api/v1/phone/pairing` の `qr_text` を `cv::QRCodeEncoder` などで絵にする）、端末の一覧と取消のメニュー
   （表示とアプリの部分なので、そのセッションと分けて行う）。
 - M15：`PhoneView`（描画に使ったカメラの姿勢と内部）でのトリックアートの判定、`game`・`cleared` の送信。

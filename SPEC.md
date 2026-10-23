@@ -320,6 +320,7 @@ IOKitのヒンジの角度センサー。同じソースを `make` で両方に�
 ### 3.3 依存の方針
 
 - 表示コア：動画・音声はFFmpeg（libavformat、libavcodec、libavutil、libswscale、libswresample）を基本とする。音声出力は、デバイス時計の読取りと可変レートの再サンプリングを持つ薄い層を1つ選ぶ（第一候補miniaudio、単一ヘッダー。代替libpulse-simple）。GLB読込は位置・UV・インデックス・頂点色・基本色テクスチャだけの最小実装でよい（cgltf等の単一ヘッダー候補）。
+  立体視モードのスマートフォンの待受のTLS 1.3（13.6節）だけに OpenSSL（Apache-2.0。Ubuntu の libssl-dev 3.0.13、macOS の Homebrew の openssl@4 4.0.3）を使う（利用者の決定、2026-10-23）。ない環境では待受なしでビルドする。
 - 設定：既存リポジトリのJSON設定と独自パーサーを継承する。本書の設定例はYAML表記だが、論理構造を示すものであり、ファイル形式はJSONを既定とする（9.1節）。YAMLを読む場合は、ライブラリの版を固定して依存一覧に記録する。OpenCVの `FileStorage` で書く校正ファイル（`camera_<id>.yml`）はその形式を維持する。
 - Studio：Python 3.12系の独立仮想環境とする。表示コアの必須依存へPython・機械学習ライブラリを持ち込まない。音声・動画の変換にはffmpegコマンドを使う。
   - 実装（M6）：変換・検査・奥行き化はC++の `madoverse-import`（FFmpegライブラリ、libavcodec経由のlibx264、OpenCV）で行い、ffmpegコマンドは使わない（Windowのデコードと同じ色の扱いになり、管理者権限の導入も要らない）。Studio本体（`studio/madoverse_studio`）は標準ライブラリだけで、`make studio-venv` がpipなしの仮想環境 `local/studio-venv` を作る。
@@ -327,7 +328,7 @@ IOKitのヒンジの角度センサー。同じソースを `make` で両方に�
 - 一括で新しい必須依存へ切り替えない。導入する依存は版・ハッシュ・ライセンスを `docs/dependencies.md` に記録する。モデルの重みはライセンスが版ごとに違うことがあり、採用した版のライセンスを記録する（例：Video Depth AnythingはSmallがApache-2.0、Base・LargeがCC-BY-NC-4.0）。
 - 取込・生成の推論（深度・領域分割）は、OpenCV 4.6のDNNで動くONNXを優先し、Studio本体は標準ライブラリのままにする。領域分割のモデルは、重みと学習データセットの両方が商用利用可能なライセンス（MIT・Apache-2.0・BSD等）であるものに限り、採用前に重みとデータセットそれぞれのライセンスを `docs/dependencies.md` に記録する（将来のWeb版・iPad版で配布する可能性があるため。利用者の方針、2026-10-20）。既に使うモデルを同じ基準で見直すかは20.2節。
 - 通常起動でモデル・素材をネットから毎回取得しない。初回取得は明示コマンドで行い、ハッシュを検証する。
-- スマホのアプリ（立体視モード、2026-10-23）：まずiPhone向けのSwiftのアプリとし、OSの部品（AVFoundation・Vision・Network）を使う。外部のライブラリは、印の検出のためのOpenCV for iOS（ArUcoの検出。core・imgproc・objdetectだけ、Apache-2.0）を唯一の例外とし（利用者の決定、2026-10-23）、版とSHA-256を固定した明示の取得で入れ、`docs/dependencies.md` に記録する。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ使う（10.7節。最初の版は保持）。ビルドはこのMacのXcodeとApple IDの署名で行う。Android版は条件付き（20.2節）。Windowの必須依存は増やさない（印の角からの姿勢は、Windowの既存のOpenCVの `solvePnP` で求める）。
+- スマホのアプリ（立体視モード、2026-10-23）：まずiPhone向けのSwiftのアプリとし、OSの部品（AVFoundation・Vision・Network）を使う。外部のライブラリは、印の検出のためのOpenCV for iOS（ArUcoの検出。core・imgproc・objdetectだけ、Apache-2.0）を唯一の例外とし（利用者の決定、2026-10-23）、版とSHA-256を固定した明示の取得で入れ、`docs/dependencies.md` に記録する。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ使う（10.7節。最初の版は保持）。ビルドはこのMacのXcodeとApple IDの署名で行う。Android版は条件付き（20.2節）。印の角からの姿勢のためにWindowの依存は増やさない（Windowの既存のOpenCVの `solvePnP` で求める）。
 
 ### 3.4 既存資産の扱い
 
