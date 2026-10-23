@@ -73,7 +73,9 @@ Kalmanの既定値は合成（雑音0.5 px、箱から0.65 m、60 Hz）で選ん
   マスクのないフレームは切断。
 - **閉じるコード**（スマホの動き）：4000 protocol（形の違い・未知・大きすぎ・速すぎ・helloの期限）、4001 pairing_code_rejected（`pairing_none`・`pairing_wrong`・
   `pairing_used`・`pairing_expired`）、4002 device_unknown（未登録・取消済み）、4003 busy、4004 mode_closed（窓モードへの切替・終了）、1000 置き換え、1001 無通信。
-  閉じる前に `notice`（code と日本語の text）を送る。拒否は理由ごとに数えて状態に出す（トークンやコードは出さない）。
+  `welcome` の後の接続だけ、閉じる前に `notice`（code と日本語の text）を送る（`welcome` の前は、スマホは `welcome` か閉じるコードしか受け付けない）。
+  閉じるフレームを送った後は、スマホの閉じるフレームとスマホが接続を終えるのを最大0.5秒待ってから終える（Windowが先にTCPを切ると、
+  Network.framework が閉じるコードの前に「Socket is not connected」を報告した）。拒否は理由ごとに数えて状態に出す（トークンやコードは出さない）。
 - **メッセージ**（すべて `"v":1` と `"type"`、1フレームに1件）：
   - スマートフォン→Window：
     - `hello`：`device_token`（64字）か `pairing_code`（32字）のどちらか一方、`device_name`（64字まで、任意）、`app_version`、`camera{width,height}`、`dictionary`。
@@ -140,9 +142,42 @@ Studio の試験のところで make が止まったので、その後ろの `te
 両方の試験を残した）：`make` pass、`make app` pass（ad-hoc署名、OpenSSL は Homebrew の openssl@4 にリンク）、`make madoverse-test` pass（約12分、Studio の試験を含む。
 従来どおり、領域分割・深度・YuNet のモデルを使う項目は not_run／skipped）。その後のコミット ff7d4a2 は SPEC.md・AGENTS.md・この文書だけ。
 
+## 9.1 本物のスマホのアプリの通信の部分とつなぐ（2026-10-24）
+
+スマホのアプリの `MadoversePhoneKit` の `PhoneLink`（Swift、Network.framework の TLS 1.3 と WebSocket、`HostClock`＝`mach_absolute_time`）を、
+このMacの上の小さな Swift の道具から動かし、本物の Window（立体視モード、`lo0` の待受、私的なディレクトリ）につないだ。
+印の角は模擬スマートフォンと同じ投影で作った合成のもの（実際のカメラの画像ではない）。道具はリポジトリに入れていない（作業用のフォルダ）。
+
+最初の実行（21項目中16が pass）で、Window側の2つの誤りが見つかり、直した：
+(1) 閉じるフレームの直後に TCP を切っていたので、スマホが閉じるコード（4002・4004）を受け取れずに「Socket is not connected」として扱った。
+(2) 認証に失敗したとき `welcome` の前に `notice` を送っていて、スマホがそれを違反（4000）として扱い、3回で `protocolErrors` で止まった。
+
+直した後（3回とも同じ）：**20/21 pass**。
+
+| 項目 | 結果 |
+|---|---|
+| QRの文字列での `pair` → 接続、`welcome` のトークン、`.paired`／Windowの状態の端末名 | pass |
+| アプリの `send`（60件/sの上限）の印で追跡（印14枚、残差0.37〜0.42 px）、拒否なし | pass |
+| `last_pong` での往復の時計合わせ（往復0.1 ms、ずれ367441 s＝Windowの steady_clock（スリープを含む）と `mach_absolute_time`（含まない）の差）、取得時刻はWindowの時計 | pass |
+| FrameSetの眼の出所 phone、位置がアプリのカメラの位置 | pass |
+| アプリが `pose_status`（10 Hz）と `pong` を読める | pass |
+| 印のないフレーム → 両方で `phone_stale`／`no_markers`。送らない → `phone_lost` と案内がアプリに届き、戻ると `none` で消える | pass |
+| 窓モードへの切替（4004）で、アプリが「stereo mode closed」として待つ | **fail**（下） |
+| 立体視モードに戻ると、保存したトークンで自動で再接続、追跡に戻る | pass |
+| 取消（4002）でアプリがペアリングを消して止まる | pass（3回とも。直す前の1回は fail） |
+| 違う証明書のQR → アプリが何も送らずに止まる（`certificateMismatch`）、Windowは TLS の握手の失敗だけを数える | pass |
+| 取消の後に新しいコードでペアリングし直せる、アプリの停止で `phone_disconnected` | pass |
+
+残った fail はアプリの側の順番の問題：`PhoneLink.receiveNext` が閉じるフレームの印（metadata の close code）より先に error を見るので、
+スマホが閉じるコードに返事をしてすぐ接続を終えると、閉じるコードの代わりに「Socket is not connected」の再試行になる（Windowの記録では、スマホは
+4004 に返事をして +0 ms で接続を終えている）。4004 はどちらでも待って再接続するので動きは同じだが、同じ順番で 4001（コードの拒否）・4002（取消）を
+落とすと、アプリが読み直しの案内を出さずに再試行を続ける。直し方の案：`receiveNext` で `.close` の metadata を error より先に見る、受け取った閉じるコードを
+覚えて、その後の接続の失敗をそのコードとして扱う（`phone/ios/MadoversePhoneKit/Sources/MadoversePhoneKit/PhoneLink.swift`、スマホのアプリの部分）。
+
 ## 10. 残ること
 
 - 3画面とアプリのメニューでペアリングのQRを出す（`POST /api/v1/phone/pairing` の `qr_text` を `cv::QRCodeEncoder` などで絵にする）、端末の一覧と取消のメニュー
   （表示とアプリの部分なので、そのセッションと分けて行う）。
 - M15：`PhoneView`（描画に使ったカメラの姿勢と内部）でのトリックアートの判定、`game`・`cleared` の送信。
+- スマホのアプリ：閉じるコードを接続の失敗より先に扱う（9.1節）。
 - 実機：iPhoneでの接続・遅延・精度・印が見える割合（phone-markers.md 4.3）、Kalmanの既定値の決め直し。Ubuntu でのビルドと試験。
