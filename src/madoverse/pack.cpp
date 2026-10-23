@@ -1045,13 +1045,20 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                     const auto d = audioLength.find(id);
                     if (d != audioLength.end() && d->second > 30'000'000'000) error("sound point " + s.id, "asset " + id + " is longer than 30 s");
                 }
+            for (const auto& c : sound.cues)
+                for (const auto& id : c.assetIds) {
+                    const auto d = audioLength.find(id);
+                    if (d != audioLength.end() && d->second > 30'000'000'000) error("sound cue " + c.id, "asset " + id + " is longer than 30 s");
+                }
             r.measured["sound_beds"] = double(sound.beds.size());
             r.measured["sound_point_sources"] = double(sound.points.size());
+            if (!sound.cues.empty()) r.measured["sound_cues"] = double(sound.cues.size());
         } catch (const std::exception& e) {
             error("sound_file", e.what());
         }
     }
-    // The stereo mode's game (SPEC 6.10): the file is there (its contents are checked from M15 on).
+    // The stereo mode's game (SPEC 6.10): the file is there. Its contents, references and geometry are
+    // checked by checkTrickPack (trick_pack.hpp), which --validate-pack runs with the screens.
     if (!p.experience.gameFile.empty()) exists(p.experience.gameFile, "experience.game_file");
     // Provenance (SPEC 15.5, F47): imported and generated packs must say where the material came from.
     if (p.origin != "authored") {

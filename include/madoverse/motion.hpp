@@ -17,8 +17,28 @@ namespace madoverse {
 
 struct PackManifest;
 
-enum class MotionType { skyDrift, cloudShadow, waterRipple, foliageSway, mist, particles, lightDrift, videoPatch, glassDrops };
+enum class MotionType { skyDrift, cloudShadow, waterRipple, foliageSway, mist, particles, lightDrift, videoPatch, glassDrops, glow };
 const char* toString(MotionType);
+
+// A cue (SPEC 6.7, 6.8, 6.10; M15): an effect of motion.json or a sound of sound.json started at a
+// motion time (loop index x timeline + content time, ns), e.g. by a trick-art figure cleared in that
+// cycle. Effects and sounds that take a cue do nothing until one starts them and then run as a function
+// of the time since it, so the same cues give the same picture and sound at the same time on every
+// surface, in a replay and in a preview.
+struct EffectCue {
+    std::string id;                   // the effect's or the sound's id
+    int64_t startNs = 0;
+    bool operator==(const EffectCue& o) const { return id == o.id && startNs == o.startNs; }
+};
+// The latest cue of `id` at or before timeNs (a later cue restarts the effect); null when none.
+const EffectCue* latestCue(const std::vector<EffectCue>& cues, const std::string& id, int64_t timeNs);
+
+// How a cued effect runs after its cue: it fades in, holds and fades out within duration_s.
+struct CueTiming {
+    double durationS = 3, fadeInS = 0.15, fadeOutS = 1.5;
+};
+// 0 before the cue and from duration_s on; smooth steps up over fade_in_s and down over the last fade_out_s.
+double cueEnvelope(const CueTiming& timing, double sinceCueS);
 
 struct MotionWind {
     double directionDeg = 0;          // where the wind blows to: W -Z (into the window) 0, +X 90
@@ -51,6 +71,13 @@ struct MotionEffect {
     int maxDrops = 400;               // per surface
     bool flow = true;                 // large drops run down
     std::vector<std::string> rainLink; // rain particles (motion.json) and rain sounds (sound.json) sharing the strength
+    // glow (SPEC 6.7, 6.10; M15): light added to whole nodes (meshes or layers), e.g. the pieces of a
+    // cleared trick-art figure. Steady without a cue; with one, it runs for cue->durationS after each cue.
+    std::vector<std::string> nodes;
+    std::array<double, 3> colour{1.0, 0.85, 0.45}; // sRGB-coded 0..1
+    double glowStrength = 0.6;        // 0 .. 1: light added at the colour, linear (1: the colour itself on black)
+    double pulseHz = 0;               // 0 steady; else 0.75 .. 1 of the strength (top at the cue or at time 0)
+    std::optional<CueTiming> cue;     // only glow takes a cue in this version
 };
 
 struct MotionSpec {
@@ -91,19 +118,27 @@ struct NodeEffect {
     std::string effectId, node;       // mist: node "mist:<effect id>"
     EffectUniform uniform;
 };
+// Light added to a node this cycle (glow, and the game's hint): linear, premultiplied by the node's coverage.
+struct NodeGlow {
+    std::string source, node;         // source: the glow effect's id (or "hint")
+    std::array<float, 3> add{0, 0, 0};
+};
 struct MotionFrame {
     double timeS = 0, gust = 0;
     std::array<float, 3> lightScale{1, 1, 1};
     std::vector<NodeEffect> nodeEffects;
     BackgroundDrift background;       // sky_drift on the direction background
     std::vector<Particle> particles;
+    std::vector<NodeGlow> glows;
+    std::array<float, 3> glowOf(const std::string& node) const; // the sum over glows of the node
 };
 // timeNs: continuous content time (loop index x timeline + content time, so loops have no seam).
 // origin: where particles are placed around (the pack's S origin, the reference eye).
 // backgroundNodeId: the direction background's node (its sky_drift drifts in longitude).
 // includeDisabled: validation's worst case (SPEC 5.9: the user may switch any effect on later).
+// cues: the cues so far (effects with a cue run only after one of theirs; null or empty: none).
 MotionFrame evaluateMotion(const MotionSpec& motion, int64_t timeNs, const Vec3& origin, const std::string& backgroundNodeId = "",
-                           bool includeDisabled = false);
+                           bool includeDisabled = false, const std::vector<EffectCue>* cues = nullptr);
 // The wind's gust at a time, 0 .. wind.gustStrength (shared by motion and sound, SPEC 6.8).
 double windGust(const MotionWind& wind, double timeS);
 // The rain's strength at a time (SPEC 12.8): the glass_drops intensity, swelling and easing slowly

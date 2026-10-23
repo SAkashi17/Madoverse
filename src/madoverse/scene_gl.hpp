@@ -25,6 +25,7 @@ struct ScenePrograms {
         GLint alphaMaskTexture, hasAlphaMask, effectCount, mistNode, effectType, hasEffectMask, effectA, effectB, lightScale,
             forceDisplacement, forcedDirection;
         GLint effectMask[4];
+        GLint glowAdd = -1;           // glow (SPEC 6.7, 6.10)
     } n{}, nc{};
     struct {
         GLint eye, corner, right, up, viewport, worldToSource, panorama, fade, coverageMode;

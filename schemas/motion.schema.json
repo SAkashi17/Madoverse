@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://madoverse.local/schemas/motion.schema.json",
   "title": "Madoverse procedural motion (motion.json) v1",
-  "description": "SPEC 6.7 and docs/madoverse/pack-format.md (9). The Window's parser (src/madoverse/motion.cpp parseMotion) is the reference; references to the pack (nodes, assets, at most 4 node-bound effects per node, one light_drift, at most 500 particles in all, masks the size of their plate) are checked by checkMotionReferences and --validate-pack. Unknown types and keys are errors. glass_drops (M13): at most one per scene; rain_link names rain particles here or sounds of sound.json.",
+  "description": "SPEC 6.7 and docs/madoverse/pack-format.md (9). The Window's parser (src/madoverse/motion.cpp parseMotion) is the reference; references to the pack (nodes, assets, at most 4 node-bound effects per node, one light_drift, at most 500 particles in all, masks the size of their plate) are checked by checkMotionReferences and --validate-pack. Unknown types and keys are errors. glass_drops (M13): at most one per scene; rain_link names rain particles here or sounds of sound.json. glow (M15): light added to whole nodes; with cue it runs only after each of its cues (a cleared trick-art figure, trick.json effect.motion_ids), for cue.duration_s; only glow takes a cue.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -409,6 +409,87 @@
                   "$ref": "#/$defs/identifier"
                 },
                 "description": "rain particles of motion.json and beds or point sources of sound.json that share the rain's strength"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "type",
+              "nodes"
+            ],
+            "description": "Light added to whole nodes, meshes or layers (SPEC 6.7, 6.10; M15). Steady without a cue; with one, it runs after each cue (the latest cue restarts it) as a function of the time since it.",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/identifier"
+              },
+              "type": {
+                "const": "glow"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "nodes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/identifier"
+                },
+                "description": "mesh or layer nodes of the manifest (not the direction background)"
+              },
+              "colour": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "description": "sRGB-coded (default [1, 0.85, 0.45])"
+              },
+              "strength": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "light added at the colour, linear (default 0.6)"
+              },
+              "pulse_hz": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 4,
+                "description": "0 steady (default); else 0.75 .. 1 of the strength, at its top at the cue (or time 0)"
+              },
+              "cue": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "duration_s"
+                ],
+                "description": "started by a cue instead of always; fade_in_s + fade_out_s must not exceed duration_s",
+                "properties": {
+                  "duration_s": {
+                    "type": "number",
+                    "minimum": 0.1,
+                    "maximum": 60
+                  },
+                  "fade_in_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10,
+                    "description": "default 0.15"
+                  },
+                  "fade_out_s": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 30,
+                    "description": "default 1.5"
+                  }
+                }
               }
             }
           }

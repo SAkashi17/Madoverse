@@ -3,6 +3,7 @@
 // The immutable per-cycle snapshot shared by every target surface (SPEC 7.3 ViewFamily).
 #include "madoverse/geometry.hpp"
 #include "madoverse/media_time.hpp"
+#include "madoverse/motion.hpp"
 #include "madoverse/tracking.hpp"
 #include "madoverse/video.hpp"
 
@@ -86,6 +87,10 @@ struct ViewFamily {
     // Procedural motion time (SPEC 6.7, 12.7): loop index x timeline + content time, so a loop has
     // no seam; it stops while playback is paused. Validation can force the largest displacement.
     int64_t motionTimeNs = 0;
+    // Cues so far (SPEC 6.7, 6.10; e.g. trick-art figures cleared): cued effects run after their cue.
+    // Light the game adds this cycle (the hint, SPEC 6.10). Both the same for every surface of the cycle.
+    std::vector<EffectCue> cues;
+    std::vector<NodeGlow> glows;
     std::string notice;               // a short notice for the windows (SPEC 14.1), empty when none
     bool forceDisplacement = false;
     std::array<float, 2> forcedDirection{1, 0};
