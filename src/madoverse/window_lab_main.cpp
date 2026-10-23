@@ -23,6 +23,9 @@
 // With "sound_lab" (or "all") also sound_lab (SPEC 6.8, F56, T58): motion_lab with sound.json: a
 // bed (220 + 330 Hz, 3.3 s, louder with the gust), a chime fixed at azimuth +60 every 2-4 s, and
 // calls linked to the gulls every 1-3 s while one is in the window.
+// With "rain_lab" (or "all") also rain_lab (SPEC 6.7, 12.8, F58, T59): motion_lab in the rain: rain
+// particles, raindrops on the glass (glass_drops, 0.6-5 mm, at most 300 a surface) and a rain bed
+// (filtered noise), the three linked by rain_link.
 #include "madoverse/pack.hpp"
 #include "madoverse/sound_library.hpp"
 
@@ -308,8 +311,8 @@ cv::Mat noiseImage(int w, int h, double cell, uint32_t seed) {
     return big;
 }
 
-void writeMotionLab(const fs::path& libraryDir, bool withSound) {
-    const std::string id = withSound ? "sound_lab" : "motion_lab";
+void writeMotionLab(const fs::path& libraryDir, const std::string& id) {
+    const bool withRain = id == "rain_lab", withSound = id == "sound_lab";
     const fs::path root = libraryDir / id / "1";
     const fs::path staging = libraryDir / ".staging" / id;
     fs::remove_all(staging);
@@ -433,10 +436,37 @@ void writeMotionLab(const fs::path& libraryDir, bool withSound) {
            " {\"id\":\"trees\",\"type\":\"foliage_sway\",\"node\":\"mid\",\"mask\":\"masks/trees_weight.png\",\"amplitude_px\":4,\"frequency_hz\":0.5},\n"
            " {\"id\":\"haze\",\"type\":\"mist\",\"between\":[\"far\",\"mid\"],\"density\":0.15},\n"
            " {\"id\":\"gulls\",\"type\":\"particles\",\"kind\":\"birds\",\"count\":8,\"depth_m\":[15,40]},\n"
-           " {\"id\":\"day\",\"type\":\"light_drift\",\"period_min\":2,\"amplitude\":0.06}\n]}\n";
+           " {\"id\":\"day\",\"type\":\"light_drift\",\"period_min\":2,\"amplitude\":0.06}"
+        << (withRain ? ",\n {\"id\":\"rain\",\"type\":\"particles\",\"kind\":\"rain\",\"count\":150,\"depth_m\":[2,30]},\n"
+                       " {\"id\":\"drops\",\"type\":\"glass_drops\",\"intensity\":0.8,\"size_mm\":[0.6,5],\"max_drops\":300,\"flow\":true,"
+                       "\"rain_link\":[\"rain\",\"rain_bed\"]}"
+                     : "")
+        << "\n]}\n";
     std::ofstream(staging / "provenance.json") << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\","
                                                   "\"tool\":\"madoverse-make-window-lab\",\"license\":\"same as the repository\"}]}\n";
     std::string soundAssets;
+    if (withRain) {
+        // Rain: white noise through two one-pole low-passes (a soft hiss), 4 s, looping.
+        fs::create_directories(staging / "media/sounds");
+        const int rate = 48000;
+        std::vector<float> rain(size_t(2 * 4 * rate));
+        uint32_t state = 2026;
+        double l1 = 0, l2 = 0, r1 = 0, r2 = 0;
+        for (size_t i = 0; i < rain.size() / 2; ++i) {
+            auto noise = [&] {
+                state = state * 1664525u + 1013904223u;
+                return double(state >> 8) / double(1 << 24) * 2 - 1;
+            };
+            l1 += 0.35 * (noise() - l1), l2 += 0.35 * (l1 - l2);
+            r1 += 0.35 * (noise() - r1), r2 += 0.35 * (r1 - r2);
+            rain[2 * i] = float(0.5 * l2), rain[2 * i + 1] = float(0.5 * r2);
+        }
+        madoverse::writeWav((staging / "media/sounds/rain.wav").string(), rain, 2, rate);
+        std::ofstream(staging / "sound.json") << "{\"schema_version\":1,\"seed\":1729,\n"
+                                                 "\"beds\":[{\"id\":\"rain_bed\",\"asset_id\":\"rain\",\"gain_db\":-14,\"wind_gain_db\":3}],\n"
+                                                 "\"point_sources\":[]}\n";
+        soundAssets = ",\n {\"id\":\"rain\",\"kind\":\"audio\",\"path\":\"media/sounds/rain.wav\"}";
+    }
     if (withSound) {
         fs::create_directories(staging / "media/sounds");
         const int rate = 48000;
@@ -469,7 +499,8 @@ void writeMotionLab(const fs::path& libraryDir, bool withSound) {
                       " {\"id\":\"call\",\"kind\":\"audio\",\"path\":\"media/sounds/call.wav\"}";
     }
     std::ostringstream m;
-    m << "{\n\"schema_version\":3,\"id\":\"" << id << "\",\"version\":1,\"title\":\"" << id << (withSound ? " (synthetic sound reference)" : " (synthetic motion reference)") << "\","
+    m << "{\n\"schema_version\":3,\"id\":\"" << id << "\",\"version\":1,\"title\":\"" << id
+      << (withSound ? " (synthetic sound reference)" : withRain ? " (synthetic rain reference)" : " (synthetic motion reference)") << "\","
          "\"representation\":\"layered_scene_image\",\"depth_level\":\"D2\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
          "\"eye_z_mode\":\"fixed\",\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
          "\"supported_eye_volume\":{\"min_m\":[-0.2,-0.15,0.6],\"max_m\":[0.2,0.15,1.2]},\n"
@@ -483,7 +514,7 @@ void writeMotionLab(const fs::path& libraryDir, bool withSound) {
       << plane("far", "far_plate", -40, 40, -6, 24, -30, ",\"opaque\":false") << ",\n"
       << " {\"id\":\"mid\",\"geometry\":\"mesh\",\"mesh\":\"layers/trees.glb\",\"asset_id\":\"trees\",\"opaque\":false},\n "
       << plane("near", "near_plate", -0.6, 0.6, -0.3, 0.3, -1.2, ",\"alpha_mask\":\"masks/near_frame.png\",\"opaque\":false") << "\n],\n"
-      << "\"motion_file\":\"motion.json\",\n" << (withSound ? "\"sound_file\":\"sound.json\",\n" : "")
+      << "\"motion_file\":\"motion.json\",\n" << (withSound || withRain ? "\"sound_file\":\"sound.json\",\n" : "")
       << "\"quality\":{\"coverage_ratio\":1.0,\"scale_source\":\"authored\",\"approximations\":[\"procedural_motion\"]},\n"
          "\"provenance_file\":\"provenance.json\"\n}\n";
     std::ofstream(staging / "manifest.json") << m.str();
@@ -505,14 +536,15 @@ std::string plane(const char* id, const char* asset, double x0, double x1, doubl
 
 int main(int argc, char** argv) {
     const std::string which = argc == 3 ? argv[2] : "window_lab";
-    if ((argc != 2 && argc != 3) || (which != "window_lab" && which != "motion_lab" && which != "sound_lab" && which != "all")) {
-        std::cerr << "usage: madoverse-make-window-lab LIBRARY_DIR [window_lab|motion_lab|sound_lab|all]   (writes LIBRARY_DIR/<pack>/1/)\n";
+    if ((argc != 2 && argc != 3) || (which != "window_lab" && which != "motion_lab" && which != "sound_lab" && which != "rain_lab" && which != "all")) {
+        std::cerr << "usage: madoverse-make-window-lab LIBRARY_DIR [window_lab|motion_lab|sound_lab|rain_lab|all]   (writes LIBRARY_DIR/<pack>/1/)\n";
         return 1;
     }
     try {
-        if (which == "motion_lab" || which == "all") writeMotionLab(argv[1], false);
-        if (which == "sound_lab" || which == "all") writeMotionLab(argv[1], true);
-        if (which == "motion_lab" || which == "sound_lab") return 0;
+        if (which == "motion_lab" || which == "all") writeMotionLab(argv[1], "motion_lab");
+        if (which == "sound_lab" || which == "all") writeMotionLab(argv[1], "sound_lab");
+        if (which == "rain_lab" || which == "all") writeMotionLab(argv[1], "rain_lab");
+        if (which == "motion_lab" || which == "sound_lab" || which == "rain_lab") return 0;
         const fs::path root = fs::path(argv[1]) / "window_lab" / "1";
         const fs::path staging = fs::path(argv[1]) / ".staging" / "window_lab";
         fs::remove_all(staging);

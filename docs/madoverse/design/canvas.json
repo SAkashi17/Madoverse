@@ -19,9 +19,10 @@
     "IdeaRoutine.dc.html": {"x": 5592, "y": 0, "w": 1512, "h": 982, "title": "案D. 一日のリズム", "is_interactive": true, "radius": 12},
     "IdeaLean.dc.html": {"x": 7184, "y": 0, "w": 1512, "h": 982, "title": "案E. 近づいて見つける", "is_interactive": true, "radius": 12},
     "IdeaLayers.dc.html": {"x": 8776, "y": 0, "w": 1512, "h": 982, "title": "案F. 分解して見る", "is_interactive": true, "radius": 12},
+    "AppIcon.dc.html": {"x": 0, "y": 3322, "w": 1760, "h": 1120, "title": "アプリアイコン"},
     "Import.dc.html": {"x": 1900, "y": 1102, "w": 1320, "h": 900, "title": "C'. 取込", "is_interactive": true, "expand": "fill"}
   },
-  "order": ["Home.dc.html", "Main.dc.html", "Align.dc.html", "Menu.dc.html", "Library.dc.html", "LibraryDepth.dc.html", "Import.dc.html", "Modes.dc.html", "ModeShell.dc.html", "IdeaDaylight.dc.html", "IdeaFrames.dc.html", "IdeaGlobe.dc.html", "IdeaRoutine.dc.html", "IdeaLean.dc.html", "IdeaLayers.dc.html"],
+  "order": ["Home.dc.html", "Main.dc.html", "Align.dc.html", "Menu.dc.html", "Library.dc.html", "LibraryDepth.dc.html", "Import.dc.html", "Modes.dc.html", "ModeShell.dc.html", "IdeaDaylight.dc.html", "IdeaFrames.dc.html", "IdeaGlobe.dc.html", "IdeaRoutine.dc.html", "IdeaLean.dc.html", "IdeaLayers.dc.html", "AppIcon.dc.html"],
   "notes": {
     "t1": {"x": 0, "y": -1402, "text": "Madoverse.app — monochrome, one blue light", "kind": "title1", "maxW": 3104},
     "t2": {"x": 3600, "y": -1402, "text": "Modes — ways to peek", "kind": "title1", "maxW": 1512},

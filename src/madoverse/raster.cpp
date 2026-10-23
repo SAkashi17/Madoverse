@@ -1,6 +1,7 @@
 #include "madoverse/raster.hpp"
 
 #include "madoverse/diagnostics.hpp"
+#include "madoverse/glass_drops.hpp"
 #include "scene_gl.hpp"
 
 #include "madoverse/gl.hpp"
@@ -93,6 +94,60 @@ void main() {
     vec4 c = texture(picture, uv);
     fragColour = vec4(c.rgb, c.a * alpha);
 })";
+// Raindrops on the glass (SPEC 12.8, F58): one instanced quad per drop over the drawn surface. Each
+// drop is a small water lens: the view bends at the cap (its edge meets the glass at 60 degrees, n 1.33),
+// leaves through the flat glass, and reads the surface as drawn (a copy) that far away - the scene
+// behind, small and upside down (glass_drops.hpp glassDropRefraction, the same formula). The rim is
+// darker, a highlight faces up the glass (the sky), the bottom gathers a little light. Pixels outside
+// the drops are not touched (discard).
+const char* kGlassVertex = R"(#version 330 core
+layout(location = 0) in vec4 drop;  // centre x, y (px), radius across (px), stretch along the flow
+layout(location = 1) in vec4 shape; // flow x, y (unit, pixel axes), alpha, unused
+uniform vec2 size;
+out vec2 local;                     // in the drop's radii: x across, y along the flow
+flat out vec4 vDrop;
+flat out vec4 vShape;
+void main() {
+    vec2 corner = vec2(gl_VertexID & 1, (gl_VertexID >> 1) & 1) * 2.0 - 1.0;
+    float pad = 1.0 + 2.0 / max(drop.z, 0.5); // room for the soft edge
+    vec2 f = shape.xy, a = vec2(-f.y, f.x);
+    local = corner * pad;
+    vec2 p = drop.xy + a * (local.x * drop.z) + f * (local.y * drop.z * drop.w);
+    gl_Position = vec4(p / size * 2.0 - 1.0, 0.0, 1.0);
+    vDrop = drop;
+    vShape = shape;
+})";
+const char* kGlassFragment = R"(#version 330 core
+uniform sampler2D source; // the surface as drawn (sRGB: reads linear)
+uniform vec2 size;
+uniform float depthPx;    // kGlassDropVirtualDepthMm in pixels
+uniform vec2 up;          // up the glass, pixel axes (towards the sky)
+uniform float fade;
+in vec2 local;
+flat in vec4 vDrop;
+flat in vec4 vShape;
+out vec4 colour;
+void main() {
+    float rho = length(local);
+    float edge = 1.5 / max(vDrop.z, 0.5);
+    float coverage = 1.0 - smoothstep(1.0 - edge, 1.0, rho);
+    if (coverage <= 0.0) discard;
+    vec2 f = vShape.xy, a = vec2(-f.y, f.x);
+    vec2 r = rho > 1.0 ? local / rho : local;
+    vec2 nl = r * 0.8660254; // sin 60deg at the rim
+    vec3 n = vec3(a * nl.x + f * nl.y, sqrt(max(0.0, 1.0 - dot(nl, nl))));
+    vec3 t = refract(vec3(0.0, 0.0, -1.0), n, 1.0 / 1.33);
+    vec2 side = t.xy * 1.33; // out of the water through the flat glass into air
+    float tz = sqrt(max(1e-6, 1.0 - dot(side, side)));
+    vec3 seen = texture(source, (gl_FragCoord.xy + side / tz * depthPx) / size).rgb;
+    float rim = smoothstep(0.55, 1.0, rho);
+    vec3 c = seen * (1.0 - 0.5 * rim);
+    float spec = pow(max(dot(n, normalize(vec3(up * 0.55, 1.0))), 0.0), 70.0);
+    float gather = smoothstep(0.5, 0.95, rho) * max(0.0, r.y);
+    c += vec3(0.85) * spec * fade + seen * 0.3 * gather;
+    colour = vec4(c, coverage * vShape.z);
+})";
+
 GLuint compile(GLenum type, const char* source) {
     const GLuint shader = glCreateShader(type);
     glShaderSource(shader, 1, &source, nullptr);
@@ -208,6 +263,8 @@ struct RasterSceneRenderer::Impl {
     GLint edgeStrength = -1, edgeSize = -1, edgeBand = -1;
     GLuint insetProgram = 0, insetTexture = 0;
     GLint insetRect = -1, insetAlpha = -1, insetPicture = -1;
+    GLuint glassProgram = 0, glassVao = 0, glassVbo = 0;
+    GLint glassSource = -1, glassSize = -1, glassDepth = -1, glassUp = -1, glassFade = -1;
     uint64_t insetSerial = 0;
     GLint viewProjectionLocation = -1;
     // Scene packs (M5): the committed scene and one being built for a change.
@@ -226,6 +283,7 @@ struct RasterSceneRenderer::Impl {
         GLuint fbo = 0, colour = 0, depth = 0;
         std::vector<GLuint> pbos;
         std::vector<bool> busy;
+        GLuint copyFbo = 0, copyTexture = 0; // the surface as drawn, for the glass drops (made when first needed)
     };
     std::map<std::string, Target> targets;
     struct Cycle {
@@ -260,6 +318,22 @@ struct RasterSceneRenderer::Impl {
         insetAlpha = glGetUniformLocation(insetProgram, "alpha");
         insetPicture = glGetUniformLocation(insetProgram, "picture");
         glGenTextures(1, &insetTexture);
+        glassProgram = link(kGlassVertex, kGlassFragment);
+        glassSource = glGetUniformLocation(glassProgram, "source");
+        glassSize = glGetUniformLocation(glassProgram, "size");
+        glassDepth = glGetUniformLocation(glassProgram, "depthPx");
+        glassUp = glGetUniformLocation(glassProgram, "up");
+        glassFade = glGetUniformLocation(glassProgram, "fade");
+        glGenVertexArrays(1, &glassVao);
+        glGenBuffers(1, &glassVbo);
+        glBindVertexArray(glassVao);
+        glBindBuffer(GL_ARRAY_BUFFER, glassVbo);
+        for (GLuint k = 0; k < 2; ++k) {
+            glEnableVertexAttribArray(k);
+            glVertexAttribPointer(k, 4, GL_FLOAT, GL_FALSE, 8 * sizeof(float), reinterpret_cast<void*>(k * 4 * sizeof(float)));
+            glVertexAttribDivisor(k, 1);
+        }
+        glBindVertexArray(0);
         viewProjectionLocation = glGetUniformLocation(sceneProgram, "viewProjection");
         scenePrograms.create();
         for (GLuint* vao : {&sceneVao, &overlayVao}) glGenVertexArrays(1, vao);
@@ -290,6 +364,9 @@ struct RasterSceneRenderer::Impl {
         glDeleteVertexArrays(1, &edgeVao);
         glDeleteProgram(insetProgram);
         glDeleteTextures(1, &insetTexture);
+        glDeleteProgram(glassProgram);
+        glDeleteVertexArrays(1, &glassVao);
+        glDeleteBuffers(1, &glassVbo);
         glDeleteVertexArrays(1, &sceneVao);
         glDeleteVertexArrays(1, &overlayVao);
         glDeleteBuffers(1, &sceneVbo);
@@ -307,7 +384,76 @@ struct RasterSceneRenderer::Impl {
         glDeleteRenderbuffers(1, &t.colour);
         glDeleteRenderbuffers(1, &t.depth);
         glDeleteBuffers(GLsizei(t.pbos.size()), t.pbos.data());
+        if (t.copyFbo) {
+            glDeleteFramebuffers(1, &t.copyFbo);
+            glDeleteTextures(1, &t.copyTexture);
+            surfaceBytes -= uint64_t(t.width) * t.height * 4;
+        }
         t = Target{};
+    }
+
+    // SPEC 12.8: the drops on this surface's glass at the motion time, over what was drawn. Their cost
+    // is the motion's (motion.max_cost_ms): validation measures it with the rest of the motion.
+    void drawGlassDrops(Target& t, const Surface& sf, const MotionEffect& g, const MotionWind& wind, int64_t timeNs, double fade) {
+        const int64_t started = nowNs();
+        const GlassSurface glass = glassSurfaceOf(sf);
+        const GlassDropsFrame f = evaluateGlassDrops(g, wind, timeNs, glass);
+        counters.glassDrops += f.drops.size();
+        counters.glassDropsDropped += uint64_t(f.dropped);
+        counters.glassEvaluateMs += double(nowNs() - started) / 1e6;
+        if (f.drops.empty() || glass.widthMm <= 0 || glass.heightMm <= 0) return;
+        if (!t.copyFbo) {
+            glGenTextures(1, &t.copyTexture);
+            glBindTexture(GL_TEXTURE_2D, t.copyTexture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, t.width, t.height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glGenFramebuffers(1, &t.copyFbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, t.copyFbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.copyTexture, 0);
+            require(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, "cannot create the glass-drop copy of surface " + t.id);
+            surfaceBytes += uint64_t(t.width) * t.height * 4;
+            counters.ownedGpuBytes = surfaceBytes + sceneBytes();
+        }
+        // The surface as drawn: the drops read it (they never read what they write).
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, t.copyFbo);
+        glBlitFramebuffer(0, 0, t.width, t.height, 0, 0, t.width, t.height, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+        const double sx = t.width / glass.widthMm, sy = t.height / glass.heightMm, scale = 0.5 * (sx + sy);
+        std::vector<float> data;
+        data.reserve(f.drops.size() * 8);
+        for (const auto& d : f.drops) {
+            double fx = d.flow[0] * sx, fy = d.flow[1] * sy;
+            const double fl = std::hypot(fx, fy);
+            if (fl > 1e-9) fx /= fl, fy /= fl;
+            else fx = 0, fy = -1;
+            for (double v : {d.xMm * sx, d.yMm * sy, d.radiusMm * scale, d.stretch, fx, fy, d.alpha, 0.0}) data.push_back(float(v));
+        }
+        double ux = -glass.gravity[0] * sx, uy = -glass.gravity[1] * sy;
+        const double ul = std::hypot(ux, uy);
+        if (ul > 1e-6) ux /= ul, uy /= ul;
+        else ux = 0, uy = 1; // a level glass: towards the top of the picture
+        glBindBuffer(GL_ARRAY_BUFFER, glassVbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(data.size() * sizeof(float)), data.data(), GL_STREAM_DRAW);
+        glDisable(GL_DEPTH_TEST);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(glassProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, t.copyTexture);
+        glUniform1i(glassSource, 0);
+        glUniform2f(glassSize, float(t.width), float(t.height));
+        glUniform1f(glassDepth, float(kGlassDropVirtualDepthMm * scale));
+        glUniform2f(glassUp, float(ux), float(uy));
+        glUniform1f(glassFade, float(std::clamp(fade, 0.0, 1.0)));
+        glBindVertexArray(glassVao);
+        glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(f.drops.size()));
+        glBindVertexArray(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_BLEND);
     }
 
     // Waits for every in-flight cycle so no resource is freed or reused before its fence.
@@ -575,6 +721,8 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
     glDepthFunc(GL_LESS);
     const bool coverage = family.mode == RenderMode::coverage;
     const float clear = coverage ? 0.0f : 0.0070f; // linear for sRGB 0.08, the M3 background
+    p.counters.glassDrops = p.counters.glassDropsDropped = 0; // this cycle's
+    p.counters.glassEvaluateMs = 0;
     // The cycle's procedural motion, evaluated once for every surface (SPEC 12.7). Forced
     // displacement (validation) includes switched-off effects: the user may switch them on later.
     std::optional<MotionFrame> motion;
@@ -623,6 +771,10 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
             draw.width = t.width;
             draw.height = t.height;
             p.scene->draw(draw, float(family.fade), coverage);
+            // Raindrops on this surface's glass (SPEC 12.8): after the scene, fixed to the surface.
+            if (!coverage && motion)
+                if (const MotionEffect* glass = p.scene->scene().motion->glassDrops(); glass && glass->enabled)
+                    p.drawGlassDrops(t, sf, *glass, p.scene->scene().motion->wind, family.motionTimeNs, family.fade);
         } else if (!coverage) {
             glUseProgram(p.sceneProgram);
             glUniformMatrix4fv(p.viewProjectionLocation, 1, GL_FALSE, vp.data());

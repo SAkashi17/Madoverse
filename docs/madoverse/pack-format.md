@@ -130,23 +130,29 @@ v2のすべてに加えて：
 取込（`madoverse-import reconstruct --image`）は写真をv3で書く：各層 `layers/layerK.glb`（UV付き）とその画像プレート、
 空・水・植物のマスク（`layers/layerK_water.png`・`_foliage.png`、方向背景の空 `media/background_sky.png`）と `motion.json`。
 
-### 2.6 manifest v4（体験モード、2026-10-23、[modes.md](modes.md)）
+### 2.6 manifest v4（体験モード、SPEC 6.9、2026-10-23に2つへ改めた、[modes.md](modes.md)）
 
-v3のすべてに加えて、`experience`（v4では必須、v2・v3には書けない）：
+v3のすべてに加えて、`experience`（v4では必須、v2・v3には書けない）。モードはWindowに組み込みの2つだけ（`src/madoverse/mode.cpp`）：
 
 ```json
-"experience": {"mode": "peek", "overrides": {"inputs": ["head", "hand", "face"]}}
+"experience": {"mode": "window"}
+"experience": {"mode": "stereo", "game_file": "trick.json"}
 ```
 
 | キー | 内容 |
 |---|---|
-| `mode` | Windowに組み込みのモード（`src/madoverse/mode.cpp`）：`door`（どこでもドア）、`peek`（ミニチュア）、`surround`（まわり込み、2面以上）、`trick`（トリックアート） |
-| `overrides` | 軸の一部の上書き：`frame`（`window`・`box`）、`depth`（`far`・`near`・`mixed`）、`scale`（`life`・`miniature`）、`orientation`（`upright`・`gravity`）、`inputs`（`head`・`hand`・`face`、`head` は必須）、`surfaces`（`min`・`recommended`、1〜4）、`viewpoint_profile`（`far`・`near`・`exact`） |
+| `mode` | `window`（窓モード：1面、顔の追跡、CGの風景・取込のパック）か `stereo`（立体視モード：前・横・上の3面、スマートフォンのカメラを眼にする、浮島） |
+| `game_file` | 立体視モードだけ。トリックアートのゲームの定義（`trick.json`、SPEC 6.10、M15）。パックの中の相対パス。ゲームのない展示用なら省く |
 
-- `orientation` は `turn_with_lid` の既定になる（`upright` → false、`gravity` → true）。manifestに `turn_with_lid` があればそちらが勝つ。
-- `viewpoint_profile` は実行設定 `viewpoint_profiles` のどれを使うか。そのプロファイルの `eye_z_mode` は、manifestに `eye_z_mode` がないときの既定（形状からの判定より先）。
-- v2・v3のパックはモードを形から推定する：`turn_with_lid` がtrueで、`screen_clipped` か `grabbable` の部品があれば `peek`、それ以外は `door`。
-- 状態は `/api/v1/status` の `scene.experience`（`mode`・`source`：`pack`／`inferred`・`axes`・`surfaces_ok`）と `experience_modes`（組み込みの一覧）、
+- 窓モードのパックは、`turn_with_lid` を書かなければ蓋の角度で回さない（false。立てた窓から見るように地平線を眼の高さから数度下に置く）。
+  水平に作ったミニチュアは `"turn_with_lid": true` と書く（`madoverse-make-miniature` の island・space・aquarium）。
+- 立体視モードのパックは蓋の角度で回さず（`turn_with_lid: true` は拒否）、`eye_z_mode` を持たない（スマートフォンの位置をそのまま使う、SPEC 10.7）。
+- v2・v3のパックはすべて窓モード（`source: schema`）。v2・v3の `turn_with_lid` の既定はtrueのまま（今までどおりに見える）。
+- 2026-10-23の試作の値（`door`・`peek`・`surround`・`trick`）と `overrides` は拒否する（作り直す。配布したものはない）。
+- 視点の調整は実行設定 `viewpoint_profiles` のモードのid（`window`・`stereo`）。窓モードのプロファイルの `eye_z_mode` は、manifestに `eye_z_mode` がないときの既定
+  （形状からの判定より先、SPEC 10.6）。
+- ライブラリの一覧（`/api/v1/scenes`）とN・Pは、Windowの今のモードのパックだけを並べる（`?all=1` で全部）。別のモードのパックへの切替は409。
+- 状態は `/api/v1/status` の `experience`（今のモード、面の数、眼の出所、各モードを選べるかと理由）と `scene.experience`（パックのモード・`source`：`pack`／`schema`・`game_file`）、
   `madoverse-window --validate-pack` の `experience`・`turn_with_lid`。
 
 ## 3. `.mesh`（簡単なメッシュ）
@@ -268,11 +274,18 @@ JSON Schemaは [schemas/motion.schema.json](../../schemas/motion.schema.json)、
 | `particles` | `kind`（`birds`・`snow`・`rain`・`petals`・`fireflies`）、`depth_m`（[近, 遠]、0.5〜1000） | `count`（1〜500、6）、`path`（鳥は `soaring`・`gliding`、他は `falling`・`drifting`） | 眼の基準位置の周りの粒子（ビルボード）。不透明な層の後に描く |
 | `light_drift` | なし | `period_min`（1〜240、30）、`amplitude`（0〜0.2、0.05） | 全体の明るさ・色温度のゆっくりした変化（場面に1つまで） |
 | `video_patch` | `node`、`mask`、`asset_id`（動画）、`rect_px`（[x0, y0, x1, y1]、プレートの画素） | なし | 画像プレートの一部に部分動画をマスクで混ぜる（滝・焚き火など）。ノードに1つまで |
+| `glass_drops` | なし（`node` は持たない） | `intensity`（0〜1、0.5）、`size_mm`（[最小, 最大] の直径、0.2〜10、[0.5, 4]）、`max_drops`（面ごと、1〜2000、400）、`flow`（true）、`rain_link`（idの配列） | ガラスの雨粒（SPEC 12.8、窓モード、M13）。各面のガラスに付き、眼を動かしても動かない。粒の中に背後の景色が小さく逆さに映る。大きい粒は重力（Wの−Yを面に投影）の向きに流れ、途中の粒を取り込み、跡に小さな粒を残す（水平な面では流れない）。場面に1つまで |
 
 - 参照の規則（`checkPackContent`）：ノードと資産があること、変位する効果は画像の層（`sky_drift` は方向背景にも）、ノードあたり4効果まで、
   粒子は全体で500まで、マスクはプレートと同じ大きさ、`rect_px` はプレートの中。
 - 時刻に依存する値はCPUで倍精度で計算し、それぞれの周期（ノイズの格子は256単位）で巻き戻してからシェーダーへ渡す。100日以上動かしても精度が落ちない。
 - 変位の最大値（`amplitude_px`）は、取込の補完が手前の層の裏をその分だけ広く埋める量でもある（SPEC 6.5、T42）。
+- `glass_drops`（M13）：粒は `contentTimeNs`・種（風の `seed` と効果のidと面のid）・雨の強さだけで決まる（0.5秒の区間ごとに種から位置・大きさ・寿命・流れ方を決め、
+  状態を持たない）。雨の強さは `intensity` の0.55〜1倍で数分かけて変わり、`rain_link` に挙げた雨の粒子（`particles` の `rain`、強さに応じて間引く）と
+  `sound.json` の土台の音・点音源（強さに応じて小さくなる、最大−5.2 dB）と共有する。`rain_link` のidは `motion.json` の雨の粒子か `sound.json` の音でなければならない。
+  粒が `max_drops` を超えたら流れる粒・大きい粒を残して減らし、`/api/v1/status` の `glass_drops`（`drawn`・`dropped`・`strength`）に出す。
+  描画費用は動きの費用に含まれ、`--validate-pack` が雨の定常（動きの時刻10分）で測る。利用者のOn／Offは他の効果と同じ（ライブラリの `switches`）。
+  基準パック `rain_lab`（`madoverse-make-window-lab LIB rain_lab`）は motion_lab に雨の粒子・`glass_drops`・雨音を足したもの（T59）。
 
 ## 10. sound.json（SPEC 6.8、F56）
 

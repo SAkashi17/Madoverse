@@ -1,0 +1,97 @@
+# Madoverse M13 記録：窓モード
+
+2026-10-23、ブランチ `claude/m13-window-mode-d1b939`（`madoverse-phase1` の a4981b6 から）、macOS（MacBook Pro 14インチ、Apple M3）。
+SPEC v2.4 の19章 M13：体験モードを2つにする（6.9節）、ガラスの雨粒（6.7節・12.8節、F58）、CGの風景を増やす（F57）。
+設計の考え方と試作からの置き換えの一覧は [modes.md](modes.md) の4章。
+
+## 1. 作ったもの
+
+| 対象 | ファイル | 内容 |
+|---|---|---|
+| 2つのモード | `include/madoverse/mode.hpp`、`src/madoverse/mode.cpp` | `window`（窓モード：必須面1、眼は顔、視点の設定 `window`、ゲームなし）と `stereo`（立体視モード：必須面3、眼はスマートフォン、視点の設定 `stereo`、ゲームあり）。試作の4つのプリセットと7つの軸は削除 |
+| manifest v4 の `experience` | `src/madoverse/pack.cpp`、`schemas/manifest-v4.schema.json`、`pack-format.md` 2.6節 | `{"mode":"window"}` か `{"mode":"stereo","game_file":"trick.json"}`。試作の値（door・peek・surround・trick）と `overrides` は理由付きで拒否。v2・v3は窓モード（`source: schema`）。窓モードの `turn_with_lid` の既定はfalse、立体視モードは蓋で回さず `eye_z_mode` を持たない。ライブラリの一覧に各パックのモード |
+| 実行設定 | `src/madoverse/runtime.cpp`、`include/madoverse/runtime.hpp` | `viewpoint_profiles` のキーを `window`・`stereo` に（試作の `far`・`near`・`exact` は拒否）。`experience`（起動時のモード）、`experience_screens`（モードごとの面の設定、実行設定のファイルからの相対パス）、`phone`（SPEC 16.2の7つのキー、読んで検査するだけ）。立体視のプロファイルは `eye_z_mode`・`gain` を書けない |
+| モードの切替 | `src/madoverse/window_app.cpp`、`window_main.cpp`（`--experience`） | `POST /api/v1/experience`。選べるか（面の設定がある、面の数が足りる、立体視は `phone.enabled` と `phone.interface`）を確かめ、だめなら409と理由。選べれば、そのモードの最後の風景（なければ最初のパック、なければ基準シーン）への切替として準備し、暗転の中で面を入れ替え（新しい面の世代）、眼の出所を替える。顔のカメラは立体視モードの間閉じる。立体視モードの眼はM14まで立体視の面の基準眼（`phone_disconnected`）。視点の増幅と奥行き軸のモードは立体視モードで通さない |
+| ライブラリの絞り込み | 同上 | `/api/v1/scenes` とN・Pは今のモードのパックだけ（`?all=1` で全部）。別のモードのパックへの切替は409。最後の風景はモードごとに `window-state.json` の `last_scenes`（`last_scene` は窓モードのものを書き続ける） |
+| 状態 | 同上 | `/api/v1/status` の `experience`：`mode`・`title`・`surfaces_required`・`surfaces`・`surfaces_ok`・`screens`・`eye_source`・`eye_input`・`switching`・`pending`・`switches`・`last_error`・`phone`・`game`・`modes`（各モードの `available`・`reason_code`・`reason`）。`scene.experience` はパックのモード。試作の `experience_modes` は削除 |
+| ガラスの雨粒 | `include/madoverse/glass_drops.hpp`、`src/madoverse/glass_drops.cpp`、`src/madoverse/raster.cpp`、`src/madoverse/motion.cpp`、`schemas/motion.schema.json` | `motion.json` の `glass_drops`（`intensity`・`size_mm`・`max_drops`・`flow`・`rain_link`）。粒は `contentTimeNs`・種・雨の強さだけの関数（0.5秒の区間ごとに種から決め、状態を持たない）。面に固定、重力の向きに流れ（水平な面では流れない）、通り道の粒を取り込み、跡に小さな粒を残す。描画は各面の後処理：面の絵を写し取り、粒の中に屈折した景色を読む（縁60°の水の球冠、仮の奥行き40 mm）。`max_drops` を超えた分は減らして状態に出す。費用は動きの費用に含まれ、`--validate-pack` が雨の定常（10分）で測る |
+| 雨の連動 | `motion.cpp`（`rainStrength`・`rainLinkScale`）、`sound.cpp` | 雨の強さは `intensity` の0.55〜1倍で数分かけて変わる。`rain_link` の雨の粒子は強さに応じて間引き、音（土台・点音源）は強さに応じて小さくなる（最大−5.2 dB）。参照の検査（`rain_link` のidは雨の粒子か音） |
+| CGの風景 | `scenes/landscapes/rainy-valley/scene.frag`（CC0）、`madoverse-make-miniature --kind door-rain` | 雨の山里（水を張った田んぼと苗、杉の山、瓦屋根の集落、尾根の低い雲、田の上の霧、曇天）。手前は濡れた木の縁側の手すり・紫陽花・青もみじ。`motion.json`（雨の粒子260、雨粒、明るさのゆらぎ）と `sound.json`（雨の土台、`madoverse-make-sounds` の合成音CC0、`--sounds` でライブラリを選べる）を `rain_link` でつなぐ。これで door_fuji・door_sea・door_rain の3つ |
+| ミニチュアの生成 | `src/madoverse/miniature_main.cpp` | 全種類で `experience: window`。水平に作ったミニチュア（island・space・aquarium）は `"turn_with_lid": true` を書き、今までどおり蓋の角度で回る。door-* の題名から試作の名前（どこでもドア）を外した |
+| 基準パック | `madoverse-make-window-lab LIB rain_lab` | motion_lab に雨の粒子・`glass_drops`・雨音（`rain_link`）を足した `rain_lab`（T59、T56の再実行） |
+| アプリのメニュー | `src/madoverse/app_ui_macos.mm` | メニューバーとアプリの「操作」メニューに「モード」（窓モード・立体視モード）。今のモードに印、選べないモードは無効にして理由を下に添える。切替は `POST /api/v1/experience` を呼ぶだけ。モードが変わったら風景の一覧とライブラリの窓を読み直す（どちらもWindowが今のモードで絞る） |
+
+## 2. 試験と結果
+
+macOS（Apple M3、GPU描画。SPEC 0.5により実機の合格には数えない）。手で動かしたWindowは窓・カメラ・ブラウザを開かず、専用の `--library`・`XDG_STATE_HOME`、音は null／none。
+
+| 試験 | 中身 | 結果 |
+|---|---|---|
+| `./build/madoverse-pack-test`（217件） | 2つのモードの定義、v2・v3は窓モード、v4の `window`／`stereo`（`game_file`）、試作の値・`overrides`・未知のモード・窓の `game_file`・パックの外の `game_file`・立体視の `turn_with_lid` と `eye_z_mode` の拒否。実行設定の `experience`・`experience_screens`（相対パス）・`phone`（既定値と範囲）・`viewpoint_profiles`（`window`・`stereo`、試作の名前の拒否、立体視の `gain`・`eye_z_mode` の拒否）、書き戻しと読み直し。`glass_drops` の既定値・範囲・場面に1つ・`rain_link` の参照 | pass |
+| `./build/madoverse-scene-test`（T59、1498件の一部） | 同じ時刻・種・強さで同じ粒、粒は面ごとに別、立てた面では大きい粒が流れ残りは止まる、水平な面では流れず20秒後も同じ位置、大きな面では `max_drops` で切って数える、雨なしで粒なし、雨の強さが0.55〜1倍でゆっくり変わり `rain_link` の粒子が間引かれる、屈折の式（反転・対称・縁ほど強い）。GPU：同じ時刻で同じ画素、**粒の外の画素は変わらない**、**粒の中は屈折の式どおりの位置の景色**（縞の背景、照合した画素0件の誤り）、**別の眼から見ても粒の画素は同じ**（面に固定） | pass |
+| `./build/madoverse-sound-test`（902件の一部） | `rain_link` の雨音は雨の強さに従い（−14 dB＋20 log10(割合)、最も小さくて約−5 dB）、つながっていない音は変わらない。どこにもない `rain_link` を拒否 | pass |
+| `python3 tests/madoverse_modes_check.py`（3件） | 窓モードで起動、状態の `experience`（面1、顔、入力mouse、`modes` の立体視は `no_screens` で理由付き）、`experience_modes` がないこと。一覧とN・Pは窓モードのパックだけ（`?all=1` で全部）、立体視のパックへの切替は409。選べない立体視への切替は409（`no_screens`・`no_phone_settings`・`too_few_surfaces`）、同じモードは200、不正な本文は400。**Host・Origin・トークンのない要求は403**。立体視へ切り替えると3面（新しい面の世代）、そのモードの最初のパック、眼は立体視の面の基準眼、増幅なし、`phone_disconnected`、完全なFrameSet3面。窓へ戻ると1面、最後の風景（door_fuji）、窓の増幅。モードごとの最後の風景を覚え、起動時のモード（runtime `experience`）、選べない起動モードは窓モードと理由、`--experience` で選べないなら終了、別のモードのパックを `--scene` で指定すると終了。視点の設定はモードのプロファイル（`window`）、利用者の変更はプロファイルへ保存、`eye_z_mode` の上書きが勝つ、試作のプロファイル名で起動しない | pass |
+| `python3 tests/madoverse_motion_check.py`（6件、T56の再実行＋T59） | 型の一覧（`glass_drops` を含む）とスキーマ。`--validate-pack`：motion_lab・motion_loop・**rain_lab** でP15と8方向の変位、動きの費用が上限以内（GPUで判定）。プレビューと実表示の画素が1/255以内（**rain_lab の2面の雨粒を含む**）、1時間後のプレビューに雨粒。記録再生で各巡回の動きの時刻（よって雨粒）が一致。状態の `glass_drops`（描いた数、強さの範囲、指標）、**一時停止で止まる**、ライブラリの `switches` でOff | pass |
+| `python3 tests/madoverse_miniature_check.py`（4件） | 全種類 `experience: window`、ミニチュアは `turn_with_lid: true`、door-fuji・door-sea・**door-rain**（`motion.json` の雨の粒子と `glass_drops`、`rain_link`、`sound.json` の雨の土台、雨音の資産、来歴のCC0とSHA-256）、すべて `--validate-pack` に合格 | pass |
+| `make madoverse-test`（全体） | 上を含む全部（幾何・追跡・FrameSet・メディア・音声・音・パック・操作帯・描画・シーン・JSクライアント・Windowの各Python試験・取込・Studio・中継） | **pass**（終了0、10分49秒）。skip 3件は既存の条件：GPUが速く巡回が周期を超えない、YuNetモデル・深度モデルがこのworktreeにない（not_run） |
+
+## 3. 実行したコマンドと結果
+
+| コマンド | 結果 |
+|---|---|
+| `make -j8 all` | pass（33秒。警告はM13で触っていない `normalize.cpp` の既存の1件） |
+| `make madoverse-test` | pass（終了0、10分49秒。警告は既存の `normalize.cpp`・`madoverse_import_test.cpp` の2件） |
+| `./build/madoverse-window --validate-pack <rain_lab> --screens config/sample/madoverse/screens-l2.json` | pass。動きの費用（雨の定常） 0.67 ms／上限4 ms（Apple M3、`judged: true`、実機の受入ではない） |
+| `./build/madoverse-render-landscape --scene scenes/landscapes/rainy-valley ... --view-width 1920 --view-height 1080 --spp 4 --equirect-width 2048` → `madoverse-make-miniature --screens config/sample/madoverse/screens-mbp14-full.json --kind door-rain ...` → `--validate-pack` | pass（問題0件、被覆の穴・硬い端・裏面0、動きの費用0.86 ms） |
+
+`./build/madoverse-render-landscape --scene scenes/landscapes/rainy-valley --equirect-width 4096 --view-width 7680 --view-height 4320 --view-hfov 80 --view-turn 0,-3 --eye 0,14,0 --spp 8`（本番の大きさ、作業用の一時フォルダへ）：pass、3分13秒。
+
+`python3 tests/madoverse_studio_check.py` は固定のポートを使う。今回は他のセッションと重ならず1回で通った。
+
+### 3.1 madoverse-phase1（4e6b2fb、アプリのUI）の取り込み
+
+4e6b2fb（テーマ・操作帯・メニューバー・ライブラリと取込の窓・顔合わせの重ね・Home・奥行きのライブラリ・アイコン・`startup_alignment` の "on_request"）を
+このブランチにマージした。衝突は2つ：`app_ui_macos.mm`（4e6b2fb の新しいメニューの形を保ち、その上に「モード」を、メニューバーの項目と「操作」メニューの両方へ
+`modeMenuItem` として載せた）と `madoverse_pack_test.cpp`（M13の実行設定の試験と on_request の試験の両方を残し、試作のプロファイル名 `near` の行を `window` に）。
+ライブラリの窓は別のファイル（`library_window_macos.mm`）に移ったので、モードが変わった時の読み直しのために `MVLibraryController` に `refresh` の宣言を足した
+（`app_ui_shared_macos.h`）。`runtime.cpp`・`window_app.cpp` は自動で合わさり、on_request と M13 の設定が並ぶ（立体視モードでは眼が顔合わせの前に決まるので、R は窓モードに戻るまで待つ）。
+4e6b2fb の `library_window_macos.mm` は試作の `experience_mode`（peek・door）を読む箇所を残している（今のWindowは返さないので、種類は表現から決まる）。
+
+| コマンド | 結果 |
+|---|---|
+| `make -j8` | pass（48秒。警告は既存の `normalize.cpp` の1件） |
+| `make app` | pass（署名と検証まで） |
+| `make madoverse-test` | pass（終了0、9分29秒。`madoverse_icon_check.py` を含む。skip 3件は1章の表と同じ既存の条件） |
+
+## 4. ゲートと実機
+
+| ゲート・項目 | 判定 |
+|---|---|
+| window_mode_software_complete（F57・F58、F54のモード別の設定。T59、T56の再実行、モードの切替） | **pass**（ソフトウェア。GPUはApple M3、合成の素材） |
+| window_mode_validated（`window_1_macbook`：窓モードの描画と見え方、18.3節） | **not_run**：利用者の体験での確認を待つ |
+| 立体視モード（M14・M15） | 対象外（この段ではモードを選べて状態が出るまで。スマートフォンの待受・3面の配置・`trick.json`・浮島は別の依頼） |
+
+## 5. 残したこと・決めたこと
+
+- 利用者の雨粒の**強さ**の調整（SPEC 2.4「On／Offと強さを変えられる」）：On／Offはライブラリの `switches`（既存の要素の一覧）でできる。強さを変える操作と保存先は作っていない（後続）。
+- モードの切替は実行設定に保存しない（起動時のモードは `experience` のまま）。最後の風景はモードごとに覚える。
+- 雨の強さのゆらぎ（`intensity` の0.55〜1倍、約80秒の周期のノイズ）、雨粒の発生密度（0.8個/cm²×強さ、`max_drops` の1.5倍まで）、屈折の仮の奥行き40 mm は見え方を見て決めた初期値（[defaults.md](defaults.md)）。
+- door-* の題名から試作の「どこでもドア：」を外した（新しく作るパックだけ。利用者のライブラリのパックは変えない）。
+- 利用者のライブラリ（`local/mac-library`）はv2・v3のパックだけなので、移行なしで窓モードとして読める。実行設定（`local/mac-calibration/runtime-present.json`）に試作のプロファイル名はない。雨の山里（door_rain）は利用者の確認（2026-10-23）の後、下の手順で `local/mac-library/door_rain/1` に入れた（50 MB。風景は同じ引数で描いた本番の大きさの絵を `local/landscapes/` に置いて使った）。`--validate-pack`：pass（問題0件、被覆の穴・硬い端・裏面0、動きの費用0.46 ms）。いまインストールされているアプリ（a4981b6、M13の前）はv4の `window` と `glass_drops` を読めないので、M13を `madoverse-phase1` に入れてアプリを入れ直す（`make install-app`）まで、door_rain はライブラリに理由付きで並ぶだけで選べない。
+
+## 6. 利用者に頼む確認（window_1_macbook）
+
+雨の山里をライブラリに入れる（`local/mac-library` に書く。2026-10-23に利用者の確認の後に実行済み）：
+
+```sh
+make build/madoverse-render-landscape build/madoverse-make-miniature
+build/madoverse-render-landscape --scene scenes/landscapes/rainy-valley --out local/landscapes --name rain \
+    --equirect-width 4096 --view-width 7680 --view-height 4320 --view-hfov 80 --view-turn 0,-3 --eye 0,14,0 --spp 8
+build/madoverse-make-miniature --screens config/sample/madoverse/screens-mbp14-full.json --library local/mac-library \
+    --kind door-rain --far local/landscapes/rain_view_hfov80_7680x4320.png --far-hfov 80 --far-turn 0,-3 \
+    --sky local/landscapes/rain_equirect_4096x2048.png --horizon-drop 4 --landscape rainy-valley
+```
+
+確かめてほしいこと：窓モードで door_fuji・door_sea・door_rain を切り替えて、遠景が遠くに、手すりや植物が手前に見え、頭の動きで絵が滑らないか。
+雨の山里で、ガラスの雨粒が眼を動かしても画面に貼り付いて見えるか、粒の中に景色が逆さに映るか、大きな粒が流れ落ちるか、雨音と雨の強弱がそろっているか。
+メニューの「モード」で窓モードに印が付き、立体視モードが理由付きで選べないこと。数値の受入値（18.3節の「窓モードの描画」）は not_run のまま。

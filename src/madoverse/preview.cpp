@@ -206,7 +206,7 @@ int validatePack(const OfflineOptions& o) {
         out << std::setprecision(6) << "{\"pack_id\":" << jsonQuote(pack.id) << ",\"version\":\"" << pack.version
             << "\",\"representation\":" << jsonQuote(pack.representation) << ",\"depth_level\":" << jsonQuote(pack.depthLevel)
             << ",\"depth_window\":" << (pack.depthWindow() ? "true" : "false") << ",\"experience\":{\"mode\":" << jsonQuote(pack.experience.mode)
-            << ",\"source\":" << jsonQuote(pack.experience.source) << ",\"axes\":" << experienceAxesJson(pack.experience.axes)
+            << ",\"source\":" << jsonQuote(pack.experience.source) << ",\"game_file\":" << jsonQuote(pack.experience.gameFile)
             << "},\"turn_with_lid\":" << (pack.turnWithLid ? "true" : "false") << ",\"issues\":[";
         for (size_t i = 0; i < check.issues.size(); ++i) {
             const auto& is = check.issues[i];
@@ -286,6 +286,10 @@ int validatePack(const OfflineOptions& o) {
                     std::sort(ms.begin(), ms.end());
                     return ms[ms.size() / 2];
                 };
+                // Raindrops on the glass (SPEC 12.8) count too, measured once the rain has settled (the
+                // glass is nearly dry at time 0): the motion time 10 minutes on.
+                if (const MotionSpec m = loadMotion((fs::path(scene.pack.directory) / scene.pack.motionFile).string()); m.glassDrops())
+                    scene.timeNs = std::max<int64_t>(scene.timeNs, 600'000'000'000);
                 median(false); // warm up shader variants
                 const double without = median(true), with = median(false), cost = std::max(0.0, with - without);
                 const bool judged = !scene.renderer->softwareRenderer();

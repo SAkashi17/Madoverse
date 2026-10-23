@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>アプリアイコン</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;700;800;900&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+JP:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1760px; height: 1120px; box-sizing: border-box; padding: 64px 72px; background: #F4F4F2; color: #141414; font-family: 'Inter Tight', 'Noto Sans JP', sans-serif; display: flex; flex-direction: column; gap: 40px">
+  <div style="display: flex; align-items: flex-end; justify-content: space-between">
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #5E5E5A">App icon — 色収差のロゴ</span>
+      <h1 style="margin: 0; font-size: 72px; line-height: 0.9; font-weight: 800; letter-spacing: -0.045em">Madoverse.app</h1>
+    </div>
+    <p style="margin: 0; width: 560px; font-family: 'Noto Sans JP', sans-serif; font-size: 14px; line-height: 1.8; color: #3A3A37">淡い青灰の地に、右下からウルトラマリンの光。黒い極太のロゴに、赤と青のずれ。アイコンは16pxでも表示されるので、大きいサイズはロゴ、小さいサイズは「M」に描き分けます。</p>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px">
+    <sc-for list="{{variants}}" as="v" hint-placeholder-count="3">
+      <div style="display: flex; flex-direction: column; gap: 18px; align-items: flex-start">
+        <div style="position: relative; width: 420px; height: 420px; border-radius: 94px; overflow: hidden; background: #ECEEF5; box-shadow: 0 10px 28px rgba(16, 24, 110, 0.22), inset 0 0 0 2px rgba(20, 20, 20, 0.05)">
+          <div aria-hidden="true" style="position: absolute; left: 34%; top: 30%; width: 110%; height: 100%; border-radius: 50%; background: {{glow}}; opacity: 0.85; filter: blur(60px)"></div>
+          <div aria-hidden="true" style="position: absolute; left: 62%; top: 52%; width: 70%; height: 70%; border-radius: 50%; background: {{glowDeep}}; opacity: 0.55; filter: blur(50px)"></div>
+          <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: {{v.justify}}; padding: {{v.pad}}; box-sizing: border-box">
+            <span style="font-family: 'Inter Tight', sans-serif; font-weight: 900; font-size: {{v.fs}}; line-height: 0.84; letter-spacing: {{v.ls}}; color: #141414; white-space: pre-line; text-shadow: {{v.ca}}">{{v.text}}</span>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 18px; font-weight: 700">{{v.name}}</span>
+          <span style="font-family: 'Noto Sans JP', sans-serif; font-size: 13px; line-height: 1.7; color: #5E5E5A">{{v.note}}</span>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 16px; padding-top: 24px; border-top: 1px solid rgba(20, 20, 20, 0.08)">
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #5E5E5A">おすすめ — 128px以上はロゴ（A）、32px以下は「M」（C）。実際の大きさ</span>
+    <div style="display: flex; align-items: flex-end; gap: 36px">
+      <sc-for list="{{sizes}}" as="s" hint-placeholder-count="5">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 10px">
+          <div style="position: relative; width: {{s.px}}; height: {{s.px}}; border-radius: {{s.r}}; overflow: hidden; background: #ECEEF5; box-shadow: {{s.shadow}}">
+            <div aria-hidden="true" style="position: absolute; left: 34%; top: 30%; width: 110%; height: 100%; border-radius: 50%; background: {{glow}}; opacity: 0.85; filter: blur({{s.blur}})"></div>
+            <div style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center">
+              <span style="font-family: 'Inter Tight', sans-serif; font-weight: 900; font-size: {{s.fs}}; line-height: 1; letter-spacing: {{s.ls}}; color: #141414; text-shadow: {{s.ca}}">{{s.text}}</span>
+            </div>
+          </div>
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #5E5E5A">{{s.label}}</span>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"glow":{"editor":"color","default":"#7F86EC","options":["#7F86EC","#3B46E6","#1F2BE0"]},"aberration":{"editor":"range","default":1,"min":0,"max":2,"step":0.1},"$preview":{"width":1760,"height":1120}}'>
+function ca(fs, k) {
+  var dx = fs * 0.022 * k, dy = fs * 0.01 * k;
+  return dx.toFixed(1) + 'px ' + dy.toFixed(1) + 'px 0 rgba(255, 45, 111, 0.8), ' + (-dx).toFixed(1) + 'px ' + (-dy * 0.6).toFixed(1) + 'px 0 rgba(0, 170, 255, 0.8)';
+}
+class Component extends DCLogic {
+  renderVals() {
+    var k = this.props.aberration ?? 1;
+    var glow = this.props.glow ?? '#7F86EC';
+    var V = [
+      { name: 'A. ロゴ1行（おすすめ・大きいサイズ）', note: '添付の雰囲気そのまま。Dock・Launchpad・Finderの大きい表示で使う。', text: 'Madoverse', fs: 76, ls: '-0.06em', justify: 'center', pad: '0' },
+      { name: 'B. 2行', note: '文字が大きく、64pxでも読める。ロゴの形は少し崩れる。', text: 'Mado\nverse', fs: 132, ls: '-0.06em', justify: 'flex-start', pad: '0 0 0 44px' },
+      { name: 'C. M（小さいサイズ）', note: '16・32pxのFinderの一覧やメニュー用。色収差がいちばん効く。', text: 'M', fs: 290, ls: '-0.04em', justify: 'center', pad: '0' }
+    ];
+    var S = [
+      { label: '256', n: 256, v: 0 }, { label: '128', n: 128, v: 0 }, { label: '64', n: 64, v: 0 }, { label: '32', n: 32, v: 2 }, { label: '16', n: 16, v: 2 }
+    ];
+    return {
+      glow: glow,
+      glowDeep: '#3B46E6',
+      variants: V.map(function (v) { return Object.assign({}, v, { fs: v.fs + 'px', ca: ca(v.fs, k) }); }),
+      sizes: S.map(function (s) {
+        var v = V[s.v];
+        var fs = v.fs * s.n / 420;
+        return { label: s.label + 'px', px: s.n + 'px', r: (s.n * 0.225).toFixed(1) + 'px', blur: (s.n * 0.14).toFixed(1) + 'px', fs: fs.toFixed(1) + 'px', ls: v.ls, text: v.text,
+          ca: ca(Math.max(fs, 10), k), shadow: '0 ' + (s.n * 0.02).toFixed(1) + 'px ' + (s.n * 0.06).toFixed(1) + 'px rgba(16, 24, 110, 0.22)' };
+      })
+    };
+  }
+}
+</script>
+</body>
+</html>

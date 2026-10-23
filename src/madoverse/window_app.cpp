@@ -136,6 +136,9 @@ struct SceneRequest {
     enum Kind { builtin, library, path, video } kind = builtin;
     std::string packId, directory, videoPath, audioPath;
     uint64_t version = 0, id = 0;
+    // The experience mode it is shown in (SPEC 6.9) and that mode's screens file. A mode other than the
+    // current one makes the change a mode switch: the screens and the eye's source change in the black.
+    std::string experience, screensPath;
 };
 
 // A scene ready to commit: everything loaded, checked and decoded up to its first pictures.
@@ -146,6 +149,7 @@ struct Incoming {
     std::shared_ptr<PlaybackSession> playback;         // may be null
     std::vector<PackIssue> warnings;
     ZModeChoice zChoice{ZAxisMode::tracked, "builtin"}; // SPEC 10.6, decided while preparing
+    std::optional<Screens> screens;                    // a mode switch: the new mode's screens (checked while preparing)
 };
 
 } // namespace
@@ -182,7 +186,10 @@ struct WindowApp::Impl {
     std::mutex cameraPtrMutex;
     std::thread cameraSupervisor;
     std::atomic<bool> stopCameraSupervisor{false};
-    std::string cameraState = "off", cameraLastError;       // off | running | reconnecting (cameraPtrMutex)
+    std::string cameraState = "off", cameraLastError;       // off | running | reconnecting | paused (cameraPtrMutex)
+    // The face camera is closed while the stereo mode runs (SPEC 10.7: load and privacy); the supervisor
+    // closes it and opens it again when the window mode returns.
+    std::atomic<bool> cameraPaused{false};
     uint64_t cameraLosses = 0, cameraReconnects = 0, cameraAttempts = 0;
     // Short notices for the windows (SPEC 14.1): shown for a few seconds in every frame set.
     std::mutex noticeMutex;
@@ -196,7 +203,8 @@ struct WindowApp::Impl {
     std::string encoderCpusText, sessionToken, libraryDir;
     // Library thumbnails for the app's library window, made on first request (thumbnails.hpp).
     std::mutex thumbnailMutex;
-    std::unique_ptr<Thumbnailer> thumbnailer;
+    std::shared_ptr<Thumbnailer> thumbnailer;
+    std::string thumbnailScreens; // the screens file it draws through (a mode switch makes another)
     static std::string cpuText(const std::vector<int>& cpus) {
         std::string out;
         for (size_t i = 0; i < cpus.size(); ++i) out += (i ? "," : "") + std::to_string(cpus[i]);
@@ -264,9 +272,20 @@ struct WindowApp::Impl {
 #endif
     std::shared_ptr<const PreparedScene> activeScene;  // null: foundation_lab
     ZModeChoice sceneZ{ZAxisMode::tracked, "builtin"}; // the active scene's depth-axis mode (render thread)
-    // The active pack's viewpoint profile (docs/madoverse/modes.md; "" for the built-in lab: "viewpoint"
-    // alone). Written by the render thread under sceneMutex, with activePack.
-    std::string activeProfile;
+    // ---- experience modes (SPEC 2.4, 6.9) --------------------------------------------------------
+    // The current mode and its screens file; its viewpoint profile is the mode's id. Written by the
+    // render thread under sceneMutex (a switch commits with its first scene, in the black).
+    std::string experienceMode = "window", screensPathNow;
+    std::string activeProfile = "window";
+    uint64_t modeSwitches = 0;
+    std::string lastModeError;                          // sceneMutex
+    struct ModeCheck {
+        bool available = false;
+        std::string code, reason;                       // why not (code for programs, reason for people)
+        int surfaces = 0;
+    };
+    std::mutex modeCheckMutex;
+    std::map<std::string, std::pair<int64_t, ModeCheck>> modeChecks; // by mode: checked at, result (2 s)
     std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
     SceneRequest activeRequest;
     uint64_t sceneCommits = 0, contentEpochBase = 0, lastContentEpoch = 1;
@@ -342,7 +361,23 @@ struct WindowApp::Impl {
     void loadConfiguration() {
         runtime = loadRuntimeConfig(options.runtimePath);
         if (options.port >= 0) runtime.port = options.port;
-        screens = loadScreens(options.screensPath);
+        // The mode at start (SPEC 2.4): --experience, else runtime experience. One that is not available
+        // falls back to the window mode with the reason in the status, unless it was asked for explicitly.
+        experienceMode = !options.experience.empty() ? options.experience : runtime.experience;
+        if (!isExperienceMode(experienceMode)) throw std::runtime_error("--experience must be window or stereo");
+        if (experienceMode != "window") {
+            const ModeCheck m = checkMode(experienceMode);
+            if (!m.available) {
+                if (!options.experience.empty()) throw std::runtime_error("the " + experienceMode + " mode is not available: " + m.code);
+                lastModeError = "startup experience " + experienceMode + " not available (" + m.code + "): the window mode";
+                experienceMode = "window";
+            }
+        }
+        if (experienceMode == "stereo" && options.mode == "replay")
+            throw std::runtime_error("a replay of the stereo mode needs the phone's poses (M14)");
+        activeProfile = experienceMode;
+        screensPathNow = screensPathFor(experienceMode);
+        screens = loadScreens(screensPathNow);
         manualVolume = screens.hasObservationVolume
                            ? screens.observationVolume
                            : EyeBox{screens.layout.referenceEye - Vec3{0.2, 0.15, 0.3}, screens.layout.referenceEye + Vec3{0.2, 0.15, 0.3}};
@@ -383,17 +418,83 @@ struct WindowApp::Impl {
         knownSurfaces.clear();
         for (const auto& s : screens.layout.surfaces) knownSurfaces.insert(s.id);
         screensForChecks = screens;
-        surfaceCount.store(int(screens.layout.surfaces.size()));
+        surfaceCount.store(enabledSurfaces(screens));
     }
 
-    // SPEC 10.6: the runtime setting wins over the scene; auto follows the scene.
-    ZAxisMode effectiveZMode() const { return runtime.eyeZMode == "auto" ? sceneZ.mode : zAxisModeFromString(runtime.eyeZMode); }
+    static int enabledSurfaces(const Screens& s) {
+        return int(std::count_if(s.layout.surfaces.begin(), s.layout.surfaces.end(), [](const portal::Surface& f) { return f.enabled; }));
+    }
 
-    static std::string profileOf(const PackManifest* pack) { return pack ? pack->experience.axes.viewpointProfile : std::string(); }
-    // The eye_z_mode of the pack's profile, when it names one: the mode's default (chooseZMode).
-    std::optional<ZAxisMode> modeZDefault(const PackManifest* pack) const {
-        if (!pack) return std::nullopt;
-        const std::string z = runtime.viewpointFor(profileOf(pack)).eyeZMode;
+    // ---- experience modes ------------------------------------------------------------------------
+    // A mode's screens file: runtime experience_screens, else (window mode) --screens; empty: none.
+    std::string screensPathFor(const std::string& mode) const {
+        const auto it = runtime.experienceScreens.find(mode);
+        if (it != runtime.experienceScreens.end()) return runtimeRelativePath(options.runtimePath, it->second);
+        return mode == "window" ? options.screensPath : std::string();
+    }
+
+    // Whether a mode can be chosen (SPEC 14.1: enough surfaces; the stereo mode also needs the phone's
+    // connection settings). Reads the mode's screens file.
+    ModeCheck checkMode(const std::string& mode) const {
+        ModeCheck c;
+        const ExperienceMode* def = findExperienceMode(mode);
+        if (!def) return {false, "unknown_mode", "そのモードはありません", 0};
+        const std::string path = screensPathFor(mode);
+        if (path.empty()) return {false, "no_screens", def->title + "の面の設定がありません（実行設定 experience_screens." + mode + "）", 0};
+        try {
+            c.surfaces = enabledSurfaces(loadScreens(path));
+        } catch (const std::exception& e) {
+            return {false, "screens_unreadable", def->title + "の面の設定を読めません：" + std::string(e.what()), 0};
+        }
+        if (c.surfaces < def->requiredSurfaces) {
+            c.code = "too_few_surfaces";
+            c.reason = "面が足りません（" + def->title + "は" + std::to_string(def->requiredSurfaces) + "面、設定は" + std::to_string(c.surfaces) + "面）";
+            return c;
+        }
+        if (mode == "stereo" && !runtime.phone.configured()) {
+            c.code = "no_phone_settings";
+            c.reason = "スマートフォンの接続の設定がありません（実行設定 phone.enabled と phone.interface）";
+            return c;
+        }
+        c.available = true;
+        return c;
+    }
+
+    // checkMode, at most every 2 s per mode (the status is rebuilt every 100 ms).
+    ModeCheck cachedModeCheck(const std::string& mode) {
+        const int64_t now = nowNs();
+        {
+            std::lock_guard<std::mutex> lock(modeCheckMutex);
+            const auto it = modeChecks.find(mode);
+            if (it != modeChecks.end() && now - it->second.first < 2'000'000'000) return it->second.second;
+        }
+        ModeCheck c = checkMode(mode);
+        std::lock_guard<std::mutex> lock(modeCheckMutex);
+        modeChecks[mode] = {now, c};
+        return c;
+    }
+
+    std::string currentMode() const {
+        std::lock_guard<std::mutex> lock(sceneMutex);
+        return experienceMode;
+    }
+    std::string currentScreensPath() const {
+        std::lock_guard<std::mutex> lock(sceneMutex);
+        return screensPathNow;
+    }
+
+    // SPEC 10.6: the runtime setting wins over the scene; auto follows the scene. The stereo mode uses
+    // the eye as it is (SPEC 10.7).
+    ZAxisMode effectiveZMode() const {
+        if (experienceMode == "stereo") return ZAxisMode::tracked;
+        return runtime.eyeZMode == "auto" ? sceneZ.mode : zAxisModeFromString(runtime.eyeZMode);
+    }
+
+    // The eye_z_mode of a mode's profile, when it names one: the mode's default for a pack (chooseZMode).
+    // The built-in lab has none (tracked).
+    std::optional<ZAxisMode> modeZDefault(const PackManifest* pack, const std::string& mode) const {
+        if (!pack || mode == "stereo") return std::nullopt;
+        const std::string z = runtime.viewpointFor(mode).eyeZMode;
         return z == "auto" ? std::nullopt : std::optional<ZAxisMode>(zAxisModeFromString(z));
     }
     // The user's change (POST /api/v1/viewpoint) of one key: "viewpoint", and the profile when it sets the key.
@@ -411,7 +512,7 @@ struct WindowApp::Impl {
         config.tracking = trackingConfig;
         config.zMode = effectiveZMode();
         config.eyeZRefM = viewerZRef;
-        config.gain = vp.viewpointGain;
+        config.gain = experienceMode == "stereo" ? std::array<double, 3>{1, 1, 1} : vp.viewpointGain; // SPEC 10.7
         config.edgeDim = vp.edgeDim;
         if (trackingRange) config.trackingRange = trackingRange->box;
         config.extrapolationCapNs = int64_t(std::llround(vp.renderTimeExtrapolationMs * 1e6));
@@ -538,6 +639,14 @@ struct WindowApp::Impl {
             o.onPreview = [this](const cv::Mat& bgr) { composeAlignmentInset(bgr); };
         }
         cameraOptions = o;
+        if (cameraPaused.load()) { // started in the stereo mode: the supervisor opens it in the window mode
+            {
+                std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                cameraState = "paused";
+            }
+            startCameraSupervisor();
+            return;
+        }
         try {
             auto tracker = std::make_unique<portal::CameraTracker>(o);
             tracker->start();
@@ -576,11 +685,23 @@ struct WindowApp::Impl {
             int64_t lastAttempt = 0;
             while (!stopCameraSupervisor) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                if (cameraPaused.load()) {
+                    std::unique_ptr<portal::CameraTracker> closing;
+                    {
+                        std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                        closing = std::move(camera);
+                        cameraState = "paused";
+                    }
+                    if (closing) closing->stop();
+                    lastAttempt = 0; // open at once when the window mode returns
+                    continue;
+                }
                 bool down = false;
                 {
                     std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                    if (cameraState == "paused") cameraState = "reconnecting"; // the window mode again: open it
                     down = !camera || camera->failed();
-                    if (down && cameraState == "running") {
+                    if (down && cameraState == "running") { // a loss (not a pause)
                         cameraState = "reconnecting";
                         cameraLastError = camera ? camera->metrics().diagnostic : "camera stopped";
                         ++cameraLosses;
@@ -591,15 +712,17 @@ struct WindowApp::Impl {
                 if (!down || now - lastAttempt < 3'000'000'000) continue;
                 lastAttempt = now;
                 std::unique_ptr<portal::CameraTracker> old;
+                portal::CameraTrackerOptions openWith;
                 {
                     std::lock_guard<std::mutex> lock(cameraPtrMutex);
                     old = std::move(camera);
                     ++cameraAttempts;
+                    openWith = cameraOptions; // the reference eye follows the mode's screens
                 }
                 if (old) old->stop();
                 old.reset();
                 try {
-                    auto tracker = std::make_unique<portal::CameraTracker>(cameraOptions);
+                    auto tracker = std::make_unique<portal::CameraTracker>(openWith);
                     tracker->start();
                     std::lock_guard<std::mutex> lock(cameraPtrMutex);
                     camera = std::move(tracker);
@@ -640,12 +763,19 @@ struct WindowApp::Impl {
     std::unique_ptr<Incoming> prepareIncoming(const SceneRequest& request) {
         auto in = std::make_unique<Incoming>();
         in->request = request;
-        if (request.kind == SceneRequest::builtin) return in;
         Screens checkScreens;
         {
             std::lock_guard<std::mutex> lock(shared);
             checkScreens = screensForChecks;
         }
+        // A mode switch (SPEC 6.9): the new mode's screens, read and checked here, applied in the black.
+        if (!request.experience.empty() && request.experience != currentMode()) {
+            const ModeCheck m = checkMode(request.experience);
+            if (!m.available) throw std::runtime_error("the " + request.experience + " mode is not available: " + m.code);
+            in->screens = loadScreens(request.screensPath);
+            checkScreens = *in->screens;
+        }
+        if (request.kind == SceneRequest::builtin) return in;
         if (request.kind == SceneRequest::video) {
             PlaybackOptions o = mediaOptions();
             if (!request.videoPath.empty()) o.videos.push_back({"video", request.videoPath});
@@ -666,6 +796,8 @@ struct WindowApp::Impl {
         auto pack = std::make_shared<PackManifest>(loadPackManifest(dir));
         if (request.kind == SceneRequest::library && (pack->id != request.packId || pack->version != request.version))
             throw std::runtime_error("manifest id/version differ from the library entry");
+        if (!request.experience.empty() && pack->experience.mode != request.experience)
+            throw std::runtime_error("pack " + pack->id + " is for the " + pack->experience.mode + " mode, not the " + request.experience + " mode");
         if (request.kind == SceneRequest::library) pack->switches = readPackSwitches(std::filesystem::path(dir).parent_path().string());
         const PackCheck check = checkPackContent(*pack, &checkScreens);
         std::string errors;
@@ -740,11 +872,13 @@ struct WindowApp::Impl {
                 try {
                     result = prepareIncoming(request);
                     Screens checkScreens;
-                    {
+                    if (result->screens) checkScreens = *result->screens;
+                    else {
                         std::lock_guard<std::mutex> lock(shared);
                         checkScreens = screensForChecks;
                     }
-                    result->zChoice = chooseZMode(result->pack.get(), result->scene.get(), checkScreens, modeZDefault(result->pack.get()));
+                    const std::string mode = request.experience.empty() ? currentMode() : request.experience;
+                    result->zChoice = chooseZMode(result->pack.get(), result->scene.get(), checkScreens, modeZDefault(result->pack.get(), mode));
                 } catch (const std::exception& e) {
                     failure = e.what();
                 }
@@ -754,7 +888,10 @@ struct WindowApp::Impl {
                     preparing = false;
                     if (!failure.empty()) {
                         lastActivationError = failure; // the current scene stays (SPEC 11.4, 14.5)
-                        notify("風景を開けませんでした。今の風景を続けます（理由はコントロールに出ます）");
+                        const bool modeSwitch = !request.experience.empty() && request.experience != experienceMode;
+                        if (modeSwitch) lastModeError = failure;
+                        notify(modeSwitch ? "モードを切り替えられませんでした。今のモードを続けます（理由はコントロールに出ます）"
+                                          : "風景を開けませんでした。今の風景を続けます（理由はコントロールに出ます）");
                         pendingDescription.clear();
                     } else if (requested) {
                         dropped = std::move(result); // a newer request arrived meanwhile: prepare that one
@@ -834,6 +971,7 @@ struct WindowApp::Impl {
 
     uint64_t request(SceneRequest r) {
         std::lock_guard<std::mutex> lock(sceneMutex);
+        if (r.experience.empty()) r.experience = experienceMode; // shown in the current mode
         r.id = nextRequestId++;
         pendingDescription = r.kind == SceneRequest::builtin ? "foundation_lab" : r.packId + "@" + std::to_string(r.version);
         requested = r;
@@ -857,6 +995,28 @@ struct WindowApp::Impl {
 
     void commit(int64_t now) {
         collect(true); // publish what is in flight before the old scene's resources go
+        bool modeChanged = false;
+        if (incoming->screens) {
+            // A mode switch (SPEC 6.9): the new mode's surfaces, in the black, before its first scene.
+            try {
+                applyScreens(*incoming->screens);
+            } catch (const std::exception& e) {
+                // The surfaces stay as they were: so do the mode and the scene.
+                {
+                    std::lock_guard<std::mutex> lock(sceneMutex);
+                    lastModeError = lastActivationError = e.what();
+                    pendingDescription.clear();
+                }
+                notify("モードを切り替えられませんでした。今のモードを続けます（理由はコントロールに出ます）");
+                renderer->abortScene();
+                retire(std::move(incoming));
+                if (auto p = activePlayback()) p->setAudioTransition(1, fadeNs() / 1e6);
+                phase = fadeNs() > 0 ? Phase::fadingIn : Phase::idle;
+                phaseStartNs = now;
+                return;
+            }
+            modeChanged = true;
+        }
         renderer->commitScene();
         std::shared_ptr<PlaybackSession> old;
         bool profileChanged = false;
@@ -868,11 +1028,27 @@ struct WindowApp::Impl {
             activeScene = incoming->scene;
             activeRequest = incoming->request;
             activeWarnings = incoming->warnings;
-            profileChanged = profileOf(activePack.get()) != activeProfile;
-            activeProfile = profileOf(activePack.get());
+            if (modeChanged) {
+                experienceMode = incoming->request.experience;
+                screensPathNow = incoming->request.screensPath;
+                ++modeSwitches;
+                lastModeError.clear();
+            }
+            profileChanged = activeProfile != experienceMode;
+            activeProfile = experienceMode;
             ++sceneCommits;
             pendingDescription.clear();
             lastActivationError.clear();
+        }
+        if (modeChanged) {
+            // The eye's source (SPEC 6.9, 10.7): the face camera closes in the stereo mode and opens again
+            // in the window mode, with the reference eye of the mode's screens.
+            {
+                std::lock_guard<std::mutex> lock(cameraPtrMutex);
+                cameraOptions.referenceEye = screens.layout.referenceEye;
+            }
+            cameraPaused = experienceMode == "stereo";
+            notify(findExperienceMode(experienceMode)->title + "にしました");
         }
         retire(std::move(old));
         contentEpochBase = lastContentEpoch; // the next scene's epochs continue after the last one used
@@ -880,11 +1056,11 @@ struct WindowApp::Impl {
         provider->setMaterialVolumes(activePack ? std::vector<EyeBox>{activePack->supportedEyeVolume} : std::vector<EyeBox>{});
         // The new scene's depth-axis mode: at once while the picture is black, else over 0.5 s.
         sceneZ = incoming->zChoice;
-        if (profileChanged) makeProvider(); // another mode's viewpoint settings (filters start again)
+        if (profileChanged || modeChanged) makeProvider(); // another mode's viewpoint settings and surfaces (filters start again)
         provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
         if (playback) playback->setAudioTransition(0, 0);
         if (playback) playback->setAudioTransition(1, fadeNs() / 1e6);
-        if (incoming->request.kind == SceneRequest::library) saveLastScene(incoming->request);
+        if (incoming->request.kind == SceneRequest::library) saveLastScene(incoming->request, experienceMode);
         incoming.reset();
         phase = fadeNs() > 0 ? Phase::fadingIn : Phase::idle;
         phaseStartNs = now;
@@ -961,20 +1137,88 @@ struct WindowApp::Impl {
         runtime.sceneTransition = saveFade;
     }
 
-    void saveLastScene(const SceneRequest& r) {
+    // The last library scene of each mode (SPEC 6.9: switching back shows it again). "last_scene" stays the
+    // window mode's, as before the modes.
+    static std::map<std::string, std::pair<std::string, uint64_t>> readLastScenes() {
+        std::map<std::string, std::pair<std::string, uint64_t>> out;
         try {
+            const Json state = Json::parse(readFile(stateFilePath()));
+            auto entry = [](const Json* e) -> std::optional<std::pair<std::string, uint64_t>> {
+                if (!e || !e->isObject()) return std::nullopt;
+                const Json* id = e->find("pack_id");
+                const Json* v = e->find("version");
+                if (!id || !id->isString() || !v || !v->isNumber()) return std::nullopt;
+                return std::make_pair(id->string(), uint64_t(v->number()));
+            };
+            if (const auto last = entry(state.find("last_scene"))) out["window"] = *last;
+            if (const Json* by = state.find("last_scenes"); by && by->isObject())
+                for (const auto& [mode, e] : by->members())
+                    if (const auto last = entry(&e); last && isExperienceMode(mode)) out[mode] = *last;
+        } catch (const std::exception&) {
+            // nothing remembered yet
+        }
+        return out;
+    }
+
+    void saveLastScene(const SceneRequest& r, const std::string& mode) {
+        try {
+            auto scenes = readLastScenes();
+            scenes[mode] = {r.packId, r.version};
+            auto entry = [](const std::pair<std::string, uint64_t>& e) {
+                return "{\"pack_id\":" + jsonQuote(e.first) + ",\"version\":" + std::to_string(e.second) + "}";
+            };
+            std::string text = "{\"schema_version\":1";
+            if (scenes.count("window")) text += ",\"last_scene\":" + entry(scenes["window"]);
+            text += ",\"last_scenes\":{";
+            bool first = true;
+            for (const auto& [m, e] : scenes) {
+                text += (first ? "" : ",") + jsonQuote(m) + ":" + entry(e);
+                first = false;
+            }
+            text += "}}\n";
             const std::filesystem::path path = stateFilePath();
             std::filesystem::create_directories(path.parent_path());
-            portal::writeFileAtomically(path.string(), "{\"schema_version\":1,\"last_scene\":{\"pack_id\":" + jsonQuote(r.packId) +
-                                                           ",\"version\":" + std::to_string(r.version) + "}}\n");
+            portal::writeFileAtomically(path.string(), text);
         } catch (const std::exception&) {
             // Remembering the last scene is a convenience; failing to write it changes nothing shown.
         }
     }
 
+    // The library's usable packs of a mode, in the library's order (SPEC 6.9).
+    std::vector<LibraryEntry> usableScenes(const std::string& mode) const {
+        std::vector<LibraryEntry> usable;
+        for (auto& e : scanLibrary(libraryDir))
+            if (e.problem.empty() && e.experience == mode) usable.push_back(std::move(e));
+        return usable;
+    }
+
+    // What a mode shows when switched to: its last scene, else its first usable pack, else the lab.
+    SceneRequest firstSceneOf(const std::string& mode) {
+        SceneRequest r;
+        r.experience = mode;
+        r.screensPath = screensPathFor(mode);
+        r.packId = "foundation_lab";
+        const auto last = readLastScenes();
+        std::optional<LibraryEntry> entry;
+        if (const auto it = last.find(mode); it != last.end())
+            if (auto e = findLibraryPack(libraryDir, it->second.first, it->second.second); e && e->problem.empty() && e->experience == mode) entry = e;
+        if (!entry) {
+            auto usable = usableScenes(mode);
+            if (!usable.empty()) entry = usable.front();
+        }
+        if (entry) {
+            r.kind = SceneRequest::library;
+            r.packId = entry->packId;
+            r.version = entry->version;
+            r.directory = entry->directory;
+        }
+        return r;
+    }
+
     std::optional<SceneRequest> startupRequest(std::string& note) {
         SceneRequest r;
         if (!options.videoPath.empty() || !options.audioPath.empty()) {
+            if (experienceMode != "window") throw std::runtime_error("--video and --audio are shown in the window mode");
             r.kind = SceneRequest::video;
             r.videoPath = options.videoPath;
             r.audioPath = options.audioPath;
@@ -985,6 +1229,8 @@ struct WindowApp::Impl {
             r.kind = SceneRequest::path;
             r.directory = options.packDir;
             r.packId = std::filesystem::path(options.packDir).filename().string();
+            const std::string mode = loadPackManifest(options.packDir).experience.mode;
+            if (mode != experienceMode) throw std::runtime_error("pack " + options.packDir + " is for the " + mode + " mode (--experience " + mode + ")");
             return r;
         }
         std::string id = options.scene;
@@ -993,16 +1239,11 @@ struct WindowApp::Impl {
         if (!explicitScene) {
             if (runtime.startupScene == "none") return std::nullopt;
             if (runtime.startupScene == "last_used") {
-                try {
-                    const Json state = Json::parse(readFile(stateFilePath()));
-                    const Json* last = state.find("last_scene");
-                    if (last && last->isObject()) {
-                        id = last->find("pack_id")->string();
-                        version = uint64_t(last->find("version")->number());
-                    }
-                } catch (const std::exception&) {
-                    return std::nullopt; // nothing remembered yet
-                }
+                const auto last = readLastScenes();
+                const auto it = last.find(experienceMode); // the mode's own last scene
+                if (it == last.end()) return std::nullopt;  // nothing remembered yet
+                id = it->second.first;
+                version = it->second.second;
             } else id = runtime.startupScene;
         }
         if (id.empty()) return std::nullopt;
@@ -1012,8 +1253,10 @@ struct WindowApp::Impl {
         }
         if (id == "foundation_lab") return std::nullopt;
         const auto entry = findLibraryPack(libraryDir, id, version);
-        if (!entry || !entry->problem.empty()) {
-            const std::string why = !entry ? "not in the library " + libraryDir : entry->problem;
+        if (!entry || !entry->problem.empty() || entry->experience != experienceMode) {
+            const std::string why = !entry                  ? "not in the library " + libraryDir
+                                    : !entry->problem.empty() ? entry->problem
+                                                              : "a pack of the " + entry->experience + " mode (--experience " + entry->experience + ")";
             if (explicitScene) throw std::runtime_error("scene " + id + ": " + why);
             note = "startup scene " + id + " skipped: " + why;
             return std::nullopt;
@@ -1097,7 +1340,7 @@ struct WindowApp::Impl {
             if (change->gain) {
                 std::lock_guard<std::mutex> lock(sceneMutex); // the HTTP thread reads the profiles
                 setViewpointKey(runtime, activeProfile, "gain", [&](ViewpointSettings& v) { v.viewpointGain = *change->gain; });
-                provider->setGain(*change->gain);
+                if (experienceMode != "stereo") provider->setGain(*change->gain); // SPEC 10.7: no gain in the stereo mode
             }
             if (change->edgeDim) {
                 std::lock_guard<std::mutex> lock(sceneMutex);
@@ -1109,6 +1352,16 @@ struct WindowApp::Impl {
             const int64_t elapsed = now - startedNs;
             while (replayIndex + 1 < replay.size() && replay[replayIndex + 1].renderNs - replay.front().renderNs <= elapsed) ++replayIndex;
             return replay[replayIndex]; // exactly the logged render eye (SPEC 17.3)
+        }
+        if (experienceMode == "stereo") {
+            // The stereo mode's eye is the phone camera (SPEC 10.7), whose connection is M14: until a
+            // phone is connected every surface is drawn from the stereo screens' reference eye.
+            if (options.mode == "camera") {
+                std::lock_guard<std::mutex> lock(cameraMutex);
+                cameraQueue.clear();
+            }
+            provider->setManualEye(screens.layout.referenceEye, EyeSource::reference, now, true);
+            return provider->frame(now);
         }
         if (!trackingEnabled.load()) {
             // Tracking off: everyone sees the common reference eye; inputs are dropped (SPEC 14.1).
@@ -1254,7 +1507,7 @@ struct WindowApp::Impl {
     // render eye moves to the tracked eye over 0.8 s. R starts it again.
     RenderEye alignedEye(RenderEye r, int64_t now) {
         constexpr int64_t kHoldNs = 1'000'000'000, kBlendNs = 800'000'000;
-        if (!alignStarted || gAlignRestart.exchange(false)) {
+        if (alignmentStartsNow(runtime.startupAlignmentOnRequest, alignStarted, gAlignRestart.exchange(false))) {
             alignStarted = true;
             alignPhase = AlignPhase::aligning;
             alignHeldNs = 0;
@@ -1538,19 +1791,32 @@ struct WindowApp::Impl {
         }
     }
 
+    // New surfaces at a cycle boundary (SPEC 9: the reload; 6.9: a mode switch): the renderer's targets,
+    // the generation, the manual eye's range. Throws (nothing changed) when the renderer refuses them.
+    void applyScreens(Screens next) {
+        const uint64_t generation = surfaceSetGeneration + 1;
+        renderer->configure(next, generation);
+        publisher->setCurrentGeneration(generation);
+        screens = std::move(next);
+        surfaceSetGeneration = generation;
+        ++layoutGeneration;
+        manualVolume = screens.hasObservationVolume
+                           ? screens.observationVolume
+                           : EyeBox{screens.layout.referenceEye - Vec3{0.2, 0.15, 0.3}, screens.layout.referenceEye + Vec3{0.2, 0.15, 0.3}};
+        rememberSurfaces();
+        lastSnapshotNs = 0;
+    }
+
     void reload() {
         try {
-            Screens next = loadScreens(options.screensPath);
-            const uint64_t generation = surfaceSetGeneration + 1;
-            renderer->configure(next, generation);
-            publisher->setCurrentGeneration(generation);
-            screens = std::move(next);
-            surfaceSetGeneration = generation;
-            ++layoutGeneration;
-            if (screens.hasObservationVolume) manualVolume = screens.observationVolume;
-            if (sceneZ.source == "geometry") sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens, modeZDefault(activePack.get()));
+            applyScreens(loadScreens(screensPathNow));
+            if (sceneZ.source == "geometry")
+                sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens, modeZDefault(activePack.get(), experienceMode));
             makeProvider();
-            rememberSurfaces();
+            {
+                std::lock_guard<std::mutex> lock(modeCheckMutex);
+                modeChecks.clear(); // the screens files may have changed
+            }
             ++reloadsOk;
             lastReloadError.clear();
             lastSnapshotNs = 0;
@@ -1602,11 +1868,10 @@ struct WindowApp::Impl {
             << ",\"representation\":" << jsonQuote(p ? p->representation : "foundation") << ",\"depth_level\":" << jsonQuote(p ? p->depthLevel : "")
             // F14: a planar video or a panorama is shown, but never counted as a depth window.
             << ",\"depth_window\":" << (p && p->depthWindow() ? "true" : "false") << ",\"origin\":" << jsonQuote(p ? p->origin : "authored");
-        // The experience mode (docs/madoverse/modes.md); surfaces_ok: enough surfaces for it.
+        // The mode the pack is for (SPEC 6.9; the Window's own mode is the status's "experience").
         if (p)
             out << ",\"experience\":{\"mode\":" << jsonQuote(p->experience.mode) << ",\"source\":" << jsonQuote(p->experience.source)
-                << ",\"axes\":" << experienceAxesJson(p->experience.axes) << ",\"surfaces_ok\":"
-                << (surfaceCount.load() >= p->experience.axes.minSurfaces ? "true" : "false") << '}';
+                << ",\"game_file\":" << jsonQuote(p->experience.gameFile) << '}';
         else out << ",\"experience\":null";
         if (p) {
             // The user's On/Off from library.json, applied over the pack (SPEC 5.9).
@@ -1638,6 +1903,52 @@ struct WindowApp::Impl {
         return out.str();
     }
 
+    // SPEC 2.4, 6.9, 14.1: the current mode, whether its surfaces are there, where its eye comes from,
+    // and every mode with whether it can be chosen (the app's menu shows the reason when it cannot).
+    std::string experienceJson() {
+        std::string mode, pending, error;
+        uint64_t switches = 0;
+        bool switching = false;
+        {
+            std::lock_guard<std::mutex> lock(sceneMutex);
+            mode = experienceMode;
+            switches = modeSwitches;
+            error = lastModeError;
+            const std::string target = incoming ? incoming->request.experience : ready ? ready->request.experience : requested ? requested->experience : "";
+            if (!target.empty() && target != mode) {
+                pending = target;
+                switching = true;
+            }
+        }
+        const ExperienceMode& def = *findExperienceMode(mode);
+        const int surfaces = surfaceCount.load();
+        const std::string input = options.mode == "replay" ? "replay" : mode == "stereo" ? "reference" : !trackingEnabled.load() ? "reference" : options.mode;
+        std::ostringstream out;
+        out << "{\"mode\":" << jsonQuote(mode) << ",\"title\":" << jsonQuote(def.title) << ",\"surfaces_required\":" << def.requiredSurfaces
+            << ",\"surfaces\":" << surfaces << ",\"surfaces_ok\":" << (surfaces >= def.requiredSurfaces ? "true" : "false")
+            << ",\"screens\":" << jsonQuote(screensPathNow) << ",\"eye_source\":" << jsonQuote(def.eyeSource) << ",\"eye_input\":" << jsonQuote(input)
+            << ",\"switching\":" << (switching ? "true" : "false") << ",\"pending\":" << jsonQuote(pending) << ",\"switches\":" << switches
+            << ",\"last_error\":" << jsonQuote(error);
+        // The phone (SPEC 13.6) and the game (6.10) are M14 and M15: no listener yet, so never connected.
+        if (mode == "stereo")
+            out << ",\"phone\":{\"state\":\"phone_disconnected\",\"configured\":" << (runtime.phone.configured() ? "true" : "false")
+                << ",\"listening\":false,\"interface\":" << jsonQuote(runtime.phone.interface) << ",\"port\":" << runtime.phone.port
+                << "},\"game\":{\"state\":\"not_started\"}";
+        else out << ",\"phone\":null,\"game\":null";
+        out << ",\"modes\":[";
+        bool first = true;
+        for (const auto& m : builtinExperienceModes()) {
+            const ModeCheck c = cachedModeCheck(m.id);
+            std::string json = experienceModeJson(m);
+            json.pop_back();
+            out << (first ? "" : ",") << json << ",\"current\":" << (m.id == mode ? "true" : "false") << ",\"available\":" << (c.available ? "true" : "false")
+                << ",\"reason_code\":" << jsonQuote(c.code) << ",\"reason\":" << jsonQuote(c.reason) << ",\"surfaces\":" << c.surfaces << '}';
+            first = false;
+        }
+        out << "]}";
+        return out.str();
+    }
+
     // SPEC 6.3, 10.5: the material's range, the installation's range and the camera's measured
     // tracking range together (null: nothing declares one, or they do not overlap).
     std::string effectiveEyeboxJson() const {
@@ -1666,8 +1977,8 @@ struct WindowApp::Impl {
             vp = runtime.viewpointFor(profile);
         }
         const auto session = activePlayback();
-        out << "{\"app\":\"madoverse-window\",\"version\":\"0.8.0-m8\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
-            << ",\"experience_modes\":" << experienceModesJson()
+        out << "{\"app\":\"madoverse-window\",\"version\":\"0.13.0-m13\",\"phase\":1,\"mode\":" << jsonQuote(options.mode)
+            << ",\"experience\":" << experienceJson()
             << ",\"server_epoch\":" << jsonQuote(publisher->epoch()) << ",\"latest_frame_set_id\":" << big(latest ? latest->header.number : 0)
             << ",\"eye\":{\"state\":" << jsonQuote(lastEye.state) << ",\"source\":" << jsonQuote(toString(lastEye.source))
             << ",\"selection\":" << jsonQuote(lastEye.selection) << ",\"render_eye_world_m\":" << vec(lastEye.renderEyeWorldM)
@@ -1721,6 +2032,22 @@ struct WindowApp::Impl {
             }
         }
         out << "],\"scene\":" << scene << ",\"library\":{\"dir\":" << jsonQuote(libraryDir) << '}';
+        {
+            // Raindrops on the glass (SPEC 12.8): the last cycle's drops over all surfaces, those left out
+            // over max_drops, and the rain's strength now (shared with the linked rain and its sound).
+            std::shared_ptr<const PreparedScene> sc;
+            {
+                std::lock_guard<std::mutex> lock(sceneMutex);
+                sc = activeScene;
+            }
+            const MotionEffect* g = sc && sc->motion ? sc->motion->glassDrops() : nullptr;
+            if (g)
+                out << ",\"glass_drops\":{\"id\":" << jsonQuote(g->id) << ",\"enabled\":" << (g->enabled ? "true" : "false") << ",\"intensity\":" << g->intensity
+                    << ",\"strength\":" << rainStrength(*g, sc->motion->wind, double(lastMedia.loopIndex * (playback ? playback->durationNs() : 0) + lastMedia.contentTimeNs) * 1e-9)
+                    << ",\"max_drops\":" << g->maxDrops << ",\"drawn\":" << rendererCounters.glassDrops << ",\"dropped\":" << rendererCounters.glassDropsDropped
+                    << ",\"reduced\":" << (rendererCounters.glassDropsDropped > 0 ? "true" : "false") << '}';
+            else out << ",\"glass_drops\":null";
+        }
         if (studio) {
             const RelayStats rs = studio->stats();
             out << ",\"studio\":{\"available\":" << (studio->available() ? "true" : "false") << ",\"port\":" << studio->port()
@@ -1738,7 +2065,9 @@ struct WindowApp::Impl {
             << ",\"control_url\":\"/control\"";
         {
             std::lock_guard<std::mutex> lock(alignMutex);
-            out << ",\"alignment\":{\"enabled\":" << (runtime.startupAlignment ? "true" : "false") << ",\"active\":" << (alignView.active ? "true" : "false")
+            out << ",\"alignment\":{\"enabled\":" << (runtime.startupAlignment ? "true" : "false")
+                << ",\"start\":" << (!runtime.startupAlignment ? "\"off\"" : runtime.startupAlignmentOnRequest ? "\"on_request\"" : "\"startup\"")
+                << ",\"active\":" << (alignView.active ? "true" : "false")
                 << ",\"face\":" << (alignView.face ? "true" : "false") << ",\"aligned\":" << (alignView.aligned ? "true" : "false")
                 << ",\"progress\":" << alignView.progress << ",\"offset_mm\":[" << alignView.offset.x * 1e3 << ',' << alignView.offset.y * 1e3 << ','
                 << alignView.offset.z * 1e3 << "]}";
@@ -1796,7 +2125,9 @@ struct WindowApp::Impl {
             << ",\"owned_gpu_bytes\":" << rendererCounters.ownedGpuBytes
             << ",\"max_owned_gpu_bytes\":" << runtime.maxOwnedGpuBytes << ",\"encoder_cpus\":" << jsonQuote(encoderCpusText)
             << ",\"video_uploads\":" << rendererCounters.videoUploads << ",\"last_upload_ms\":" << rendererCounters.lastUploadMs
-            << ",\"scene_gpu_bytes\":" << rendererCounters.sceneGpuBytes << "},\"publisher\":" << publisher->metricsJson();
+            << ",\"scene_gpu_bytes\":" << rendererCounters.sceneGpuBytes << ",\"glass_drops\":" << rendererCounters.glassDrops
+            << ",\"glass_drops_dropped\":" << rendererCounters.glassDropsDropped << ",\"glass_evaluate_ms\":" << rendererCounters.glassEvaluateMs
+            << "},\"publisher\":" << publisher->metricsJson();
         if (const auto session = activePlayback()) {
             // Decoded, newly shown, rendered and published rates are different things (SPEC 11.2, 17.4).
             const PlaybackCounters c = session->counters();
@@ -1816,23 +2147,29 @@ struct WindowApp::Impl {
         return out.str();
     }
 
-    std::string scenesJson() {
+    // The library of the current mode (SPEC 6.9): its packs, the built-in lab, and packs that cannot be
+    // read (listed with the reason in every mode). ?all=1: every mode's packs (the Studio's library view).
+    std::string scenesJson(bool all) {
         std::ostringstream out;
         const auto entries = scanLibrary(libraryDir);
-        std::string activeId;
+        std::string activeId, mode;
         uint64_t activeVersion = 0;
         {
             std::lock_guard<std::mutex> lock(sceneMutex);
             activeId = activePack ? activePack->id : "foundation_lab";
             activeVersion = activePack ? activePack->version : 1;
+            mode = experienceMode;
         }
-        out << "{\"library_dir\":" << jsonQuote(libraryDir) << ",\"current\":{\"pack_id\":" << jsonQuote(activeId) << ",\"version\":" << big(activeVersion)
+        out << "{\"library_dir\":" << jsonQuote(libraryDir) << ",\"experience\":" << jsonQuote(mode) << ",\"current\":{\"pack_id\":" << jsonQuote(activeId)
+            << ",\"version\":" << big(activeVersion)
             << "},\"scenes\":[{\"pack_id\":\"foundation_lab\",\"version\":\"1\",\"title\":\"foundation_lab\",\"representation\":\"foundation\","
-               "\"depth_level\":\"\",\"depth_window\":false,\"origin\":\"authored\",\"builtin\":true,\"favorite\":false,\"tags\":[],\"problem\":\"\","
-               "\"active\":"
+               "\"depth_level\":\"\",\"depth_window\":false,\"origin\":\"authored\",\"experience\":\"\",\"builtin\":true,\"favorite\":false,\"tags\":[],"
+               "\"problem\":\"\",\"active\":"
             << (activeId == "foundation_lab" ? "true" : "false") << '}';
         for (const auto& e : entries) {
+            if (!all && e.problem.empty() && e.experience != mode) continue;
             out << ",{\"pack_id\":" << jsonQuote(e.packId) << ",\"version\":" << big(e.version) << ",\"title\":" << jsonQuote(e.title)
+                << ",\"experience\":" << jsonQuote(e.experience)
                 << ",\"representation\":" << jsonQuote(e.representation) << ",\"depth_level\":" << jsonQuote(e.depthLevel)
                 << ",\"depth_window\":" << (e.depthLevel == "D2" || e.depthLevel == "D3" ? "true" : "false") << ",\"origin\":" << jsonQuote(e.origin)
                 << ",\"builtin\":false,\"favorite\":" << (e.favourite ? "true" : "false") << ",\"tags\":[";
@@ -1950,11 +2287,9 @@ struct WindowApp::Impl {
         return {204, "application/json", "", {}};
     }
 
-    // The library's usable scenes in order; the one step away from the active scene (wrapping).
+    // The current mode's usable scenes in order; the one step away from the active scene (wrapping).
     void stepScene(int step) {
-        std::vector<LibraryEntry> usable;
-        for (const auto& e : scanLibrary(libraryDir))
-            if (e.problem.empty()) usable.push_back(e);
+        const std::vector<LibraryEntry> usable = usableScenes(currentMode());
         if (usable.empty()) return;
         std::string activeId;
         {
@@ -1999,6 +2334,9 @@ struct WindowApp::Impl {
             const auto entry = findLibraryPack(libraryDir, id, version);
             if (!entry) return error(404, "no pack " + id + (version ? " version " + std::to_string(version) : "") + " in the library");
             if (!entry->problem.empty()) return error(422, entry->problem);
+            // SPEC 6.9: a pack of the other mode is refused; switch the mode first (POST /api/v1/experience).
+            if (const std::string mode = currentMode(); entry->experience != mode)
+                return error(409, "pack " + id + " is for the " + entry->experience + " mode; the current mode is " + mode);
             req.kind = SceneRequest::library;
             req.packId = entry->packId;
             req.version = entry->version;
@@ -2007,6 +2345,37 @@ struct WindowApp::Impl {
         req.packId = req.kind == SceneRequest::builtin ? "foundation_lab" : req.packId;
         const uint64_t requestId = request(req);
         return json(202, "{\"request_id\":" + big(requestId) + ",\"pack_id\":" + jsonQuote(req.packId) + ",\"version\":" + big(req.version) + "}");
+    }
+
+    // POST /api/v1/experience {"mode": "window"|"stereo"} (SPEC 2.4, 6.9, 14.1): switches the mode in the
+    // black, showing that mode's last scene (else its first pack, else the lab). 409 with the reason when
+    // the mode cannot be chosen; 200 when it is the current mode already.
+    HttpResponse handleExperience(const HttpRequest& r) {
+        if (options.mode == "replay") return error(409, "the mode follows the recording during a replay");
+        std::string mode;
+        try {
+            const Json body = Json::parse(r.body);
+            const Json* m = body.isObject() ? body.find("mode") : nullptr;
+            if (!m || !m->isString() || body.members().size() != 1) return error(400, "{\"mode\": \"window\"|\"stereo\"} required");
+            mode = m->string();
+        } catch (const std::exception& e) {
+            return error(400, e.what());
+        }
+        if (!isExperienceMode(mode)) return error(400, "mode must be window or stereo");
+        if (mode == currentMode()) return json(200, "{\"mode\":" + jsonQuote(mode) + ",\"changed\":false}");
+        const ModeCheck c = checkMode(mode);
+        {
+            std::lock_guard<std::mutex> lock(modeCheckMutex);
+            modeChecks[mode] = {nowNs(), c};
+        }
+        if (!c.available)
+            return json(409, "{\"error\":" + jsonQuote("the " + mode + " mode is not available") + ",\"reason_code\":" + jsonQuote(c.code) +
+                                 ",\"reason\":" + jsonQuote(c.reason) + "}");
+        const SceneRequest req = firstSceneOf(mode);
+        const uint64_t requestId = request(req);
+        lastSnapshotNs = 0;
+        return json(202, "{\"request_id\":" + big(requestId) + ",\"mode\":" + jsonQuote(mode) + ",\"pack_id\":" + jsonQuote(req.packId) +
+                             ",\"version\":" + big(req.version) + "}");
     }
 
     // GET /api/v1/scenes/thumbnail?pack_id=ID&version=N: a small JPEG of a library pack (the app's
@@ -2025,13 +2394,22 @@ struct WindowApp::Impl {
         const auto entry = findLibraryPack(libraryDir, id->second, version);
         if (!entry) return error(404, "no pack " + id->second + " in the library");
         if (!entry->problem.empty()) return error(422, entry->problem);
-        Thumbnailer* t = nullptr;
+        std::shared_ptr<Thumbnailer> t;
         {
+            // Drawn through the current mode's screens (a copy: the render thread replaces them on a switch).
+            const std::string path = currentScreensPath();
+            Screens current;
+            {
+                std::lock_guard<std::mutex> lock(shared);
+                current = screensForChecks;
+            }
             std::lock_guard<std::mutex> lock(thumbnailMutex);
-            if (!thumbnailer)
-                thumbnailer = std::make_unique<Thumbnailer>(currentExecutable(), options.screensPath, options.runtimePath, screens.layout.referenceEye,
-                                                            screens.anchorSurfaceId, thumbnailCacheDir());
-            t = thumbnailer.get();
+            if (!thumbnailer || thumbnailScreens != path) {
+                thumbnailer = std::make_shared<Thumbnailer>(currentExecutable(), path, options.runtimePath, current.layout.referenceEye,
+                                                            current.anchorSurfaceId, thumbnailCacheDir());
+                thumbnailScreens = path;
+            }
+            t = thumbnailer;
         }
         const Thumbnailer::Result got = t->get(entry->packId, entry->version, entry->directory);
         if (got.state == Thumbnailer::Result::ready) return {200, "image/jpeg", got.jpeg, {{"Cache-Control", "no-store"}}};
@@ -2126,7 +2504,7 @@ struct WindowApp::Impl {
             std::lock_guard<std::mutex> lock(shared);
             return json(200, rendererJson);
         }
-        if (path == "/api/v1/scenes" && r.method == "GET") return json(200, scenesJson());
+        if (path == "/api/v1/scenes" && r.method == "GET") return json(200, scenesJson(r.params.count("all") && r.params.at("all") == "1"));
         if (path == "/api/v1/scenes/thumbnail" && r.method == "GET") return handleThumbnail(r);
         if (path == "/api/v1/scenes/step" && r.method == "POST") {
             // The next (+1) or previous (-1) usable scene of the library, as N / P on the display.
@@ -2158,6 +2536,7 @@ struct WindowApp::Impl {
             return {204, "application/json", "", {}};
         }
         if (path == "/api/v1/scenes/activate" && r.method == "POST") return handleActivate(r);
+        if (path == "/api/v1/experience" && r.method == "POST") return handleExperience(r);
         if (path == "/api/v1/eye" && r.method == "POST") {
             if (options.mode != "mouse") return error(409, "mouse input is only accepted in mouse mode");
             try {
@@ -2269,6 +2648,7 @@ struct WindowApp::Impl {
             std::filesystem::create_directories(options.outputDir);
             manifests.open(std::filesystem::path(options.outputDir) / "manifests.jsonl");
         }
+        cameraPaused = experienceMode == "stereo"; // the face camera is not used in the stereo mode (SPEC 10.7)
         if (options.mode == "camera") startCamera();
         lastEye = provider->last();
         startBackground();

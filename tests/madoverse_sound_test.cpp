@@ -471,6 +471,44 @@ void rules() {
 
 } // namespace
 
+// A rain bed linked to the glass drops (glass_drops rain_link, SPEC 12.8, T59): it follows the rain's
+// strength (at the intensity: its own gain; as the rain eases, quieter by 20 log10 of the share);
+// an unlinked bed does not. The check of the pack refuses a rain_link nobody has.
+void rainLink() {
+    SoundSpec spec;
+    SoundBed rain, hum;
+    rain.id = "rain_bed", rain.assetId = "rain", rain.gainDb = -14;
+    hum.id = "hum", hum.assetId = "hum", hum.gainDb = -20;
+    spec.beds = {rain, hum};
+    auto motion = std::make_shared<const MotionSpec>(parseMotion(R"({"schema_version":1,"wind":{"seed":3,"gust_strength":0},"effects":[
+        {"id":"drops","type":"glass_drops","intensity":0.7,"rain_link":["rain_bed"]}]})"));
+    const SoundScene scene(spec, {{"rain", tone(300, 3, 0.3)}, {"hum", tone(220, 3, 0.3)}}, motion, {0, 0, 0}, SoundView{});
+    double quietest = 0;
+    for (double t = 0; t < 2000; t += 13) {
+        const double share = rainStrength(*motion->glassDrops(), motion->wind, t) / 0.7;
+        expect(std::abs(scene.bedGainDb(0, t) - (-14 + 20 * std::log10(share))) < 1e-9 && scene.bedGainDb(1, t) == -20,
+               "T59 the linked rain bed follows the rain's strength, the other bed does not");
+        quietest = std::min(quietest, scene.bedGainDb(0, t) + 14);
+    }
+    expect(quietest < -1 && quietest > -5.3, "T59 the rain bed eases with the rain (" + std::to_string(quietest) + " dB)");
+    PackManifest pack;
+    for (const char* id : {"rain", "hum"}) {
+        PackAsset a;
+        a.id = id, a.kind = "audio", a.path = std::string(id) + ".wav";
+        pack.assets.push_back(a);
+    }
+    checkSoundReferences(spec, pack, motion.get());
+    auto unknown = std::make_shared<const MotionSpec>(parseMotion(R"({"schema_version":1,"effects":[
+        {"id":"drops","type":"glass_drops","rain_link":["thunder"]}]})"));
+    bool refused = false;
+    try {
+        checkSoundReferences(spec, pack, unknown.get());
+    } catch (const std::exception& e) {
+        refused = std::string(e.what()).find("rain_link thunder") != std::string::npos;
+    }
+    expect(refused, "T59 a rain_link that is neither in motion.json nor in sound.json is refused");
+}
+
 int main() {
     const fs::path work = fs::temp_directory_path() / ("madoverse-sound-test-" + std::to_string(::getpid()));
     try {
@@ -481,6 +519,7 @@ int main() {
         bedsAndGusts();
         linkedParticles();
         noClicks();
+        rainLink();
         library(work);
         rules();
         fs::remove_all(work);
@@ -488,6 +527,6 @@ int main() {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n(work directory kept: " << work << ")\n";
         return 1;
     }
-    std::cout << "madoverse sound: " << checks << " checks passed (sound.json, T58 schedule/placement/beds/gusts/links/no clicks, library, T57 rules)\n";
+    std::cout << "madoverse sound: " << checks << " checks passed (sound.json, T58 schedule/placement/beds/gusts/links/no clicks, T59 rain link, library, T57 rules)\n";
     return 0;
 }

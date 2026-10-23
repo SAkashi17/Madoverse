@@ -435,6 +435,25 @@ void manifestV3() {
     badMotion("\"seed\":1729", "\"seed\":1.5", "integer", "integer seed");
     badMotion("\"rect_px\":[10,10,90,60]", "\"rect_px\":[90,10,10,60]", "empty rectangle", "patch rectangle");
     expectFailure([&] { parseMotion(R"({"schema_version":2,"effects":[]})"); }, "must be 1", "T56 motion schema version");
+    // glass_drops (SPEC 6.7, 12.8; T59): no node, its defaults, its limits, one a scene.
+    const MotionSpec rain = parseMotion(R"({"schema_version":1,"effects":[{"id":"drops","type":"glass_drops"}]})");
+    const MotionEffect& gd = *rain.glassDrops();
+    expect(gd.intensity == 0.5 && gd.sizeMm == std::array<double, 2>{0.5, 4} && gd.maxDrops == 400 && gd.flow && gd.rainLink.empty() && gd.node.empty() &&
+               maxDisplacementPx(gd) == 0,
+           "T59 glass_drops: the defaults (SPEC 6.7)");
+    auto badGlass = [&](const std::string& keys, const std::string& fragment, const std::string& what) {
+        expectFailure([&] { parseMotion(R"({"schema_version":1,"effects":[{"id":"drops","type":"glass_drops")" + keys + "}]}"); }, fragment, "T59 " + what);
+    };
+    badGlass(R"(,"intensity":1.5)", "must be in", "intensity 0..1");
+    badGlass(R"(,"size_mm":[4,1])", "must not exceed", "size order");
+    badGlass(R"(,"size_mm":[0.5,20])", "must be in", "size limit");
+    badGlass(R"(,"max_drops":0)", "must be in", "at least one drop");
+    badGlass(R"(,"max_drops":10.5)", "integer", "an integer max_drops");
+    badGlass(R"(,"node":"far")", "unknown key", "no node: the drops are on the glass");
+    badGlass(R"(,"rain_link":"rain")", "expected an array", "rain_link is a list");
+    badGlass(R"(,"rain_link":["rain","rain"])", "twice", "an id once");
+    expectFailure([&] { parseMotion(R"({"schema_version":1,"effects":[{"id":"a","type":"glass_drops"},{"id":"b","type":"glass_drops"}]})"); },
+                  "one glass_drops per scene", "T59 one glass_drops a scene");
 
     // References against a pack.
     PackManifest pack;
@@ -457,6 +476,14 @@ void manifestV3() {
            "a partial video is a video");
     badRef(R"({"id":"x1","type":"cloud_shadow","node":"far"},{"id":"x2","type":"cloud_shadow","node":"far"},{"id":"x3","type":"cloud_shadow","node":"far"})",
            "more than 4 effects", "at most four effects on a node");
+    badRef(R"({"id":"x","type":"glass_drops","rain_link":["gulls"]})", "not a rain particles effect", "rain_link links rain");
+    badRef(R"({"id":"x","type":"glass_drops","rain_link":["thunder"]})", "neither in motion.json nor in sound.json", "rain_link names something");
+    {
+        std::string t = all;
+        t.replace(t.rfind("]}"), 2, R"(,{"id":"rain","type":"particles","kind":"rain","count":50,"depth_m":[2,8]},{"id":"x","type":"glass_drops","rain_link":["rain"]}]})");
+        checkMotionReferences(parseMotion(t), pack);
+        ++checks;
+    }
 
     // Evaluation: a function of time, wind and seed only, small numbers at any time, bounded displacement.
     const Vec3 origin{0, 0, 0.8};
@@ -501,78 +528,124 @@ void manifestV3() {
 
 } // namespace
 
-// Experience modes (docs/madoverse/modes.md): manifest v4 "experience", the inference for v2/v3, and
-// the runtime viewpoint_profiles.
+// Experience modes (SPEC 6.9, 16.2; docs/madoverse/modes.md): the two built-in modes, manifest v4
+// "experience" (v2/v3 are window-mode packs), and the runtime's experience, experience_screens, phone
+// and viewpoint_profiles.
 void experienceModes() {
     const auto& modes = builtinExperienceModes();
-    expect(modes.size() == 4 && modes[0].id == "door" && modes[1].id == "peek" && modes[2].id == "surround" && modes[3].id == "trick",
-           "modes: door, peek, surround and trick are built in");
-    for (const auto& m : modes) expect(isViewpointProfile(m.axes.viewpointProfile) && m.axes.inputs.front() == "head", "modes: " + m.id + " is complete");
-    expect(findExperienceMode("surround")->axes.minSurfaces == 2, "modes: surround needs two surfaces");
+    expect(modes.size() == 2 && modes[0].id == "window" && modes[1].id == "stereo", "modes: window and stereo are built in, nothing else");
+    expect(findExperienceMode("window")->requiredSurfaces == 1 && findExperienceMode("window")->eyeSource == "face" && !findExperienceMode("window")->game,
+           "modes: the window mode has one surface, the face, no game");
+    expect(findExperienceMode("stereo")->requiredSurfaces == 3 && findExperienceMode("stereo")->eyeSource == "phone" && findExperienceMode("stereo")->game,
+           "modes: the stereo mode has three surfaces, the phone, the game");
+    for (const auto& m : modes) expect(m.viewpointProfile == m.id && Json::parse(experienceModeJson(m)).find("id")->string() == m.id, "modes: " + m.id + " is complete");
+    expect(!findExperienceMode("door") && !isExperienceMode("peek"), "modes: the prototype's presets are gone");
 
     const PackManifest v2 = parsePackManifest(manifest(), "");
-    expect(v2.experience.mode == "door" && v2.experience.source == "inferred" && v2.turnWithLid, "modes: a v2 pack is inferred as door");
-    expect(inferPackExperience(true, true, false).mode == "peek" && inferPackExperience(true, false, true).mode == "peek",
-           "modes: a clipped box or a grabbable part is peek");
-    expect(inferPackExperience(false, true, true).mode == "door", "modes: a pack not turned with the lid is door");
+    expect(v2.experience.mode == "window" && v2.experience.source == "schema" && v2.turnWithLid, "modes: a v2 pack is a window-mode pack (turned as before)");
+    const PackManifest v3 = parsePackManifest(manifest({{"schema", "3"}}), "");
+    expect(v3.experience.mode == "window" && v3.experience.source == "schema", "modes: a v3 pack is a window-mode pack");
 
-    auto v4 = [](const std::string& experience) { return manifest({{"schema", "4"}, {"extra", experience.empty() ? "" : ",\"experience\":" + experience}}); };
-    const PackManifest peek = parsePackManifest(v4(R"({"mode":"peek"})"), "");
-    expect(peek.schemaVersion == 4 && peek.experience.mode == "peek" && peek.experience.source == "pack" && peek.turnWithLid &&
-               peek.experience.axes.viewpointProfile == "near" && peek.experience.hasInput("hand") && !peek.eyeZMode,
-           "modes: a v4 peek pack (level for the lid, near profile, hand)");
-    const PackManifest door = parsePackManifest(v4(R"({"mode":"door"})"), "");
-    expect(!door.turnWithLid && door.experience.axes.viewpointProfile == "far", "modes: door's upright orientation gives turn_with_lid false");
-    const PackManifest kept = parsePackManifest(manifest({{"schema", "4"}, {"extra", R"(,"experience":{"mode":"door"},"turn_with_lid":true)"}}), "");
-    expect(kept.turnWithLid, "modes: the manifest's own turn_with_lid wins over the orientation");
-    const PackManifest over = parsePackManifest(
-        v4(R"({"mode":"door","overrides":{"orientation":"gravity","inputs":["head","face"],"surfaces":{"min":2},"viewpoint_profile":"exact"}})"), "");
-    expect(over.turnWithLid && over.experience.hasInput("face") && !over.experience.hasInput("hand") && over.experience.axes.minSurfaces == 2 &&
-               over.experience.axes.recommendedSurfaces == 2 && over.experience.axes.viewpointProfile == "exact" && over.experience.axes.frame == "window",
-           "modes: overrides change only their axes");
-    const std::string axes = experienceAxesJson(over.experience.axes);
-    expect(Json::parse(axes).find("surfaces")->find("min")->number() == 2 && Json::parse(experienceModesJson()).items().size() == 4,
-           "modes: the axes and the list are JSON");
+    auto v4 = [](const std::string& experience, const std::string& more = "") {
+        return manifest({{"schema", "4"}, {"extra", (experience.empty() ? "" : ",\"experience\":" + experience) + more}});
+    };
+    const PackManifest window = parsePackManifest(v4(R"({"mode":"window"})"), "");
+    expect(window.schemaVersion == 4 && window.experience.mode == "window" && window.experience.source == "pack" && !window.turnWithLid &&
+               window.experience.gameFile.empty(),
+           "modes: a v4 window pack is not turned with the lid by default");
+    const PackManifest kept = parsePackManifest(v4(R"({"mode":"window"})", R"(,"turn_with_lid":true)"), "");
+    expect(kept.turnWithLid, "modes: a window pack may say it turns with the lid (a miniature)");
+    const PackManifest stereo = parsePackManifest(v4(R"({"mode":"stereo","game_file":"trick.json"})"), "");
+    expect(stereo.experience.mode == "stereo" && stereo.experience.gameFile == "trick.json" && !stereo.turnWithLid, "modes: a v4 stereo pack with its game");
+    expect(parsePackManifest(v4(R"({"mode":"stereo"})"), "").experience.gameFile.empty(), "modes: a stereo exhibit without the game");
     auto bad = [](const std::string& text, const std::string& fragment, const std::string& what) {
         expectFailure([&] { parsePackManifest(text, ""); }, fragment, "modes: " + what);
     };
     bad(v4(""), "missing \"experience\"", "v4 needs an experience");
-    bad(manifest({{"schema", "3"}, {"extra", R"(,"experience":{"mode":"door"})"}}), "needs schema_version 4", "experience needs v4");
+    bad(manifest({{"schema", "3"}, {"extra", R"(,"experience":{"mode":"window"})"}}), "needs schema_version 4", "experience needs v4");
     bad(manifest({{"schema", "5"}}), "must be 2, 3 or 4", "schema_version 5 is unknown");
-    bad(v4(R"({"mode":"aquarium"})"), "experience.mode", "an unknown mode");
+    for (const char* prototype : {"door", "peek", "surround", "trick"})
+        bad(v4(std::string(R"({"mode":")") + prototype + "\"}"), "2026-10-23 prototype", std::string("the prototype's ") + prototype + " is refused");
+    bad(v4(R"({"mode":"window","overrides":{"orientation":"gravity"}})"), "\"overrides\" belonged to the 2026-10-23 prototype", "overrides are refused");
+    bad(v4(R"({"mode":"aquarium"})"), "must be window or stereo", "an unknown mode");
+    bad(v4(R"({"mode":1})"), "experience.mode", "the mode is a string");
     bad(v4(R"({})"), "missing \"mode\"", "the mode is required");
-    bad(v4(R"({"mode":"door","extra":1})"), "unknown key \"extra\"", "unknown keys");
-    bad(v4(R"({"mode":"door","overrides":{"colour":"red"}})"), "unknown axis", "an unknown axis");
-    bad(v4(R"({"mode":"door","overrides":{"frame":"hole"}})"), "experience.overrides.frame", "a frame not implemented yet");
-    bad(v4(R"({"mode":"door","overrides":{"inputs":["hand"]}})"), "must include \"head\"", "the head is always an input");
-    bad(v4(R"({"mode":"door","overrides":{"inputs":["head","head"]}})"), "twice", "an input once");
-    bad(v4(R"({"mode":"door","overrides":{"surfaces":{"min":3,"recommended":2}}})"), "not be below min", "recommended >= min");
-    bad(v4(R"({"mode":"door","overrides":{"surfaces":{"min":5}}})"), "1..4", "1 to 4 surfaces");
+    bad(v4(R"({"mode":"window","extra":1})"), "unknown key \"extra\"", "unknown keys");
+    bad(v4(R"({"mode":"window","game_file":"trick.json"})"), "only the stereo mode has the game", "a window pack has no game");
+    bad(v4(R"({"mode":"stereo","game_file":"../trick.json"})"), "inside the pack", "the game file stays in the pack");
+    bad(v4(R"({"mode":"stereo","game_file":"/tmp/trick.json"})"), "relative to the pack", "the game file is relative");
+    bad(v4(R"({"mode":"stereo"})", R"(,"turn_with_lid":true)"), "do not turn with a lid", "the stereo screens never turn with the lid");
+    bad(v4(R"({"mode":"stereo"})", R"(,"eye_z_mode":"fixed")"), "phone's position as it is", "no depth-axis mode in the stereo mode");
 
-    // runtime viewpoint_profiles: "viewpoint" with the profile's keys over it, written back as set.
+    // runtime: experience, experience_screens, phone and viewpoint_profiles (written back as set).
     const fs::path path = work / "runtime-profiles.json";
-    std::ofstream(path) << R"({"schema_version":1,"viewpoint":{"estimator":"kalman","z_smoothing_hz":0.4},
-        "viewpoint_profiles":{"near":{"eye_z_mode":"smoothed","z_smoothed_gain":1},"far":{"eye_z_mode":"fixed"}}})";
+    std::ofstream(path) << R"({"schema_version":1,"viewpoint":{"estimator":"kalman","z_smoothing_hz":0.4,"gain":[1.2,1,1]},
+        "experience":"stereo","experience_screens":{"window":"screens-window.json","stereo":"/abs/screens-stereo.json"},
+        "phone":{"enabled":true,"interface":"en0","port":8770,"pairing_code_ttl_s":120,"stale_ms":100,"lost_s":3,"registration_frames":12},
+        "viewpoint_profiles":{"window":{"eye_z_mode":"smoothed","z_smoothed_gain":1},"stereo":{"display_smoothing_ms":0}}})";
     const RuntimeConfig rc = loadRuntimeConfig(path.string());
     expect(rc.eyeZMode == "auto" && rc.zSmoothedGain == 0.5, "profiles: viewpoint itself is unchanged");
-    const ViewpointSettings near = rc.viewpointFor("near"), far = rc.viewpointFor("far"), exact = rc.viewpointFor("exact");
-    expect(near.eyeZMode == "smoothed" && near.zSmoothedGain == 1 && near.estimator == "kalman" && near.zSmoothingHz == 0.4,
-           "profiles: near over viewpoint");
-    expect(far.eyeZMode == "fixed" && far.zSmoothedGain == 0.5 && exact.eyeZMode == "auto" && rc.viewpointFor("").estimator == "kalman",
-           "profiles: an unset profile is viewpoint itself");
+    const ViewpointSettings win = rc.viewpointFor("window"), st = rc.viewpointFor("stereo");
+    expect(win.eyeZMode == "smoothed" && win.zSmoothedGain == 1 && win.estimator == "kalman" && win.zSmoothingHz == 0.4, "profiles: window over viewpoint");
+    expect(st.eyeZMode == "auto" && st.zSmoothedGain == 0.5 && st.displaySmoothingMs == 0 && rc.viewpointFor("").estimator == "kalman",
+           "profiles: stereo over viewpoint; no profile is viewpoint itself");
+    expect(rc.experience == "stereo" && rc.experienceScreens.at("window") == "screens-window.json" && rc.phone.configured() && rc.phone.port == 8770 &&
+               rc.phone.pairingCodeTtlS == 120 && rc.phone.staleMs == 100 && rc.phone.lostS == 3 && rc.phone.registrationFrames == 12,
+           "runtime: experience, experience_screens and phone are read");
+    expect(runtimeRelativePath(path.string(), "screens-window.json") == (work / "screens-window.json").string() &&
+               runtimeRelativePath(path.string(), "/abs/screens-stereo.json") == "/abs/screens-stereo.json",
+           "runtime: a relative screens path is beside the runtime file");
     const Json written = Json::parse(runtimeConfigJson(rc));
-    const Json* nearOut = written.find("viewpoint_profiles")->find("near");
-    expect(nearOut->members().size() == 2 && nearOut->find("z_smoothed_gain")->number() == 1, "profiles: only the profile's keys are written");
+    const Json* winOut = written.find("viewpoint_profiles")->find("window");
+    expect(winOut->members().size() == 2 && winOut->find("z_smoothed_gain")->number() == 1, "profiles: only the profile's keys are written");
+    expect(written.find("experience")->string() == "stereo" && written.find("experience_screens")->find("stereo")->string() == "/abs/screens-stereo.json" &&
+               written.find("phone")->find("interface")->string() == "en0",
+           "runtime: the modes' settings are written back");
     std::ofstream(work / "runtime-roundtrip.json") << runtimeConfigJson(rc);
-    expect(loadRuntimeConfig((work / "runtime-roundtrip.json").string()).viewpointFor("near").zSmoothedGain == 1, "profiles: they read back");
+    const RuntimeConfig back = loadRuntimeConfig((work / "runtime-roundtrip.json").string());
+    expect(back.viewpointFor("window").zSmoothedGain == 1 && back.experience == "stereo" && back.phone.port == 8770 && back.experienceScreens.size() == 2,
+           "runtime: they read back");
+    const RuntimeConfig defaults = loadRuntimeConfig("");
+    expect(defaults.experience == "window" && defaults.experienceScreens.empty() && !defaults.phone.enabled && !defaults.phone.configured() &&
+               defaults.phone.port == 8767 && defaults.phone.pairingCodeTtlS == 300 && defaults.phone.staleMs == 150 && defaults.phone.lostS == 2,
+           "runtime: the defaults (window, the phone off; SPEC 16.2)");
     auto badRuntime = [&](const std::string& text, const std::string& fragment, const std::string& what) {
         std::ofstream(work / "runtime-bad.json") << text;
-        expectFailure([&] { loadRuntimeConfig((work / "runtime-bad.json").string()); }, fragment, "profiles: " + what);
+        expectFailure([&] { loadRuntimeConfig((work / "runtime-bad.json").string()); }, fragment, "runtime: " + what);
     };
-    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"tiny":{}}})", "viewpoint_profiles.tiny", "an unknown profile");
-    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"near":{"z_smoothed_gain":3}}})", "viewpoint_profiles.near: viewpoint.z_smoothed_gain",
+    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"near":{}}})", "viewpoint_profiles.near", "the prototype's profile names are refused");
+    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"window":{"z_smoothed_gain":3}}})", "viewpoint_profiles.window: viewpoint.z_smoothed_gain",
                "a profile's values are checked");
-    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"near":{"colour":1}}})", "viewpoint.colour", "a profile's keys are checked");
+    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"window":{"colour":1}}})", "viewpoint.colour", "a profile's keys are checked");
+    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"stereo":{"gain":[1.5,1,1]}}})", "gain is [1, 1, 1] in the stereo mode", "no gain in the stereo mode");
+    badRuntime(R"({"schema_version":1,"viewpoint_profiles":{"stereo":{"eye_z_mode":"fixed"}}})", "eye_z_mode is not used in the stereo mode",
+               "no depth-axis mode in the stereo mode");
+    badRuntime(R"({"schema_version":1,"experience":"door"})", "experience must be window or stereo", "an unknown start mode");
+    badRuntime(R"({"schema_version":1,"experience_screens":{"peek":"a.json"}})", "experience_screens.peek", "screens of an unknown mode");
+    badRuntime(R"({"schema_version":1,"experience_screens":{"stereo":3}})", "experience_screens.stereo must be a path", "a screens path is text");
+    badRuntime(R"({"schema_version":1,"phone":{"colour":1}})", "phone.colour", "unknown phone keys");
+    badRuntime(R"({"schema_version":1,"phone":{"port":8765}})", "phone.port", "the phone's port is not the Window's");
+    badRuntime(R"({"schema_version":1,"phone":{"interface":"en0; rm"}})", "phone.interface", "an interface is a name");
+    badRuntime(R"({"schema_version":1,"phone":{"pairing_code_ttl_s":5}})", "phone.pairing_code_ttl_s", "the pairing code lives 30 s at least");
+    badRuntime(R"({"schema_version":1,"phone":{"stale_ms":500,"lost_s":0.3}})", "phone.lost_s", "lost after stale");
+    badRuntime(R"({"schema_version":1,"phone":{"enabled":"yes"}})", "phone.enabled must be true or false", "enabled is a flag");
+
+    // startup_alignment (ui-design-brief.md 4.4, S8): true, false or "on_request", kept as written.
+    std::ofstream(work / "runtime-align.json") << R"({"schema_version":1,"startup_alignment":"on_request"})";
+    const RuntimeConfig onRequest = loadRuntimeConfig((work / "runtime-align.json").string());
+    expect(onRequest.startupAlignment && onRequest.startupAlignmentOnRequest, "on_request: used, started when asked");
+    expect(Json::parse(runtimeConfigJson(onRequest)).find("startup_alignment")->string() == "on_request", "on_request is written back as such");
+    std::ofstream(work / "runtime-align.json") << R"({"schema_version":1,"startup_alignment":true})";
+    const RuntimeConfig atStart = loadRuntimeConfig((work / "runtime-align.json").string());
+    expect(atStart.startupAlignment && !atStart.startupAlignmentOnRequest, "true: at start, as before");
+    expect(Json::parse(runtimeConfigJson(atStart)).find("startup_alignment")->isBool(), "true is written back as true");
+    expect(!loadRuntimeConfig((work / "runtime-profiles.json").string()).startupAlignment, "unset: no alignment");
+    badRuntime(R"({"schema_version":1,"startup_alignment":"later"})", "startup_alignment must be true, false or \"on_request\"", "a wrong start");
+    badRuntime(R"({"schema_version":1,"startup_alignment":2})", "startup_alignment", "a number other than 0 and 1");
+    // When it starts: the first cycle unless it waits; whenever asked.
+    expect(alignmentStartsNow(false, false, false) && !alignmentStartsNow(false, true, false), "true: once, at the first cycle");
+    expect(!alignmentStartsNow(true, false, false) && !alignmentStartsNow(true, true, false), "on_request: not by itself");
+    expect(alignmentStartsNow(true, false, true) && alignmentStartsNow(true, true, true) && alignmentStartsNow(false, true, true), "restart: always");
 }
 
 int main() {
@@ -593,6 +666,6 @@ int main() {
         fs::remove_all(work);
         return 1;
     }
-    std::cout << "madoverse packs: " << checks << " checks passed (JSON, manifest v2/v3/v4, experience modes, viewpoint profiles, meshes/GLB, alpha, content checks, library, P7/P15, T56 motion.json)\n";
+    std::cout << "madoverse packs: " << checks << " checks passed (JSON, manifest v2/v3/v4, experience modes, viewpoint profiles, meshes/GLB, alpha, content checks, library, P7/P15, T56 motion.json, T59 glass_drops)\n";
     return 0;
 }

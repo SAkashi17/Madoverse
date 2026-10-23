@@ -68,7 +68,7 @@ constexpr CGFloat kSceneHaloRadius = 4;
 // 11-12 (never below 11).
 constexpr CGFloat kLogoSize = 30, kHomeLogoSize = 176, kLabelSize = 11, kStripTitleSize = 15;
 // Tracking of the heavy display face, in em: the logo -0.04, headings down to -0.055.
-constexpr CGFloat kLogoTrackingEm = -0.04, kHeadingTrackingEm = -0.055;
+constexpr CGFloat kLogoTrackingEm = -0.04, kHeadingTrackingEm = -0.055, kPageHeadingTrackingEm = -0.04; // the latter: Library, Drop. ...
 
 inline NSFont* display(CGFloat size) { return [NSFont systemFontOfSize:size weight:NSFontWeightHeavy]; }
 inline NSFont* mono(CGFloat size, NSFontWeight weight = NSFontWeightRegular) {
@@ -80,11 +80,18 @@ inline NSFont* body(CGFloat size, int weight = 400) {
     NSFont* f = [NSFont fontWithName:name size:size];
     return f ? f : [NSFont systemFontOfSize:size weight:weight >= 700 ? NSFontWeightBold : weight >= 500 ? NSFontWeightMedium : NSFontWeightRegular];
 }
-// Text in the display face with its tracking.
+// Text in the display face with its tracking; on more lines than one, set tight as in the design
+// (line-height about 0.9).
+constexpr CGFloat kDisplayLineHeight = 0.92;
 inline NSAttributedString* displayText(NSString* text, CGFloat size, NSColor* colour, CGFloat trackingEm = kLogoTrackingEm) {
-    return [[NSAttributedString alloc] initWithString:text ? text : @""
-                                           attributes:@{NSFontAttributeName : display(size), NSKernAttributeName : @(trackingEm * size),
-                                                        NSForegroundColorAttributeName : colour}];
+    NSMutableDictionary* attributes =
+        [@{NSFontAttributeName : display(size), NSKernAttributeName : @(trackingEm * size), NSForegroundColorAttributeName : colour} mutableCopy];
+    if ([text containsString:@"\n"]) {
+        NSMutableParagraphStyle* tight = [[NSMutableParagraphStyle alloc] init];
+        tight.minimumLineHeight = tight.maximumLineHeight = std::round(size * kDisplayLineHeight);
+        attributes[NSParagraphStyleAttributeName] = tight;
+    }
+    return [[NSAttributedString alloc] initWithString:text ? text : @"" attributes:attributes];
 }
 
 // ---- 3.3 shape and motion ----------------------------------------------------------------------
@@ -120,5 +127,63 @@ constexpr CGFloat kStripDot = 6, kStripDotActive = 18, kStripDotHeight = 3, kStr
 constexpr CGFloat kStripDividerHeight = 24, kStripDividerMargin = 6;
 constexpr CGFloat kStripSlider = 96, kStripVolumeValue = 28, kStripVolumeGap = 10;
 constexpr CGFloat kStripShadowRadius = 18, kStripShadowY = 6, kStripShadowMargin = 28; // room for the shadow around the pill
+
+// A switch (Menu.dc.html, Library.dc.html): 40 x 24, an 18 pt knob; the accent when On, switchOff when Off.
+constexpr CGFloat kSwitchWidth = 40, kSwitchHeight = 24, kSwitchKnob = 18;
+
+// ---- 4.2 the menu bar item's menu (Menu.dc.html, 340 pt with 8 pt padding) ---------------------
+constexpr CGFloat kMenuWidth = 324, kMenuInset = 5, kMenuPadding = 10; // rows: inset like the system's highlight, then padded
+constexpr CGFloat kMenuHeadHeight = 70, kMenuRowHeight = 36, kMenuControlHeight = 44, kMenuFootHeight = 40;
+constexpr NSSize kMenuThumb{72, 46};
+constexpr CGFloat kMenuThumbRadius = 8, kMenuRowRadius = 8, kMenuTextSize = 14, kMenuNumberWidth = 18, kMenuDot = 6;
+constexpr CGFloat kMenuGap = 12, kMenuHeadTextGap = 3, kMenuVolumeLabel = 56, kMenuVolumeValue = 26, kMenuStateGap = 14;
+constexpr int kMenuMaxScenes = 10; // more go into a submenu
+
+// ---- 4.6 and 4.8 the library and import window (Library.dc.html, Import.dc.html, 1320 x 900) --
+constexpr CGFloat kWindowWidth = 1240, kWindowHeight = 860, kWindowMinWidth = 980, kWindowMinHeight = 640;
+constexpr CGFloat kPageTop = 28, kPageSide = 44, kPageBottom = 28;
+constexpr CGFloat kTabHeight = 36, kTabPadding = 14, kTabGap = 4, kTabTextSize = 13, kBarGap = 32, kBarStateGap = 18;
+constexpr CGFloat kEyebrowSize = 12, kEyebrowGap = 10, kHeadingSize = 96, kHeadingTop = 48, kHeadingBottom = 28, kLeadSize = 15;
+constexpr CGFloat kFilterPadding = 16, kFilterGap = 6, kColumnGap = 32;
+// A tile: a 4:3 picture (corners 12) at least 236 wide, 20 apart; its number, the 表示中 chip, the
+// selection ring outside the picture, the title and a monospaced line under it.
+constexpr CGFloat kTileMinWidth = 236, kTileGap = 20, kTileTextGap = 12, kTileLineGap = 4, kTileNumberSize = 22;
+constexpr CGFloat kTileChipHeight = 22, kTileChipPadding = 8, kTileInset = 10, kTileRing = 2, kTileTitleSize = 15;
+constexpr CGFloat kTileTextHeight = 40; // the title and its line
+constexpr CGFloat kDropDash = 1.5;      // the drop tile's dashed border (ink 28%)
+inline NSColor* dropBorder() { return rgb(0x141414, 0.28); }
+// The detail panel on the right.
+constexpr CGFloat kDetailWidth = 380, kDetailPadding = 20, kDetailGap = 20, kDetailPreview = 220, kDetailPreviewRadius = 10;
+constexpr CGFloat kDetailTitleSize = 22, kElementRowHeight = 48, kElementKindWidth = 36, kButtonGap = 8;
+constexpr CGFloat kButtonHeight = 44, kButtonPadding = 24; // the black pill and the outlined ones
+inline NSColor* softHairline() { return rgb(0x141414, 0.06); }
+// Import: the five steps, the main panel, fields.
+constexpr CGFloat kStepWidth = 112, kStepBarHeight = 3, kStepGap = 4, kPanelPadding = 32, kPanelGap = 24;
+constexpr CGFloat kFieldHeight = 44, kFieldRadius = 10, kFieldWidth = 420, kFormGap = 18;
+constexpr CGFloat kBigNumberSize = 64, kAddedTitleSize = 72, kPreviewHeight = 340, kStageRowHeight = 48;
+constexpr CGFloat kAsideWidth = 300;    // いまの窓 and the jobs beside the import
+
+// ---- 4.3 the alignment's words over the camera view (Align.dc.html) ------------------------------
+// A floating panel on the left, clear of the camera view the Window draws at the bottom centre
+// (36 % of the width): its left edge at 8 % of the display, its top at 16 %.
+constexpr CGFloat kAlignLeft = 0.08, kAlignTop = 0.16, kAlignPadding = 40, kAlignWidth = 440, kAlignGap = 24;
+constexpr CGFloat kAlignHeadingSize = 88, kAlignHeadingTrackingEm = -0.035, kAlignGuideSize = 17, kAlignBarWidth = 360;
+constexpr double kAlignDoneS = 1.5;    // "You are in." stays this long after the alignment ends
+constexpr double kAlignPollS = 0.1;    // the status is read this often while aligning (the bar)
+
+// ---- 4.5 the modes (Modes.dc.html, ModeShell.dc.html) and 4.4 Home (Home.dc.html) ----------------
+constexpr CGFloat kModesSide = 64, kModeListWidth = 584, kModeRowHeight = 76, kModeRowGap = 6, kModeRowRadius = 16, kModeRowTitleSize = 20;
+constexpr CGFloat kModesHeadingTrackingEm = -0.05, kModeTitleSize = 40, kModeMarkHeight = 22, kModeChipHeight = 32, kModeChipHeightSmall = 30;
+constexpr CGFloat kModePreviewRoom = 18;     // the preview's picture is this much larger each way: room to move
+constexpr CGFloat kModePreviewPtPerM = 300;  // with the real eye: points per metre of the eye's offset
+constexpr CGFloat kModePreviewEase = 0.08;   // per 30 Hz step towards where it should be
+constexpr CGFloat kModeButtonHeight = 40;    // the mode button beside the logo
+constexpr CGFloat kSettingsWidth = 360, kSettingsHeight = 420, kSettingsRight = 40, kSettingsTop = 120;
+constexpr CGFloat kNoticeHeight = 40;
+constexpr double kNoticeS = 2.5;
+constexpr CGFloat kHomeMenuWidth = 400, kHomeMenuTop = 128, kHomeRowHeight = 64;
+constexpr CGFloat kHomeVeil = 0.55;          // Home's light veil from the left (the word stays legible over a bright sky)
+constexpr double kHomeAberrationScale = 2;   // the big word's fringes, relative to the strip's logo
+inline NSColor* refusal() { return rgb(0xB3261E); } // the rights confirmation missing
 
 } // namespace madoverse::theme

@@ -52,7 +52,7 @@ struct PackNode {
 };
 
 struct PackManifest {
-    int schemaVersion = 2;            // 2, 3 or 4 (SPEC 6.4: 3 adds image-based D2, motion and sound; 4 the experience mode)
+    int schemaVersion = 2;            // 2, 3 or 4 (SPEC 6.4: 3 adds image-based D2, motion and sound; 4 the experience mode, 6.9)
     std::string id, title;
     uint64_t version = 0;
     std::string representation, depthLevel, origin;
@@ -63,8 +63,10 @@ struct PackManifest {
     EyeBox supportedEyeVolume{};
     std::optional<std::string> eyeZMode; // fixed | smoothed | tracked (SPEC 6.4, 10.6); unset: from the geometry
     double screenTiltDeg = 0;         // how far back the anchor screen leaned for T_W_S (0: upright; runtime screen_tilt)
-    bool turnWithLid = true;          // false: never turned for the lid (a Door-mode landscape, drawn as through an upright window)
-    // v4 "experience" (docs/madoverse/modes.md); v2 and v3: inferred from turn_with_lid and the nodes.
+    // false: never turned for the lid (drawn as through an upright window). v2/v3 default true; v4 default
+    // false (the window mode, SPEC 6.9; the stereo mode never turns).
+    bool turnWithLid = true;
+    // v4 "experience" (SPEC 6.9); v2 and v3: the window mode.
     PackExperience experience;
     bool hasTimeline = false;
     int64_t durationNs = 0;
@@ -144,6 +146,7 @@ std::vector<std::pair<std::string, Vec3>> eyePointsP15(const EyeBox& box);
 // a pack trashed, favourite, tagged or ordered.
 struct LibraryEntry {
     std::string packId, title, representation, depthLevel, origin, directory;
+    std::string experience;           // the pack's mode, window | stereo (SPEC 6.9); empty when unreadable
     uint64_t version = 0;
     bool favourite = false;
     std::vector<std::string> tags;

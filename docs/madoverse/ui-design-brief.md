@@ -199,6 +199,18 @@ Claude Designで作ったデザイン案を、今のmacOSアプリ（`src/madove
 - D6 SPEC 14.1への追記：呼んだ時の操作帯・四隅のラベル・Home・モードの切替。
 - D7 6章の案のうち、どれから作るか。
 
+## 7.5 アプリアイコン（利用者の依頼、2026-10-23「色収差ありのMadoverseの文字がかっこいいから、その雰囲気で」）
+
+- デザイン：`docs/madoverse/design/AppIcon.dc.html`（キャンバスの「アプリアイコン」）。淡い青灰の地 `#ECEEF5`、右下からのウルトラマリンの光（`#7F86EC` を大きくぼかし、`#3B46E6` を重ねる）、
+  黒 `#141414` の極太のロゴに色収差（赤 `rgba(255,45,111,0.8)` を右下へ字の大きさ×(0.022, 0.010)、青 `rgba(0,170,255,0.8)` を左上へ×(0.022, 0.006)）。
+- サイズで描き分ける：128px以上は「Madoverse」1行（案A、字の大きさは面の約18%、字間−0.06em）、16・32pxは「M」1文字（案C、面の約69%）。64pxはAのまま（Bの2行は採らない）。
+- 作り方：ビルド時の小さな道具 `madoverse-make-icon`（Objective-C++、CoreGraphics・CoreTextで画面を開かずに描く、決定的）で `build/AppIcon.iconset` の
+  `icon_16x16.png`〜`icon_512x512@2x.png` を書き、macOS標準の `iconutil -c icns` で `AppIcon.icns` にする。書体はシステムの SF Pro Heavy（D1でInter Tightを同梱したらそれに替える）。
+  macOSの格子に合わせ、1024の画面の中の824×824の角丸（連続曲率、半径約185）に描き、外側は透明、影は弱く。何もダウンロードしない。
+- `make app` で `Contents/Resources/AppIcon.icns` に入れ、`config/macos/Madoverse-Info.plist` に `CFBundleIconFile`（`AppIcon`）を足す。
+- 試験：道具がウィンドウなしで10枚のPNGを正しい大きさで書くこと、同じ入力で同じ出力になること（`make madoverse-test` に足す）。見た目（Dock・Finder・Launchpad）は実機（not_run）。
+  macOS 26 は新しい形式（Icon Composerの `.icon`）を前提にしており、従来の `.icns` は角丸の枠に入れて表示されることがある。実機で枠付きに見えたら記録し、`.icon` への移行（Xcodeが要る）を利用者に相談する。
+
 ## 8. Claude Codeへの最初の依頼文（例）
 
 ```

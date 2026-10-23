@@ -1058,6 +1058,15 @@ point_sources:                # 点音源：種と時刻で鳴る時刻を決め
 - ライブラリの一覧と切替（N・P）は、今のモードのパックだけを対象にする。別のモードのパックを指定した切替要求は409で断る。
 - 状態は `/api/v1/status` の `experience`（今のモード、面の数が足りているか、眼の出所、立体視ではスマートフォンの接続・位置合わせ・ゲームの進み）。
 
+実装（M13）：モードは `src/madoverse/mode.cpp`（`window`・`stereo`：必須面1・3、眼の出所 face・phone、視点の設定はモードのid、ゲームの有無）。manifest v4 の読込は `pack.cpp`
+（試作の値と `overrides` は拒否、v2・v3は `source: schema` の窓モード、窓モードの `turn_with_lid` の既定false、立体視は蓋で回さず `eye_z_mode` を持たない）。
+モードの切替は `POST /api/v1/experience {"mode": ...}`：そのモードの面の設定（runtime `experience_screens`、窓モードは無ければ `--screens`）を読み、面の数と（立体視は）`phone.enabled`・`phone.interface` を確かめ、
+選べなければ409と理由（`reason_code`：no_screens・too_few_surfaces・no_phone_settings・screens_unreadable）。選べれば、そのモードで最後に見た風景（なければ最初のパック、なければ基準シーン）への切替として準備し、
+暗転の中で面を入れ替え（9章の再読込と同じ経路、新しい面の世代）、眼の出所を替えて明転する。顔のカメラは立体視モードの間閉じる。M14まではスマートフォンの待受がないので、立体視モードの眼は
+立体視の面の基準眼（状態 `phone_disconnected`）。起動時のモードは runtime `experience`（`--experience` で上書き）、最後の風景はモードごとに `window-state.json` の `last_scenes` に覚える。
+`/api/v1/scenes` は今のモードのパックだけ（`?all=1` で全部）。`/api/v1/status` の `experience` は `mode`・`title`・`surfaces_required`・`surfaces`・`surfaces_ok`・`eye_source`・`eye_input`・
+`switching`・`phone`・`game`・`modes`（各モードの `available`・`reason`）。アプリのメニュー（`app_ui_macos.mm`）の「モード」はこれを表示して切替を頼むだけ。
+
 ### 6.10 トリックアートのゲーム（`trick.json`、F61）
 
 立体視モードのパックは、島のまわりに浮かぶ岩などの部品を、決まった方向から見たときだけ重なって図形になるように置く（アナモルフォーズ）。着想は『ゼルダの伝説 ティアーズ オブ ザ キングダム』の「空への手掛かり」（空魚の地で、浮いた岩が重なって雫の形に見える角度を探し、その中心を射抜く）。図形と配置はMadoverseで独自に作る。
@@ -1631,6 +1640,13 @@ PBOとfenceを使い、直後のmapや毎フレームの `glFinish` で同期し
 - 費用は手続き的な動きの上限（16.2節 `motion.max_cost_ms`）に含め、粒の数は `max_drops` までとする。超えるときは粒を減らして状態に出す。
 - 雨の粒子（`particles` の `rain`）・雨音（`sound.json`）と `rain_link` でつなぐと、強さを共有し、雨が弱まると粒の発生も減る（ガラスに残った粒は寿命まで残る）。
 - 1面の窓モードのための効果だが、N面でも各面のガラスに同じ規則で描く（AGENTS.md：N面を前提にする）。
+
+実装（M13）：粒の計算は `src/madoverse/glass_drops.cpp`（CPU、倍精度）。発生は面積あたり0.8個/cm²×雨の強さ（`max_drops` の1.5倍まで）、0.5秒の区間ごとに種（風の `seed`・効果のid・面のid）から
+位置・直径（小さい粒が多い）・寿命（25〜65秒）を決め、大きい粒の一部（約9%）は0.5〜6.5秒待ってから加速して流れる（傾きに比例、左右にわずかに蛇行）。流れる粒は通り道の粒を取り込んで大きくなり、
+跡に小さな粒を残す。描画は `raster.cpp` の面ごとの後処理：面の絵を写し取り、粒ごとの四角形で、縁で60°の水の球冠（n 1.33）で曲げた視線が平らなガラスを抜けた先を、写しから仮の奥行き40 mmで読む
+（`glassDropRefraction` と同じ式）。縁を暗く、空（面の上）の方向にハイライト、下側に少し光を集める。被覆の検査（P15）では描かない。雨の強さ（`rainStrength`）は `rain_link` の雨の粒子
+（間引き）と音（音量）と共有する。状態は `/api/v1/status` の `glass_drops`、指標は `render.glass_drops`・`glass_drops_dropped`・`glass_evaluate_ms`。実測（Apple M3、`--validate-pack`、
+雨の定常）：rain_lab 2面で動きの費用0.67 ms、door_rain（MacBook 1面）0.86 ms（上限4 ms。実機の受入ではない）。
 
 ---
 

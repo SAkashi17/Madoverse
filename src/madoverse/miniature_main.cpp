@@ -13,10 +13,13 @@
 // space (planets, a small moon, an asteroid belt and a satellite floating in a starry box) or
 // aquarium (sand, rocks, seaweed, coral, fish and bubbles in water). The id is miniature_KIND.
 //
-// Door mode (2026-10-23): --kind door-fuji|door-sea --far VIEW.png --sky SKY.png [--far-hfov DEG]
-// [--far-turn AZ,EL] [--horizon-drop DEG] [--landscape NAME]: a far landscape (a perspective render
-// and a 360 sky from madoverse-render-landscape, scenes/landscapes/README.md) seen past a near railing
-// and plants. The id is door_fuji or door_sea.
+// The window mode's landscapes (2026-10-23; SPEC 2.4, M13): --kind door-fuji|door-sea|door-rain --far VIEW.png
+// --sky SKY.png [--far-hfov DEG] [--far-turn AZ,EL] [--horizon-drop DEG] [--landscape NAME]: a far landscape
+// (a perspective render and a 360 sky from madoverse-render-landscape, scenes/landscapes/README.md) seen
+// past a near railing and plants. The id is door_fuji, door_sea or door_rain. door-rain is the rain scene:
+// a wet veranda rail with hydrangeas, and motion.json / sound.json with rain falling, raindrops on the
+// glass (glass_drops) and the rain's sound, linked by rain_link; the sound is the synthesized starter
+// library's rain (madoverse-make-sounds; --sounds DIR uses that library instead, recordings first).
 //
 // --output writes the pack into DIR (shown with madoverse-window --pack DIR); --library writes
 // DIR/ID/1 (ID miniature_island by default). Surface A (the anchor) must be axis-aligned in the
@@ -30,6 +33,7 @@
 // is open, and the box's floor and ceiling start at the screen's bottom and top edges.
 #include "madoverse/geometry.hpp"
 #include "madoverse/pack.hpp"
+#include "madoverse/sound_library.hpp"
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -258,6 +262,7 @@ struct DoorExtras {
     std::vector<std::pair<fs::path, std::string>> files; // source -> path in the pack
     double pitchDeg = 0;
     std::string provenance; // further sources (JSON objects, comma separated)
+    std::string manifestKeys; // further manifest keys (motion_file, sound_file), each followed by a comma
 };
 
 std::string manifestJson(const std::string& id, const std::string& title, double tiltDeg, const std::vector<std::string>& nodes,
@@ -266,11 +271,12 @@ std::string manifestJson(const std::string& id, const std::string& title, double
     const double turn = door ? door->pitchDeg : tiltDeg;
     const double c = std::cos(turn * kPi / 180), s = std::sin(turn * kPi / 180);
     std::ostringstream m;
-    // The experience mode (docs/madoverse/modes.md) gives turn_with_lid and the viewpoint profile,
-    // whose eye_z_mode applies (the pack names none).
+    // Every kind is a window-mode pack (SPEC 6.9; the miniatures too, still seen in the window mode).
+    // The window mode does not turn with the lid: a miniature, built level for its tilt, says it does.
+    // The mode's viewpoint profile gives eye_z_mode (the pack names none).
     m << std::setprecision(10) << "{\n\"schema_version\":4,\"id\":\"" << id << "\",\"version\":1,\"title\":\"" << title << "\",\n"
       << "\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
-      << "\"experience\":{\"mode\":\"" << (door ? "door" : "peek") << "\"},\"screen_tilt_deg\":" << (door ? 0.0 : tiltDeg)
+      << "\"experience\":{\"mode\":\"window\"}," << (door ? door->manifestKeys : "\"turn_with_lid\":true,") << "\"screen_tilt_deg\":" << (door ? 0.0 : tiltDeg)
       << ",\"T_W_S\":[[1,0,0,0],[0," << c << ',' << -s << ",0],[0," << s << ',' << c
       << ",0],[0,0,0,1]],\n"
       << "\"supported_eye_volume\":{\"min_m\":[" << vmin.x << ',' << vmin.y << ',' << vmin.z << "],\"max_m\":[" << vmax.x << ',' << vmax.y << ','
@@ -979,6 +985,7 @@ struct DoorOptions {
     fs::path far, sky;          // the perspective landscape and the 360x180 sky (PNG)
     double farHfov = 100, farAz = 0, farEl = 0, horizonDrop = 4;
     std::string landscape;      // scenes/landscapes/<name>, for the provenance
+    fs::path sounds;            // door-rain: a sound library (library.json); empty: the synthesized one
 };
 
 // A closed box between lo and hi.
@@ -1113,7 +1120,48 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
     };
     Mesh railing, plants;
     const double reach = 1.6;
-    if (kind == "door-sea") {
+    if (kind == "door-rain") {
+        // A dark, rain-soaked wooden veranda rail 55 to 60 cm behind the glass (a top rail, square
+        // balusters every 12 cm, a lower rail), hydrangeas in front of it at the lower left, a branch of
+        // green maple from the upper right. Overcast: light from the whole sky, a little more from above.
+        gBakeLight = {true, portal::normalized(Vec3{0.1, 1.0, 0.35}), {0.22, 0.23, 0.24}, {0.50, 0.52, 0.56}};
+        const double top = -0.12, zFront = -0.55, zBack = -0.60, zMid = (zFront + zBack) / 2;
+        const Colour wet{0.30, 0.22, 0.16}, wetDark{0.24, 0.18, 0.13};
+        boxMesh(railing, {-reach, top - 0.035, zBack}, {reach, top, zFront}, wet);
+        boxMesh(railing, {-reach, top - 0.62, zBack + 0.008}, {reach, top - 0.585, zFront - 0.008}, wetDark);
+        for (double x = -reach + 0.04; x < reach; x += 0.12) boxMesh(railing, {x - 0.014, top - 0.62, zMid - 0.014}, {x + 0.014, top - 0.035, zMid + 0.014}, wetDark);
+        for (double x : {-0.92, 0.36, 1.48}) boxMesh(railing, {x - 0.04, top - 0.9, zBack - 0.005}, {x + 0.04, top + 0.01, zFront + 0.005}, wet);
+        // Hydrangeas: broad leaves and round heads of small florets, blue to violet, two bushes.
+        for (const auto& bush : std::vector<std::pair<Vec3, double>>{{{-0.27, top - 0.06, -0.38}, 1.0}, {{-0.08, top - 0.13, -0.44}, 0.8}}) {
+            const Vec3 base = bush.first;
+            const double k = bush.second;
+            for (int l = 0; l < 26; ++l) {
+                const double ang = rng.range(0, 2 * kPi), rad = rng.range(0.02, 0.11) * k;
+                const Vec3 p = base + Vec3{rad * std::cos(ang), rng.range(-0.05, 0.05) * k, rad * std::sin(ang) * 0.6};
+                leaf(plants, p, {std::cos(ang) * 0.4, 1.0, std::sin(ang) * 0.4 + 0.5}, {std::cos(ang), 0.3, std::sin(ang)}, rng.range(0.022, 0.032) * k,
+                     LeafShape::Oval, scale(Colour{0.12, 0.30, 0.12}, rng.range(0.75, 1.1)));
+            }
+            const int heads = 3 + int(rng.next() * 2);
+            for (int h = 0; h < heads; ++h) {
+                const Vec3 c = base + Vec3{rng.range(-0.08, 0.08) * k, rng.range(0.03, 0.08) * k, rng.range(-0.04, 0.04) * k};
+                const Colour hue = rng.next() < 0.5 ? Colour{0.38, 0.45, 0.82} : Colour{0.55, 0.42, 0.78};
+                for (int f = 0; f < 70; ++f) { // florets of four petals over the head's upper side
+                    const double u = rng.range(0, 2 * kPi), v = rng.range(-0.15, 1.0);
+                    const Vec3 d{std::cos(u) * std::sqrt(1 - v * v), v, std::sin(u) * std::sqrt(1 - v * v)};
+                    const Vec3 at = c + d * (0.04 * k);
+                    const Vec3 side = portal::normalized(portal::cross(d, Vec3{0.2, 0.3, 1.0}));
+                    const Colour col = scale(hue, rng.range(0.8, 1.15));
+                    for (int q = 0; q < 4; ++q) {
+                        const double a = kPi / 2 * q + rng.range(-0.2, 0.2);
+                        const Vec3 dir = side * std::cos(a) + portal::cross(d, side) * std::sin(a);
+                        leaf(plants, at + dir * (0.0035 * k), d, dir, 0.0042 * k, LeafShape::Oval, col);
+                    }
+                }
+            }
+        }
+        branchesMesh(plants, rng, {0.27, 0.18, -0.12}, {0.06, 0.08, -0.26}, 6, 9, Branches::Maple,
+                     {{0.20, 0.42, 0.14}, {0.26, 0.50, 0.16}, {0.16, 0.36, 0.12}, {0.30, 0.52, 0.20}}, {0.22, 0.44, 0.16}, {0.22, 0.17, 0.12}, 0.0075);
+    } else if (kind == "door-sea") {
         // A slim white stone balustrade (cap, moulding, turned balusters every 16 cm, plinth) 42 to
         // 53 cm behind the glass, a terracotta pot of geraniums on it at the left, bougainvillea from
         // the upper right. Lit from in front by the low sun (backlit), warm sky light.
@@ -1214,8 +1262,44 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
     prov << "{\"origin\":\"authored\",\"tool\":\"madoverse-render-landscape\",\"scene\":\"" << o.landscape
          << "\",\"license\":\"CC0-1.0\",\"far_hfov_deg\":" << o.farHfov << ",\"far_turn_deg\":[" << o.farAz << ',' << o.farEl << "]}";
     door.provenance = prov.str();
+    fs::path work;
+    if (kind == "door-rain") {
+        // The rain (SPEC 6.7, 6.8, 12.8): falling streaks, drops on the glass and the rain's sound share
+        // one strength (rain_link). The sound: the library's rain bed (a recording when there is one).
+        work = out.parent_path() / (out.filename().string() + ".rain");
+        fs::remove_all(work);
+        fs::create_directories(work);
+        fs::path library = o.sounds;
+        if (library.empty()) {
+            library = work / "sounds";
+            madoverse::writeSynthesizedLibrary(library.string());
+        }
+        const madoverse::SoundLibrary sounds = madoverse::loadSoundLibrary(library.string());
+        const auto beds = sounds.find("rain", "bed");
+        if (beds.empty()) throw std::runtime_error("door-rain: the sound library " + library.string() + " has no rain bed");
+        const madoverse::SoundLibraryEntry& rain = *beds.front();
+        const std::string ext = fs::path(rain.file).extension().string();
+        door.files.push_back({sounds.path(rain), "media/sounds/rain" + ext});
+        door.assets += ",\n {\"id\":\"rain\",\"kind\":\"audio\",\"path\":\"media/sounds/rain" + ext + "\"}\n";
+        std::ofstream(work / "motion.json")
+            << "{\"schema_version\":1,\"wind\":{\"direction_deg\":100,\"speed\":0.25,\"gust_strength\":0.2,\"seed\":" << seed << "},\"effects\":[\n"
+               " {\"id\":\"rain\",\"type\":\"particles\",\"kind\":\"rain\",\"count\":260,\"depth_m\":[1.5,25]},\n"
+               " {\"id\":\"drops\",\"type\":\"glass_drops\",\"intensity\":0.85,\"size_mm\":[0.5,4.5],\"max_drops\":450,\"flow\":true,"
+               "\"rain_link\":[\"rain\",\"rain_bed\"]},\n"
+               " {\"id\":\"dim\",\"type\":\"light_drift\",\"period_min\":20,\"amplitude\":0.04}\n]}\n";
+        std::ofstream(work / "sound.json") << "{\"schema_version\":1,\"seed\":" << seed
+                                           << ",\n\"beds\":[{\"id\":\"rain_bed\",\"asset_id\":\"rain\",\"gain_db\":-12,\"wind_gain_db\":2}],\n\"point_sources\":[]}\n";
+        door.files.push_back({work / "motion.json", "motion.json"});
+        door.files.push_back({work / "sound.json", "sound.json"});
+        door.manifestKeys = "\"motion_file\":\"motion.json\",\"sound_file\":\"sound.json\",";
+        std::ostringstream sp;
+        sp << ",{\"origin\":\"authored\",\"tool\":\"madoverse-make-sounds\",\"asset\":\"rain\",\"library_id\":\"" << rain.id << "\",\"license\":\""
+           << rain.license << "\",\"author\":\"" << rain.author << "\",\"sha256\":\"" << rain.sha256 << "\"}";
+        door.provenance += sp.str();
+    }
     const size_t total = writePack(screens, out, id, title, 0, seed, kind, {{"railing", &railing}, {"plants", &plants}}, &door);
     fs::remove(featheredPath);
+    if (!work.empty()) fs::remove_all(work);
     std::cout << out.string() << ": " << kind << ", " << total << " triangles, far " << far.cols << 'x' << far.rows << " (hfov " << o.farHfov
               << "), sky " << sky.cols << 'x' << sky.rows << ", horizon " << o.horizonDrop << " degrees down\n";
 }
@@ -1231,7 +1315,7 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i];
             if (key == "--help" || key == "-h") {
-                std::cout << "usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME]\n";
+                std::cout << "usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea|door-rain] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME] [--sounds DIR]\n";
                 return 0;
             }
             if (i + 1 >= argc) throw std::runtime_error("missing value for " + key);
@@ -1251,24 +1335,25 @@ int main(int argc, char** argv) {
                 if (std::sscanf(value.c_str(), "%lf,%lf", &door.farAz, &door.farEl) != 2) throw std::runtime_error("--far-turn takes AZIMUTH,ELEVATION");
             } else if (key == "--horizon-drop") door.horizonDrop = std::stod(value);
             else if (key == "--landscape") door.landscape = value;
+            else if (key == "--sounds") door.sounds = value;
             else if (key == "--id") id = value;
             else if (key == "--title") title = value;
             else throw std::runtime_error("unknown option " + key);
         }
         if (screensPath.empty() || output.empty() == library.empty())
-            throw std::runtime_error("usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME]");
+            throw std::runtime_error("usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea|door-rain] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME] [--sounds DIR]");
         if (!(depth >= 0.15 && depth <= 1.0)) throw std::runtime_error("--depth-m must be 0.15..1.0");
         if (!(tilt >= -10 && tilt <= 45)) throw std::runtime_error("--tilt-deg must be -10..45");
-        const bool doorKind = kind == "door-fuji" || kind == "door-sea";
+        const bool doorKind = kind == "door-fuji" || kind == "door-sea" || kind == "door-rain";
         if (kind != "island" && kind != "space" && kind != "aquarium" && !doorKind)
-            throw std::runtime_error("--kind must be island, space, aquarium, door-fuji or door-sea");
+            throw std::runtime_error("--kind must be island, space, aquarium, door-fuji, door-sea or door-rain");
         if (doorKind && (door.far.empty() || door.sky.empty())) throw std::runtime_error("--kind door-* needs --far PNG and --sky PNG (madoverse-render-landscape)");
         if (!(door.horizonDrop >= -20 && door.horizonDrop <= 20) || !(door.farHfov > 10 && door.farHfov < 170)) throw std::runtime_error("--horizon-drop -20..20, --far-hfov 10..170");
         if (!(islandDepth >= 0.06 && islandDepth <= depth - 0.08)) throw std::runtime_error("--island-z must be 0.06..depth-0.08 m");
-        if (id.empty()) id = doorKind ? (kind == "door-fuji" ? "door_fuji" : "door_sea") : "miniature_" + kind;
+        if (id.empty()) id = doorKind ? "door_" + kind.substr(5) : "miniature_" + kind;
         if (title.empty()) {
             std::ostringstream o;
-            if (doorKind) o << (kind == "door-fuji" ? "どこでもドア：富士山の夜明け" : "どこでもドア：地中海のバルコニー");
+            if (doorKind) o << (kind == "door-fuji" ? "富士山の夜明け" : kind == "door-sea" ? "地中海のバルコニー" : "雨の山里");
             // No tilt in the name (the user, 2026-10-23): it is only the tilt the scene was built for, and the
             // Window turns it by the lid's change (runtime screen_tilt); provenance.json keeps tilt_deg.
             else o << (kind == "island" ? "ミニチュアの島の町" : kind == "space" ? "ミニチュアの宇宙" : "ミニチュアの水槽");
