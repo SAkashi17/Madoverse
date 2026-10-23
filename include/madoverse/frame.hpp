@@ -97,6 +97,9 @@ struct ViewFamily {
     bool motionOff = false;               // validation: the same picture without motion (cost measurement)
     RenderMode mode = RenderMode::colour; // coverage: flags for the pack check (T20)
     bool drawSetCode = true;              // previews leave the diagnostic set code out
+    // The display timecode (timecode.hpp, madoverse-window --timecode): this code in a panel on every
+    // surface of the cycle; -1: none.
+    int64_t timecode = -1;
     // false: draw the targets without reading them back (a cycle only shown on the local display,
     // DisplayPresenter, not published as a FrameSet).
     bool readback = true;

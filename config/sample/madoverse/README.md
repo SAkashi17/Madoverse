@@ -16,3 +16,10 @@ SPEC 16.1節の配置をJSONにしたもの。実寸・利用者の画面では�
 素材の対応範囲・追跡範囲と重ねて有効範囲を決める（SPEC 6.3）。隣接辺の `gap_m` は向かい合う有効画像の辺の端点間の距離で、
 読込時に3隅から計算した距離と `adjacency_tolerance_m` 以内で一致するか検査する。実寸の入れ方は
 [docs/madoverse/screen-measurement.md](../../../docs/madoverse/screen-measurement.md) を参照。
+
+面には、Windowが自分の全画面の窓（`--present`、Madoverse.app）でその面を出すmacOSのディスプレイを `display` で書ける
+（2026-10-23、[docs/madoverse/stereo-displays.md](../../../docs/madoverse/stereo-displays.md)）：`{"builtin": true}`（内蔵画面）、
+`{"name": "..."}`（`madoverse-window --list-displays` の `name`）、`{"uuid": "..."}`（同じく `uuid`）のどれか1つ。
+どの面にも書かなければ、今までどおりアンカー面を内蔵画面に出す。サンプルには書いていない（ディスプレイの名前は機材ごと）。
+立体視モードの実機の3面（MacBookの内蔵画面・AirPlayの受信側のMacBook・SidecarのiPad）の設定は `scripts/make-stereo-screens.py` で
+`local/` に作る。3面を目で確かめるときと時刻コードを撮るときは、基準の場面（foundation_lab）で始める実行設定 `runtime-display-check.json` を使う。

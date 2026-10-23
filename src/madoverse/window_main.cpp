@@ -6,6 +6,7 @@
 #include "madoverse/gl_probe.hpp"
 #include "madoverse/json.hpp"
 #include "portal/yunet_model.hpp"
+#include "madoverse/display_map.hpp"
 #include "madoverse/display_presenter.hpp"
 #include "madoverse/preview.hpp"
 #include "madoverse/window_app.hpp"
@@ -73,6 +74,8 @@ void usage(std::ostream& out) {
            "  --version            print the version\n"
            "  --doctor             check OpenCV and a headless OpenGL 3.3 Core context (EGL / CGL); JSON on stdout\n"
            "  --check-config PATH  validate a screens JSON (or a legacy layout); JSON summary on stdout\n"
+           "  --list-displays      the connected displays (macOS: name, UUID, size, refresh) as JSON, for a surface's\n"
+           "                       \"display\" in the screens file; opens nothing (docs/madoverse/stereo-displays.md)\n"
            "  --diagnose-geometry PATH --output DIR [--eye X,Y,Z]\n"
            "                       draw the geometry diagnostics (5 cm ruler, room grid, seam bars, near/far posts)\n"
            "                       through every renderable surface: DIR/<id>.png and DIR/diagnostics.json.\n"
@@ -86,7 +89,8 @@ void usage(std::ostream& out) {
            "        [--serve] [--port N] [--frames N] [--output DIR] [--record DIR] [--web-root DIR]\n"
            "        [--pack DIR | --scene ID[@VERSION] | --video PATH [--audio PATH]] [--library DIR] [--output-png]\n"
            "        [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
-           "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks] [--present]\n"
+           "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks] [--present | --present-fake DISPLAYS_JSON]\n"
+           "        [--timecode] (every surface shows the render cycle's code; with --record also timecode.csv)\n"
            "        [--experience window|stereo] (the experience mode at start; default runtime experience)\n"
            "        [--phone-dir DIR] (the stereo mode's phone listener: TLS key, certificate, phone-devices.json)\n"
            "                       run the display core: render foundation_lab through every surface and publish\n"
@@ -95,6 +99,9 @@ void usage(std::ostream& out) {
            "                       surfaces), --audio plays ambient sound on this host, both on one playback clock;\n"
            "                       POST /api/v1/playback controls them. --record also writes media.csv, which\n"
            "                       --mode replay --media-replay reproduces with the same --video.\n"
+           "                       --present shows surfaces full screen on this Mac's displays (the screens file's\n"
+           "                       \"display\" per surface, else the anchor surface on the built-in display); --present-fake\n"
+           "                       does the same with a list of displays and opens nothing (tests).\n"
            "                       --pack shows a scene pack (manifest v2), --scene a pack of the library; without\n"
            "                       either, runtime startup_scene (default: the last one used). /control switches scenes.\n"
            "  --render-preview --screens PATH (--pack DIR | --scene ID[@VERSION] [--library DIR]) --output DIR\n"
@@ -157,8 +164,11 @@ void surfaceList(std::ostream& out, const madoverse::Screens& screens, const mad
     for (size_t i = 0; i < screens.layout.surfaces.size(); ++i) {
         const auto& s = screens.layout.surfaces[i];
         const auto reason = excluded.find(s.id);
+        std::string display = "null";
+        for (const auto& d : screens.displays)
+            if (d.surfaceId == s.id) display = madoverse::selectorJson(d);
         out << (i ? ",\n" : "\n") << "    {\"id\": " << quote(s.id) << ", \"enabled\": " << boolean(s.enabled)
-            << ", \"output_px\": [" << s.outputWidth << ", " << s.outputHeight << "]"
+            << ", \"output_px\": [" << s.outputWidth << ", " << s.outputHeight << "], \"display\": " << display
             << ", \"renderable\": " << boolean(reason == excluded.end())
             << ", \"reason\": " << quote(reason == excluded.end() ? "" : reason->second) << "}";
     }
@@ -381,9 +391,19 @@ int main(int argc, char** argv) {
     }
     if (args.size() == 1 && args[0] == "--doctor") return doctor();
     if (args.size() == 2 && args[0] == "--check-config") return checkConfig(args[1]);
+    if (args.size() == 1 && args[0] == "--list-displays") {
+        try {
+            std::cout << madoverse::displayListJson(madoverse::DisplayPresenter::listDisplays());
+            return kOk;
+        } catch (const std::exception& e) {
+            std::cerr << "madoverse-window: " << e.what() << "\n";
+            return kEnvironment;
+        }
+    }
     if (!args.empty() && args[0] == "--run") {
         madoverse::WindowOptions o;
         bool present = false; // --present: the Window's own full-screen display (macOS)
+        std::string fakeDisplays;  // --present-fake: the test presenter's displays
         bool valid = true;
         for (size_t i = 1; valid && i < args.size(); ++i) {
             const std::string& key = args[i];
@@ -443,12 +463,14 @@ int main(int argc, char** argv) {
                 else if (key == "--experience") o.experience = value();
                 else if (key == "--phone-dir") o.phoneDir = value();
                 else if (key == "--present") present = true;
+                else if (key == "--present-fake") fakeDisplays = value();
+                else if (key == "--timecode") o.timecode = true;
                 else valid = false;
             } catch (...) {
                 valid = false;
             }
         }
-        if (!valid || o.screensPath.empty() || o.frames < 0 || o.port < -1 || o.port > 65535 || (!o.serve && o.frames == 0)) {
+        if (!valid || (present && !fakeDisplays.empty()) || o.screensPath.empty() || o.frames < 0 || o.port < -1 || o.port > 65535 || (!o.serve && o.frames == 0)) {
             usage(std::cerr);
             if (gAppMode) madoverse::DisplayPresenter::alert("Madoverse を起動できませんでした", "app.json の \"args\" が正しくありません（ログ：~/Library/Logs/Madoverse/）。");
             return kUsage;
@@ -476,6 +498,15 @@ int main(int argc, char** argv) {
                         return 5;
                     }
                 });
+            }
+            std::unique_ptr<madoverse::FakePresenter> fake;
+            if (!fakeDisplays.empty()) {
+                std::ifstream in(fakeDisplays);
+                if (!in) throw std::runtime_error("cannot read " + fakeDisplays);
+                std::stringstream text;
+                text << in.rdbuf();
+                fake = std::make_unique<madoverse::FakePresenter>(madoverse::parseDisplayList(madoverse::Json::parse(text.str())));
+                o.presenter = fake.get();
             }
             madoverse::WindowApp app(o);
             return app.run();

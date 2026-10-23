@@ -47,9 +47,13 @@ struct WindowOptions {
     // certificate and phone-devices.json. Empty: ~/Library/Application Support/Madoverse/phone on
     // macOS, <repository>/local/phone elsewhere. Tests pass their own.
     std::string phoneDir;
-    // macOS (--present): the Window shows the anchor surface on its own full-screen window every
-    // display refresh; FrameSets are still published at render_target_hz for the pages and records.
-    class DisplayPresenter* presenter = nullptr;
+    // macOS (--present): the Window shows surfaces on its own full-screen windows every display
+    // refresh (the screens file's displays, else the anchor surface on the built-in display; FakePresenter
+    // in tests); FrameSets are still published at render_target_hz for the pages and records.
+    class Presenter* presenter = nullptr;
+    // --timecode: every surface shows the render cycle's code (timecode.hpp); with --record, timecode.csv
+    // gives each code's render and display times (docs/madoverse/stereo-displays.md, chapter 5).
+    bool timecode = false;
 };
 
 class WindowApp {

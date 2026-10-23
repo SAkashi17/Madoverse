@@ -162,6 +162,7 @@ MADOVERSE_SCENE_SRC = src/madoverse/json.cpp src/madoverse/mode.cpp src/madovers
 MADOVERSE_GEOMETRY_SRC = src/madoverse/geometry.cpp src/madoverse/screens.cpp src/madoverse/diagnostics.cpp src/geometry/geometry.cpp src/geometry/config.cpp
 MADOVERSE_HEADERS = $(wildcard include/madoverse/*.hpp) include/portal/geometry.hpp
 MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp src/madoverse/gl_probe.cpp src/madoverse/gl_context.cpp src/madoverse/display_presenter_stub.cpp src/madoverse/window_app.cpp src/madoverse/raster.cpp \
+	src/madoverse/display_map.cpp src/madoverse/fake_presenter.cpp src/madoverse/timecode.cpp \
 	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp \
 	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
 	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp src/madoverse/thumbnails.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) \
@@ -206,6 +207,13 @@ build/madoverse-marker-pose-test: tests/madoverse_marker_pose_test.cpp src/madov
 build/madoverse-make-markers: src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
+# The stereo mode's screens on this Mac's displays (docs/madoverse/stereo-displays.md): which display shows
+# which surface, the display timecode, and the tool that reads it from a camera video.
+MADOVERSE_DISPLAY_SRC = src/madoverse/display_map.cpp src/madoverse/timecode.cpp src/madoverse/timecode_camera.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC)
+build/madoverse-display-test: tests/madoverse_display_test.cpp $(MADOVERSE_DISPLAY_SRC) $(MADOVERSE_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_display_test.cpp $(MADOVERSE_DISPLAY_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+build/madoverse-display-timing: src/madoverse/display_timing_main.cpp $(MADOVERSE_DISPLAY_SRC) $(MADOVERSE_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/display_timing_main.cpp $(MADOVERSE_DISPLAY_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 # The phone's eye and listener (M14): T61, T62 and the T09/T29 runs with the phone, with the mock phone on
 # the loopback interface only (never a real-phone result, SPEC 0.5).
 MADOVERSE_PHONE_TEST_SRC = tests/madoverse_phone_test.cpp src/madoverse/phone_mock.cpp $(MADOVERSE_PHONE_SRC) src/madoverse/json.cpp $(MADOVERSE_TRACKING_SRC)
@@ -219,7 +227,7 @@ MADOVERSE_FRAMESET_SRC = src/madoverse/frameset.cpp
 build/madoverse-frameset-test: tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-MADOVERSE_RENDER_SRC = src/madoverse/raster.cpp src/madoverse/gl_context.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
+MADOVERSE_RENDER_SRC = src/madoverse/raster.cpp src/madoverse/timecode.cpp src/madoverse/gl_context.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
 MADOVERSE_RENDER_ALL = tests/madoverse_render_test.cpp tests/media_fixture.cpp $(MADOVERSE_RENDER_SRC) $(MADOVERSE_SCENE_SRC) src/madoverse/video.cpp src/madoverse/media_time.cpp
 build/madoverse-render-test: $(MADOVERSE_RENDER_ALL) tests/media_fixture.hpp src/madoverse/scene_gl.hpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_RENDER_ALL) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
@@ -293,8 +301,10 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
+	build/madoverse-display-test build/madoverse-display-timing
 	./build/madoverse-geometry-test
+	./build/madoverse-display-test
 	./build/madoverse-tracking-test
 	./build/madoverse-marker-pose-test
 	./build/madoverse-phone-test
@@ -322,6 +332,8 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_trick_check.py
 	$(PYTHON) tests/madoverse_modes_check.py
 	$(PYTHON) tests/madoverse_markers_check.py
+	$(PYTHON) tests/madoverse_displays_check.py
+	$(PYTHON) tests/test_make_stereo_screens.py
 	$(PYTHON) tests/madoverse_phone_check.py
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py

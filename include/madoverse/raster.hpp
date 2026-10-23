@@ -23,6 +23,13 @@ struct RenderedSurface {
     std::vector<uint8_t> rgba; // RGBA8, bottom row first (OpenGL order)
 };
 
+// A surface's picture as last drawn: an sRGB8 renderbuffer of the renderer's context, readable from
+// a context that shares its objects (the presenter's other displays, macOS).
+struct SurfaceImage {
+    unsigned renderbuffer = 0;
+    int width = 0, height = 0;
+};
+
 struct RenderedSet {
     uint64_t frameSetNumber = 0;
     uint64_t surfaceSetGeneration = 0;
@@ -83,6 +90,9 @@ public:
     // scaled to drawableWidth x drawableHeight; the presenter then flushes it to the screen.
     void present(const std::string& surfaceId, int drawableWidth, int drawableHeight);
     void* nativeContext() const; // the platform context (macOS: CGLContextObj)
+    std::optional<SurfaceImage> surfaceImage(const std::string& surfaceId) const;
+    // The target of surfaceId as last drawn, read back now (blocking; tests and the test presenter).
+    RenderedSurface readSurface(const std::string& surfaceId);
     std::string glVendor() const;
     std::string glRenderer() const;
     std::string glVersion() const;

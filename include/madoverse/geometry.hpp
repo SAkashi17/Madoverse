@@ -65,6 +65,14 @@ bool contains(const EyeBox& box, const Vec3& p);
 Vec3 center(const EyeBox& box);
 
 // ---- Screens configuration (SPEC 9.1, 16.1).
+// The display that shows a surface on the Window's own screens (--present, macOS;
+// docs/madoverse/stereo-displays.md): a surface's "display" is {"builtin": true}, {"uuid": "..."}
+// (CGDisplayCreateUUIDFromDisplayID) or {"name": "..."} (NSScreen.localizedName).
+struct DisplaySelector {
+    std::string surfaceId;
+    std::string kind;                       // builtin | uuid | name
+    std::string value;                      // empty for builtin
+};
 struct Screens {
     portal::Layout layout;                  // surfaces, reference eye, minimum distance, adjacency
     std::string anchorSurfaceId;            // W origin: centre of this surface, +X right, +Y up, +Z viewer
@@ -73,6 +81,7 @@ struct Screens {
     EyeBox observationVolume{};
     double adjacencyToleranceM = 0.005;     // allowed |edge distance - gap_m|
     bool migratedFromLegacy = false;        // read from the pre-Madoverse layout format
+    std::vector<DisplaySelector> displays;  // surfaces with a "display", in configuration order
 };
 // Reads the screens format, or the legacy portal layout (read-only migration: required = all
 // enabled surfaces). Validates before returning.

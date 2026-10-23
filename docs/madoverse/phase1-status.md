@@ -45,6 +45,7 @@ SPEC 19章のM11の成果物。M0〜M11の記録（`docs/madoverse/M*-report.md`
 | 頭の動作→表示の遅延、面間の表示スキュー（外部動画） | not_run | 18.3 |
 | カメラの実際の抜き差しからの復帰 | not_run（存在しないデバイスでの再試行は確認） | M11 |
 | 2台目のカメラ（2台の比較） | not_run（2台目がない） | M2 |
+| 立体視モードの3面の直接表示（内蔵画面・AirPlayのMacBook・SidecarのiPad）、3面の実寸、表示の遅れと面間スキュー（時刻コードを撮る） | not_run（窓を開かない試験はpass、[stereo-displays.md](stereo-displays.md)） | M14、18.3 |
 
 ## 4. 環境・条件が要るもの
 

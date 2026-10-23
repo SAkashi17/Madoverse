@@ -3,6 +3,7 @@
 
 #include <opencv2/core.hpp>
 
+#include <cctype>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -78,6 +79,24 @@ std::pair<Vec3, Vec3> edgeSegment(const Surface& s, const std::string& edge) {
     return {s.c, d}; // top; edge names are validated by portal::validateLayout
 }
 
+// A surface's "display": exactly one of builtin (true), uuid, name.
+DisplaySelector displaySelector(const cv::FileNode& n, const std::string& surfaceId) {
+    const std::string where = "surface " + surfaceId + " display";
+    check(n.isMap(), where + " must be an object: {\"builtin\": true}, {\"uuid\": \"...\"} or {\"name\": \"...\"}");
+    DisplaySelector d;
+    d.surfaceId = surfaceId;
+    for (const auto& k : n) {
+        const std::string key = k.name();
+        check(key == "builtin" || key == "uuid" || key == "name", where + ": unknown key \"" + key + "\" (builtin, uuid or name)");
+        check(d.kind.empty(), where + ": give one of builtin, uuid and name");
+        d.kind = key;
+        if (key == "builtin") check(boolean(k, where + ".builtin"), where + ".builtin must be true");
+        else d.value = string(k, where + "." + key);
+    }
+    check(!d.kind.empty(), where + " is empty: give builtin, uuid or name");
+    return d;
+}
+
 Screens loadModern(const cv::FileNode& root) {
     Screens screens;
     portal::Layout& l = screens.layout;
@@ -125,6 +144,7 @@ Screens loadModern(const cv::FileNode& root) {
         s.internalWidth = 1;
         s.internalHeight = 1;
         l.surfaces.push_back(s);
+        if (!n["display"].empty()) screens.displays.push_back(displaySelector(n["display"], s.id));
     }
     const auto adjacency = field(root, "adjacency");
     check(adjacency.isSeq(), "adjacency must be an array");
@@ -181,6 +201,27 @@ void validateScreens(const Screens& screens) {
     check(std::isfinite(screens.adjacencyToleranceM) && screens.adjacencyToleranceM > 0 &&
               screens.adjacencyToleranceM <= 0.1,
           "adjacency_tolerance_m must be in (0, 0.1]");
+    // Displays (--present): a known, enabled surface each, and no display named twice.
+    std::set<std::string> shownSurfaces, shownDisplays;
+    for (const auto& d : screens.displays) {
+        const Surface* s = findSurface(screens, d.surfaceId);
+        check(s != nullptr, "display of a missing surface: " + d.surfaceId);
+        check(s->enabled, "surface " + d.surfaceId + " has a display but is disabled");
+        check(shownSurfaces.insert(d.surfaceId).second, "surface " + d.surfaceId + " has two displays");
+        if (d.kind == "builtin") check(d.value.empty(), "surface " + d.surfaceId + " display: builtin takes no value");
+        else if (d.kind == "name") check(!d.value.empty() && d.value.size() <= 200, "surface " + d.surfaceId + " display: name must be 1..200 characters");
+        else if (d.kind == "uuid") {
+            bool ok = d.value.size() == 36;
+            for (size_t i = 0; ok && i < d.value.size(); ++i)
+                ok = (i == 8 || i == 13 || i == 18 || i == 23) ? d.value[i] == '-' : std::isxdigit(static_cast<unsigned char>(d.value[i])) != 0;
+            check(ok, "surface " + d.surfaceId + " display: uuid must look like 1E6A6C2E-1111-4A4A-8B8B-0123456789AB");
+        } else
+            check(false, "surface " + d.surfaceId + " display: kind must be builtin, uuid or name");
+        std::string key = d.kind + ':' + d.value;
+        if (d.kind == "uuid")
+            for (char& c : key) c = char(std::toupper(static_cast<unsigned char>(c)));
+        check(shownDisplays.insert(key).second, "surfaces share one display (" + d.kind + (d.value.empty() ? "" : " " + d.value) + ")");
+    }
     for (const auto& a : l.adjacency) {
         const auto e1 = edgeSegment(*findSurface(screens, a.surfaceA), a.edgeA);
         const auto e2 = edgeSegment(*findSurface(screens, a.surfaceB), a.edgeB);
@@ -240,7 +281,11 @@ void saveScreens(const Screens& screens, const std::string& path) {
         out << ", \"top_left_m\": ";
         vec(out, s.c);
         out << ", \"output_size_px\": [" << s.outputWidth << ", " << s.outputHeight << "], \"enabled\": "
-            << (s.enabled ? "true" : "false") << '}';
+            << (s.enabled ? "true" : "false");
+        for (const auto& d : screens.displays)
+            if (d.surfaceId == s.id)
+                out << ", \"display\": {" << quoted(d.kind) << ": " << (d.kind == "builtin" ? std::string("true") : quoted(d.value)) << '}';
+        out << '}';
     }
     out << "\n  ],\n  \"adjacency\": [\n";
     for (size_t i = 0; i < l.adjacency.size(); ++i) {
