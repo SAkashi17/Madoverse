@@ -174,6 +174,7 @@ private:
     Role role_;
     std::string buffer_, fragments_;
     bool fragmented_ = false;
+    std::atomic<bool> closeSent_{false};
     std::mutex writeMutex_;
 };
 

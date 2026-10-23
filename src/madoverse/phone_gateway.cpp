@@ -699,7 +699,7 @@ WebSocket::Result WebSocket::read(int timeoutMs, size_t maxBytes) {
             case 0x8:
                 out.kind = Read::closed;
                 out.closeCode = payload.size() >= 2 ? (uint8_t(payload[0]) << 8 | uint8_t(payload[1])) : 1005;
-                sendFrame(0x8, payload.substr(0, 2));
+                if (!closeSent_.exchange(true)) sendFrame(0x8, payload.substr(0, 2)); // the answer to the peer's close
                 return out;
             case 0x9: sendFrame(0xA, payload); continue;
             case 0xA: continue;
@@ -750,6 +750,7 @@ bool WebSocket::sendFrame(int opcode, const std::string& payload, bool fin, int 
 bool WebSocket::send(const std::string& textValue, int timeoutMs) { return sendFrame(0x1, textValue, true, timeoutMs); }
 
 void WebSocket::close(int code, int timeoutMs) {
+    if (closeSent_.exchange(true)) return; // once
     std::string payload;
     payload += char(code >> 8);
     payload += char(code & 0xff);
@@ -855,16 +856,30 @@ struct Connection {
         std::lock_guard<std::mutex> lock(writeMutex);
         return !closing && ws && ws->send(text);
     }
+    bool welcomed = false;                            // the phone has its welcome: notices may follow
+    // Sends the close frame (after a notice, once welcomed: before its welcome the phone expects only the
+    // welcome or the close code) and marks the connection closing; its thread then waits for the phone's
+    // close frame (finish) before the TCP connection ends, so the phone sees the code (4000-4004).
     void end(const std::string& code, int closeCode) {
-        {
-            std::lock_guard<std::mutex> lock(writeMutex);
-            if (ws && !closing) {
-                if (!code.empty()) ws->send(phoneNoticeJson(code, phoneCodeText(code)), 200);
-                ws->close(closeCode);
-            }
-            closing = true;
+        std::lock_guard<std::mutex> lock(writeMutex);
+        if (ws && !closing) {
+            if (!code.empty() && welcomed) ws->send(phoneNoticeJson(code, phoneCodeText(code)), 200);
+            ws->close(closeCode);
         }
-        if (stream) stream->shutdown();
+        closing = true;
+    }
+    // On the connection's own thread: the phone's close frame and then the phone ending the connection
+    // (at most 0.5 s), so the phone has read the close code before the TCP connection ends. Ending it
+    // first made Network.framework report the close frame together with "socket is not connected",
+    // and the app lost the code (the real PhoneLink, 2026-10-24).
+    void finish() {
+        if (!ws) return;
+        const int64_t until = phoneNowNs() + 500'000'000;
+        while (phoneNowNs() < until) {
+            const WebSocket::Result r = ws->read(50, 1 << 16);
+            if (r.kind == WebSocket::Read::error) break;
+            if (r.kind == WebSocket::Read::closed && r.closeCode == 1006) break; // the end of the connection
+        }
     }
 };
 } // namespace
@@ -1005,6 +1020,7 @@ struct PhoneGateway::Impl {
             if (left <= 0) {
                 reject("hello_timeout");
                 c->end("", kPhoneCloseProtocol);
+                c->finish();
                 leave();
                 return;
             }
@@ -1013,6 +1029,7 @@ struct PhoneGateway::Impl {
             if (r.kind != WebSocket::Read::message) {
                 reject(r.kind == WebSocket::Read::error ? r.error : "closed_before_hello");
                 c->end(r.kind == WebSocket::Read::error ? r.error : "", kPhoneCloseProtocol);
+                c->finish();
                 leave();
                 return;
             }
@@ -1024,12 +1041,14 @@ struct PhoneGateway::Impl {
             } catch (const PhoneProtocolError& e) {
                 reject(e.code);
                 c->end(e.code, kPhoneCloseProtocol);
+                c->finish();
                 leave();
                 return;
             }
         }
         if (!haveHello) {
             c->end("closing", kPhoneCloseModeClosed);
+            c->finish();
             leave();
             return;
         }
@@ -1037,6 +1056,7 @@ struct PhoneGateway::Impl {
         if (!authenticate(*c, hello, code, token)) {
             reject(code);
             c->end(code, closeCodeFor(code));
+            c->finish();
             leave();
             return;
         }
@@ -1061,6 +1081,8 @@ struct PhoneGateway::Impl {
             w << "],\"mode\":\"stereo\",\"state\":\"running\",\"limits\":{\"max_message_bytes\":" << kPhoneMaxMessageBytes << ",\"max_messages_per_s\":"
               << kPhoneMaxMessagesPerSecond << ",\"max_markers\":" << kPhoneMaxMarkers << ",\"markers_hz\":60}}";
             c->send(w.str());
+            std::lock_guard<std::mutex> lock(c->writeMutex);
+            c->welcomed = true;
         }
         int64_t lastMessage = phoneNowNs();
         while (!c->closing && !stopping) {
@@ -1138,6 +1160,7 @@ struct PhoneGateway::Impl {
             }
         }
         if (stopping) c->end("closing", kPhoneCloseModeClosed);
+        c->finish();
         bool wasActive = false;
         {
             std::lock_guard<std::mutex> lock(mutex);
