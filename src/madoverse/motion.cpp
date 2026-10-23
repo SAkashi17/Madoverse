@@ -86,7 +86,8 @@ const std::map<std::string, MotionType>& typeNames() {
     static const std::map<std::string, MotionType> names{
         {"sky_drift", MotionType::skyDrift},     {"cloud_shadow", MotionType::cloudShadow}, {"water_ripple", MotionType::waterRipple},
         {"foliage_sway", MotionType::foliageSway}, {"mist", MotionType::mist},              {"particles", MotionType::particles},
-        {"light_drift", MotionType::lightDrift}, {"video_patch", MotionType::videoPatch}, {"glass_drops", MotionType::glassDrops}};
+        {"light_drift", MotionType::lightDrift}, {"video_patch", MotionType::videoPatch}, {"glass_drops", MotionType::glassDrops},
+        {"glow", MotionType::glow}};
     return names;
 }
 
@@ -113,6 +114,8 @@ double noise1(double x, uint64_t seed) {
     const double s = t * t * (3 - 2 * t);
     return a + (b - a) * s;
 }
+
+double srgbToLinear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 
 double wrap(double x, double period) {
     const double r = std::fmod(x, period);
@@ -142,6 +145,31 @@ double windGust(const MotionWind& wind, double timeS) {
     const double raw = noise1(timeS * 0.12, mix64(wind.seed) ^ 0x6a5d39eae1163b2bull);
     const double shape = std::clamp((raw - 0.55) / 0.35, 0.0, 1.0);
     return wind.gustStrength * shape * shape * (3 - 2 * shape);
+}
+
+const EffectCue* latestCue(const std::vector<EffectCue>& cues, const std::string& id, int64_t timeNs) {
+    const EffectCue* best = nullptr;
+    for (const auto& c : cues)
+        if (c.id == id && c.startNs <= timeNs && (!best || c.startNs >= best->startNs)) best = &c;
+    return best;
+}
+
+double cueEnvelope(const CueTiming& timing, double s) {
+    if (!(s >= 0) || s >= timing.durationS) return 0;
+    auto smooth = [](double x) { return x * x * (3 - 2 * x); };
+    double k = 1;
+    if (timing.fadeInS > 0 && s < timing.fadeInS) k = smooth(s / timing.fadeInS);
+    const double left = timing.durationS - s;
+    if (timing.fadeOutS > 0 && left < timing.fadeOutS) k = std::min(k, smooth(left / timing.fadeOutS));
+    return k;
+}
+
+std::array<float, 3> MotionFrame::glowOf(const std::string& node) const {
+    std::array<float, 3> sum{0, 0, 0};
+    for (const auto& g : glows)
+        if (g.node == node)
+            for (size_t k = 0; k < 3; ++k) sum[k] += g.add[k];
+    return sum;
 }
 
 const MotionEffect* MotionSpec::find(const std::string& id) const {
@@ -213,6 +241,7 @@ MotionSpec parseMotion(const std::string& jsonText) {
             else if (required) bad(where, "missing \"mask\"");
         };
         flag("enabled", x.enabled);
+        if (e.find("cue") && x.type != MotionType::glow) bad(where + ".cue", "only a glow takes a cue in this version (SPEC 6.7)");
         switch (x.type) {
         case MotionType::skyDrift:
             allowKeys(e, where, {"id", "type", "enabled", "node", "mask", "speed_deg_per_min", "amplitude_px"});
@@ -301,6 +330,34 @@ MotionSpec parseMotion(const std::string& jsonText) {
             }
             break;
         }
+        case MotionType::glow: {
+            allowKeys(e, where, {"id", "type", "enabled", "nodes", "colour", "strength", "pulse_hz", "cue"});
+            const Json& nodes = *needed(e, "nodes", where);
+            if (!nodes.isArray() || nodes.items().empty() || nodes.items().size() > 64) bad(where + ".nodes", "expected 1 to 64 node ids");
+            std::set<std::string> seen;
+            for (size_t k = 0; k < nodes.items().size(); ++k) {
+                const std::string id = identifier(nodes.items()[k], where + ".nodes[" + std::to_string(k) + "]");
+                if (!seen.insert(id).second) bad(where + ".nodes", "\"" + id + "\" twice");
+                x.nodes.push_back(id);
+            }
+            if (const Json* v = e.find("colour")) {
+                if (!v->isArray() || v->items().size() != 3) bad(where + ".colour", "expected [r, g, b], sRGB-coded 0..1");
+                for (size_t k = 0; k < 3; ++k) x.colour[k] = number(v->items()[k], where + ".colour[" + std::to_string(k) + "]", 0, 1);
+            }
+            num("strength", x.glowStrength, 0, 1);
+            num("pulse_hz", x.pulseHz, 0, 4);
+            if (const Json* c = e.find("cue")) {
+                // Runs after each of its cues (a cleared trick-art figure, SPEC 6.10) instead of always.
+                allowKeys(*c, where + ".cue", {"duration_s", "fade_in_s", "fade_out_s"});
+                CueTiming timing;
+                timing.durationS = number(need(*c, "duration_s", where + ".cue"), where + ".cue.duration_s", 0.1, 60);
+                if (const Json* v = c->find("fade_in_s")) timing.fadeInS = number(*v, where + ".cue.fade_in_s", 0, 10);
+                if (const Json* v = c->find("fade_out_s")) timing.fadeOutS = number(*v, where + ".cue.fade_out_s", 0, 30);
+                if (timing.fadeInS + timing.fadeOutS > timing.durationS) bad(where + ".cue", "fade_in_s + fade_out_s exceed duration_s");
+                x.cue = timing;
+            }
+            break;
+        }
         case MotionType::videoPatch: {
             allowKeys(e, where, {"id", "type", "enabled", "node", "mask", "asset_id", "rect_px"});
             nodeKey();
@@ -372,6 +429,10 @@ void checkMotionReferences(const MotionSpec& m, const PackManifest& pack) {
         case MotionType::lightDrift:
             if (++lights > 1) bad(where, "one light_drift per scene");
             break;
+        case MotionType::glow:
+            for (const auto& id : e.nodes)
+                if (nodeOf(id, e.id).geometry == "infinite_direction_background") bad(where, "a glow lights meshes and layers, not the direction background");
+            break;
         case MotionType::glassDrops:
             // rain_link: rain particles here; any other id must be a sound of sound.json (checkSoundReferences).
             for (const auto& id : e.rainLink) {
@@ -395,7 +456,8 @@ double maxDisplacementPx(const MotionEffect& e) {
     }
 }
 
-MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye, const std::string& backgroundNodeId, bool includeDisabled) {
+MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye, const std::string& backgroundNodeId, bool includeDisabled,
+                           const std::vector<EffectCue>* cues) {
     MotionFrame f;
     const double t = double(timeNs) * 1e-9;
     f.timeS = t;
@@ -505,6 +567,28 @@ MotionFrame evaluateMotion(const MotionSpec& m, int64_t timeNs, const Vec3& eye,
                                                   : std::array<float, 4>{0.96f, 0.76f, 0.82f, 0.9f};
                 }
                 f.particles.push_back(p);
+            }
+            break;
+        }
+        case MotionType::glow: {
+            // Steady, or after its latest cue for the cue's duration (SPEC 6.7, 6.10): a function of the
+            // time since the cue only, so every surface, a replay and a preview light it alike.
+            double since = t, envelope = 1;
+            if (e.cue) {
+                const EffectCue* c = cues ? latestCue(*cues, e.id, timeNs) : nullptr;
+                if (!c) break;
+                since = double(timeNs - c->startNs) * 1e-9;
+                envelope = cueEnvelope(*e.cue, since);
+                if (envelope <= 0) break;
+            }
+            const double pulse = e.pulseHz > 0 ? 0.875 + 0.125 * std::cos(kTwoPi * wrap(e.pulseHz * since, 1)) : 1; // 0.75 .. 1
+            const double k = e.glowStrength * envelope * pulse;
+            NodeGlow g;
+            g.source = e.id;
+            for (size_t c = 0; c < 3; ++c) g.add[c] = float(srgbToLinear(e.colour[c]) * k);
+            for (const auto& node : e.nodes) {
+                g.node = node;
+                f.glows.push_back(g);
             }
             break;
         }

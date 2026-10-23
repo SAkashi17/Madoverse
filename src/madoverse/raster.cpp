@@ -728,7 +728,11 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
     std::optional<MotionFrame> motion;
     if (p.scene && p.scene->scene().motion && !family.motionOff)
         motion = evaluateMotion(*p.scene->scene().motion, family.motionTimeNs, p.scene->scene().motionOrigin, p.scene->scene().backgroundNodeId,
-                                family.forceDisplacement);
+                                family.forceDisplacement, &family.cues);
+    if (p.scene && !family.glows.empty() && !family.motionOff) {
+        if (!motion) motion.emplace(); // a pack without motion.json still shows the game's light
+        motion->glows.insert(motion->glows.end(), family.glows.begin(), family.glows.end());
+    }
     for (const auto& view : family.targets) {
         auto found = p.targets.find(view.id);
         require(found != p.targets.end(), "no render target for surface " + view.id);
@@ -772,7 +776,7 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
             draw.height = t.height;
             p.scene->draw(draw, float(family.fade), coverage);
             // Raindrops on this surface's glass (SPEC 12.8): after the scene, fixed to the surface.
-            if (!coverage && motion)
+            if (!coverage && motion && p.scene->scene().motion)
                 if (const MotionEffect* glass = p.scene->scene().motion->glassDrops(); glass && glass->enabled)
                     p.drawGlassDrops(t, sf, *glass, p.scene->scene().motion->wind, family.motionTimeNs, family.fade);
         } else if (!coverage) {

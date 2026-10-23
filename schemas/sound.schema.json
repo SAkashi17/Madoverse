@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://madoverse.local/schemas/sound.schema.json",
   "title": "Madoverse ambient sound (sound.json) v1",
-  "description": "SPEC 6.8 and docs/madoverse/pack-format.md (10). The Window's parser (src/madoverse/sound.cpp parseSound) is the reference; references to the pack (audio assets, every audio asset used, linked effects are particles of motion.json) and lengths (a bed at least 2 s, a point sound at most 30 s) are checked by checkPackContent and --validate-pack. Unknown keys are errors.",
+  "description": "SPEC 6.8 and docs/madoverse/pack-format.md (10). The Window's parser (src/madoverse/sound.cpp parseSound) is the reference; references to the pack (audio assets, every audio asset used, linked effects are particles of motion.json) and lengths (a bed at least 2 s, a point sound at most 30 s) are checked by checkPackContent and --validate-pack. Unknown keys are errors. cues (M15): sounds played once after each of their cues (a cleared trick-art figure, trick.json effect.sound_ids), delay_s after it; ids are unique over beds, point sources and cues; a cue sound at most 30 s.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -134,6 +134,64 @@
             ]
           }
         ]
+      }
+    },
+    "cues": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "SPEC 6.8, 6.10 (M15): played once after each cue; the asset chosen by the seed, the id and the cue's time",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "asset_ids"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/identifier"
+          },
+          "asset_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/$defs/identifier"
+            }
+          },
+          "azimuth_deg": {
+            "type": "number",
+            "minimum": -180,
+            "maximum": 180,
+            "description": "W: -Z is 0, +X is +90 (default 0)"
+          },
+          "elevation_deg": {
+            "type": "number",
+            "minimum": -90,
+            "maximum": 90
+          },
+          "distance_m": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 100000,
+            "description": "default 1"
+          },
+          "gain_db": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": 6,
+            "description": "default -12"
+          },
+          "delay_s": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "after the cue (default 0)"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
       }
     }
   },

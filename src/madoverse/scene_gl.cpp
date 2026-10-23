@@ -76,6 +76,7 @@ uniform int effectType[4];
 uniform int hasEffectMask[4];
 uniform vec4 effectA[4], effectB[4];
 uniform vec3 lightScale;
+uniform vec3 glowAdd;
 uniform int forceDisplacement;
 uniform vec2 forcedDirection;
 uniform vec4 mainTransform, maskTransform, dynamicTransform;
@@ -175,7 +176,8 @@ void main() {
         float k = inside(tm) ? clamp(maskSample, 0.0, 1.0) : 0.0;
         if (inside(td)) c = mix(c, dynamicSample, k);
     }
-    c.rgb = c.rgb * shade * lightScale + glintAdd * 0.5 * c.a;
+    // glow (SPEC 6.7, 6.10): light added over the node's coverage (a cleared figure, the game's hint).
+    c.rgb = c.rgb * shade * lightScale + glintAdd * 0.5 * c.a + glowAdd * c.a;
 #ifdef COVERAGE_DEPTH
     gl_FragDepth = gl_FragCoord.z + (gl_FrontFacing ? 0.0 : 2e-5);
 #endif
@@ -289,6 +291,7 @@ void ScenePrograms::create() {
                        u(p, "hasEffectMask"), u(p, "effectA"), u(p, "effectB"), u(p, "lightScale"), u(p, "forceDisplacement"),
                        u(p, "forcedDirection"), {}};
         for (int k = 0; k < 4; ++k) x.effectMask[k] = u(p, ("effectMask" + std::to_string(k)).c_str());
+        x.glowAdd = u(p, "glowAdd");
         return x;
     };
     n = nodeUniforms(node);
@@ -569,6 +572,8 @@ void SceneGpu::drawNode(const PreparedNode& node, const Mesh& mesh, const Surfac
     glUniform4fv(u.effectB, kMaxEffectsPerNode, b.data());
     const auto light = target.motion ? target.motion->lightScale : std::array<float, 3>{1, 1, 1};
     glUniform3f(u.lightScale, light[0], light[1], light[2]);
+    const auto glow = target.motion ? target.motion->glowOf(node.id) : std::array<float, 3>{0, 0, 0};
+    glUniform3f(u.glowAdd, glow[0], glow[1], glow[2]);
     glUniform1i(u.forceDisplacement, target.forceDisplacement ? 1 : 0);
     glUniform2f(u.forcedDirection, target.forcedDirection[0], target.forcedDirection[1]);
     for (int k = 0; k < kMaxEffectsPerNode; ++k) {
@@ -639,6 +644,7 @@ void SceneGpu::drawParticles(const SurfaceDraw& target, float fade) {
     glUniform4fv(u.maskTransform, 1, identity);
     glUniform4fv(u.dynamicTransform, 1, identity);
     glUniform3f(u.lightScale, 1, 1, 1);
+    glUniform3f(u.glowAdd, 0, 0, 0);
     glDrawElements(GL_TRIANGLES, GLsizei(idx.size()), GL_UNSIGNED_INT, nullptr);
 }
 
