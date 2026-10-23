@@ -77,7 +77,7 @@ SPEC 13.6節の項目に、フィールド名を決めたもの。Window側の�
 | メッセージの形と上限（10件、2026-10-23）：helloのキー、markersの形・大きさ（24個で2.6 KB未満）・小数2桁、不正なフレームを書かない、ping と `last_pong`、24個への絞り込み、Windowの6種の読み取り（余分なキーは無視）、不正な20種の拒否、QRの読み取りと不正8種の拒否、上限と再接続の間隔、画角からの内部 | `cd phone/ios/MadoversePhoneKit && swift test` | **pass** |
 | 模擬Windowとの接続（10件）：ペアリングとトークンの保存、切断後と `mode_closed` の後の自動の再接続、アプリの再起動でトークンだけでつながる、停止は通常の close（1000）、コードの再使用と期限切れの拒否、取り消されたトークン（4002でペアリングを消す）、違う指紋（何も送らずに止まる）、busy（待ってつながる）、200 Hzで渡しても `markers` は1秒に60件以下・全体で111件以下・形が正しい・`seq` が増える、約60件/秒送れる、40個の印を24個に（配置のidを残す）、ping に `last_pong`、Windowのメッセージがアプリに届く、Windowの不正（`show_markers`）で4000で閉じ3回で止まる、4096バイト超と1秒に120件超で切る、ペアリングの解除 | 同上（2026-10-24は下の1件を足して合わせて21件、約7秒） | **pass**（21件、失敗0）。初回は模擬Windowの誤り（接続の識別に再利用される `ObjectIdentifier` を使った）と、試験の後に接続を止めていなかったことで5件 fail。直して pass |
 | 閉じるコードと接続の終わりの順番（2026-10-24、11件目）：模擬Windowが閉じるフレームの直後に接続を切る（`forceCancel`）。`notice` 3件の直後の 4004 で待って戻る（5回）、`notice` も読む、4002 でペアリングを消して止まる（5回）、4001 で止まる | 同上 | **pass**。直す前の形では失敗する（誤り6件）ことも確かめた |
-| **Windowの実際の待受とつなぐ（21項目）**：`phone/ios/InteropTests/run-window-interop.py`（M14のセッションの道具を引き継いだ。Windowを立体視モードで `lo0` だけに待ち受けさせ、私的なライブラリ・状態・端末の一覧のディレクトリで動かし、アプリの `PhoneLink` を Swift の小さな道具から動かす。印の角は配置ファイルを iPhone に似せたカメラで投影した合成）。ペアリング、送信の頻度、`last_pong` の時計合わせ、眼の出所 phone、`pose_status`・`pong`、`no_markers`・`phone_lost` と案内、**4004 で待って戻る**、保存したトークンでの再接続、4002 でのペアリングの削除、違う証明書、新しいコードでのペアリング、停止 | `run-window-interop.py --window-repo <madoverse-phase1 5b60306 に 9dfd8b6 を重ねた一時的な worktree>` | **pass：21/21 を3回**（2026-10-24）。直す前は 20/21（4004 が「Socket is not connected」の再試行になる、phone-gateway.md 9.1） |
+| **Windowの実際の待受とつなぐ（21項目）**：`phone/ios/InteropTests/run-window-interop.py`（M14のセッションの道具を引き継いだ。Windowを立体視モードで `lo0` だけに待ち受けさせ、私的なライブラリ・状態・端末の一覧のディレクトリで動かし、アプリの `PhoneLink` を Swift の小さな道具から動かす。印の角は配置ファイルを iPhone に似せたカメラで投影した合成）。ペアリング、送信の頻度、`last_pong` の時計合わせ、眼の出所 phone、`pose_status`・`pong`、`no_markers`・`phone_lost` と案内、**4004 で待って戻る**、保存したトークンでの再接続、4002 でのペアリングの削除、違う証明書、新しいコードでのペアリング、停止 | `run-window-interop.py --window-repo <madoverse-phase1 5b60306 に 9dfd8b6 を重ねた一時的な worktree>` | **pass：21/21 を3回**（2026-10-24）。直す前は 20/21（4004 が「Socket is not connected」の再試行になる、phone-gateway.md 9.1）。9dfd8b6 が入った `madoverse-phase1`（2b71d8b）をこのブランチに取り込んだ後（8c105fb）、このworktreeでビルドした Window（`make build/madoverse-window`、OpenSSL 入り）と `run-window-interop.py`（既定の `--window-repo`）でも **21/21 を3回 pass** |
 | 模擬Windowがループバックだけに結ぶこと | 試験の最中の `lsof -iTCP -sTCP:LISTEN` | **pass**（`127.0.0.1:<port>` だけ） |
 | 印の検出（合成）：`madoverse-make-markers` の印50種を、iPhoneの広角に似せたカメラ（1920×1440、fx 1450 px）の前に3Dの正方形として置き（1辺20〜170 px、傾き0〜60°）、2倍で4×4の標本で描いて縮小、ぼかし0.6 px、雑音2階調、むらのある照明と散らかった背景。40フレーム・480枚。アプリと同じ `ArucoCore.cpp`・`MDVArucoDetector.mm` を 420f の `CVPixelBuffer`（行の詰め物つき）で通す | `phone/ios/scripts/test-detector-macos.sh` | **pass**：1辺25 px以上 413/413（100%）、20〜25 px 57/67、取り違え0、角の誤差 中央値 **0.216 px**・p95 **0.640 px**・最大 2.85 px。1フレーム 中央値5.4〜9.4 ms（このMac、ほかの作業の負荷で変わる）。印のない散らかった画像で誤検出0。知らない辞書を断る |
 | 参考：ArUco 3 の速い探し方 | 同上 | 報告：413枚中251枚（61%）しか見つけず（20〜25 pxは0）、取り違え0。時間は約半分。**アプリでは使わない** |
@@ -107,8 +107,8 @@ SPEC 13.6節の項目に、フィールド名を決めたもの。Window側の�
 
 ## 6. 残ること・決めてもらうこと
 
-- Windowの実際の待受との試験（4章）は、M14の直し（9dfd8b6：閉じるフレームの後に少し待つ、`welcome` の前に `notice` を送らない）が要る。
-  9dfd8b6 が `madoverse-phase1` に入ったら、このブランチに取り込んで、このworktreeの Window で流し直す。
+- Windowの実際の待受との試験（4章）には、M14の直し（9dfd8b6：閉じるフレームの後に少し待つ、`welcome` の前に `notice` を送らない）が要る。
+  2026-10-24 に `madoverse-phase1`（2b71d8b）に入ったものをこのブランチに取り込み、このworktreeの Window で流し直した（21/21 を3回）。
 - M14のブランチにあった同じ不具合への一部の直し（a00baa4）は、M14のセッションが b98a11c でスマホ側の部分を外した（2026-10-24）。
   このブランチと M14 のブランチは衝突しない（`git merge-tree` で確かめた）。
 - 実機の確認（5章）。とくに60 Hzに届くか（このMacで1フレーム5〜9 ms。iPhone は測っていない）。
