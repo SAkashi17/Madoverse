@@ -3,8 +3,8 @@
 stereo mode. The library and N/P only show the current mode's packs, a pack of the other mode is
 refused (409), POST /api/v1/experience switches the mode in the black (the mode's screens and eye
 source) and refuses a mode that cannot be chosen with the reason, /api/v1/status reports the mode,
-and each mode's viewpoint profile applies. The stereo mode's phone is M14: the eye is the stereo
-screens' reference eye.
+and each mode's viewpoint profile applies. The stereo mode's eye is the phone (M14,
+madoverse_phone_check.py); without a phone it is the stereo screens' reference eye.
 
 The Window runs with software EGL (the GPU on macOS) in mouse mode on a private loopback port, with a
 private library (build/madoverse-make-miniature and a small hand-made stereo pack), runtime and state;
@@ -177,7 +177,7 @@ class Modes(unittest.TestCase):
             reply, status = self.switch(server, "stereo")
             self.assertEqual(reply["pack_id"], "stereo_lab", "the stereo mode's first pack")
             e = status["experience"]
-            self.assertEqual((e["surfaces"], e["surfaces_ok"], e["eye_source"], e["eye_input"], e["switches"]), (3, True, "phone", "reference", 1))
+            self.assertEqual((e["surfaces"], e["surfaces_ok"], e["eye_source"], e["eye_input"], e["switches"]), (3, True, "phone", "phone", 1))
             self.assertEqual((e["phone"]["state"], e["phone"]["listening"], e["game"]["state"]), ("phone_disconnected", False, "not_started"))
             self.assertEqual([s["id"] for s in status["surfaces"]], ["A", "B", "C"])
             self.assertGreater(int(status["screens"]["surface_set_generation"]), int(before["screens"]["surface_set_generation"]))
@@ -187,7 +187,7 @@ class Modes(unittest.TestCase):
             self.assertIsNotNone(manifest)
             self.assertEqual([s["id"] for s in manifest["surfaces"]], ["A", "B", "C"], "a complete frame set of the three surfaces")
             for a, b in zip(manifest["eye"]["render_eye_world_m"], box["reference_eye_world_m"]):
-                self.assertAlmostEqual(a, b, places=6, msg="no phone yet (M14): the stereo screens' reference eye")
+                self.assertAlmostEqual(a, b, places=6, msg="no phone (and no markers' layout here): the stereo screens' reference eye")
             self.assertEqual(manifest["eye"]["gain"], [1, 1, 1], "no viewpoint gain in the stereo mode (SPEC 10.7)")
             # In the stereo mode the library is the stereo mode's; a window pack is refused.
             self.assertEqual(sorted(self.listed(server)), ["foundation_lab", "stereo_lab"])

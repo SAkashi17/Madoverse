@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The stereo mode's floating island (M15, SPEC 6.9, 6.10): build/madoverse-make-island writes the same
-files for the same seed and another island for another seed; its v3 copy passes the Window's pack
-check with screens-stereo.json (no holes, layer edges or back faces); the v4 manifest has the form of
-SPEC 6.9; trick.json follows schemas/trick.schema.json; and every figure passes (a)-(e) of SPEC 6.10
-as the tool reports them, with (a), (b) and (c) checked again here from the GLB files.
+files for the same seed and another island for another seed; the manifest v4 pack passes the Window's
+pack check with screens-stereo.json as a stereo-mode pack (no holes, layer edges or back faces); the
+manifest follows schemas/manifest-v4.schema.json and trick.json schemas/trick.schema.json; and every
+figure passes (a)-(e) of SPEC 6.10 as the tool reports them, with (a), (b) and (c) checked again here
+from the GLB files.
 
 Packs go to private directories with a private XDG_STATE_HOME; no window, camera or browser opens.
 The pictures are not judged here (that is the user's look, not_run)."""
@@ -73,22 +74,40 @@ def surfaces(screens):
     return out
 
 
+def is_type(instance, kind):
+    if kind == "boolean":
+        return isinstance(instance, bool)
+    types = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float)}
+    return isinstance(instance, types[kind]) and not isinstance(instance, bool)
+
+
 def validate(instance, schema, root, where="$"):
-    """A small JSON Schema check covering what schemas/trick.schema.json uses."""
+    """A small JSON Schema check covering what schemas/trick.schema.json and schemas/manifest-v4.schema.json use."""
+    problems = []
     if "$ref" in schema:
         node = root
         for part in schema["$ref"].lstrip("#/").split("/"):
             node = node[part]
-        return validate(instance, node, root, where)
-    problems = []
+        problems += validate(instance, node, root, where)
     kind = schema.get("type")
-    types = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float)}
-    if kind and not (isinstance(instance, types[kind]) and not isinstance(instance, bool)):
-        return [f"{where}: not {kind}"]
+    if kind and not any(is_type(instance, k) for k in (kind if isinstance(kind, list) else [kind])):
+        return problems + [f"{where}: not {kind}"]
     if "const" in schema and instance != schema["const"]:
         problems.append(f"{where}: not {schema['const']}")
     if "enum" in schema and instance not in schema["enum"]:
         problems.append(f"{where}: not one of {schema['enum']}")
+    for part in schema.get("allOf", []):
+        problems += validate(instance, part, root, where)
+    if "anyOf" in schema and not any(validate(instance, part, root, where) == [] for part in schema["anyOf"]):
+        problems.append(f"{where}: matches none of anyOf")
+    if "oneOf" in schema and sum(validate(instance, part, root, where) == [] for part in schema["oneOf"]) != 1:
+        problems.append(f"{where}: does not match exactly one of oneOf")
+    if "not" in schema and validate(instance, schema["not"], root, where) == []:
+        problems.append(f"{where}: matches what \"not\" refuses")
+    if "if" in schema:
+        branch = "then" if validate(instance, schema["if"], root, where) == [] else "else"
+        if branch in schema:
+            problems += validate(instance, schema[branch], root, where)
     if isinstance(instance, (int, float)) and not isinstance(instance, bool):
         if "minimum" in schema and instance < schema["minimum"]:
             problems.append(f"{where}: below {schema['minimum']}")
@@ -98,8 +117,10 @@ def validate(instance, schema, root, where="$"):
             problems.append(f"{where}: not above {schema['exclusiveMinimum']}")
     if isinstance(instance, str):
         import re
-        if "pattern" in schema and not re.fullmatch(schema["pattern"].strip("^$"), instance):
+        if "pattern" in schema and not re.search(schema["pattern"], instance):  # JSON Schema patterns are not anchored
             problems.append(f"{where}: does not match {schema['pattern']}")
+        if "minLength" in schema and len(instance) < schema["minLength"]:
+            problems.append(f"{where}: too short")
         if "maxLength" in schema and len(instance) > schema["maxLength"]:
             problems.append(f"{where}: too long")
     if isinstance(instance, list):
@@ -127,7 +148,7 @@ class Island(unittest.TestCase):
     def setUpClass(cls):
         cls.directory = Path(tempfile.mkdtemp(prefix="madoverse-island-"))
         cls.env = dict(os.environ, XDG_STATE_HOME=str(cls.directory / "state"))
-        cls.pack, cls.copy, cls.report = cls.make("a", "--v3-copy", str(cls.directory / "a-v3"))
+        cls.pack, cls.report = cls.make("a")
 
     @classmethod
     def tearDownClass(cls):
@@ -138,22 +159,22 @@ class Island(unittest.TestCase):
         out = cls.directory / name
         run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(out), *extra], capture_output=True, text=True, env=cls.env, timeout=300)
         assert run.returncode == expect, (run.returncode, run.stderr[-3000:])
-        return out, cls.directory / f"{name}-v3", json.loads(run.stdout) if run.returncode in (0, 3) else None
+        return out, json.loads(run.stdout) if run.returncode in (0, 3) else None
 
     def digest(self, pack):
         return {str(p.relative_to(pack)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(pack.rglob("*")) if p.is_file()}
 
     def test_same_seed_same_files_other_seed_other_island(self):
-        again, _, _ = self.make("b")
+        again, _ = self.make("b")
         self.assertEqual(self.digest(self.pack), self.digest(again), "the same seed writes the same files")
-        other, _, report = self.make("c", "--seed", "2")
+        other, report = self.make("c", "--seed", "2")
         meshes = lambda pack: {k: v for k, v in self.digest(pack).items() if k.startswith("meshes/island_")}
         self.assertNotEqual(meshes(self.pack), meshes(other), "another seed builds another island")
         self.assertNotEqual(self.digest(self.pack)["media/sky.png"], self.digest(other)["media/sky.png"], "and another sky")
         self.assertTrue(report["pass"])
 
-    def test_v3_copy_passes_the_window_check(self):
-        run = subprocess.run([str(WINDOW), "--validate-pack", str(self.copy), "--screens", str(SCREENS)], capture_output=True, text=True, env=self.env, timeout=600)
+    def test_pack_passes_the_window_check(self):
+        run = subprocess.run([str(WINDOW), "--validate-pack", str(self.pack), "--screens", str(SCREENS)], capture_output=True, text=True, env=self.env, timeout=600)
         report = json.loads(run.stdout)
         # The drifting clouds' drawing cost is timed on this host's GPU (motion.max_cost_ms) and can exceed the
         # limit while the machine is busy: a timing, not the pack's geometry. Only that may make it fail here.
@@ -166,23 +187,22 @@ class Island(unittest.TestCase):
         self.assertEqual(report["issues"], [])
         self.assertEqual(report["coverage_totals"], {"holes_px": 0, "layer_edge_px": 0, "back_face_px": 0})
         self.assertEqual((report["representation"], report["depth_level"]), ("world_scene", "D3"))
+        # Read as a stereo-mode pack (manifest v4, SPEC 6.9): not turned with a lid.
+        self.assertEqual((report["experience"]["mode"], report["experience"]["source"], report["turn_with_lid"]), ("stereo", "pack", False))
 
-    def test_v4_manifest_has_the_form_of_spec_6_9(self):
+    def test_v4_manifest_follows_its_schema(self):
         manifest = json.loads((self.pack / "manifest.json").read_text())
-        copy = json.loads((self.copy / "manifest.json").read_text())
+        schema = json.loads((ROOT / "schemas" / "manifest-v4.schema.json").read_text())
+        self.assertEqual(validate(manifest, schema, schema), [])
         self.assertEqual(manifest["schema_version"], 4)
         self.assertEqual(manifest["experience"], {"mode": "stereo", "game_file": "trick.json"})
         self.assertNotIn("eye_z_mode", manifest, "the stereo mode uses the phone's position as it is (SPEC 10.7)")
         self.assertEqual((manifest["origin"], manifest["representation"], manifest["depth_level"]), ("authored", "world_scene", "D3"))
-        v3 = json.loads((ROOT / "schemas" / "manifest-v3.schema.json").read_text())
-        self.assertTrue(set(manifest) - {"experience"} <= set(v3["properties"]), set(manifest) - set(v3["properties"]))
-        for node in manifest["nodes"]:
-            self.assertTrue(set(node) <= set(v3["$defs"]["node"]["properties"]), node)
-        # The copy is the same pack as manifest v3, without the experience and without trick.json.
-        self.assertEqual(copy["schema_version"], 3)
-        self.assertEqual({k: v for k, v in manifest.items() if k not in ("schema_version", "experience")}, {k: v for k, v in copy.items() if k != "schema_version"})
-        self.assertFalse((self.copy / "trick.json").exists())
-        self.assertTrue((self.pack / "trick.json").is_file())
+        self.assertTrue((self.pack / manifest["experience"]["game_file"]).is_file())
+        # The validator sees what the schema refuses for a stereo-mode pack (SPEC 6.9).
+        for change in ({"turn_with_lid": True}, {"eye_z_mode": "fixed"}, {"experience": {"mode": "window", "game_file": "trick.json"}},
+                       {"experience": {"mode": "trick"}}, {"overrides": {}}):
+            self.assertNotEqual(validate({**manifest, **change}, schema, schema), [], change)
         # The sky is the same direction through every screen; its clouds drift (no new kind of motion).
         sky = [n for n in manifest["nodes"] if n["geometry"] == "infinite_direction_background"]
         self.assertEqual(len(sky), 1)
@@ -255,7 +275,7 @@ class Island(unittest.TestCase):
                 self.assertGreater(angle, 2 * trick["figures"][i]["tolerance_deg"])
 
     def test_other_figures_from_the_table(self):
-        out, _, report = self.make("hearts", "--figures", "heart,crescent,drop", "--seed", "3")
+        out, report = self.make("hearts", "--figures", "heart,crescent,drop", "--seed", "3")
         trick = json.loads((out / "trick.json").read_text())
         self.assertEqual([f["id"] for f in trick["figures"]], ["heart", "crescent", "drop"])
         self.assertEqual([f["title"] for f in trick["figures"]], ["ハート", "三日月", "雫"])

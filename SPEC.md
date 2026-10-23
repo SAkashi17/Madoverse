@@ -320,6 +320,7 @@ IOKitのヒンジの角度センサー。同じソースを `make` で両方に�
 ### 3.3 依存の方針
 
 - 表示コア：動画・音声はFFmpeg（libavformat、libavcodec、libavutil、libswscale、libswresample）を基本とする。音声出力は、デバイス時計の読取りと可変レートの再サンプリングを持つ薄い層を1つ選ぶ（第一候補miniaudio、単一ヘッダー。代替libpulse-simple）。GLB読込は位置・UV・インデックス・頂点色・基本色テクスチャだけの最小実装でよい（cgltf等の単一ヘッダー候補）。
+  立体視モードのスマートフォンの待受のTLS 1.3（13.6節）だけに OpenSSL（Apache-2.0。Ubuntu の libssl-dev 3.0.13、macOS の Homebrew の openssl@4 4.0.3）を使う（利用者の決定、2026-10-23）。ない環境では待受なしでビルドする。
 - 設定：既存リポジトリのJSON設定と独自パーサーを継承する。本書の設定例はYAML表記だが、論理構造を示すものであり、ファイル形式はJSONを既定とする（9.1節）。YAMLを読む場合は、ライブラリの版を固定して依存一覧に記録する。OpenCVの `FileStorage` で書く校正ファイル（`camera_<id>.yml`）はその形式を維持する。
 - Studio：Python 3.12系の独立仮想環境とする。表示コアの必須依存へPython・機械学習ライブラリを持ち込まない。音声・動画の変換にはffmpegコマンドを使う。
   - 実装（M6）：変換・検査・奥行き化はC++の `madoverse-import`（FFmpegライブラリ、libavcodec経由のlibx264、OpenCV）で行い、ffmpegコマンドは使わない（Windowのデコードと同じ色の扱いになり、管理者権限の導入も要らない）。Studio本体（`studio/madoverse_studio`）は標準ライブラリだけで、`make studio-venv` がpipなしの仮想環境 `local/studio-venv` を作る。
@@ -327,7 +328,7 @@ IOKitのヒンジの角度センサー。同じソースを `make` で両方に�
 - 一括で新しい必須依存へ切り替えない。導入する依存は版・ハッシュ・ライセンスを `docs/dependencies.md` に記録する。モデルの重みはライセンスが版ごとに違うことがあり、採用した版のライセンスを記録する（例：Video Depth AnythingはSmallがApache-2.0、Base・LargeがCC-BY-NC-4.0）。
 - 取込・生成の推論（深度・領域分割）は、OpenCV 4.6のDNNで動くONNXを優先し、Studio本体は標準ライブラリのままにする。領域分割のモデルは、重みと学習データセットの両方が商用利用可能なライセンス（MIT・Apache-2.0・BSD等）であるものに限り、採用前に重みとデータセットそれぞれのライセンスを `docs/dependencies.md` に記録する（将来のWeb版・iPad版で配布する可能性があるため。利用者の方針、2026-10-20）。既に使うモデルを同じ基準で見直すかは20.2節。
 - 通常起動でモデル・素材をネットから毎回取得しない。初回取得は明示コマンドで行い、ハッシュを検証する。
-- スマホのアプリ（立体視モード、2026-10-23）：まずiPhone向けのSwiftのアプリとし、OSの部品（AVFoundation・Vision・Network）を使う。外部のライブラリは、印の検出のためのOpenCV for iOS（ArUcoの検出。core・imgproc・objdetectだけ、Apache-2.0）を唯一の例外とし（利用者の決定、2026-10-23）、版とSHA-256を固定した明示の取得で入れ、`docs/dependencies.md` に記録する。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ使う（10.7節。最初の版は保持）。ビルドはこのMacのXcodeとApple IDの署名で行う。Android版は条件付き（20.2節）。Windowの必須依存は増やさない（印の角からの姿勢は、Windowの既存のOpenCVの `solvePnP` で求める）。
+- スマホのアプリ（立体視モード、2026-10-23）：まずiPhone向けのSwiftのアプリとし、OSの部品（AVFoundation・Vision・Network）を使う。外部のライブラリは、印の検出のためのOpenCV for iOS（ArUcoの検出。core・imgproc・objdetectだけ、Apache-2.0）を唯一の例外とし（利用者の決定、2026-10-23）、版とSHA-256を固定した明示の取得で入れ、`docs/dependencies.md` に記録する。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ使う（10.7節。最初の版は保持）。ビルドはこのMacのXcodeとApple IDの署名で行う。Android版は条件付き（20.2節）。印の角からの姿勢のためにWindowの依存は増やさない（Windowの既存のOpenCVの `solvePnP` で求める）。
 
 ### 3.4 既存資産の扱い
 
@@ -1006,6 +1007,7 @@ effects:
 - 未知の `type` は無視せず、検査で不合格にする。動きの合計描画費用に上限を設け、性能目標を割る場合は粒子数などを減らす（減らしたことを状態に出す）。
 - 要素ごとの有効・無効（5.9節の一覧のOn／Off）は `enabled` で持ち、Offの動きは描かない。
 - ガラスの雨粒（窓モード、F58、2026-10-23）：`type: glass_drops`。`node` は持たず、各面のガラス（面の長方形）に付く。キーは `intensity`（0〜1、雨の強さ）、`size_mm`（[最小, 最大]、既定 [0.5, 4]）、`max_drops`（面ごと、既定400）、`flow`（大きな粒が流れ落ちるか、既定true）、`rain_link`（連動する雨の粒子・雨音の `id`。強さを共有する）。描画は12.8節。
+- きっかけで始まる効果と光（立体視モード、F61、M15。2026-10-23に形を提案、利用者の確認待ち）：`type: glow` はノード（メッシュ・レイヤー）全体に光を足す（`nodes`（1〜64）、`colour`（sRGBの0〜1、既定 [1, 0.85, 0.45]）、`strength`（0〜1、線形で足す量、既定0.6）、`pulse_hz`（0〜4、既定0で一定。0.75〜1倍で脈打つ））。`cue: {duration_s, fade_in_s, fade_out_s}`（既定のフェードは0.15秒・1.5秒）を持つ効果は、きっかけ（`id` と動きの時刻）が来るまで何もせず、来たらきっかけからの時間の関数として `duration_s` だけ動く（後のきっかけは始め直す）。きっかけはトリックアートのクリア（6.10節の `effect.motion_ids`）。動きの時刻とそれまでのきっかけだけで決まるので、全面・記録再生・プレビューで同じ絵になる。今の版で `cue` を持てるのは `glow` だけ。
 
 実装（M9）：読込は `src/madoverse/motion.cpp`（範囲は docs/madoverse/pack-format.md 9章、JSON Schemaは `schemas/motion.schema.json`）。時刻に依存する値はCPUで倍精度で求め、それぞれの周期（ノイズの格子は256単位）へ巻き戻してからシェーダーへ渡す（100日動かしても精度が落ちない）。動きの時刻はループ番号×ループ長＋素材時刻で、部分動画のループで継ぎ目が出ない。動画も音もないパックはWindowの時計（100日の時間軸）で動く。描画費用は `--validate-pack` が実機GPUで測り（動きあり・なしの差の中央値）、`motion.max_cost_ms`（既定4ms）を超えれば不合格。実行中に粒子数を自動で減らす仕組みは未実装。
 
@@ -1036,6 +1038,7 @@ point_sources:                # 点音源：種と時刻で鳴る時刻を決め
 - 点音源の鳴る時刻は `seed` と `contentTimeNs` だけで決め、記録再生で同じに鳴る。
 - 定位：方位を窓の正面（Wの−Z）を基準に左右へ等電力で振り分ける。正面から外れた音源は小さく、高域を落とす。
 - 一時停止・buffering・シーク・風景の切替では11.3節と同じフェードを使う。音量・消音は全体に掛ける。
+- きっかけで鳴る音（立体視モード、F61、M15。2026-10-23に形を提案、利用者の確認待ち）：`cues`（最大16）の各音（`id`・`asset_ids`・`azimuth_deg`（既定0）・`elevation_deg`・`distance_m`（既定1）・`gain_db`（既定−12）・`delay_s`（0〜10、既定0）・`enabled`）は、きっかけごとに `delay_s` 後に1回鳴る。素材は `seed`・id・きっかけの時刻で選ぶ。定位は点音源と同じ。idは土台の音・点音源と重ならない。素材は30秒以下。
 
 実装（M10）：読込と混合は `src/madoverse/sound.cpp`（範囲は docs/madoverse/pack-format.md 10章、JSON Schemaは `schemas/sound.schema.json`）。混合はWindowの時計の動きの時刻（ループ番号×ループ長＋素材時刻）の純粋な関数（`AudioSignal`）で、M4の `AudioRenderer` がそれを時計に追従させる（ずれの測定と補正、20 msのフェード、10 msのクロスフェード、音量の傾斜は同じ）。点音源の時刻は、平均間隔ごとの枠 k に1回、枠の中央から ±(最長−最短)/4 ずらす（間隔は必ず最短〜最長、`seed`・id・枠だけで決まる）。土台の音は末尾0.5秒を先頭へ等電力で重ねてループする。定位は等電力（正面は左右同じ、+90は右だけ）、正面から60°を超えると最大−6 dB、高域は方向と距離で4段。粒子に連動する点音源は、その時刻に窓（基準眼から見た全面の方向の範囲）に入っている最も近い粒子から鳴る。土台の音は10 msの格子で突風に追従する。点音源は両端10 msでフェードする。CPUは1分あたり約50 ms（0.08%）。
 
@@ -1099,6 +1102,8 @@ figures:
 - 動きは手続き的な動き（6.7節）の決まりに従う。図形の部品は浮いてゆっくり漂ってよいが、判定に使う形は `contentTimeNs` での位置で求める（漂いの振幅は許容に収まるようにする）。
 - パックの検査（6.5節に加える）：各図形について、(a) `pieces` のidがmanifestに実在する、(b) 範囲の中心の視点から、図形の全ノードが3面のいずれかを通して見え、箱の縁で切れない、(c) 範囲の中心がスマートフォンの届く範囲（`screens-stereo.json` の観察範囲：箱の外、床からの高さ）にある、(d) 向きが `tolerance_deg` の3倍以上外れた8方向の視点からは、部品の投影が図形にならない（部品の投影と、範囲の中心から見た投影との重なりの割合がしきい値未満）、(e) 図形どうしの視点の範囲が重ならない。
 - 島と図形は手続き生成（`authored`、CC0）の生成ツール（M15）で作る。
+
+実装（M15、判定・検査・演出のきっかけ。Windowの巡回への組み込みはM14のマージ後）：判定は `include/madoverse/trick_judge.hpp`（`TrickJudge`）。巡回ごとに `TrickView`（巡回の時刻 `RenderEye::renderNs`、動きの時刻、追跡中か、カメラの姿勢（光学中心は描画の眼）、内部、スマートフォンの画面の回転（センサーの画像を時計回りに回す角度）、画面に見せている部分（aspect fillの切り取り、センサーの画素））を受け取る。(2) の回転は図形の上を中心の位置で画像へ投影して画面の上と比べ、(3) の照準は見せている部分の中心から、(4) は外接球が「光学中心と、見せている部分を余白だけ内側へ寄せた4辺が作る平面」の内側に半径以上あること（ピンホールで厳密）と、外接球の像の直径が短辺の `min_size_ratio` 以上であること。歪みは無視する。状態は図形ごとの「条件を満たし始めた時刻」と「クリアした図形」だけで、時刻が戻れば数え直す。`hold_s` は巡回の時刻で数え、クリアは巡回の動きの時刻を持つ。ヒントは向きの差が許容の4倍で0、許容で1の直線（`hint: soft`、追跡中だけ。光は部品に淡い金色で最大0.12）。`order: sequential` は最初の未クリアの図形だけを判定する。進み具合は `<XDG_STATE_HOME>/madoverse/trick-progress.json`（`window-state.json` の隣、パックid・版ごとの見つけた図形）。クリアの `effect` は、その動きの時刻のきっかけになる（6.7節の `cue`、6.8節の `cues`）。きっかけは `ViewFamily` の `cues` で全面に同じく渡り、プレビューは `madoverse-window --render-preview --cue ID@TIME_NS`。パックの検査は `include/madoverse/trick_pack.hpp`（`checkTrickPack`）で、`--validate-pack` の `game`：trick.json、部品がmanifestのノードであること、`effect.motion_ids` が `cue` 付きの `glow`、`sound_ids` が `cues` にあること、`--screens` があれば (a)〜(e)（`checkTrickGeometry`、メッシュは T_W_S でWへ）。詳しくは [docs/madoverse/trick-game.md](docs/madoverse/trick-game.md)。
 
 ## 7. 共通表示基盤とデータ契約
 

@@ -4,9 +4,10 @@ WindowとStudioの唯一のデータ契約（SPEC 第6章）。手作り・取�
 この文書は表示コア（`madoverse-window`）が実装している規則そのもので、JSON Schemaは [schemas/manifest-v2.schema.json](../../schemas/manifest-v2.schema.json)
 と [schemas/manifest-v3.schema.json](../../schemas/manifest-v3.schema.json)（v3で増えたものは2.5節）、
 [schemas/manifest-v4.schema.json](../../schemas/manifest-v4.schema.json)（v4で増えたものは2.6節）、動きは [schemas/motion.schema.json](../../schemas/motion.schema.json)（9章）、
-音は [schemas/sound.schema.json](../../schemas/sound.schema.json)（10章）。
+音は [schemas/sound.schema.json](../../schemas/sound.schema.json)（10章）、立体視モードのゲームは [schemas/trick.schema.json](../../schemas/trick.schema.json)（11章）。
 読込の実装は `src/madoverse/pack.cpp`（`parsePackManifest`、`checkPackContent`）と `motion.cpp`、描画は `src/madoverse/scene.cpp`・`scene_gl.cpp`。
-Windowはv2・v3・v4を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3、手続き生成のミニチュアと扉（`madoverse-make-miniature`）はv4を書く。
+Windowはv2・v3・v4を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3、手続き生成のミニチュアと扉（`madoverse-make-miniature`）と
+立体視モードの浮島（`madoverse-make-island`、12章）はv4を書く。
 
 ## 1. ライブラリの配置（SPEC 7.2）
 
@@ -142,11 +143,12 @@ v3のすべてに加えて、`experience`（v4では必須、v2・v3には書け
 | キー | 内容 |
 |---|---|
 | `mode` | `window`（窓モード：1面、顔の追跡、CGの風景・取込のパック）か `stereo`（立体視モード：前・横・上の3面、スマートフォンのカメラを眼にする、浮島） |
-| `game_file` | 立体視モードだけ。トリックアートのゲームの定義（`trick.json`、SPEC 6.10、M15）。パックの中の相対パス。ゲームのない展示用なら省く |
+| `game_file` | 立体視モードだけ。トリックアートのゲームの定義（`trick.json`、11章、SPEC 6.10、M15）。パックの中の相対パス。ゲームのない展示用なら省く |
 
 - 窓モードのパックは、`turn_with_lid` を書かなければ蓋の角度で回さない（false。立てた窓から見るように地平線を眼の高さから数度下に置く）。
   水平に作ったミニチュアは `"turn_with_lid": true` と書く（`madoverse-make-miniature` の island・space・aquarium）。
 - 立体視モードのパックは蓋の角度で回さず（`turn_with_lid: true` は拒否）、`eye_z_mode` を持たない（スマートフォンの位置をそのまま使う、SPEC 10.7）。
+  書き方は12章。
 - v2・v3のパックはすべて窓モード（`source: schema`）。v2・v3の `turn_with_lid` の既定はtrueのまま（今までどおりに見える）。
 - 2026-10-23の試作の値（`door`・`peek`・`surround`・`trick`）と `overrides` は拒否する（作り直す。配布したものはない）。
 - 視点の調整は実行設定 `viewpoint_profiles` のモードのid（`window`・`stereo`）。窓モードのプロファイルの `eye_z_mode` は、manifestに `eye_z_mode` がないときの既定
@@ -275,6 +277,7 @@ JSON Schemaは [schemas/motion.schema.json](../../schemas/motion.schema.json)、
 | `light_drift` | なし | `period_min`（1〜240、30）、`amplitude`（0〜0.2、0.05） | 全体の明るさ・色温度のゆっくりした変化（場面に1つまで） |
 | `video_patch` | `node`、`mask`、`asset_id`（動画）、`rect_px`（[x0, y0, x1, y1]、プレートの画素） | なし | 画像プレートの一部に部分動画をマスクで混ぜる（滝・焚き火など）。ノードに1つまで |
 | `glass_drops` | なし（`node` は持たない） | `intensity`（0〜1、0.5）、`size_mm`（[最小, 最大] の直径、0.2〜10、[0.5, 4]）、`max_drops`（面ごと、1〜2000、400）、`flow`（true）、`rain_link`（idの配列） | ガラスの雨粒（SPEC 12.8、窓モード、M13）。各面のガラスに付き、眼を動かしても動かない。粒の中に背後の景色が小さく逆さに映る。大きい粒は重力（Wの−Yを面に投影）の向きに流れ、途中の粒を取り込み、跡に小さな粒を残す（水平な面では流れない）。場面に1つまで |
+| `glow` | `nodes`（メッシュ・層のノードのid、1〜64件、方向背景は不可） | `colour`（sRGBの0〜1、[1, 0.85, 0.45]）、`strength`（0〜1、0.6）、`pulse_hz`（0〜4、0）、`cue`（`{duration_s: 0.1〜60, fade_in_s: 0〜10（0.15）, fade_out_s: 0〜30（1.5）}`、フェードの合計は `duration_s` 以下） | ノード全体に光を足す（線形の色×強さを、覆いに比例して加える。M15）。`pulse_hz` > 0 なら強さの0.75〜1倍で脈打つ。`cue` がなければ常に、あれば下の「きっかけ」の後だけ |
 
 - 参照の規則（`checkPackContent`）：ノードと資産があること、変位する効果は画像の層（`sky_drift` は方向背景にも）、ノードあたり4効果まで、
   粒子は全体で500まで、マスクはプレートと同じ大きさ、`rect_px` はプレートの中。
@@ -286,6 +289,7 @@ JSON Schemaは [schemas/motion.schema.json](../../schemas/motion.schema.json)、
   粒が `max_drops` を超えたら流れる粒・大きい粒を残して減らし、`/api/v1/status` の `glass_drops`（`drawn`・`dropped`・`strength`）に出す。
   描画費用は動きの費用に含まれ、`--validate-pack` が雨の定常（動きの時刻10分）で測る。利用者のOn／Offは他の効果と同じ（ライブラリの `switches`）。
   基準パック `rain_lab`（`madoverse-make-window-lab LIB rain_lab`）は motion_lab に雨の粒子・`glass_drops`・雨音を足したもの（T59）。
+- きっかけ（`cue`、M15、SPEC 6.7節。形は利用者の確認待ち）：`cue` を持つ効果は、きっかけ（効果のidと動きの時刻。トリックアートのクリア、11章の `effect.motion_ids`）が来るまで何もせず、来たらきっかけからの時間の関数として `duration_s` だけ動く（滑らかに上がり、最後の `fade_out_s` で下がる。後のきっかけは始め直す）。動きの時刻とそれまでのきっかけだけで決まり、全面・記録再生・プレビューで同じ。今の版で `cue` を持てるのは `glow` だけ（ほかの型に書けば拒否）。プレビューは `madoverse-window --render-preview ... --cue ID@TIME_NS`。
 
 ## 10. sound.json（SPEC 6.8、F56）
 
@@ -306,6 +310,7 @@ JSON Schemaは [schemas/sound.schema.json](../../schemas/sound.schema.json)、�
 | `seed` | 0以上10^15未満の整数（既定1）。点音源の鳴る時刻と選ぶ素材を決める |
 | `beds[]` | 土台の音（4件まで）：`id`、`asset_id`、`gain_db`（−60〜6、既定−12）、`wind_gain_db`（0〜12、既定0：`motion.json` の風の突風が最も強いときに足す量）、`enabled` |
 | `point_sources[]` | 点音源（16件まで）：`id`、`asset_ids`（1〜16件。鳴るたびに1つ選ぶ）、`azimuth_deg`（−180〜180。Wの−Zが0、+Xが+90）、`elevation_deg`（−90〜90、既定0）、`distance_m`（0.5〜100000、既定30）、`gain_db`（−60〜6、既定−18）、`interval_s`（[最短, 最長]、0.5〜3600 s、既定[8, 25]）、`link`（`{"effect": 粒子の効果}`）、`enabled` |
+| `cues[]` | きっかけで鳴る音（16件まで、M15）：`id`、`asset_ids`（1〜16件）、`azimuth_deg`（−180〜180、既定0）、`elevation_deg`（−90〜90、既定0）、`distance_m`（0.1〜100000、既定1）、`gain_db`（−60〜6、既定−12）、`delay_s`（0〜10、既定0）、`enabled` |
 
 - 土台の音は自分の長さで繰り返す。末尾0.5秒（短い素材は長さの1/4）を先頭へ等電力で重ねてつなぐので、録音した素材も継ぎ目なくループする（2秒以上必要）。
 - 点音源の時刻：枠 k（平均間隔 (a+b)/2 ごと）に1回、枠の中央から ±(b−a)/4 ずらして鳴る。隣り合う音の間隔は必ず a〜b。時刻・素材・音量の揺らぎ（±2 dB）は
@@ -315,7 +320,73 @@ JSON Schemaは [schemas/sound.schema.json](../../schemas/sound.schema.json)、�
 - 定位：方位を左右へ等電力で振り分ける（正面は左右同じ、+90は右だけ）。正面から60°を超えると小さく（真後ろで−6 dB）、45°・90°・135°を超えるごとに、
   また300 mより遠いと、高域を落とした版（8・4.5・2.5 kHz）を使う。
 - 土台の音の音量は10 msの格子で突風に追従し、点音源は両端10 msでフェードする。一時停止・シーク・風景の切替は環境音と同じフェード（SPEC 11.3）。
+- きっかけで鳴る音（`cues`、M15、SPEC 6.8節。形は利用者の確認待ち）：きっかけ（音のidと動きの時刻。11章の `effect.sound_ids`）ごとに `delay_s` 後に1回鳴る。素材は `seed`・id・きっかけの時刻で選ぶ。定位・高域・フェードは点音源と同じ。idは土台の音・点音源と重ならない。素材は30秒まで。
 - 状態（`/api/v1/status` の `playback.audio.mix`）：その時の動きの時刻、土台の音の現在の音量、直近30秒と次の1秒の点音源の出来事。
 - `madoverse-make-window-lab LIB sound_lab`（`make window-lab`）は、motion_labに土台の音（220＋330 Hz）、方位+60の点音源、カモメに連動する点音源を加えた
   `sound_lab` を作る（T58）。
 
+## 11. trick.json（トリックアートのゲーム、SPEC 6.10、F61）
+
+立体視モードのパックの `experience.game_file`（2.6節）。島のまわりに浮かぶ部品（メッシュのノード）が、決まった向きと距離から見たときだけ重なって図形になる。
+JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、読み書きは `src/madoverse/trick.cpp`（`parseTrickJson`・`trickJson`）。
+座標は素材座標S（m）、向きは単位ベクトル。未知のキーは拒否する。
+
+```json
+{"schema_version": 1, "order": "free", "hint": "soft",
+ "figures": [
+  {"id": "drop", "title": "雫", "pieces": ["drop_01", "drop_02", "drop_03"],
+   "center_m": [0.02, 0.06, -0.14], "view_direction": [-0.55, 0.30, 0.78], "distance_m": [0.35, 0.45], "tolerance_deg": 4,
+   "up": [0, 1, 0], "roll_tolerance_deg": 30, "aim_tolerance_ratio": 0.08,
+   "framing": {"min_size_ratio": 0.2, "margin_ratio": 0.03}, "hold_s": 0.5,
+   "effect": {"motion_ids": ["drop_glow"], "sound_ids": ["chime"]}}]}
+```
+
+| キー | 内容 |
+|---|---|
+| `order` | `free`（どれからでも、既定）か `sequential`（並んだ順） |
+| `hint` | `soft`（既定。向きの差が許容の4倍以内に入ると、近いほど部品がわずかに光り、スマートフォンの音が高くなる。動く向きは示さない）か `none` |
+| `figures[]` | 1〜16件。`id`（識別子、重複不可）、`title`（利用者に見せる名前、200文字まで） |
+| `pieces` | 図形を作る、manifestのメッシュのノードのid（1〜64件、重複不可） |
+| `center_m` | 図形の中心（照準を合わせる点） |
+| `view_direction` | 中心から見る人へ向かう単位ベクトル（誤差1e-3まで） |
+| `distance_m` | [最短, 最長]：中心からカメラの光学中心まで（0より大きく10 m以下、最短＜最長） |
+| `tolerance_deg` | 向きの許容（0より大きく30°以下） |
+| `up` | 図形の上（スマートフォンの画像の上）。単位ベクトルで、`view_direction` と平行でない。既定 [0, 1, 0] |
+| `roll_tolerance_deg` | 画像の上と図形の上の角度の許容（0より大きく180°以下、既定30） |
+| `aim_tolerance_ratio` | 照準（画像の中心）から図形の中心の投影までの距離÷画像の短辺（0より大きく0.5以下、既定0.08） |
+| `framing` | `min_size_ratio`（図形の外接球が短辺に占める割合の下限、0〜1、既定0.2）と `margin_ratio`（画像の縁からの余白、0〜0.25、既定0.03） |
+| `hold_s` | すべての条件を続けて満たす時間（0〜10 s、既定0.5） |
+| `effect` | クリアで始める `motion.json` の効果のid（`motion_ids`、`cue` 付きの `glow`）と `sound.json` のきっかけの音のid（`sound_ids`、`cues`）、それぞれ16件まで |
+
+- 判定（クリアの条件(1)〜(5)、ヒント、進み具合の保存）はSPEC 6.10節と `include/madoverse/trick_judge.hpp`（TrickJudge、M15。[trick-game.md](trick-game.md)）。
+- 幾何の検査 `checkTrickGeometry`（`include/madoverse/trick.hpp`）。Wの座標で、パックの全メッシュのノードを渡す。範囲の中心の視点は、中心から
+  `view_direction` へ距離の範囲の中央。
+  - (a) `pieces` がすべて、三角形のあるメッシュのノード。
+  - (b) その視点から、全部の部品の全頂点が全必須面の奥にあり、**同じ1つの面**を通して見え（継ぎ目で切れない）、面の縁から5 mm以上内側。
+    部品の頂点と三角形の中心へ向かう線分を、ほかの全ノードと交差判定し、何も前にない。
+  - (c) 視点が面の設定の観察範囲の中で、箱（必須面の隅の範囲）の外（`min_eye_distance_m` 以上）。通して見る面の表側にあることは (b) で確かめる。
+  - (d) `tolerance_deg` の3倍ずれた8方向（中心のまわり、同じ距離、中心へ向ける）から、部品の影（256×256の画）と範囲の中心から見た影の
+    重なりの割合（共通部分÷和集合、IoU）が0.5未満（図形にならない）。
+  - (e) 図形どうしの視点の範囲（向きの円錐×距離）が重ならない（両方の範囲を中心・2つの輪×12方向・3つの距離で標本化して判定）。
+  - SPEC 6.10節に加えて：許容の半分の8方向と距離の両端で重なりが0.6以上（範囲の中ほどで図形が崩れない）、iPhoneの広角（水平67°、4:3）を仮定して、
+    外接球が最も近い距離で余白付きで画像に収まり、最も遠い距離で `min_size_ratio` 以上（判定の条件(4)を満たせる）。許容いっぱいの重なりは報告だけする。
+- `--validate-pack` は結果の `game`（`checkTrickPack`、`include/madoverse/trick_pack.hpp`）で、trick.json、部品がmanifestのノードであること、`effect` がクリアで始められること（`motion_ids` は `cue` 付きの `glow`、`sound_ids` は `cues`）、`--screens` があれば trick.json を T_W_S でWへ直して (a)〜(e) を確かめる（なければ幾何は `not_run`）。生成ツール `madoverse-make-island` は、書いた
+  `trick.json` を `parseTrickJson` で読み直し、全図形を `checkTrickGeometry` にかける（落ちた図形があれば終了コード3）。
+
+## 12. 立体視モードのパック（SPEC 6.9・6.10）
+
+面の設定は `screens-stereo.json`（前・横・上の3面の箱、`observation_volume_m` が要る。サンプルは `config/sample/madoverse/screens-stereo.json`）。
+パックはその面と同じW（机に固定した箱）で作る。
+
+- manifest v4（2.6節）：`experience: {"mode": "stereo", "game_file": "trick.json"}`。`turn_with_lid` は書かないかfalse、`eye_z_mode` は書かない。
+  `T_W_S` は単位行列、`supported_eye_volume` は面の設定の観察範囲（スマートフォンを持つ所）。
+- 空は `infinite_direction_background` の360度の画像（どの面からも同じ向き）。雲の流れは `motion.json` の `sky_drift`（9章）。
+- 島・浮いた岩・図形の部品はメッシュのノード（GLB、頂点色。描画器に照明はないので光は焼き込む、SPEC 12.4）。図形の部品は1つずつ別のノードにし、
+  `trick.json` の `pieces` がそのidを名指しする。
+- 物は全必須面の奥（箱の中）に置く。図形の視点は観察範囲の中で箱の外にあり、その図形を通して見る面の表側にあればよい（ほかの面は裏から見えて使わない、
+  SPEC 10.7）。Windowの一般の眼の決まり（全必須面の表側、`checkObservation`）より緩いので、立体視モードの眼の決まりはM14で改める。
+- 来歴（5章）は `authored`。
+- 検査は `madoverse-window --validate-pack DIR --screens config/sample/madoverse/screens-stereo.json`（6章。`experience` が `stereo`・`source` が `pack`、
+  `turn_with_lid` がfalseと出る）。描画は7章の `--render-preview` に同じ面の設定と `--eye` を渡す。
+- 手続き生成は `madoverse-make-island`（浮島と図形、[stereo-island.md](stereo-island.md) 2節）。部品・ノイズ・光の焼き込みは
+  `madoverse-make-miniature` と共通（`src/madoverse/procedural_mesh.cpp`）。

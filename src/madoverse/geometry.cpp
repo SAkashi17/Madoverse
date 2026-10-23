@@ -156,7 +156,22 @@ const Surface* findSurface(const Screens& screens, const std::string& id) {
     return nullptr;
 }
 
-EyeCheck checkObservation(const Screens& screens, const std::vector<EyeBox>& volumes, const Vec3& eye) {
+bool insideScreensBox(const Screens& screens, const Vec3& p, double margin) {
+    Vec3 lo{1e30, 1e30, 1e30}, hi{-1e30, -1e30, -1e30};
+    bool any = false;
+    for (const auto& id : screens.requiredSurfaceIds)
+        if (const Surface* s = findSurface(screens, id)) {
+            any = true;
+            for (const Vec3& q : {s->a, s->b, s->c, s->b + (s->c - s->a)}) {
+                lo = {std::min(lo.x, q.x), std::min(lo.y, q.y), std::min(lo.z, q.z)};
+                hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
+            }
+        }
+    return any && p.x > lo.x - margin && p.y > lo.y - margin && p.z > lo.z - margin && p.x < hi.x + margin && p.y < hi.y + margin &&
+           p.z < hi.z + margin;
+}
+
+EyeCheck checkObservation(const Screens& screens, const std::vector<EyeBox>& volumes, const Vec3& eye, ViewRule rule) {
     EyeCheck out;
     if (!portal::finite(eye)) {
         out.reason = "eye is not finite";
@@ -172,6 +187,11 @@ EyeCheck checkObservation(const Screens& screens, const std::vector<EyeBox>& vol
             return out;
         }
     }
+    if (rule == ViewRule::stereo && insideScreensBox(screens, eye, screens.layout.minEyeDistance)) {
+        out.reason = "inside the box of the screens";
+        return out;
+    }
+    bool anyInFront = false;
     for (const auto& id : screens.requiredSurfaceIds) {
         const Surface* s = findSurface(screens, id);
         if (!s) {
@@ -179,10 +199,16 @@ EyeCheck checkObservation(const Screens& screens, const std::vector<EyeBox>& vol
             return out;
         }
         const SurfaceFrame f = surfaceFrame(*s);
-        if (!(portal::dot(eye - f.origin, f.normal) > screens.layout.minEyeDistance)) {
+        const bool inFront = portal::dot(eye - f.origin, f.normal) > screens.layout.minEyeDistance;
+        anyInFront = anyInFront || inFront;
+        if (!inFront && rule == ViewRule::window) {
             out.reason = "behind or too close to required surface " + id;
             return out;
         }
+    }
+    if (!anyInFront && !screens.requiredSurfaceIds.empty()) {
+        out.reason = "no required surface seen from the front";
+        return out;
     }
     out.inside = true;
     return out;
@@ -198,7 +224,7 @@ EyeGate::Result EyeGate::update(const Vec3& candidate, const EyeCheck& check) {
     return {current_, true, check.reason.empty() ? "outside the observation range" : check.reason};
 }
 
-ViewPlan planViews(const Screens& screens, const Vec3& eye) {
+ViewPlan planViews(const Screens& screens, const Vec3& eye, ViewRule rule) {
     ViewPlan plan;
     plan.eye = eye;
     const std::set<std::string> required(screens.requiredSurfaceIds.begin(), screens.requiredSurfaceIds.end());
@@ -211,8 +237,15 @@ ViewPlan planViews(const Screens& screens, const Vec3& eye) {
         }
         Projection p = makeWindowProjection(s, eye, screens.layout.minEyeDistance);
         if (!p.valid) {
-            plan.excluded.emplace_back(s.id, p.reason);
-            plan.requiredMissing = plan.requiredMissing || isRequired;
+            // The stereo mode looks into a box: the surfaces facing away are simply not seen.
+            bool behind = false;
+            if (rule == ViewRule::stereo && portal::finite(eye)) try {
+                    const SurfaceFrame f = surfaceFrame(s);
+                    behind = portal::dot(eye - f.origin, f.normal) <= 0;
+                } catch (const std::runtime_error&) {
+                }
+            plan.excluded.emplace_back(s.id, behind ? kSeenFromBehind : p.reason);
+            plan.requiredMissing = plan.requiredMissing || (isRequired && !behind);
             continue;
         }
         plan.targets.push_back({s.id, p, isRequired});

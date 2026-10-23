@@ -1,6 +1,5 @@
-// Procedural low-poly meshes with baked light (include/madoverse/procedural_mesh.hpp). Copied from
-// the helpers of src/madoverse/miniature_main.cpp while M13 rewrites that file (2026-10-23); to be
-// shared by both generators after M13 is merged.
+// Procedural low-poly meshes with baked light (include/madoverse/procedural_mesh.hpp), shared by
+// madoverse-make-miniature and madoverse-make-island.
 #include "madoverse/procedural_mesh.hpp"
 
 #include <array>
@@ -75,18 +74,34 @@ Colour add(const Colour& a, const Colour& b) { return {a.r + b.r, a.g + b.g, a.b
 double srgbToLinear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 double linearToSrgb(double c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * std::pow(c, 1 / 2.4) - 0.055; }
 
-Vec3 Triangle::normal() const { return portal::normalized(portal::cross(b - a, c - a)); }
-
-void BakedMesh::lit(Vec3 a, Vec3 b, Vec3 c, const Colour& albedo, const Vec3& inside) {
-    const Vec3 n = portal::cross(b - a, c - a);
-    if (portal::length(n) < 1e-14) return; // degenerate: nothing to see
-    if (portal::dot(n, (a + b + c) / 3.0 - inside) < 0) std::swap(b, c);
-    triangles_.push_back({a, b, c, albedo});
+void BakedMesh::lit(Vec3 a, Vec3 b, Vec3 c, const Colour& albedo, const Vec3& inside, double contact) {
+    Vec3 n = portal::cross(b - a, c - a);
+    if (!(portal::length(n) > 1e-10)) return; // degenerate: nothing to see
+    // The normal of the vertices as given, turned with them: with fused multiply-add the cross
+    // product of the turned vertices can differ in the last bit, and the miniatures were baked so.
+    if (portal::dot(n, (a + b + c) / 3.0 - inside) < 0) {
+        std::swap(b, c);
+        n = -n;
+    }
+    Triangle t;
+    t.a = a, t.b = b, t.c = c;
+    t.albedo = albedo;
+    t.normal = portal::normalized(n);
+    t.contact = contact;
+    triangles_.push_back(t);
 }
 
-void BakedMesh::litQuad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Colour& albedo, const Vec3& inside) {
-    lit(a, b, c, albedo, inside);
-    lit(a, c, d, albedo, inside);
+void BakedMesh::litQuad(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Colour& albedo, const Vec3& inside, double contact) {
+    lit(a, b, c, albedo, inside, contact);
+    lit(a, c, d, albedo, inside, contact);
+}
+
+void BakedMesh::painted(const Vec3& a, const Vec3& b, const Vec3& c, const Colour& ca, const Colour& cb, const Colour& cc) {
+    Triangle t;
+    t.a = a, t.b = b, t.c = c;
+    t.painted = true;
+    t.ca = ca, t.cb = cb, t.cc = cc;
+    triangles_.push_back(t);
 }
 
 void BakedMesh::append(const BakedMesh& other) { triangles_.insert(triangles_.end(), other.triangles_.begin(), other.triangles_.end()); }
@@ -96,23 +111,28 @@ MeshData BakedMesh::bake(const Shader& shade) const {
     out.positions.reserve(triangles_.size() * 9);
     out.colours.reserve(triangles_.size() * 12);
     out.indices.reserve(triangles_.size() * 3);
+    auto vertex = [&](const Vec3& p, const Colour& c) {
+        out.positions.insert(out.positions.end(), {float(p.x), float(p.y), float(p.z)});
+        out.colours.insert(out.colours.end(), {float(std::min(1.0, srgbToLinear(std::clamp(c.r, 0.0, 1.0)))), float(std::min(1.0, srgbToLinear(std::clamp(c.g, 0.0, 1.0)))),
+                                               float(std::min(1.0, srgbToLinear(std::clamp(c.b, 0.0, 1.0)))), 1.0f});
+        out.indices.push_back(uint32_t(out.indices.size()));
+    };
     for (const Triangle& t : triangles_) {
-        const Colour c = shade ? shade(t.centre(), t.normal(), t.albedo) : t.albedo;
-        const float r = float(std::min(1.0, srgbToLinear(std::clamp(c.r, 0.0, 1.0))));
-        const float g = float(std::min(1.0, srgbToLinear(std::clamp(c.g, 0.0, 1.0))));
-        const float b = float(std::min(1.0, srgbToLinear(std::clamp(c.b, 0.0, 1.0))));
-        for (const Vec3* p : {&t.a, &t.b, &t.c}) {
-            out.positions.insert(out.positions.end(), {float(p->x), float(p->y), float(p->z)});
-            out.colours.insert(out.colours.end(), {r, g, b, 1.0f});
-            out.indices.push_back(uint32_t(out.indices.size()));
+        if (t.painted) {
+            vertex(t.a, t.ca);
+            vertex(t.b, t.cb);
+            vertex(t.c, t.cc);
+            continue;
         }
+        const Colour c = shade ? shade(t) : t.albedo;
+        for (const Vec3* p : {&t.a, &t.b, &t.c}) vertex(*p, c);
     }
     return out;
 }
 
 MeshData BakedMesh::geometry() const { return bake(nullptr); }
 
-void prism(BakedMesh& m, const std::vector<Vec3>& ring, double y0, double y1, const Colour& side, const Colour& top, bool bottom) {
+void prism(BakedMesh& m, const std::vector<Vec3>& ring, double y0, double y1, const Colour& side, const Colour& top, double sideContact) {
     Vec3 centre;
     for (const auto& p : ring) centre = centre + p;
     centre = centre / double(ring.size());
@@ -120,9 +140,8 @@ void prism(BakedMesh& m, const std::vector<Vec3>& ring, double y0, double y1, co
     for (size_t i = 0; i < ring.size(); ++i) {
         const Vec3& p = ring[i];
         const Vec3& q = ring[(i + 1) % ring.size()];
-        m.litQuad({p.x, y0, p.z}, {q.x, y0, q.z}, {q.x, y1, q.z}, {p.x, y1, p.z}, side, inside);
+        m.litQuad({p.x, y0, p.z}, {q.x, y0, q.z}, {q.x, y1, q.z}, {p.x, y1, p.z}, side, inside, sideContact);
         m.lit({centre.x, y1, centre.z}, {p.x, y1, p.z}, {q.x, y1, q.z}, top, inside);
-        if (bottom) m.lit({centre.x, y0, centre.z}, {p.x, y0, p.z}, {q.x, y0, q.z}, side, inside);
     }
 }
 
@@ -131,7 +150,7 @@ void cone(BakedMesh& m, double cx, double cz, double y0, double y1, double r0, d
     for (int i = 0; i < n; ++i) {
         const double a0 = phase + 2 * kPi * i / n, a1 = phase + 2 * kPi * (i + 1) / n;
         const Vec3 p0{cx + r0 * std::cos(a0), y0, cz + r0 * std::sin(a0)}, p1{cx + r0 * std::cos(a1), y0, cz + r0 * std::sin(a1)};
-        m.lit({cx, y0, cz}, p0, p1, colour, inside);
+        m.lit({cx, y0, cz}, p0, p1, colour, inside); // the base: seen from below where a crown overhangs
         if (rTop <= 0) m.lit(p0, p1, {cx, y1, cz}, colour, inside);
         else {
             const Vec3 q0{cx + rTop * std::cos(a0), y1, cz + rTop * std::sin(a0)}, q1{cx + rTop * std::cos(a1), y1, cz + rTop * std::sin(a1)};
@@ -139,6 +158,18 @@ void cone(BakedMesh& m, double cx, double cz, double y0, double y1, double r0, d
             m.lit({cx, y1, cz}, q0, q1, colour, inside);
         }
     }
+}
+
+void ball(BakedMesh& m, const Vec3& c, double r, double squash, const Colour& colour, Rng& rng) {
+    const double t = (1 + std::sqrt(5.0)) / 2;
+    std::vector<Vec3> v = {{-1, t, 0}, {1, t, 0}, {-1, -t, 0}, {1, -t, 0}, {0, -1, t}, {0, 1, t}, {0, -1, -t}, {0, 1, -t}, {t, 0, -1}, {t, 0, 1}, {-t, 0, -1}, {-t, 0, 1}};
+    const int f[20][3] = {{0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8},
+                          {3, 9, 4}, {3, 4, 2}, {3, 2, 6}, {3, 6, 8}, {3, 8, 9}, {4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1}};
+    for (auto& p : v) {
+        const double k = r * (0.88 + 0.24 * rng.next()) / std::sqrt(1 + t * t);
+        p = {c.x + p.x * k, c.y + p.y * k * squash, c.z + p.z * k};
+    }
+    for (const auto& tri : f) m.lit(v[size_t(tri[0])], v[size_t(tri[1])], v[size_t(tri[2])], colour, c);
 }
 
 void icosphere(BakedMesh& m, const Vec3& c, const Vec3& radii, int levels, const std::function<double(const Vec3&)>& displace,

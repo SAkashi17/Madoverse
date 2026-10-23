@@ -92,6 +92,7 @@ void usage(std::ostream& out) {
            "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--test-hooks] [--present | --present-fake DISPLAYS_JSON]\n"
            "        [--timecode] (every surface shows the render cycle's code; with --record also timecode.csv)\n"
            "        [--experience window|stereo] (the experience mode at start; default runtime experience)\n"
+           "        [--phone-dir DIR] (the stereo mode's phone listener: TLS key, certificate, phone-devices.json)\n"
            "                       run the display core: render foundation_lab through every surface and publish\n"
            "                       complete frame sets; --serve opens the loopback HTTP API and /view/<id> pages.\n"
            "                       --video shows a video on a plane behind the anchor surface (one decoder for all\n"
@@ -104,11 +105,13 @@ void usage(std::ostream& out) {
            "                       --pack shows a scene pack (manifest v2), --scene a pack of the library; without\n"
            "                       either, runtime startup_scene (default: the last one used). /control switches scenes.\n"
            "  --render-preview --screens PATH (--pack DIR | --scene ID[@VERSION] [--library DIR]) --output DIR\n"
-           "        [--eye X,Y,Z | --points p7|p15|sweep] [--time-ms T | --time-ns T] [--runtime PATH]\n"
-           "                       render the pack offline with the Window's renderer: DIR/<point>/<surface>.png\n"
+           "        [--eye X,Y,Z | --points p7|p15|sweep] [--time-ms T | --time-ns T] [--cue ID@TIME_NS ...] [--runtime PATH]\n"
+           "                       render the pack offline with the Window's renderer: DIR/<point>/<surface>.png;\n"
+           "                       --cue starts a cued effect of motion.json at that motion time (a cleared figure)\n"
            "  --validate-pack DIR [--screens PATH] [--runtime PATH] [--output DIR]\n"
            "                       check a pack (files, timing, colour, geometry, provenance; with --screens also\n"
-           "                       holes, layer edges and back faces from P15). JSON on stdout; exit 0 pass, 2 fail.\n"
+           "                       holes, layer edges and back faces from P15, and the trick-art figures' geometry).\n"
+           "                       JSON on stdout; exit 0 pass, 2 fail.\n"
            "                       SIGHUP reloads the screens file at a cycle boundary; SIGINT/SIGTERM stop.\n"
            "  --help               show this help\n"
            "Exit codes: 0 ok, 1 usage, 2 invalid screens, 3 environment check failed, 4 output failed, 5 run failed.\n"
@@ -458,6 +461,7 @@ int main(int argc, char** argv) {
                 } else if (key == "--media-replay") o.mediaReplayPath = value();
                 else if (key == "--test-hooks") o.testHooks = true;
                 else if (key == "--experience") o.experience = value();
+                else if (key == "--phone-dir") o.phoneDir = value();
                 else if (key == "--present") present = true;
                 else if (key == "--present-fake") fakeDisplays = value();
                 else if (key == "--timecode") o.timecode = true;
@@ -546,6 +550,18 @@ int main(int argc, char** argv) {
                     size_t used = 0;
                     o.timeNs = std::stoll(v, &used);
                     valid = used == v.size() && o.timeNs >= 0;
+                } else if (preview && key == "--cue") {
+                    // ID@TIME_NS: a cued effect started at that motion time (SPEC 6.7, 6.10).
+                    const auto at = v.rfind('@');
+                    size_t used = 0;
+                    madoverse::EffectCue cue;
+                    valid = at != std::string::npos && at > 0;
+                    if (valid) {
+                        cue.id = v.substr(0, at);
+                        cue.startNs = std::stoll(v.substr(at + 1), &used);
+                        valid = used == v.size() - at - 1 && cue.startNs >= 0;
+                        o.cues.push_back(cue);
+                    }
                 } else if (preview && key == "--eye") {
                     madoverse::Vec3 eye;
                     valid = parseEye(v, eye);

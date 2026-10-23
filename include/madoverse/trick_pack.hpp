@@ -1,0 +1,40 @@
+#pragma once
+
+// The game of a stereo pack (SPEC 6.9, 6.10; M15): trick.json read from the pack and turned from S
+// into W with the pack's T_W_S, every mesh and plane node in W, the figures' bounding radii for the
+// judge, and the game part of the pack check (SPEC 6.5, 6.10): trick.json itself, its pieces among the
+// pack's nodes, its effects in motion.json (glow effects with a cue) and sound.json (cues), and with
+// the screens the geometry (a)-(e) of checkTrickGeometry. madoverse-window --validate-pack runs it.
+#include "madoverse/pack.hpp"
+#include "madoverse/trick.hpp"
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace madoverse {
+
+struct TrickPack {
+    TrickGame game;                         // in W
+    std::map<std::string, MeshData> meshes; // every mesh and plane node (a plane as two triangles), in W
+    std::map<std::string, double> boundingRadii; // by figure id (trickBoundingRadii)
+    std::map<std::string, const MeshData*> nodes() const;
+};
+
+// Centres in W, directions turned and normalised, distances scaled by T_W_S's uniform scale.
+TrickGame trickGameToWorld(const TrickGame& game, const PackManifest& pack);
+// Throws when the pack has no game file or a file cannot be read or parsed.
+TrickPack loadTrickPack(const PackManifest& pack);
+
+struct TrickPackCheck {
+    bool hasGame = false;
+    bool geometryChecked = false;           // with screens and readable files
+    std::vector<PackIssue> issues;          // like checkPackContent's (errors fail the pack)
+    std::vector<TrickFigureCheck> figures;  // (a)-(e) per figure when the geometry was checked
+    bool ok() const;
+};
+TrickPackCheck checkTrickPack(const PackManifest& pack, const Screens* screens, const TrickCheckOptions& options = {});
+// The "game" object of the --validate-pack report.
+std::string trickPackCheckJson(const TrickPackCheck& check);
+
+} // namespace madoverse

@@ -103,7 +103,7 @@ constexpr int kGustGridFrames = 480;     // bed gains follow the gust in 10 ms s
 
 SoundSpec parseSound(const std::string& jsonText) {
     const Json root = Json::parse(jsonText);
-    allowKeys(root, "root", {"schema_version", "seed", "beds", "point_sources"});
+    allowKeys(root, "root", {"schema_version", "seed", "beds", "point_sources", "cues"});
     const Json& version = *needed(root, "schema_version", "root");
     if (!version.isNumber() || version.numberText() != "1") bad("schema_version", "must be 1");
     SoundSpec s;
@@ -160,7 +160,36 @@ SoundSpec parseSound(const std::string& jsonText) {
             s.points.push_back(x);
         }
     }
+    if (const Json* cues = root.find("cues")) {
+        // Played once after each cue (a cleared trick-art figure, SPEC 6.10), not on a schedule.
+        if (!cues->isArray()) bad("cues", "expected an array");
+        if (cues->items().size() > size_t(kMaxSoundCues)) bad("cues", "at most " + std::to_string(kMaxSoundCues) + " cue sounds");
+        for (size_t i = 0; i < cues->items().size(); ++i) {
+            const std::string where = "cues[" + std::to_string(i) + "]";
+            const Json& c = cues->items()[i];
+            allowKeys(c, where, {"id", "asset_ids", "azimuth_deg", "elevation_deg", "distance_m", "gain_db", "delay_s", "enabled"});
+            SoundCue x;
+            x.id = identifier(*needed(c, "id", where), where + ".id");
+            if (!ids.insert(x.id).second) bad(where + ".id", "duplicate id " + x.id);
+            const Json& assets = *needed(c, "asset_ids", where);
+            if (!assets.isArray() || assets.items().empty() || assets.items().size() > 16) bad(where + ".asset_ids", "expected 1 to 16 asset ids");
+            for (size_t k = 0; k < assets.items().size(); ++k) x.assetIds.push_back(identifier(assets.items()[k], where + ".asset_ids"));
+            if (const Json* v = c.find("azimuth_deg")) x.azimuthDeg = number(*v, where + ".azimuth_deg", -180, 180);
+            if (const Json* v = c.find("elevation_deg")) x.elevationDeg = number(*v, where + ".elevation_deg", -90, 90);
+            if (const Json* v = c.find("distance_m")) x.distanceM = number(*v, where + ".distance_m", 0.1, 100000);
+            if (const Json* v = c.find("gain_db")) x.gainDb = number(*v, where + ".gain_db", -60, 6);
+            if (const Json* v = c.find("delay_s")) x.delayS = number(*v, where + ".delay_s", 0, 10);
+            x.enabled = flag(c, "enabled", where, true);
+            s.cues.push_back(x);
+        }
+    }
     return s;
+}
+
+const SoundCue* SoundSpec::cue(const std::string& id) const {
+    for (const auto& c : cues)
+        if (c.id == id) return &c;
+    return nullptr;
 }
 
 SoundSpec loadSound(const std::string& path) {
@@ -188,6 +217,8 @@ void checkSoundReferences(const SoundSpec& sound, const PackManifest& pack, cons
             if (e->type != MotionType::particles) bad("point source " + p.id, "link.effect " + p.linkEffect + " is not a particles effect");
         }
     }
+    for (const auto& c : sound.cues)
+        for (const auto& id : c.assetIds) audio(id, "cue " + c.id);
     for (const auto& a : pack.assets)
         if (a.kind == "audio" && !used.count(a.id)) bad("assets", "audio asset " + a.id + " is not used by sound.json");
     // glass_drops rain_link (SPEC 6.7): an id not in motion.json is a sound here.
@@ -263,17 +294,19 @@ SoundScene::SoundScene(SoundSpec spec, const std::map<std::string, std::shared_p
         beds_.push_back(bed);
     }
     const double cutoffs[3] = {8000, 4500, 2500};
-    for (const auto& p : spec_.points)
-        for (const auto& id : p.assetIds) {
-            if (voices_.count(id)) continue;
-            const auto clip = clipOf(id);
-            Voice v;
-            v.band[0].resize(size_t(clip->frames()));
-            for (int64_t i = 0; i < clip->frames(); ++i) v.band[0][size_t(i)] = 0.5f * (clip->samples[size_t(2 * i)] + clip->samples[size_t(2 * i + 1)]);
-            for (int k = 0; k < 3; ++k) v.band[size_t(k + 1)] = lowPass(v.band[0], cutoffs[k], rate_);
-            maxVoiceS_ = std::max(maxVoiceS_, double(clip->frames()) / rate_);
-            voices_.emplace(id, std::move(v));
-        }
+    std::vector<std::string> voiced;
+    for (const auto& p : spec_.points) voiced.insert(voiced.end(), p.assetIds.begin(), p.assetIds.end());
+    for (const auto& c : spec_.cues) voiced.insert(voiced.end(), c.assetIds.begin(), c.assetIds.end());
+    for (const auto& id : voiced) {
+        if (voices_.count(id)) continue;
+        const auto clip = clipOf(id);
+        Voice v;
+        v.band[0].resize(size_t(clip->frames()));
+        for (int64_t i = 0; i < clip->frames(); ++i) v.band[0][size_t(i)] = 0.5f * (clip->samples[size_t(2 * i)] + clip->samples[size_t(2 * i + 1)]);
+        for (int k = 0; k < 3; ++k) v.band[size_t(k + 1)] = lowPass(v.band[0], cutoffs[k], rate_);
+        maxVoiceS_ = std::max(maxVoiceS_, double(clip->frames()) / rate_);
+        voices_.emplace(id, std::move(v));
+    }
 }
 
 int64_t SoundScene::bedLoopFrames(size_t bed) const { return beds_.at(bed).loopFrames; }
@@ -394,7 +427,42 @@ std::vector<SoundEvent> SoundScene::events(double fromS, double toS) const {
             if (e && e->startS >= fromS && e->startS < toS) out.push_back(*e);
         }
     }
+    for (auto& e : cueEvents(cues(), fromS, toS))
+        if (e.startS >= fromS) out.push_back(std::move(e));
     std::sort(out.begin(), out.end(), [](const SoundEvent& a, const SoundEvent& b) { return a.startS < b.startS; });
+    return out;
+}
+
+void SoundScene::setCues(std::vector<EffectCue> cues) {
+    auto next = std::make_shared<const std::vector<EffectCue>>(std::move(cues));
+    std::lock_guard<std::mutex> lock(cueMutex_);
+    cues_ = std::move(next);
+}
+
+std::vector<EffectCue> SoundScene::cues() const {
+    std::lock_guard<std::mutex> lock(cueMutex_);
+    return *cues_;
+}
+
+// Each cue of an enabled cue sound plays it once, delay_s after the cue: one event per cue, a pure
+// function of the seed, the id and the cue's time. Events that sound in [fromS, toS) (they may start before).
+std::vector<SoundEvent> SoundScene::cueEvents(const std::vector<EffectCue>& cues, double fromS, double toS) const {
+    std::vector<SoundEvent> out;
+    for (const auto& cue : cues) {
+        const SoundCue* c = spec_.cue(cue.id);
+        if (!c || !c->enabled) continue;
+        SoundEvent e;
+        e.sourceId = c->id;
+        e.slot = cue.startNs;
+        e.startS = double(cue.startNs) * 1e-9 + c->delayS;
+        e.assetId = c->assetIds[size_t(mix64(mix64(spec_.seed) ^ hashText(c->id) ^ mix64(uint64_t(cue.startNs))) % c->assetIds.size())];
+        e.gainDb = c->gainDb;
+        e.azimuthDeg = c->azimuthDeg;
+        e.elevationDeg = c->elevationDeg;
+        e.distanceM = c->distanceM;
+        e.durationS = double(voices_.at(e.assetId).band[0].size()) / rate_;
+        if (e.startS < toS && e.startS + e.durationS > fromS) out.push_back(e);
+    }
     return out;
 }
 
@@ -421,9 +489,24 @@ void SoundScene::render(double start, double step, uint32_t frames, float* out) 
             out[2 * i + 1] += float(r * gain);
         }
     }
-    // Point sources: every event whose sound overlaps the block.
+    // Point sources and cue sounds: every event whose sound overlaps the block.
     const double t0 = std::min(start, end) / rate_, t1 = std::max(start, end) / rate_;
     const double fadeFrames = kVoiceFadeS * rate_;
+    auto play = [&](const SoundEvent& e) {
+        const std::vector<float>& mono = voices_.at(e.assetId).band[size_t(dullnessBand(e.azimuthDeg, e.elevationDeg, e.distanceM))];
+        const double length = double(mono.size());
+        const double gain = dbToGain(e.gainDb) * offAxisGain(e.azimuthDeg, e.elevationDeg);
+        const auto pan = panGains(e.azimuthDeg);
+        const double startFrame = e.startS * rate_;
+        for (uint32_t i = 0; i < frames; ++i) {
+            const double x = start + step * i - startFrame;
+            if (x < 0 || x >= length - 1) continue;
+            const double edge = std::clamp(std::min(x, length - 1 - x) / fadeFrames, 0.0, 1.0);
+            const double v = monoAt(mono, x) * gain * (0.5 - 0.5 * std::cos(kPi * edge));
+            out[2 * i] += float(v * pan[0]);
+            out[2 * i + 1] += float(v * pan[1]);
+        }
+    };
     for (size_t s = 0; s < spec_.points.size(); ++s) {
         const SoundPoint& p = spec_.points[s];
         if (!p.enabled) continue;
@@ -433,20 +516,16 @@ void SoundScene::render(double start, double step, uint32_t frames, float* out) 
         for (int64_t k = first; k <= last; ++k) {
             const auto e = eventOf(s, k);
             if (!e || e->startS > t1 || e->startS + e->durationS < t0) continue;
-            const std::vector<float>& mono = voices_.at(e->assetId).band[size_t(dullnessBand(e->azimuthDeg, e->elevationDeg, e->distanceM))];
-            const double length = double(mono.size());
-            const double gain = dbToGain(e->gainDb) * offAxisGain(e->azimuthDeg, e->elevationDeg);
-            const auto pan = panGains(e->azimuthDeg);
-            const double startFrame = e->startS * rate_;
-            for (uint32_t i = 0; i < frames; ++i) {
-                const double x = start + step * i - startFrame;
-                if (x < 0 || x >= length - 1) continue;
-                const double edge = std::clamp(std::min(x, length - 1 - x) / fadeFrames, 0.0, 1.0);
-                const double v = monoAt(mono, x) * gain * (0.5 - 0.5 * std::cos(kPi * edge));
-                out[2 * i] += float(v * pan[0]);
-                out[2 * i + 1] += float(v * pan[1]);
-            }
+            play(*e);
         }
+    }
+    if (!spec_.cues.empty()) {
+        std::shared_ptr<const std::vector<EffectCue>> cues;
+        {
+            std::lock_guard<std::mutex> lock(cueMutex_);
+            cues = cues_;
+        }
+        for (const auto& e : cueEvents(*cues, t0, t1 + 1.0 / rate_)) play(e);
     }
 }
 

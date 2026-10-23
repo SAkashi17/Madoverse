@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
 """The peeking-mode prototype (SPEC 20.2, M12): build/madoverse-make-miniature writes a valid D3 pack
 behind surface A, the same files for the same seed, and turns its level scene by the lid's tilt.
-Packs go to a private directory; no window, camera or browser opens."""
+Packs go to a private directory; no window, camera or browser opens.
+
+MADOVERSE_MINIATURE_REFERENCE=PATH (another build of madoverse-make-miniature, e.g. of the commit before
+a change to src/madoverse/procedural_mesh.cpp) also checks that every kind writes the same files, byte
+for byte (SHA-256), as that build on this host."""
 import hashlib
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -125,6 +130,30 @@ class Miniature(unittest.TestCase):
         run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "nofar"), "--kind", "door-sea"],
                              capture_output=True, text=True, timeout=60)
         self.assertNotEqual(run.returncode, 0, "a door pack needs --far and --sky")
+
+    @unittest.skipUnless(os.environ.get("MADOVERSE_MINIATURE_REFERENCE"), "MADOVERSE_MINIATURE_REFERENCE names no reference build")
+    def test_same_files_as_the_reference_build(self):
+        reference = Path(os.environ["MADOVERSE_MINIATURE_REFERENCE"]).resolve()
+        self.assertTrue(reference.is_file(), reference)
+        far, sky = self.directory / "far.png", self.directory / "sky.png"
+        write_png(far, 160, 90, (90, 120, 160))
+        write_png(sky, 128, 64, (150, 170, 200))
+        door = ["--far", str(far), "--sky", str(sky), "--far-hfov", "80", "--far-turn", "-2,0", "--horizon-drop", "3"]
+        cases = {"island": [], "space": ["--kind", "space"], "aquarium": ["--kind", "aquarium"], "island-t20": ["--tilt-deg", "20", "--seed", "8"],
+                 "space-t12": ["--kind", "space", "--tilt-deg", "12", "--seed", "3"], "aquarium-s5": ["--kind", "aquarium", "--seed", "5", "--depth-m", "0.5"],
+                 "door-fuji": ["--kind", "door-fuji", *door], "door-sea": ["--kind", "door-sea", *door], "door-rain": ["--kind", "door-rain", *door],
+                 "door-sea-s9": ["--kind", "door-sea", "--seed", "9", *door]}
+        env = dict(os.environ, XDG_STATE_HOME=str(self.directory / "state"))
+        files = lambda pack: {str(p.relative_to(pack)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(pack.rglob("*")) if p.is_file()}
+        for name, extra in cases.items():
+            packs = []
+            for tool, side in ((reference, "reference"), (TOOL, "this")):
+                out = self.directory / side / name
+                run = subprocess.run([str(tool), "--screens", str(SCREENS), "--output", str(out), *extra], capture_output=True, text=True, env=env, timeout=120)
+                self.assertEqual(run.returncode, 0, (side, name, run.stderr))
+                packs.append(files(out))
+            self.assertTrue(packs[0], name)
+            self.assertEqual(packs[0], packs[1], f"{name}: every file as the reference build wrote it")
 
     def test_refuses_bad_options(self):
         for extra in (["--tilt-deg", "60"], ["--depth-m", "0.05"], ["--nonsense", "1"]):

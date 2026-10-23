@@ -44,6 +44,18 @@ COCO系は画像ごとのFlickrのライセンスに従い、商用可とは言�
 OpenCV 4.6で確実に動く単純なCNN（MobileNetV2＋C1、ADE20K val mIoU 34.8%）として上のものを選んだ
 （SegFormerは重みがNVIDIAの非商用ライセンス、TopFormerはONNXの入手元がGoogle Driveのみ）。
 
+## 使用中（M14で追加、Window：立体視モードのスマートフォンの待受）
+
+| 依存 | 版 | ライセンス | 用途 |
+|---|---|---|---|
+| OpenSSL（libssl・libcrypto、`pkg-config openssl`） | macOS：Homebrew の `openssl@4` 4.0.3（FFmpeg が既に依存して入っている。取得元 https://openssl-library.org 、bottle）。Ubuntu 24.04：`libssl-dev` 3.0.13（`3.0.13-0ubuntu3.*`、apt。導入は利用者の操作） | Apache-2.0（`/opt/homebrew/opt/openssl@4/LICENSE.txt`） | PhoneGateway の TLS 1.3（SPEC 13.6）：初回に作る自己署名の証明書（EC P-256、`<private dir>/phone-tls-cert.pem`）と鍵（`phone-tls-key.pem`、0600）、待受の TLS 1.3 だけの接続、QRコードの `cert_sha256`（証明書のDERのSHA-256）。試験の模擬スマートフォンの TLS のクライアント（指紋で固定、ループバックだけ）。使うのは `madoverse-window` と `madoverse-phone-test`・`madoverse-phone-mock` だけ（`src/madoverse/phone_tls.cpp`） |
+
+利用者の了承（2026-10-23）：「M14のTLSは案A（OpenSSLをpkg-configで使う。macOSはHomebrewのopenssl@4、Ubuntuはlibssl-dev）で進めて。docs/dependencies.mdに版とライセンスを記録して」。
+比べた案：B（macOS の Network.framework・Security.framework。macOS だけで、秘密鍵がキーチェーンに入る）、C（mbedTLS 3.6 LTS の同梱）。
+`pkg-config openssl` が見つからないとき（Ubuntu で libssl-dev がない）は、PhoneGateway の TLS なしでビルドし（`src/madoverse/phone_tls_stub.cpp`）、
+立体視モードの待受は開かずに状態の `experience.phone.error` に `tls_unavailable`（libssl-dev を入れる案内）を出す。TLS の試験は not_run になる。
+SHA-1・SHA-256・base64（WebSocket の握手、端末トークンのハッシュ）は既存の FFmpeg の libavutil を使い、乱数は OS（`arc4random_buf`・`getrandom`）。
+
 採用しなかったもの（2026-10-20）：`ffmpeg` コマンドと `python3-venv`（上のとおり不要）、PyTorchとVideo Depth Anything Small
 （利用者の選択でMiDaS small＋OpenCV DNNにした。時間的な安定性を上げる候補として残す。Base・LargeはCC-BY-NC-4.0）。
 
@@ -65,8 +77,14 @@ OpenCV 5の `FaceDetectorYN` は YuNet 2022mar を読めないので、macOSで�
 手のモデル（任意、`--hand-models`）：MediaPipe Hand Landmarker（`hand_landmarker.task` 版1の中の `hand_detector.tflite`・`hand_landmarks_detector.tflite`、
 SHA-256 `945f713b…`・`6acda74a…`）、重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の写真。利用者の許可で取得（2026-10-22）。
 
-## スマホのアプリ（立体視モード、予定）
+## スマホのアプリ（立体視モード、`phone/ios/`、M14）
 
-- OpenCV for iOS（Apache-2.0）：印刷したArUcoの検出だけに使う（core・imgproc・objdetect）。「OSの部品だけ」の唯一の例外（利用者の決定、2026-10-23、SPEC 3.3節）。
-  まだ取得していない。取得するときは、版とSHA-256を固定した明示の取得（通常のビルドや起動では取らない）にし、ここに版・ハッシュ・大きさを書く。
-- OSの部品：AVFoundation（カメラと内部の行列）、Vision、Network。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ（SPEC 10.7節）。
+| 依存 | 版 | ライセンス | 用途 |
+|---|---|---|---|
+| OpenCV for iOS | **5.0.0**（2026-06-06）。`https://github.com/opencv/opencv/releases/download/5.0.0/opencv-5.0.0-ios-framework.zip`、**44136996バイト**、**SHA-256 `c844d3466f7999b6e920d4ee53c71310c4cdd34b13f1547f373723834e308b0e`**（GitHubのリリースの記録の値。取得した実物で一致を確かめた、2026-10-23）。中身は `opencv2.framework`（静的、x86_64・arm64。arm64は実機用で、シミュレーター用のarm64はない）、展開して153 MB | Apache-2.0 | 印刷したArUcoの検出だけ（`ArucoDetector`、角のサブピクセルの精密化）。**利用者の了承（2026-10-23）を得て取得**。「OSの部品だけ」の唯一の例外（SPEC 3.3節）。`phone/ios/scripts/fetch-opencv-ios.sh` が明示の取得（新しい空のディレクトリへ取り、大きさとSHA-256を照合し、中のパスとリンクが外へ出ないことを確かめてから展開。中のものは実行しない）。置き場所は git に入れない `phone/ios/Vendor/`。通常のビルドや起動では取らない |
+
+- アプリに入るのは使う部分だけ（静的なリンク）：実機用のRelease（2026-10-23）の実行ファイルは約5.6 MB、記号で見ると OpenCV の core（hal・utils・parallel）と objdetect の ArUco だけで、dnn・ml・features・calib・videoio・imgcodecs は入っていない。OpenCV 5 の objdetect が内部で使う2Dの幾何の関数（geometry）を含む。
+- シミュレーター用のビルドには OpenCV を入れない（検出なしで動く）。検出の試験は、同じ `ArucoCore.cpp` をこのMacの Homebrew の OpenCV 5.0.0 で組んで行う（`phone/ios/scripts/test-detector-macos.sh`）。
+- このMacには CMake がないので、必要な部品だけをソースから組む方法は取っていない（入る部分は上のとおり静的なリンクで絞られる）。
+- OSの部品：AVFoundation（カメラ、毎フレームの内部の行列、QRコードの読み取り）、Network（TLS 1.3のWebSocket）、Security（キーチェーン、証明書）、CryptoKit（SHA-256）、SwiftUI・UIKit（画面と振動）。Visionは使っていない。ARKit・CoreMotionは、印が画角にない間のつなぎに使うと利用者が決めたときだけ（SPEC 10.7節）。
+- 試験だけ：`/usr/bin/openssl`（LibreSSL 3.3.6、macOS付属）で試験ごとに使い捨ての自己署名の証明書を作る（模擬Window）。

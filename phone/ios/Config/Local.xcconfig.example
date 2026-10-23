@@ -1,0 +1,6 @@
+// Copy to Local.xcconfig (git-ignored) and fill in your own values to run on your iPhone.
+// The team id is shown in Xcode > Settings > Accounts (a free Apple ID's "Personal Team" works for your own phone).
+// A personal team needs a bundle id that nobody else has registered, so add something of your own.
+
+DEVELOPMENT_TEAM = XXXXXXXXXX
+MADOVERSE_BUNDLE_ID = local.madoverse.phone.yourname

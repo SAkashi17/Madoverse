@@ -8,6 +8,7 @@
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
 #include "madoverse/scene.hpp"
+#include "madoverse/trick_pack.hpp"
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -62,8 +63,9 @@ struct Offline {
     std::unique_ptr<RasterSceneRenderer> renderer;
     MediaSample media;
     int64_t timeNs = 0;
+    std::vector<EffectCue> cues;
 
-    explicit Offline(const OfflineOptions& o) : timeNs(o.timeNs) {
+    explicit Offline(const OfflineOptions& o) : timeNs(o.timeNs), cues(o.cues) {
         runtime = loadRuntimeConfig(o.runtimePath);
         screens = loadScreens(o.screensPath);
         pack = loadPackManifest(packDirectory(o));
@@ -97,6 +99,7 @@ struct Offline {
         ViewFamily f;
         f.frameSetNumber = number;
         f.motionTimeNs = timeNs;
+        f.cues = cues;
         f.motionOff = motionOff;
         if (forced) {
             f.forceDisplacement = true;
@@ -220,6 +223,10 @@ int validatePack(const OfflineOptions& o) {
             first = false;
         }
         out << '}';
+        // The stereo mode's game (SPEC 6.5, 6.10): trick.json, its pieces and effects, and with the
+        // screens the geometry (a)-(e) on the meshes in W.
+        const TrickPackCheck game = checkTrickPack(pack, screens.get());
+        out << ",\"game\":" << trickPackCheckJson(game);
         if (screens && pass) {
             // Coverage from P15 (SPEC 6.3, 6.5, T20): flags rendered by the same renderer; a
             // black pixel of the material is covered, only undefined pixels count as holes.
@@ -300,6 +307,7 @@ int validatePack(const OfflineOptions& o) {
             }
         } else if (!screens)
             out << ",\"coverage\":\"not_run (needs --screens)\"";
+        pass = pass && game.ok();
         out << ",\"pass\":" << (pass ? "true" : "false") << '}';
     } catch (const std::exception& e) {
         out.str("");

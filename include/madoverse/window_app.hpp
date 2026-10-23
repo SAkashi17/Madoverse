@@ -43,6 +43,10 @@ struct WindowOptions {
     // The experience mode at start (SPEC 2.4, 6.9): window | stereo; empty: runtime experience. The
     // mode's screens come from runtime experience_screens (the window mode falls back to screensPath).
     std::string experience;
+    // The stereo mode's phone (SPEC 13.6): the private directory of the listener's TLS key and
+    // certificate and phone-devices.json. Empty: ~/Library/Application Support/Madoverse/phone on
+    // macOS, <repository>/local/phone elsewhere. Tests pass their own.
+    std::string phoneDir;
     // macOS (--present): the Window shows surfaces on its own full-screen windows every display
     // refresh (the screens file's displays, else the anchor surface on the built-in display; FakePresenter
     // in tests); FrameSets are still published at render_target_hz for the pages and records.

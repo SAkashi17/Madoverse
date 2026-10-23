@@ -15,8 +15,9 @@
 
 namespace madoverse {
 
-// Where the eye came from. Kept separate from the tracking state (SPEC 10.3).
-enum class EyeSource { none, monoPrimary, monoSecondary, stereo, mouse, trajectory, replay, reference };
+// Where the eye came from. Kept separate from the tracking state (SPEC 10.3). phone: the stereo
+// mode's phone camera (SPEC 10.7, phone_eye.hpp).
+enum class EyeSource { none, monoPrimary, monoSecondary, stereo, mouse, trajectory, replay, reference, phone };
 const char* toString(EyeSource);
 EyeSource eyeSourceFromString(const std::string&);
 
@@ -94,6 +95,7 @@ struct EyeProviderConfig {
     portal::TrackingConfig tracking;
     double presentationSeconds = 0;    // 0 disables display interpolation (SPEC 10.3)
     std::vector<EyeBox> volumes;       // material, tracking and installation ranges (SPEC 6.3)
+    ViewRule viewRule = ViewRule::window; // the stereo mode's screens admit eyes outside the box (geometry.hpp)
     // SPEC 10.6. eyeZRefM: the viewer's usual distance (viewer.json); unset: the reference eye's z.
     ZAxisMode zMode = ZAxisMode::tracked;
     std::optional<double> eyeZRefM;

@@ -38,10 +38,24 @@ struct SoundPoint {
     bool enabled = true;
 };
 
+// A sound played once after each of its cues (SPEC 6.8, 6.10; M15): e.g. the chime of a cleared
+// trick-art figure. It starts delay_s after the cue's time; the asset is chosen by the seed, the id and
+// the cue's time, so the same cues play the same sounds at the same times.
+struct SoundCue {
+    std::string id;
+    std::vector<std::string> assetIds;
+    double azimuthDeg = 0, elevationDeg = 0, distanceM = 1; // W: -Z is 0, +X is +90
+    double gainDb = -12;
+    double delayS = 0;
+    bool enabled = true;
+};
+
 struct SoundSpec {
     uint64_t seed = 1;
     std::vector<SoundBed> beds;
     std::vector<SoundPoint> points;
+    std::vector<SoundCue> cues;
+    const SoundCue* cue(const std::string& id) const;
 };
 
 // Parses and range-checks sound.json (SPEC 6.8). Unknown keys are errors.
@@ -52,6 +66,7 @@ SoundSpec loadSound(const std::string& path);
 void checkSoundReferences(const SoundSpec& sound, const PackManifest& pack, const MotionSpec* motion);
 constexpr int kMaxBeds = 4;
 constexpr int kMaxPointSources = 16;
+constexpr int kMaxSoundCues = 16;
 
 // Where the window is, for linked sources: the reference eye and the range of directions the
 // surfaces cover from it (W degrees).
@@ -85,8 +100,12 @@ public:
                Vec3 particleOrigin, SoundView view);
     int sampleRate() const override { return rate_; }
     void render(double start, double step, uint32_t frames, float* out) const override;
-    // Events of enabled point sources starting in [fromS, toS), in time order.
+    // Events of enabled point sources and cued sounds starting in [fromS, toS), in time order.
     std::vector<SoundEvent> events(double fromS, double toS) const;
+    // The cues so far (motion time, SPEC 6.8, 6.10): cue sounds play once after each of theirs. Any thread;
+    // render() uses the cues set before it began.
+    void setCues(std::vector<EffectCue> cues);
+    std::vector<EffectCue> cues() const;
     // A bed's gain at a time, gust included.
     double bedGainDb(size_t bed, double timeS) const;
     const SoundSpec& spec() const { return spec_; }
@@ -102,6 +121,7 @@ private:
         std::array<std::vector<float>, 4> band;
     };
     std::optional<SoundEvent> eventOf(size_t source, int64_t slot) const;
+    std::vector<SoundEvent> cueEvents(const std::vector<EffectCue>& cues, double fromS, double toS) const;
     void bedAt(size_t bed, double frame, float& l, float& r) const;
     double gustAt(double timeS) const;
     double rainDb(const std::string& id, double timeS) const;
@@ -116,6 +136,8 @@ private:
     double maxVoiceS_ = 0;
     mutable std::mutex cacheMutex_;
     mutable std::map<std::pair<size_t, int64_t>, std::optional<SoundEvent>> cache_;
+    mutable std::mutex cueMutex_;
+    std::shared_ptr<const std::vector<EffectCue>> cues_ = std::make_shared<std::vector<EffectCue>>();
 };
 
 } // namespace madoverse

@@ -502,6 +502,41 @@ void t13ObservationRange() {
     nearly(corner.z, 0.9, 1e-15, "T13 mouse mid depth");
 }
 
+// The stereo mode's rule (M14, docs/madoverse/stereo-island.md 1, 3): outside the box and in front of
+// at least one required surface; the surfaces seen from behind are not drawn and are not missing.
+void t13StereoRule() {
+    const Screens box = sample("screens-stereo.json");
+    const std::vector<EyeBox> none;
+    const Vec3 corner = box.layout.referenceEye;            // in front of all three
+    const Vec3 side{0.45, 0.0, -0.16};                      // in front of B only (behind A and C)
+    const Vec3 front{0.0, 0.0, 0.30}, above{0.0, 0.45, -0.16};
+    const Vec3 inside{0.0, 0.0, -0.16}, nearB{0.18, 0.0, -0.16}, behindAll{-0.3, 0.0, -0.45};
+    expect(checkObservation(box, none, corner).inside && checkObservation(box, none, corner, ViewRule::stereo).inside,
+           "T13 stereo: the corner eye passes both rules");
+    for (const Vec3& e : {side, front, above}) {
+        expect(!checkObservation(box, none, e).inside, "T13 stereo: the window rule needs every surface in front");
+        expect(checkObservation(box, none, e, ViewRule::stereo).inside, "T13 stereo: one surface from the front is enough");
+    }
+    const EyeCheck in = checkObservation(box, none, inside, ViewRule::stereo);
+    expect(!in.inside && in.reason == "inside the box of the screens", "T13 stereo: inside the box is out of range");
+    expect(!checkObservation(box, none, nearB, ViewRule::stereo).inside, "T13 stereo: closer than min_eye_distance to the box");
+    const EyeCheck back = checkObservation(box, none, behindAll, ViewRule::stereo);
+    expect(!back.inside && back.reason == "no required surface seen from the front", "T13 stereo: no surface seen from the front");
+    expect(!checkObservation(box, {box.observationVolume}, {1.0, 0.3, 0.3}, ViewRule::stereo).inside, "T13 stereo: the observation volume still applies");
+    // Views: from the side only B is drawn; A and C are seen from behind and not missing.
+    const ViewPlan stereo = planViews(box, side, ViewRule::stereo), window = planViews(box, side);
+    expect(stereo.targets.size() == 1 && stereo.targets[0].id == "B" && !stereo.requiredMissing, "T13 stereo: only B from the side");
+    expect(stereo.excluded.size() == 2 && stereo.excluded[0].second == kSeenFromBehind && stereo.excluded[1].second == kSeenFromBehind,
+           "T13 stereo: A and C are seen from behind");
+    expect(window.targets.size() == 1 && window.requiredMissing, "T13 stereo: the window rule calls them missing");
+    expect(stereo.targets[0].projection.vp.m == window.targets[0].projection.vp.m, "T13 stereo: the same projection of B");
+    // Too close in front of a surface is still missing (not "behind").
+    Screens disabled = box;
+    disabled.layout.surfaces[1].enabled = false;
+    expect(planViews(disabled, side, ViewRule::stereo).requiredMissing, "T13 stereo: a disabled required surface is missing");
+    expect(planViews(box, corner, ViewRule::stereo).targets.size() == 3, "T13 stereo: all three from the corner");
+}
+
 } // namespace
 
 int main() {
@@ -516,10 +551,11 @@ int main() {
         t06aSeams(flrf, "T06a FLRF");
         t08SurfaceSets();
         t13ObservationRange();
+        t13StereoRule();
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         return 1;
     }
-    std::cout << "madoverse geometry: " << checks << " checks passed (T01 T02 T03 T04 T05a T06a T08-geometry T13)\n";
+    std::cout << "madoverse geometry: " << checks << " checks passed (T01 T02 T03 T04 T05a T06a T08-geometry T13 T13-stereo)\n";
     return 0;
 }

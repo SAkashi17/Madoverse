@@ -95,8 +95,17 @@ struct EyeCheck {
     bool inside = false;
     std::string reason; // empty when inside
 };
-// Inside every given volume and strictly in front (distance > min_eye_distance_m) of every required surface.
-EyeCheck checkObservation(const Screens& screens, const std::vector<EyeBox>& volumes, const Vec3& eye);
+// Which eyes a configuration admits and which surfaces it draws (SPEC 6.9).
+// window: every required surface is seen from its front (the window mode and the installations
+// before it). stereo: the eye is outside the box the required surfaces enclose and sees at least
+// one of them from its front; a surface it sees from behind is not drawn (docs/madoverse/stereo-island.md 1, 3).
+enum class ViewRule { window, stereo };
+// window: inside every given volume and strictly in front (distance > min_eye_distance_m) of every
+// required surface. stereo: inside every given volume, outside the box of the required surfaces
+// (widened by min_eye_distance_m) and strictly in front of at least one of them.
+EyeCheck checkObservation(const Screens& screens, const std::vector<EyeBox>& volumes, const Vec3& eye, ViewRule rule = ViewRule::window);
+// Whether p is inside the axis-aligned box of the required surfaces' corners widened by margin.
+bool insideScreensBox(const Screens& screens, const Vec3& p, double margin);
 
 // Holds one eye for all surfaces. Outside the observation range it keeps the last admitted eye
 // (the reference eye before the first admission); it never produces a per-surface eye.
@@ -126,7 +135,10 @@ struct ViewPlan {
     std::vector<std::pair<std::string, std::string>> excluded;  // (id, reason)
     bool requiredMissing = false;                               // a required surface is not renderable
 };
-ViewPlan planViews(const Screens& screens, const Vec3& eye);
+// stereo: a surface the eye sees from behind is excluded ("seen from behind") without making a
+// required surface missing; every other reason still does.
+ViewPlan planViews(const Screens& screens, const Vec3& eye, ViewRule rule = ViewRule::window);
+constexpr const char* kSeenFromBehind = "seen from behind";
 
 // ---- Synthetic eyes (mouse and automatic trajectory, SPEC F05).
 Vec3 mouseEye(const EyeBox& box, double u, double v);   // u, v in [0, 1] (clamped), at the box's mid depth

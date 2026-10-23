@@ -95,14 +95,18 @@ struct RuntimeConfig : ViewpointSettings {
     // available (stereo).
     std::string experience = "window";
     std::map<std::string, std::string> experienceScreens;
-    // The stereo mode's phone connection (SPEC 13.6, 16.2): read and checked here; the listener is M14.
+    // The stereo mode's phone connection (SPEC 13.6, 16.2; the listener and the eye are M14).
     struct Phone {
         bool enabled = false;           // true: opens while the stereo mode runs (and an interface is set)
         std::string interface;          // the LAN interface to bind (for example en0); empty: never opens
         int port = 8767;
         double pairingCodeTtlS = 300;
         double staleMs = 150, lostS = 2;
-        int registrationFrames = 10;
+        // The markers around the box (SPEC 10.7, markers-stereo.json; relative to the runtime file,
+        // see runtimeRelativePath) and the pose's limits (marker_pose.hpp: a marker with a corner
+        // farther than poseInlierPx is not used; a pose whose corners' RMS exceeds poseMaxRmsPx is not used).
+        std::string markers = "markers-stereo.json";
+        double poseInlierPx = 4, poseMaxRmsPx = 2;
         bool configured() const { return enabled && !interface.empty(); }
     } phone;
     // Per experience mode (window | stereo): "viewpoint" with the profile's keys over it. A

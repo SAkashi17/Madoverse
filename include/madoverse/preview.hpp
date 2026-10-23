@@ -4,6 +4,7 @@
 // previews of a pack from given eyes (madoverse-window --render-preview), and the pack check
 // with the P15 coverage pass (madoverse-window --validate-pack).
 #include "madoverse/geometry.hpp"
+#include "madoverse/motion.hpp"
 
 #include <cstdint>
 #include <string>
@@ -21,14 +22,16 @@ struct OfflineOptions {
     std::string points = "p7";           // p7 | p15 | sweep (nine eyes left to right through the centre); inside the
                                          // pack's supported eye volume and the screens' range
     int64_t timeNs = 0;                  // content time of the pictures
+    std::vector<EffectCue> cues;         // cued effects started at these motion times (SPEC 6.7, 6.10; --cue)
 };
 
 // Writes <output>/<point>/<surface>.png (top row first, sRGB as published before JPEG) and
 // <output>/preview.json. Returns a process exit code (0 ok, 2 invalid pack, 4 output failed).
 int renderPreview(const OfflineOptions& options);
 
-// Static checks (checkPackContent) plus, with screens, the coverage pass from P15 through every
-// renderable surface: undefined pixels (holes), visible hard layer edges and back faces.
+// Static checks (checkPackContent) and the game's (checkTrickPack) plus, with screens, the coverage
+// pass from P15 through every renderable surface: undefined pixels (holes), visible hard layer edges
+// and back faces, and the geometry (a)-(e) of the trick-art figures.
 // JSON report on stdout (and <output>/validation.json). Exit 0 pass, 2 fail.
 int validatePack(const OfflineOptions& options);
 
