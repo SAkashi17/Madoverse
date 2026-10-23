@@ -123,6 +123,14 @@ Windowの巡回への組み込みは、M14（眼の出所 `phone`）のマージ
   （motion・sound・miniature・island・trick・modes・markers・operations・launcher・icon・import・import client・studio・studio relay。スキップはもとからの1件ずつ）。
 - 結果：**pass**（上の1件は負荷による時間の超過で、単独の再実行で合格）。
 
+### 6.1 Windowへの組み込みの後（2026-10-24）
+
+- 組み込み（9375916）の後の `make madoverse-test`：`madoverse_modes_check.py` が M13 の仮の値 `"not_started"` を期待して落ちたので、ゲームのない立体視のパックの
+  `none` に直した。`madoverse_studio_check.py` は、別のセッションの Studio の試験と同じ時刻に走ってポートが取り合いになり（Address already in use）、
+  それが終わってから単独で走らせ直して合格。
+- M14の直し 9dfd8b6 を含む madoverse-phase1（2b71d8b）を取り込んだ後（f31b59f）：`make`・`make app`（`build/Madoverse.app`、入れてはいない）・
+  `make madoverse-test` がすべて1回で合格（失敗0）。
+
 ## 7. 提案だけ（生成ツールの担当へ）
 
 - `madoverse-make-island` の出力に、図形ごとの `glow`（`cue` 付き、部品を光らせる。例：`{"id":"drop_glow","type":"glow","nodes":[部品],"colour":[1,0.85,0.45],
