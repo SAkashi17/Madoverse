@@ -3,7 +3,8 @@
 SPEC 2.4節・6.9節・6.10節・10.7節・19章のM15のうち、**CG（浮島と図形の生成、3面の配置のサンプル、`trick.json` の形式）だけ**を作った記録。
 判定（TrickJudge）、スマートフォンとの接続、眼の出所 `phone`（M14・M15の残り）は作っていない。M13（窓モード、ブランチ `m13-window-mode`）と同時に
 進めたので、M13が書き換えるファイル（`mode.cpp`・`pack.cpp`・`runtime.cpp`・`window_app.cpp`・`motion.cpp`・`miniature_main.cpp`・
-`app_ui_macos.mm`・`schemas/manifest-v4.schema.json`・`schemas/motion.schema.json`・`docs/madoverse/pack-format.md` など）には触れていない。
+`app_ui_macos.mm`・`schemas/manifest-v4.schema.json`・`schemas/motion.schema.json`・`docs/madoverse/pack-format.md` など）には触れなかった。
+M13のマージ後に片付けた（7節）：`trick.json` の形式と検査は [pack-format.md](pack-format.md) の11章、立体視のパックの書き方は同12章へ移した。
 食い違ったらSPECが正しい。
 
 ## 1. 3面の配置のサンプル（`config/sample/madoverse/screens-stereo.json`）
@@ -31,14 +32,17 @@ SPEC 2.4節・6.9節・6.10節・10.7節・19章のM15のうち、**CG（浮島�
 ```bash
 make build/madoverse-make-island
 ./build/madoverse-make-island --screens config/sample/madoverse/screens-stereo.json --output build/stereo-island/pack \
-    --v3-copy build/stereo-island/pack-v3 --report build/stereo-island/report.json [--seed 1] [--figures drop,star,key] [--tolerance-deg 4]
+    --report build/stereo-island/report.json [--seed 1] [--figures drop,star,key] [--tolerance-deg 4]
 ```
 
 - 出力（`--output`、または `--library DIR` で `DIR/stereo_island/1`）：manifest **v4**（`experience: {"mode":"stereo","game_file":"trick.json"}`、
   SPEC 6.9節）、`trick.json`、`motion.json`（空の雲の `sky_drift` だけ）、`provenance.json`（`authored`、ツール・種・図形・試行・CC0）、
   `media/sky.png`（2048×1024の正距円筒）と `media/sky_mask.png`、`meshes/*.glb`（頂点色の低ポリゴン）。staging に書いてから rename する。
-- M13のマージまでWindowは `experience.mode: stereo` を読まないので、`--v3-copy` で **experience を除いたv3の写し**（`trick.json` なし）も書く。
-  書き出しの前に、v3の形でmanifestを読み、`checkPackContent`（静的な検査）に通らなければ書かない。
+- 書き出しの前に、`trick.json` を `parseTrickJson` で読み直し、manifestをWindowと同じく読み直して（`loadPackManifest`）`checkPackContent`
+  （静的な検査）に通らなければ公開しない（M13のマージまでは v3 の写しを書いて検査していた。7節）。図形の検査 (a)〜(e)（`checkTrickGeometry`）に
+  落ちた図形があっても書き、終了コード3で知らせる。
+- 部品（Rng・ノイズ・Colour・向きを内側の点で決める三角形・prism・cone・ball・icosphere・slab・box と光の焼き込み）は
+  `src/madoverse/procedural_mesh.cpp` にあり、`madoverse-make-miniature` と共通。三角形は向きを決めたときの法線と接地の暗さを持ち、光は部品ができてから焼く。
 - `--report`（標準出力にも同じJSON）：島の中心と半径、図形ごとの視点・中心・向き・上・距離の範囲・半画角・面・検査 (a)〜(e) の結果と数値、探索の記録。
 - 終了コード：0 書いて全図形が合格、3 書いたが検査に落ちた図形がある、1 誤り（何も公開しない）。
 - 決定的：同じ種・同じ引数なら同じファイル（8回の生成で全ファイルのSHA-256が一致）。ネットから何も取らない。新しい依存なし（C++17・OpenCV・cgltf）。
@@ -85,24 +89,8 @@ make build/madoverse-make-island
 
 ## 3. `trick.json` の形式と検査（SPEC 6.10節）
 
-- 形式：SPEC 6.10節の通り。JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、読み書きは `src/madoverse/trick.cpp`
-  （`trickJson`・`parseTrickJson`。未知のキー、`view_direction`・`up` が単位ベクトルでない・平行、`distance_m` の大小の逆転、図形idと部品の重複を拒否）。
-  省略時の値：`order` free、`hint` soft、`up` [0,1,0]、`roll_tolerance_deg` 30、`aim_tolerance_ratio` 0.08、`framing` {0.2, 0.03}、`hold_s` 0.5。
-  pack-format.md へは M13 のマージ後に移す。
-- 幾何の検査 `checkTrickGeometry`（`include/madoverse/trick.hpp`、W の座標で、パックの全メッシュのノードを渡す）。範囲の中心の視点＝中心から
-  `view_direction` へ距離の範囲の中央。
-  - (a) `pieces` がすべて三角形のあるメッシュのノード。
-  - (b) その視点から、全部の部品の全頂点が全必須面の奥にあり、**同じ1つの面**を通して見え（継ぎ目で切れない）、面の縁から5 mm以上内側。
-    部品の頂点と三角形の中心へ向かう線分を、ほかの全ノードと交差判定し、何も前にない。
-  - (c) 視点が `screens` の観察範囲の中で、箱（必須面の隅の範囲）の外（`min_eye_distance_m` 以上）。通して見る面の表側にあることは (b) で確かめる。
-    Windowの一般の決まり（全必須面の表側、`checkObservation`）より緩く、M14で立体視モードにこの決まりを入れる。
-  - (d) `tolerance_deg` の3倍ずれた8方向（中心のまわり、同じ距離、中心へ向ける）から、部品の影（256×256の画）と範囲の中心から見た影の
-    **重なりの割合（共通部分÷和集合、IoU）が0.5未満**。
-  - (e) 図形どうしの視点の範囲（向きの円錐×距離）が重ならない（両方の範囲を中心・2つの輪×12方向・3つの距離で標本化して判定）。
-  - SPEC 6.10節に加えて：許容の半分（2°）の8方向と距離の両端で重なりが0.6以上（図形が範囲の中ほどで崩れない）、iPhoneの広角（水平67°、4:3）を
-    仮定して、外接球が最も近い距離で余白付きで画像に収まり、最も遠い距離で `min_size_ratio` 以上（判定の条件4を満たせる）。
-    許容いっぱい（4°）の重なりは報告だけする（近い層と遠い層が少しずれる）。
-- 生成ツールは全図形をそろえてからもう一度全体を検査し、結果を `--report` に出す。M15のパックの検査（`--validate-pack`）は同じ関数をGLBから使える。
+形式（キーと省略時の値、拒否するもの）と幾何の検査 `checkTrickGeometry` の (a)〜(e) と追加の条件は [pack-format.md](pack-format.md) の11章、
+立体視のパックの書き方は同12章に移した（M13のマージ後、7節）。生成ツールは全図形をそろえてからもう一度全体を検査し、結果を `--report` に出す。
 
 ## 4. 見た目の確認
 
@@ -112,7 +100,7 @@ python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く
 ```
 
 - 図形ごとに、視点（形になる）と、15°ずれた2つの視点（観察範囲に深く入る方位）、島の全景の視点から、`madoverse-window --render-preview` で
-  v3の写しの3面を描き、`madoverse-phone-view` でその視点の仮のカメラ（向きは図形の中心、水平画角67°、1440×1080、照準付き）の画へ、面ごとの
+  v4のパックの3面を描き、`madoverse-phone-view` でその視点の仮のカメラ（向きは図形の中心、水平画角67°、1440×1080、照準付き）の画へ、面ごとの
   射影変換で貼り合わせる（暗い部屋と面の縁。面の一部がカメラの後ろにあるときは、カメラの前の部分だけを貼る）。`build/stereo-island/phone/*.png` と一覧 `contact-sheet.png`。
 - 合成の画であり、実機・実際のスマートフォンの合格ではない（SPEC 0.5節）。見た目は利用者の確認待ち（not_run）。
 
@@ -120,8 +108,9 @@ python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く
 
 | 試験 | 内容 |
 |---|---|
+| `tests/madoverse_miniature_check.py`（同） | `MADOVERSE_MINIATURE_REFERENCE` に別のビルド（共通の部品を変える前のコミットなど）を渡すと、ミニチュアと扉の全種類と傾き・種・奥行きを替えた10通りで、全ファイルのSHA-256がそのビルドと一致する（このホストで） |
 | `build/madoverse-trick-test`（`make madoverse-test`） | `trick.json` の往復と拒否（16の誤り）、補助（傾け・重なり・線分と三角形・カメラ）、手で作った3×3の格子の図形（このツールと独立の作り方）が (a)〜(e) に合格し、部品の欠け・Bを通る部品（継ぎ目）・前をふさぐノード・縁の余裕・観察範囲の外・平らな図形（どこからでも形になる）・範囲の重なる2図形をそれぞれ不合格にする（T63のパックの検査の部分、生成側） |
-| `tests/madoverse_island_check.py`（同） | 同じ種で全ファイル一致・別の種で別の島と空、v3の写しが `--validate-pack --screens screens-stereo.json` に合格（穴・層の端・裏面0、問題0）、v4のmanifestがSPEC 6.9節の形（`experience`、v3のキーだけ、写しとの差は版と `experience`）、来歴、三角形15万以下、`trick.json` がスキーマに合う、全図形が (a)〜(e) に合格し (d) の重なりが0.5未満、(a)(b)(c) をGLBから独立にもう一度確かめる、図形がA・B・Cを1つずつ通る、ほかの題材（ハート・三日月・雫）、誤った引数の拒否 |
+| `tests/madoverse_island_check.py`（同） | 同じ種で全ファイル一致・別の種で別の島と空、v4のパックが `--validate-pack --screens screens-stereo.json` に合格（穴・層の端・裏面0、問題0、`experience` stereo・`source` pack・`turn_with_lid` false）、manifestが `schemas/manifest-v4.schema.json` に合う（立体視で禁じる `turn_with_lid: true`・`eye_z_mode`・窓モードの `game_file`・試作のモード・`overrides` は不合格になる）、来歴、三角形15万以下、`trick.json` がスキーマに合う、全図形が (a)〜(e) に合格し (d) の重なりが0.5未満、(a)(b)(c) をGLBから独立にもう一度確かめる、図形がA・B・Cを1つずつ通る、ほかの題材（ハート・三日月・雫）、誤った引数の拒否 |
 
 試験は専用の一時ディレクトリと `XDG_STATE_HOME` を使い、利用者のライブラリ・設定に触れず、窓・カメラ・ブラウザを開かない。
 `--validate-pack` は雲の流れの描画費用をこのホストのGPUで測る（4 ms）。混んでいると超えることがあるので、試験はその時間だけでは落とさない（メモを出す）。
@@ -138,41 +127,31 @@ python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く
 利用者に決めてもらうこと：図形の題材（今は雫・星・鍵。表にハート・三日月もある）と数、MacBook 2台とiPadの機種（面の実寸）、島の雰囲気（色・建物・木の量）、
 図形の大きさと見つけやすさ（許容4°・ずれた所でのばらけ方）、クリアの演出。
 
-## 7. M13のマージ後にすること
-
-### 7.0 進み具合（2026-10-23、ブランチ `claude/stereo-cg-cleanup-4fde48`、利用者の外出で途中まで）
+## 7. M13のマージ後にすること（2026-10-23に片付けた、ブランチ `claude/stereo-cg-cleanup-4fde48`）
 
 | 項目 | 状態 |
 |---|---|
-| v3の写しをやめる（`--v3-copy`・`island_main.cpp` の v3 の形の検査・プレビューのスクリプトの写しの経路） | 済み。`loadPackManifest` で読み直して `checkPackContent` に通す。報告の `v3_copy` もなくした |
-| `tests/madoverse_island_check.py` を v4 のパックで直接 `--validate-pack`（`experience` が stereo・`source` pack・`turn_with_lid` false）、manifestを `schemas/manifest-v4.schema.json` と照合（小さな検査器に allOf・anyOf・oneOf・not・if/then・minLength・booleanを足し、pattern は JSON Schema どおり先頭に固定しない形に直した。立体視で禁じる5つの変更を不合格にすることも確かめる） | 済み |
-| 部品の一本化（`miniature_main.cpp` の Rng・ノイズ・Colour・向きを内側の点で決める三角形・prism・cone・ball・slab を `procedural_mesh.cpp` に。三角形は向きを決めた時の法線と接地の暗さ（contact）を持ち、光は部品ができてから焼く。塗った空は `painted`。扉の光は焼く時に選ぶ） | 済み。miniatureの `prism` の側面の接地の暗さ0.8は呼ぶ側で明示 |
-| 出力が変わらないこと | 済み（下の表） |
-| `docs/madoverse/pack-format.md` へ `trick.json` の章（3節）と立体視のパックの書き方を移し、ここから先を示す。2・4・5節の `--v3-copy`・写しの記述を直す | **残り** |
-| `make madoverse-test` 全体 | **残り**（not_run） |
+| v3の写しをやめ、v4のパックで直接 `--validate-pack`・`--render-preview` する（`--v3-copy`・preview スクリプトの写しの経路を外し、`island_main.cpp` の検査を `loadPackManifest` に戻す） | 済み。報告の `v3_copy` もなくした |
+| `tests/madoverse_island_check.py` の「v3のキーだけ」の確認を `schemas/manifest-v4.schema.json` との照合に替える | 済み。小さな検査器に allOf・anyOf・oneOf・not・if/then・minLength・booleanを足し、pattern は JSON Schema どおり先頭に固定しない形に直した。立体視で禁じる5つの変更（`turn_with_lid: true`・`eye_z_mode`・窓モードの `game_file`・試作のモード・`overrides`）を不合格にすることも確かめる |
+| `docs/madoverse/pack-format.md` に `trick.json` の章と立体視のパックの書き方を移す | 済み（11章・12章。3節はそこを示す。`schemas/trick.schema.json` の説明も11章を示す） |
+| `miniature_main.cpp` の私的な部品（Rng・ノイズ・Colour・向きを内側の点で決める三角形・prism・cone・ball・slab）を `procedural_mesh.cpp` に一本化し、光を後で焼く形にそろえる | 済み。三角形は向きを決めたときの法線と接地の暗さを持ち、光は部品ができてから焼く（塗った空は `painted`、扉の光は焼くときに選ぶ）。miniature の `prism` の側面の接地の暗さ0.8は呼ぶ側で明示。miniature だけの部品（`boxMesh`・`ellipsoid`・`fin`・`leaf` など）は miniature に残した |
+| 既存の種類の出力がファイル単位で変わらない | 済み（下の表） |
+| `--validate-pack` に `trick.json` の検査（`checkTrickGeometry` をGLBから）を足す（SPEC 6.10節、M15） | M15の判定のセッションの範囲（ここでは足していない） |
+
+法線を向きを決めるときに求めるのは、出力を変えないため：このMac（Apple clang、arm64）では積和が1回の丸めになる（FMA）ので、向きを替えた頂点の外積は
+元の外積の符号を替えたものと最後のけたで違うことがあり、miniature はもとから元の外積で光を焼いていた。
 
 試験の結果（このMac、Apple clang 21、arm64）：
 
 | 試験 | 結果 |
 |---|---|
 | `make`（全体） | pass（警告は `normalize.cpp` の既存の1件だけ） |
-| `MADOVERSE_MINIATURE_REFERENCE=変更前のビルド python3 tests/madoverse_miniature_check.py`（新しい試験 `test_same_files_as_the_reference_build`：island・space・aquarium・door-fuji・door-sea・door-rain と、傾き20°・12°、別の種、奥行き0.5 m の10通りを、変更前のビルドと全ファイルのSHA-256で比べる） | pass（5件）。手で比べても6種43ファイル・別の条件28ファイルが一致 |
-| `python3 tests/madoverse_island_check.py` | pass（7件。雲の流れの描画費用 7.6 ms は4 ms超えのメモ、判定しない） |
+| `make madoverse-test`（全体、約12分） | pass |
+| `MADOVERSE_MINIATURE_REFERENCE=変更前（6fd504d）のビルド python3 tests/madoverse_miniature_check.py`（`test_same_files_as_the_reference_build`：island・space・aquarium・door-fuji・door-sea・door-rain と、傾き20°・12°、別の種、奥行き0.5 m の10通りを全ファイルのSHA-256で比べる） | pass（5件）。手で比べても6種43ファイル・別の条件28ファイルが一致 |
+| `python3 tests/madoverse_island_check.py` | pass（7件。雲の流れの描画費用が4 msを超えたメモは出るが、判定しない） |
+| `build/madoverse-trick-test` | pass（75） |
 | `madoverse-make-island` の出力（種1、種3のハート・三日月・雫） | 変更前と85ファイルすべて一致、報告は `pack`・`v3_copy` 以外一致 |
-| `build/madoverse-trick-test`・`make madoverse-test` の残り | not_run |
-| `scripts/stereo-island-preview.py`（v4のパックを直接描く） | not_run（構文の確認だけ） |
+| `scripts/stereo-island-preview.py`（v4のパックを直接描く） | pass（10の視点を描けた。図形は視点で形になり、15°ずれると崩れる。合成の画で、実機・実際のスマートフォンの合格ではない、SPEC 0.5節） |
 
-再開するとき：(1) `make madoverse-test`（`tests/madoverse_studio_check.py` は固定のポートなので、ほかのセッションと重なって落ちたら単独で走らせ直す）、
-(2) `python3 scripts/stereo-island-preview.py --out build/stereo-island` で v4 のパックを直接描けることを確かめる、(3) pack-format.md への移動と、この文書の2・4・5節の直し。
-
-
-- manifest v4 の `experience: {"mode":"stereo","game_file":"trick.json"}` が読めるようになったら、v3の写しをやめ、v4のパックで直接
-  `--validate-pack`・`--render-preview` する（`--v3-copy` と preview スクリプトの写しの経路を外す）。`island_main.cpp` の「v3の形で読む」検査も
-  `loadPackManifest` に戻す。
-- `schemas/manifest-v4.schema.json` の `experience` に `stereo` と `game_file` が入ったことを確かめ、`tests/madoverse_island_check.py` の
-  「v3のキーだけ」の確認を v4 のスキーマとの照合に替える。
-- `docs/madoverse/pack-format.md` に `trick.json` の章（3節の内容）と立体視のパックの書き方を移す。
-- `src/madoverse/miniature_main.cpp` の私的な部品（Rng・ノイズ・Colour・向きを内側の点で決める三角形・prism・cone・ball）を
-  `procedural_mesh.cpp` に一本化する（光を後で焼く形にそろえる）。
-- `--validate-pack` に `trick.json` の検査（`checkTrickGeometry` をGLBから）を足す（SPEC 6.10節の「パックの検査（6.5節に加える）」、M15）。
-- Makefile の `madoverse-test` の行（依存と試験の行）がM13の変更と衝突したら、両方の行を残してまとめる。
+`MADOVERSE_MINIATURE_REFERENCE` の試験は、同じホスト・同じコンパイラで作った別のビルドとだけ比べる（浮動小数の丸めと数学関数はホストで違う）。
+共通の部品を変えるときは、変える前のコミットで `make build/madoverse-make-miniature` したものを別の場所に写して渡す。

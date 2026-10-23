@@ -77,6 +77,8 @@ double linearToSrgb(double c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * std:
 void BakedMesh::lit(Vec3 a, Vec3 b, Vec3 c, const Colour& albedo, const Vec3& inside, double contact) {
     Vec3 n = portal::cross(b - a, c - a);
     if (!(portal::length(n) > 1e-10)) return; // degenerate: nothing to see
+    // The normal of the vertices as given, turned with them: with fused multiply-add the cross
+    // product of the turned vertices can differ in the last bit, and the miniatures were baked so.
     if (portal::dot(n, (a + b + c) / 3.0 - inside) < 0) {
         std::swap(b, c);
         n = -n;

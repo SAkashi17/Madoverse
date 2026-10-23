@@ -4,9 +4,10 @@ WindowとStudioの唯一のデータ契約（SPEC 第6章）。手作り・取�
 この文書は表示コア（`madoverse-window`）が実装している規則そのもので、JSON Schemaは [schemas/manifest-v2.schema.json](../../schemas/manifest-v2.schema.json)
 と [schemas/manifest-v3.schema.json](../../schemas/manifest-v3.schema.json)（v3で増えたものは2.5節）、
 [schemas/manifest-v4.schema.json](../../schemas/manifest-v4.schema.json)（v4で増えたものは2.6節）、動きは [schemas/motion.schema.json](../../schemas/motion.schema.json)（9章）、
-音は [schemas/sound.schema.json](../../schemas/sound.schema.json)（10章）。
+音は [schemas/sound.schema.json](../../schemas/sound.schema.json)（10章）、立体視モードのゲームは [schemas/trick.schema.json](../../schemas/trick.schema.json)（11章）。
 読込の実装は `src/madoverse/pack.cpp`（`parsePackManifest`、`checkPackContent`）と `motion.cpp`、描画は `src/madoverse/scene.cpp`・`scene_gl.cpp`。
-Windowはv2・v3・v4を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3、手続き生成のミニチュアと扉（`madoverse-make-miniature`）はv4を書く。
+Windowはv2・v3・v4を読む。動画起点の取込はv2、写真・パノラマの取込（M9）はv3、手続き生成のミニチュアと扉（`madoverse-make-miniature`）と
+立体視モードの浮島（`madoverse-make-island`、12章）はv4を書く。
 
 ## 1. ライブラリの配置（SPEC 7.2）
 
@@ -142,11 +143,12 @@ v3のすべてに加えて、`experience`（v4では必須、v2・v3には書け
 | キー | 内容 |
 |---|---|
 | `mode` | `window`（窓モード：1面、顔の追跡、CGの風景・取込のパック）か `stereo`（立体視モード：前・横・上の3面、スマートフォンのカメラを眼にする、浮島） |
-| `game_file` | 立体視モードだけ。トリックアートのゲームの定義（`trick.json`、SPEC 6.10、M15）。パックの中の相対パス。ゲームのない展示用なら省く |
+| `game_file` | 立体視モードだけ。トリックアートのゲームの定義（`trick.json`、11章、SPEC 6.10、M15）。パックの中の相対パス。ゲームのない展示用なら省く |
 
 - 窓モードのパックは、`turn_with_lid` を書かなければ蓋の角度で回さない（false。立てた窓から見るように地平線を眼の高さから数度下に置く）。
   水平に作ったミニチュアは `"turn_with_lid": true` と書く（`madoverse-make-miniature` の island・space・aquarium）。
 - 立体視モードのパックは蓋の角度で回さず（`turn_with_lid: true` は拒否）、`eye_z_mode` を持たない（スマートフォンの位置をそのまま使う、SPEC 10.7）。
+  書き方は12章。
 - v2・v3のパックはすべて窓モード（`source: schema`）。v2・v3の `turn_with_lid` の既定はtrueのまま（今までどおりに見える）。
 - 2026-10-23の試作の値（`door`・`peek`・`surround`・`trick`）と `overrides` は拒否する（作り直す。配布したものはない）。
 - 視点の調整は実行設定 `viewpoint_profiles` のモードのid（`window`・`stereo`）。窓モードのプロファイルの `eye_z_mode` は、manifestに `eye_z_mode` がないときの既定
@@ -319,3 +321,68 @@ JSON Schemaは [schemas/sound.schema.json](../../schemas/sound.schema.json)、�
 - `madoverse-make-window-lab LIB sound_lab`（`make window-lab`）は、motion_labに土台の音（220＋330 Hz）、方位+60の点音源、カモメに連動する点音源を加えた
   `sound_lab` を作る（T58）。
 
+## 11. trick.json（トリックアートのゲーム、SPEC 6.10、F61）
+
+立体視モードのパックの `experience.game_file`（2.6節）。島のまわりに浮かぶ部品（メッシュのノード）が、決まった向きと距離から見たときだけ重なって図形になる。
+JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、読み書きは `src/madoverse/trick.cpp`（`parseTrickJson`・`trickJson`）。
+座標は素材座標S（m）、向きは単位ベクトル。未知のキーは拒否する。
+
+```json
+{"schema_version": 1, "order": "free", "hint": "soft",
+ "figures": [
+  {"id": "drop", "title": "雫", "pieces": ["drop_01", "drop_02", "drop_03"],
+   "center_m": [0.02, 0.06, -0.14], "view_direction": [-0.55, 0.30, 0.78], "distance_m": [0.35, 0.45], "tolerance_deg": 4,
+   "up": [0, 1, 0], "roll_tolerance_deg": 30, "aim_tolerance_ratio": 0.08,
+   "framing": {"min_size_ratio": 0.2, "margin_ratio": 0.03}, "hold_s": 0.5,
+   "effect": {"motion_ids": ["drop_glow"], "sound_ids": ["chime"]}}]}
+```
+
+| キー | 内容 |
+|---|---|
+| `order` | `free`（どれからでも、既定）か `sequential`（並んだ順） |
+| `hint` | `soft`（既定。向きの差が許容の4倍以内に入ると、近いほど部品がわずかに光り、スマートフォンの音が高くなる。動く向きは示さない）か `none` |
+| `figures[]` | 1〜16件。`id`（識別子、重複不可）、`title`（利用者に見せる名前、200文字まで） |
+| `pieces` | 図形を作る、manifestのメッシュのノードのid（1〜64件、重複不可） |
+| `center_m` | 図形の中心（照準を合わせる点） |
+| `view_direction` | 中心から見る人へ向かう単位ベクトル（誤差1e-3まで） |
+| `distance_m` | [最短, 最長]：中心からカメラの光学中心まで（0より大きく10 m以下、最短＜最長） |
+| `tolerance_deg` | 向きの許容（0より大きく30°以下） |
+| `up` | 図形の上（スマートフォンの画像の上）。単位ベクトルで、`view_direction` と平行でない。既定 [0, 1, 0] |
+| `roll_tolerance_deg` | 画像の上と図形の上の角度の許容（0より大きく180°以下、既定30） |
+| `aim_tolerance_ratio` | 照準（画像の中心）から図形の中心の投影までの距離÷画像の短辺（0より大きく0.5以下、既定0.08） |
+| `framing` | `min_size_ratio`（図形の外接球が短辺に占める割合の下限、0〜1、既定0.2）と `margin_ratio`（画像の縁からの余白、0〜0.25、既定0.03） |
+| `hold_s` | すべての条件を続けて満たす時間（0〜10 s、既定0.5） |
+| `effect` | クリアで始める `motion.json` の効果のid（`motion_ids`）と `sound.json` の音源のid（`sound_ids`）、それぞれ16件まで |
+
+- 判定（クリアの条件(1)〜(5)、ヒント、進み具合の保存）はSPEC 6.10節（WindowのTrickJudge、M15）。
+- 幾何の検査 `checkTrickGeometry`（`include/madoverse/trick.hpp`）。Wの座標で、パックの全メッシュのノードを渡す。範囲の中心の視点は、中心から
+  `view_direction` へ距離の範囲の中央。
+  - (a) `pieces` がすべて、三角形のあるメッシュのノード。
+  - (b) その視点から、全部の部品の全頂点が全必須面の奥にあり、**同じ1つの面**を通して見え（継ぎ目で切れない）、面の縁から5 mm以上内側。
+    部品の頂点と三角形の中心へ向かう線分を、ほかの全ノードと交差判定し、何も前にない。
+  - (c) 視点が面の設定の観察範囲の中で、箱（必須面の隅の範囲）の外（`min_eye_distance_m` 以上）。通して見る面の表側にあることは (b) で確かめる。
+  - (d) `tolerance_deg` の3倍ずれた8方向（中心のまわり、同じ距離、中心へ向ける）から、部品の影（256×256の画）と範囲の中心から見た影の
+    重なりの割合（共通部分÷和集合、IoU）が0.5未満（図形にならない）。
+  - (e) 図形どうしの視点の範囲（向きの円錐×距離）が重ならない（両方の範囲を中心・2つの輪×12方向・3つの距離で標本化して判定）。
+  - SPEC 6.10節に加えて：許容の半分の8方向と距離の両端で重なりが0.6以上（範囲の中ほどで図形が崩れない）、iPhoneの広角（水平67°、4:3）を仮定して、
+    外接球が最も近い距離で余白付きで画像に収まり、最も遠い距離で `min_size_ratio` 以上（判定の条件(4)を満たせる）。許容いっぱいの重なりは報告だけする。
+- `--validate-pack` は今のところ `game_file` があることを確かめる（中身の検査はM15で足す）。生成ツール `madoverse-make-island` は、書いた
+  `trick.json` を `parseTrickJson` で読み直し、全図形を `checkTrickGeometry` にかける（落ちた図形があれば終了コード3）。
+
+## 12. 立体視モードのパック（SPEC 6.9・6.10）
+
+面の設定は `screens-stereo.json`（前・横・上の3面の箱、`observation_volume_m` が要る。サンプルは `config/sample/madoverse/screens-stereo.json`）。
+パックはその面と同じW（机に固定した箱）で作る。
+
+- manifest v4（2.6節）：`experience: {"mode": "stereo", "game_file": "trick.json"}`。`turn_with_lid` は書かないかfalse、`eye_z_mode` は書かない。
+  `T_W_S` は単位行列、`supported_eye_volume` は面の設定の観察範囲（スマートフォンを持つ所）。
+- 空は `infinite_direction_background` の360度の画像（どの面からも同じ向き）。雲の流れは `motion.json` の `sky_drift`（9章）。
+- 島・浮いた岩・図形の部品はメッシュのノード（GLB、頂点色。描画器に照明はないので光は焼き込む、SPEC 12.4）。図形の部品は1つずつ別のノードにし、
+  `trick.json` の `pieces` がそのidを名指しする。
+- 物は全必須面の奥（箱の中）に置く。図形の視点は観察範囲の中で箱の外にあり、その図形を通して見る面の表側にあればよい（ほかの面は裏から見えて使わない、
+  SPEC 10.7）。Windowの一般の眼の決まり（全必須面の表側、`checkObservation`）より緩いので、立体視モードの眼の決まりはM14で改める。
+- 来歴（5章）は `authored`。
+- 検査は `madoverse-window --validate-pack DIR --screens config/sample/madoverse/screens-stereo.json`（6章。`experience` が `stereo`・`source` が `pack`、
+  `turn_with_lid` がfalseと出る）。描画は7章の `--render-preview` に同じ面の設定と `--eye` を渡す。
+- 手続き生成は `madoverse-make-island`（浮島と図形、[stereo-island.md](stereo-island.md) 2節）。部品・ノイズ・光の焼き込みは
+  `madoverse-make-miniature` と共通（`src/madoverse/procedural_mesh.cpp`）。
