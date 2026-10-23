@@ -907,6 +907,7 @@ static NSImage* StatusMark(void) {
 @property(nonatomic) BOOL statusAgain;
 @property(nonatomic, strong) MVLibraryController* library;
 @property(nonatomic, copy) NSString* shownMode; // the experience mode the lists were last fetched for
+@property(nonatomic, strong) NSNumber* displayChangesSeen; // the Window's display.changes last shown (nil: none yet)
 @property(nonatomic, strong) NSTimer* timer;
 @property(nonatomic) NSTimeInterval lastActivity;
 @property(nonatomic) BOOL stripShown;
@@ -1115,6 +1116,15 @@ static NSImage* StatusMark(void) {
         [self refreshScenes];
         [self.library refresh];
     }
+    // A surface's display gone or back, or new displays for a mode (Sidecar, AirPlay;
+    // docs/madoverse/stereo-displays.md): the Window's last display event as a notice.
+    NSDictionary* display = Dict(self.status[@"display"]);
+    const NSInteger changes = NSInteger(Num(display[@"changes"], 0));
+    if (self.displayChangesSeen && changes > self.displayChangesSeen.integerValue) {
+        NSString* text = Str(Dict(Arr(display[@"events"]).lastObject)[@"text"]);
+        if (text.length) [self notice:text];
+    }
+    if (display) self.displayChangesSeen = @(changes);
     double speed2 = 0;
     for (id c in Arr(Dict(self.status[@"eye"])[@"velocity_mps"])) speed2 += Num(c, 0) * Num(c, 0);
     self.eyeSpeed = std::sqrt(speed2);

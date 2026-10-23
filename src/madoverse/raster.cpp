@@ -2,11 +2,13 @@
 
 #include "madoverse/diagnostics.hpp"
 #include "madoverse/glass_drops.hpp"
+#include "madoverse/timecode.hpp"
 #include "scene_gl.hpp"
 
 #include "madoverse/gl.hpp"
 #include "madoverse/gl_context.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -272,6 +274,7 @@ struct RasterSceneRenderer::Impl {
     std::unique_ptr<SceneGpu> scene, pendingScene;
     bool pendingFoundation = false;    // a change back to foundation_lab is pending
     std::map<std::string, Surface> surfaces;
+    std::vector<std::string> surfaceOrder; // configuration order: a surface's timecode markers (timecode.hpp)
     uint64_t surfaceBytes = 0;
     uint64_t sceneBytes() const { return (scene ? scene->bytes() : 0) + (pendingScene ? pendingScene->bytes() : 0); }
     GLsizei triangleCount = 0, sharedLineFirst = 0, sharedLineCount = 0;
@@ -603,6 +606,25 @@ struct RasterSceneRenderer::Impl {
         glBindVertexArray(overlayVao);
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size()));
     }
+
+    // The display timecode panel (timecode.hpp) in the middle of the surface, over everything.
+    void drawTimecode(const Target& t, int surfaceIndex, uint32_t code) {
+        const TimecodePlacement place = timecodePlacement(t.width, t.height);
+        std::vector<Vertex> v;
+        for (const auto& r : timecodeRects(surfaceIndex, code)) {
+            // Cells (y down from the panel's top) to NDC (y up).
+            const float x0 = float(2 * (place.left + r.x0 * place.cell) / t.width - 1), x1 = float(2 * (place.left + r.x1 * place.cell) / t.width - 1);
+            const float y0 = float(1 - 2 * (place.top + r.y0 * place.cell) / t.height), y1 = float(1 - 2 * (place.top + r.y1 * place.cell) / t.height);
+            const float c = r.dark ? 0.0f : 1.0f;
+            const Vertex a{x0, y0, 0, c, c, c}, b{x1, y0, 0, c, c, c}, d{x1, y1, 0, c, c, c}, e{x0, y1, 0, c, c, c};
+            for (const Vertex& q : {a, b, d, a, d, e}) v.push_back(q);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, overlayVbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(Vertex)), v.data(), GL_STREAM_DRAW);
+        glUseProgram(overlayProgram);
+        glBindVertexArray(overlayVao);
+        glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size()));
+    }
 };
 
 RasterSceneRenderer::RasterSceneRenderer(const RuntimeConfig& runtime, bool presentable)
@@ -631,7 +653,11 @@ void RasterSceneRenderer::configure(const Screens& screens, uint64_t surfaceSetG
     p.targets.swap(next);
     p.buildFoundation(screens);
     p.surfaces.clear();
-    for (const auto& sf : screens.layout.surfaces) p.surfaces[sf.id] = sf;
+    p.surfaceOrder.clear();
+    for (const auto& sf : screens.layout.surfaces) {
+        p.surfaces[sf.id] = sf;
+        p.surfaceOrder.push_back(sf.id);
+    }
     p.generation = surfaceSetGeneration;
     p.surfaceBytes = bytes;
     p.counters.ownedGpuBytes = bytes + p.sceneBytes();
@@ -788,6 +814,11 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
         if (!coverage && family.eye.edgeDimStrength > 0) p.drawEdgeDim(t, p.surfaces.at(view.id), family.eye);
         if (!coverage && family.inset && family.insetAlpha > 0 && view.id == family.insetSurface) p.drawInset(family);
         if (!coverage && family.drawSetCode) p.drawSetCode(t, family.frameSetNumber);
+        if (!coverage && family.timecode >= 0) {
+            const auto at = std::find(p.surfaceOrder.begin(), p.surfaceOrder.end(), view.id);
+            const int index = int(at - p.surfaceOrder.begin());
+            if (index < kTimecodeMaxSurfaces) p.drawTimecode(t, index, uint32_t(family.timecode));
+        }
         glDisable(GL_FRAMEBUFFER_SRGB); // read the stored sRGB-coded bytes as they are
         if (!family.readback) continue;
         glBindBuffer(GL_PIXEL_PACK_BUFFER, t.pbos[size_t(slot)]);
@@ -827,6 +858,31 @@ void RasterSceneRenderer::present(const std::string& surfaceId, int drawableWidt
 }
 
 void* RasterSceneRenderer::nativeContext() const { return impl_->context->nativeHandle(); }
+
+std::optional<SurfaceImage> RasterSceneRenderer::surfaceImage(const std::string& surfaceId) const {
+    const auto found = impl_->targets.find(surfaceId);
+    if (found == impl_->targets.end()) return std::nullopt;
+    return SurfaceImage{found->second.colour, found->second.width, found->second.height};
+}
+
+RenderedSurface RasterSceneRenderer::readSurface(const std::string& surfaceId) {
+    auto& p = *impl_;
+    p.makeCurrent();
+    const auto found = p.targets.find(surfaceId);
+    require(found != p.targets.end(), "no render target for surface " + surfaceId);
+    const auto& t = found->second;
+    RenderedSurface s;
+    s.id = surfaceId;
+    s.width = t.width;
+    s.height = t.height;
+    s.rgba.resize(size_t(t.width) * t.height * 4);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, t.width, t.height, GL_RGBA, GL_UNSIGNED_BYTE, s.rgba.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    require(glGetError() == GL_NO_ERROR, "OpenGL error while reading surface " + surfaceId);
+    return s;
+}
 
 std::vector<RenderedSet> RasterSceneRenderer::poll(bool wait) {
     auto& p = *impl_;

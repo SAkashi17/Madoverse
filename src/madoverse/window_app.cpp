@@ -1,5 +1,6 @@
 #include "madoverse/window_app.hpp"
 
+#include "madoverse/display_map.hpp"
 #include "madoverse/display_presenter.hpp"
 #include "madoverse/frameset.hpp"
 #include "madoverse/http.hpp"
@@ -211,10 +212,20 @@ struct WindowApp::Impl {
         return out;
     }
     uint64_t setNumber = 0, cycles = 0, skippedBusy = 0, beginRejected = 0, reloadsOk = 0, reloadsFailed = 0;
-    // The local display (--present): its framebuffer, refresh, and every how many cycles a FrameSet is published.
-    DisplayPresenter::Info presentInfo;
-    uint64_t publishEvery = 1, presented = 0;
+    // The local displays (--present; render thread): each planned surface's display, the pacing display's
+    // refresh (the loop's period), and every how many cycles a FrameSet is published.
+    std::vector<OutputStatus> outputs;
+    double presentRefreshHz = 0;
+    int64_t presentPeriodNs = 0;
+    uint64_t publishEvery = 1, presented = 0, displayChanges = 0;
     double presentFlushMs = 0, presentFlushMaxMs = 0;
+    struct DisplayLogEntry {
+        int64_t atNs = 0;
+        DisplayEvent event;
+    };
+    std::deque<DisplayLogEntry> displayLog;            // the last changes, for the status
+    std::string lastDisplayError;
+    std::ofstream timecodeLog;                         // --timecode with --record: timecode.csv
     std::string lastReloadError;
     RateWindow cycleRate, publishRate;
     uint64_t lastPublishedSeen = 0;
@@ -441,8 +452,10 @@ struct WindowApp::Impl {
         if (!def) return {false, "unknown_mode", "そのモードはありません", 0};
         const std::string path = screensPathFor(mode);
         if (path.empty()) return {false, "no_screens", def->title + "の面の設定がありません（実行設定 experience_screens." + mode + "）", 0};
+        Screens modeScreens;
         try {
-            c.surfaces = enabledSurfaces(loadScreens(path));
+            modeScreens = loadScreens(path);
+            c.surfaces = enabledSurfaces(modeScreens);
         } catch (const std::exception& e) {
             return {false, "screens_unreadable", def->title + "の面の設定を読めません：" + std::string(e.what()), 0};
         }
@@ -450,6 +463,16 @@ struct WindowApp::Impl {
             c.code = "too_few_surfaces";
             c.reason = "面が足りません（" + def->title + "は" + std::to_string(def->requiredSurfaces) + "面、設定は" + std::to_string(c.surfaces) + "面）";
             return c;
+        }
+        // The Window's own screens (--present): every display the mode's screens name must be connected
+        // (Sidecar, AirPlay; docs/madoverse/stereo-displays.md).
+        if (options.presenter) {
+            const std::string missing = missingDisplaysReason(resolveOutputs(presentationPlan(modeScreens), options.presenter->displays()));
+            if (!missing.empty()) {
+                c.code = "displays_missing";
+                c.reason = missing;
+                return c;
+            }
         }
         if (mode == "stereo" && !runtime.phone.configured()) {
             c.code = "no_phone_settings";
@@ -1749,6 +1772,7 @@ struct WindowApp::Impl {
         family.excluded = plan.excluded;
         family.requiredMissing = plan.requiredMissing;
         if (presenting) family.drawSetCode = false; // it would flicker on the display every publishEvery cycles
+        if (options.timecode) family.timecode = int64_t(cycles & 0xffffu);
         if (publish && !publisher->begin(headerOf(family))) {
             ++beginRejected;
             if (!presenting) {
@@ -1762,22 +1786,71 @@ struct WindowApp::Impl {
         renderer->submit(family);
         if (publish) submittedSet = family.frameSetNumber;
         logMedia();
-        if (presenting) presentAnchor(family);
+        if (presenting) presentOutputs(family);
     }
 
-    // The anchor surface on the local display; the flush waits for the display refresh, which
-    // paces the render loop (SPEC 7.3: the same eye and media sample as the FrameSet surfaces).
-    void presentAnchor(const ViewFamily& family) {
-        const std::string& anchor = screens.anchorSurfaceId;
-        const bool drawn = std::any_of(family.targets.begin(), family.targets.end(), [&](const auto& v) { return v.id == anchor; });
-        if (!drawn) return; // the eye is behind the anchor or too close: keep the last picture
-        renderer->present(anchor, presentInfo.drawableWidth, presentInfo.drawableHeight);
-        const int64_t started = nowNs();
-        options.presenter->flush();
-        const double ms = double(nowNs() - started) * 1e-6;
-        presentFlushMs = ms;
-        presentFlushMaxMs = std::max(presentFlushMaxMs, ms);
-        ++presented;
+    // The cycle's surfaces on the local displays; the pacing display's flush waits for its refresh,
+    // which paces the render loop (SPEC 7.3: every display shows this cycle, the same eye and media
+    // sample as the FrameSet surfaces). A surface not drawn (the eye behind it or too close) keeps
+    // its last picture.
+    void presentOutputs(const ViewFamily& family) {
+        PresentCycle c;
+        c.cycle = cycles;
+        c.eyeSequence = family.eye.cycle;
+        c.surfaceSetGeneration = family.surfaceSetGeneration;
+        c.timecode = family.timecode;
+        for (const auto& v : family.targets) c.drawn.push_back(v.id);
+        const PresentTiming t = options.presenter->present(*renderer, c);
+        if (t.primaryDoneNs) {
+            presentFlushMs = t.primaryFlushMs;
+            presentFlushMaxMs = std::max(presentFlushMaxMs, t.primaryFlushMs);
+        }
+        if (t.shown > 0) ++presented;
+        if (timecodeLog.is_open() && family.timecode >= 0)
+            timecodeLog << family.timecode << ',' << cycles << ',' << family.startedNs << ',' << t.othersDoneNs << ',' << t.primaryDoneNs << '\n';
+    }
+
+    // The plan's surfaces on their displays (start, new screens, displays connected or gone): the
+    // pacing display's refresh sets the loop's period. A failure leaves the surfaces unshown and the
+    // Window running.
+    void configurePresenter(const std::string& why) {
+        std::vector<OutputStatus> next;
+        try {
+            next = options.presenter->configure(*renderer, presentationPlan(screens));
+            lastDisplayError.clear();
+        } catch (const std::exception& e) {
+            lastDisplayError = e.what();
+            std::cerr << "madoverse-window: displays (" << why << "): " << e.what() << std::endl;
+            for (const auto& s : presentationPlan(screens)) {
+                OutputStatus o;
+                o.selector = s;
+                o.state = "missing";
+                o.reason = e.what();
+                next.push_back(o);
+            }
+        }
+        const auto events = displayEvents(outputs, next);
+        outputs = next;
+        const int primary = primaryOutput(outputs);
+        presentRefreshHz = primary >= 0 ? outputs[size_t(primary)].display->refreshHz : 0;
+        presentPeriodNs = primary >= 0 ? int64_t(1e9 / presentRefreshHz) : runtime.renderPeriodNs();
+        publishEvery = primary >= 0 ? std::max<uint64_t>(1, uint64_t(std::llround(presentRefreshHz / runtime.renderTargetHz))) : 1;
+        const int64_t now = nowNs();
+        for (const auto& e : events) {
+            displayLog.push_back({now, e});
+            if (displayLog.size() > 12) displayLog.pop_front();
+            std::cerr << "madoverse-window: display: surface " << e.surfaceId << " " << e.from << " -> " << e.to << " (" << e.display << ")" << std::endl;
+            // A display that goes or comes back while the Window runs: a notice (the status; the app shows it).
+            if (why == "displays") notify(e.text);
+        }
+        if (!events.empty()) ++displayChanges;
+        for (const auto& o : outputs)
+            if (o.shown())
+                std::cerr << "madoverse-window: showing surface " << o.selector.surfaceId << " on " << o.display->name << ", " << o.drawableWidth << "x"
+                          << o.drawableHeight << " px at " << o.display->refreshHz << " Hz" << (o.primary ? " (paces the loop)" : "") << std::endl;
+        std::cerr << "madoverse-window: FrameSets every " << publishEvery << " cycles" << std::endl;
+        std::lock_guard<std::mutex> lock(modeCheckMutex);
+        modeChecks.clear(); // a mode's displays may have come or gone
     }
 
     void collect(bool wait) {
@@ -1804,6 +1877,7 @@ struct WindowApp::Impl {
                            ? screens.observationVolume
                            : EyeBox{screens.layout.referenceEye - Vec3{0.2, 0.15, 0.3}, screens.layout.referenceEye + Vec3{0.2, 0.15, 0.3}};
         rememberSurfaces();
+        if (options.presenter) configurePresenter("screens");
         lastSnapshotNs = 0;
     }
 
@@ -1900,6 +1974,33 @@ struct WindowApp::Impl {
         out << "],\"transition\":{\"phase\":" << jsonQuote(phaseName) << ",\"pending\":" << jsonQuote(pendingDescription)
             << ",\"last_error\":" << jsonQuote(lastActivationError) << ",\"commits\":" << sceneCommits << ",\"mode\":" << jsonQuote(runtime.sceneTransition)
             << "}}";
+        return out.str();
+    }
+
+    // The local displays (--present; docs/madoverse/stereo-displays.md): the pacing display's surface and
+    // timing as before, every planned surface's display and state, the connected displays, the last
+    // changes, and the test presenter's checks.
+    std::string displayJson() {
+        const int primary = primaryOutput(outputs);
+        const OutputStatus* p = primary >= 0 ? &outputs[size_t(primary)] : nullptr;
+        std::ostringstream out;
+        out << "{\"surface\":" << jsonQuote(p ? p->selector.surfaceId : std::string()) << ",\"drawable_px\":[" << (p ? p->drawableWidth : 0) << ','
+            << (p ? p->drawableHeight : 0) << "],\"refresh_hz\":" << presentRefreshHz << ",\"presented\":" << presented << ",\"publish_every\":" << publishEvery
+            << ",\"last_flush_ms\":" << presentFlushMs << ",\"max_flush_ms\":" << presentFlushMaxMs << ",\"timecode\":" << (options.timecode ? "true" : "false")
+            << ",\"outputs\":[";
+        for (size_t i = 0; i < outputs.size(); ++i) out << (i ? "," : "") << outputStatusJson(outputs[i]);
+        const auto connected = options.presenter->displays();
+        out << "],\"connected\":[";
+        for (size_t i = 0; i < connected.size(); ++i) out << (i ? "," : "") << displayInfoJson(connected[i]);
+        out << "],\"changes\":" << displayChanges << ",\"events\":[";
+        for (size_t i = 0; i < displayLog.size(); ++i) {
+            const auto& e = displayLog[i];
+            out << (i ? "," : "") << "{\"age_ms\":" << (nowNs() - e.atNs) / 1'000'000 << ",\"surface\":" << jsonQuote(e.event.surfaceId) << ",\"from\":"
+                << jsonQuote(e.event.from) << ",\"to\":" << jsonQuote(e.event.to) << ",\"display\":" << jsonQuote(e.event.display) << ",\"text\":"
+                << jsonQuote(e.event.text) << '}';
+        }
+        const std::string checks = options.presenter->checksJson();
+        out << "],\"last_error\":" << jsonQuote(lastDisplayError) << ",\"checks\":" << (checks.empty() ? "null" : checks) << '}';
         return out.str();
     }
 
@@ -2080,10 +2181,7 @@ struct WindowApp::Impl {
             << (lidMonitor ? (lidMonitor->available() ? "\"available\"" : "\"unavailable\"") : "null") << ",\"lid_raw_deg\":"
             << (lidMonitor && lidMonitor->available() ? lidMonitor->rawDeg() : -1) << ",\"tilt_deg\":" << screenTiltNow.load()
             << ",\"scene_turn_deg\":" << sceneTurnNow.load() << '}';
-        if (options.presenter)
-            out << ",\"display\":{\"surface\":" << jsonQuote(screens.anchorSurfaceId) << ",\"drawable_px\":[" << presentInfo.drawableWidth << ','
-                << presentInfo.drawableHeight << "],\"refresh_hz\":" << presentInfo.refreshHz << ",\"presented\":" << presented
-                << ",\"publish_every\":" << publishEvery << ",\"last_flush_ms\":" << presentFlushMs << ",\"max_flush_ms\":" << presentFlushMaxMs << '}';
+        if (options.presenter) out << ",\"display\":" << displayJson();
         {
             std::lock_guard<std::mutex> lock(noticeMutex);
             out << ",\"notice\":{\"text\":" << jsonQuote(nowNs() < noticeUntilNs ? noticeText : std::string()) << ",\"count\":" << noticeCount << '}';
@@ -2573,6 +2671,16 @@ struct WindowApp::Impl {
             } else releaseStall();
             return {204, "application/json", "", {}};
         }
+        if (path == "/api/v1/debug/displays" && r.method == "POST") {
+            // Tests: the test presenter's displays (--present-fake), as Sidecar or AirPlay come and go.
+            if (!options.testHooks || !options.presenter) return error(404, "no such resource");
+            try {
+                if (!options.presenter->replaceDisplays(parseDisplayList(Json::parse(r.body)))) return error(404, "no such resource");
+            } catch (const std::exception& e) {
+                return error(400, e.what());
+            }
+            return {204, "application/json", "", {}};
+        }
         if (path == "/api/v1/tracking/reset" && r.method == "POST") {
             if (options.mode != "camera") return error(409, "tracking reset is only available in camera mode");
             trackingReset = true;
@@ -2617,17 +2725,15 @@ struct WindowApp::Impl {
         auto pool = std::make_shared<PixelBufferPool>();
         publisher = std::make_unique<FrameSetPublisher>(limits, FrameSetPublisher::Encoder{}, pool);
         publisher->setCurrentGeneration(surfaceSetGeneration);
-        renderer = std::make_unique<RasterSceneRenderer>(runtime, options.presenter != nullptr);
+        renderer = std::make_unique<RasterSceneRenderer>(runtime, options.presenter && options.presenter->presentable());
         renderer->setBufferPool(pool);
         renderer->configure(screens, surfaceSetGeneration);
+        presentPeriodNs = runtime.renderPeriodNs();
         if (options.presenter) {
-            const portal::Surface* anchor = findSurface(screens, screens.anchorSurfaceId);
-            presentInfo = options.presenter->attach(renderer->nativeContext(),
-                                                   anchor ? portal::length(anchor->b - anchor->a) / portal::length(anchor->c - anchor->a) : 0);
-            publishEvery = std::max<uint64_t>(1, uint64_t(std::llround(presentInfo.refreshHz / runtime.renderTargetHz)));
-            std::cout << "madoverse-window: showing surface " << screens.anchorSurfaceId << " on the built-in display, "
-                      << presentInfo.drawableWidth << "x" << presentInfo.drawableHeight << " px at " << presentInfo.refreshHz
-                      << " Hz; FrameSets every " << publishEvery << " cycles" << std::endl;
+            configurePresenter("start");
+            // The window mode's screen is the MacBook's own: without it there is nothing to show.
+            if (defaultPresentationPlan(screens) && primaryOutput(outputs) < 0)
+                throw std::runtime_error("no built-in display (the Window's screen is the MacBook's own)");
         }
         rendererVendor = renderer->glVendor();
         rendererName = renderer->glRenderer();
@@ -2647,6 +2753,16 @@ struct WindowApp::Impl {
         if (!options.outputDir.empty()) {
             std::filesystem::create_directories(options.outputDir);
             manifests.open(std::filesystem::path(options.outputDir) / "manifests.jsonl");
+        }
+        if (options.timecode && !options.recordDir.empty()) {
+            // Each code's render and display times, for madoverse-display-timing (this host's monotonic clock).
+            timecodeLog.open(std::filesystem::path(options.recordDir) / "timecode.csv");
+            timecodeLog << "# surfaces";
+            for (size_t i = 0; i < screens.layout.surfaces.size(); ++i) timecodeLog << (i ? "," : " ") << screens.layout.surfaces[i].id;
+            // The display that paces the loop (the reference of the lags), when the Window shows any.
+            const int primary = primaryOutput(outputs);
+            if (primary >= 0) timecodeLog << "\n# primary " << outputs[size_t(primary)].selector.surfaceId;
+            timecodeLog << "\ncode,cycle,render_ns,others_done_ns,primary_done_ns\n";
         }
         cameraPaused = experienceMode == "stereo"; // the face camera is not used in the stereo mode (SPEC 10.7)
         if (options.mode == "camera") startCamera();
@@ -2674,11 +2790,12 @@ struct WindowApp::Impl {
             // the session token, handed over inside this process (SPEC 7.2).
             if (options.presenter) options.presenter->setControl(http->port(), sessionToken);
         }
-        // With a local display the loop runs at the display refresh (the flush waits for it).
-        const int64_t period = options.presenter ? int64_t(1e9 / presentInfo.refreshHz) : runtime.renderPeriodNs();
+        // With local displays the loop runs at the pacing display's refresh (its flush waits for it).
         int64_t next = nowNs();
         while (!gStop.load()) {
+            const int64_t period = presentPeriodNs;
             if (gReload.exchange(false)) reload();
+            if (options.presenter && options.presenter->displaysChanged()) configurePresenter("displays");
             if (const int step = gSceneStep.exchange(0); step != 0 && options.mode != "replay") stepScene(step);
             int64_t now = nowNs();
             advanceScene(now, next);

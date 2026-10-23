@@ -43,9 +43,13 @@ struct WindowOptions {
     // The experience mode at start (SPEC 2.4, 6.9): window | stereo; empty: runtime experience. The
     // mode's screens come from runtime experience_screens (the window mode falls back to screensPath).
     std::string experience;
-    // macOS (--present): the Window shows the anchor surface on its own full-screen window every
-    // display refresh; FrameSets are still published at render_target_hz for the pages and records.
-    class DisplayPresenter* presenter = nullptr;
+    // macOS (--present): the Window shows surfaces on its own full-screen windows every display
+    // refresh (the screens file's displays, else the anchor surface on the built-in display; FakePresenter
+    // in tests); FrameSets are still published at render_target_hz for the pages and records.
+    class Presenter* presenter = nullptr;
+    // --timecode: every surface shows the render cycle's code (timecode.hpp); with --record, timecode.csv
+    // gives each code's render and display times (docs/madoverse/stereo-displays.md, chapter 5).
+    bool timecode = false;
 };
 
 class WindowApp {
