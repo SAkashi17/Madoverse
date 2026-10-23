@@ -221,11 +221,30 @@ struct Sight: View {
 /// Corner brackets while reading the pairing QR code.
 struct ScanFrame: View {
     var body: some View {
-        RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .stroke(Color.white.opacity(0.9), style: StrokeStyle(lineWidth: 3, dash: [44, 140]))
+        CornerBrackets(length: 36)
+            .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
             .frame(width: 250, height: 250)
             .shadow(color: .black.opacity(0.4), radius: 3)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct CornerBrackets: Shape {
+    var length: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let corners: [(CGPoint, CGFloat, CGFloat)] = [
+            (CGPoint(x: rect.minX, y: rect.minY), 1, 1), (CGPoint(x: rect.maxX, y: rect.minY), -1, 1),
+            (CGPoint(x: rect.maxX, y: rect.maxY), -1, -1), (CGPoint(x: rect.minX, y: rect.maxY), 1, -1),
+        ]
+        for (corner, dx, dy) in corners {
+            path.move(to: CGPoint(x: corner.x, y: corner.y + dy * length))
+            path.addLine(to: corner)
+            path.addLine(to: CGPoint(x: corner.x + dx * length, y: corner.y))
+        }
+        return path
     }
 }
 
@@ -271,6 +290,9 @@ struct DiagnosticsPanel: View {
             Text(String(format: "カメラ %.1f fps　検出 %.1f ms（最大 %.1f）", d.cameraFPS, d.detectMs, d.detectMsMax))
             Text("送信 \(d.sentPerSecond) 件/秒　間引き \(d.droppedForRate)・\(d.droppedForBacklog)")
             if let rtt = d.roundTripMs { Text(String(format: "往復 %.1f ms", rtt)) }
+            if let k = d.intrinsics {
+                Text(String(format: "内部 fx %.1f fy %.1f cx %.1f cy %.1f", k.fx, k.fy, k.cx, k.cy))
+            }
             if let status = model.poseStatus {
                 Text("姿勢 \(status.ok ? "可" : "不可")　使った印 \(status.markersUsed)" + (status.rmsPx.map { String(format: "　誤差 %.2f px", $0) } ?? ""))
             }

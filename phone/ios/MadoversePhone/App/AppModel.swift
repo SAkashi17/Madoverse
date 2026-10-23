@@ -21,6 +21,7 @@ struct Diagnostics: Equatable {
     var roundTripMs: Double?
     var droppedForRate = 0
     var droppedForBacklog = 0
+    var intrinsics: CameraIntrinsics?
 }
 
 /// Counts frames on the camera's queue; the main queue reads a summary a few times a second.
@@ -30,10 +31,12 @@ final class FrameCounter: @unchecked Sendable {
     private var detectSum = 0.0
     private var detectMax = 0.0
     private var lastMarkers = 0
+    private var lastIntrinsics: CameraIntrinsics?
     private var since = HostClock.seconds()
 
-    func add(_ timing: FrameTiming) {
+    func add(_ timing: FrameTiming, intrinsics: CameraIntrinsics) {
         lock.withLock {
+            lastIntrinsics = intrinsics
             frames += 1
             detectSum += timing.detectMs
             detectMax = max(detectMax, timing.detectMs)
@@ -41,11 +44,11 @@ final class FrameCounter: @unchecked Sendable {
         }
     }
 
-    func take() -> (fps: Double, detectMs: Double, detectMax: Double, markers: Int) {
+    func take() -> (fps: Double, detectMs: Double, detectMax: Double, markers: Int, intrinsics: CameraIntrinsics?) {
         lock.withLock {
             let now = HostClock.seconds()
             let dt = max(now - since, 1e-3)
-            let result = (Double(frames) / dt, frames > 0 ? detectSum / Double(frames) : 0, detectMax, lastMarkers)
+            let result = (Double(frames) / dt, frames > 0 ? detectSum / Double(frames) : 0, detectMax, lastMarkers, lastIntrinsics)
             frames = 0
             detectSum = 0
             detectMax = 0
@@ -97,7 +100,7 @@ final class AppModel {
         let link = self.link!
         let counter = self.counter
         cameraController.setFrameHandler { frame, timing in
-            counter.add(timing)
+            counter.add(timing, intrinsics: frame.intrinsics)
             link.send(frame)
         }
         cameraController.setQRCodeHandler { [weak self] text in
@@ -260,5 +263,6 @@ final class AppModel {
         diagnostics.detectMs = t.detectMs
         diagnostics.detectMsMax = t.detectMax
         diagnostics.markersSeen = t.markers
+        diagnostics.intrinsics = t.intrinsics
     }
 }
