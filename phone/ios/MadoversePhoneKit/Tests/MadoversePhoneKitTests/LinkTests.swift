@@ -183,6 +183,47 @@ final class LinkTests: XCTestCase {
         XCTAssertEqual(recorder.forgotten, 1)
     }
 
+    /// A Window that ends the TCP connection right after its close frame: the close code still decides what the
+    /// phone does (Network.framework then reports the close frame and the end of the connection together, in
+    /// either order; with the real Window the code was lost, docs/madoverse/phone-gateway.md 9.1).
+    func testCloseCodeWinsOverTheEndOfTheConnection() async throws {
+        let window = try await startWindow()
+        defer { window.stop() }
+        window.setAbruptClose(true)
+        let (_, store, recorder) = try await pairedLink(window)
+        for round in 1...5 {
+            let before = recorder.waitingReasons.filter { $0 == "stereo mode closed" }.count
+            let connected = recorder.connectedCount
+            window.closeActive(code: CloseCode.modeClosed.rawValue)
+            let ok = await waitUntil { recorder.connectedCount > connected }
+            XCTAssertTrue(ok, "round \(round): no reconnection: \(recorder.states)")
+            XCTAssertEqual(recorder.waitingReasons.filter { $0 == "stereo mode closed" }.count, before + 1,
+                           "round \(round): mode_closed was not seen: \(recorder.waitingReasons)")
+        }
+        // Revoked: 4002 with the connection ending at once still deletes the pairing.
+        let token = try XCTUnwrap(store.load()?.deviceToken)
+        window.revoke(token)
+        window.closeActive(code: CloseCode.deviceUnknown.rawValue)
+        let ok = await waitUntil { recorder.lastState == .stopped(.deviceUnknown) }
+        XCTAssertTrue(ok, "\(recorder.states)")
+        XCTAssertNil(store.load())
+        XCTAssertEqual(recorder.forgotten, 1)
+    }
+
+    func testRejectedCodeWinsOverTheEndOfTheConnection() async throws {
+        let window = try await startWindow()
+        defer { window.stop() }
+        window.setAbruptClose(true)
+        for round in 1...5 {
+            let recorder = Recorder()
+            let link = makeLink(MemoryPairingStore(), recorder)
+            link.pair(pairing(window, code: newCode())) // unknown to the Window: 4001
+            let ok = await waitUntil { recorder.lastState == .stopped(.pairingRejected) }
+            XCTAssertTrue(ok, "round \(round): \(recorder.states)")
+            link.stop()
+        }
+    }
+
     func testWrongCertificateIsRefusedBeforeAnythingIsSent() async throws {
         let window = try await startWindow()
         defer { window.stop() }

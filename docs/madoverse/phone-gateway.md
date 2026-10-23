@@ -168,16 +168,27 @@ Studio の試験のところで make が止まったので、その後ろの `te
 | 違う証明書のQR → アプリが何も送らずに止まる（`certificateMismatch`）、Windowは TLS の握手の失敗だけを数える | pass |
 | 取消の後に新しいコードでペアリングし直せる、アプリの停止で `phone_disconnected` | pass |
 
+（下の段落は、アプリを直す前の記録。直した後は次の段落。）
+
 残った fail はアプリの側の順番の問題：`PhoneLink.receiveNext` が閉じるフレームの印（metadata の close code）より先に error を見るので、
 スマホが閉じるコードに返事をしてすぐ接続を終えると、閉じるコードの代わりに「Socket is not connected」の再試行になる（Windowの記録では、スマホは
 4004 に返事をして +0 ms で接続を終えている）。4004 はどちらでも待って再接続するので動きは同じだが、同じ順番で 4001（コードの拒否）・4002（取消）を
 落とすと、アプリが読み直しの案内を出さずに再試行を続ける。直し方の案：`receiveNext` で `.close` の metadata を error より先に見る、受け取った閉じるコードを
 覚えて、その後の接続の失敗をそのコードとして扱う（`phone/ios/MadoversePhoneKit/Sources/MadoversePhoneKit/PhoneLink.swift`、スマホのアプリの部分）。
 
+**アプリを直した後（2026-10-24）**：`PhoneLink` は、受け取ったメッセージが閉じるフレームなら error より先にその閉じるコードで動き、接続の失敗
+（`.waiting`・`.failed`）を受けたら0.2秒（`Configuration.closeGrace`）待ってから再試行にする（その間に閉じるフレームが届けばそれが勝つ）。
+`swift test` は22件 pass（閉じるフレームの直後に接続を終える模擬Windowの試験2件を足した。模擬Windowではこの順番が起きず、直す前から pass）。
+本物のWindowとの接続：8回のうち6回は21/21 pass、2回は20/21（4004 だけ）。直す前は4004が毎回落ちていた。
+残る2回をWindowの記録で調べると、Windowは notice と 4004 を送り、スマホのNetwork.frameworkは 4004 に返事をして +0 ms で接続を終えていたが、
+アプリには notice も閉じるフレームも渡さずに「Socket is not connected」だけを渡していた（Network.framework の中で捨てられる。PhoneLink の順番では直せない）。
+そのときもアプリは待ってから保存したトークンで再接続する（試験の「stereo again」は毎回 pass）。4001・4002 を同じように落としても、次の接続で同じコードを
+受け取るので、余分な再試行が1回増えるだけ（取消の試験は、Windowを直した後の回では毎回 pass）。
+
 ## 10. 残ること
 
 - 3画面とアプリのメニューでペアリングのQRを出す（`POST /api/v1/phone/pairing` の `qr_text` を `cv::QRCodeEncoder` などで絵にする）、端末の一覧と取消のメニュー
   （表示とアプリの部分なので、そのセッションと分けて行う）。
 - M15：`PhoneView`（描画に使ったカメラの姿勢と内部）でのトリックアートの判定、`game`・`cleared` の送信。
-- スマホのアプリ：閉じるコードを接続の失敗より先に扱う（9.1節）。
+- スマホのアプリ：Network.framework が閉じるフレームを渡さずに接続を終える場合（9.1節、まれに4004）。実機の iPhone でも起きるかを確かめる。
 - 実機：iPhoneでの接続・遅延・精度・印が見える割合（phone-markers.md 4.3）、Kalmanの既定値の決め直し。Ubuntu でのビルドと試験。

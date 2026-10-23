@@ -74,6 +74,7 @@ final class MockWindow: @unchecked Sendable {
     private var usedCodes = Set<String>()
     private var tokens = Set<String>()
     private var busy = false
+    private var abruptClose = false
     private var active: NWConnection?
     private var connections: [Int: NWConnection] = [:]
     private var nextConnectionID = 0
@@ -132,6 +133,9 @@ final class MockWindow: @unchecked Sendable {
     func expireCode(_ code: String) { queue.sync { _ = validCodes.remove(code) } }
     func revoke(_ token: String) { queue.sync { _ = tokens.remove(token) } }
     func setBusy(_ value: Bool) { queue.sync { busy = value } }
+    /// Ends the TCP connection as soon as its close frame is sent, instead of 0.2 s later: the phone then
+    /// sees the close frame and the end of the connection together (the real Window did, 2026-10-24).
+    func setAbruptClose(_ value: Bool) { queue.sync { abruptClose = value } }
     func setMarkerIDs(_ ids: [Int]) { queue.sync { markerIDs = ids } }
 
     var allReceived: [Received] { queue.sync { received } }
@@ -160,7 +164,7 @@ final class MockWindow: @unchecked Sendable {
     func closeActive(code: UInt16) {
         queue.sync {
             guard let conn = active else { return }
-            Self.close(conn, code: code)
+            self.close(conn, code: code)
             active = nil
         }
     }
@@ -244,13 +248,13 @@ final class MockWindow: @unchecked Sendable {
 
     private func hello(_ object: [String: Any], on conn: NWConnection) {
         if busy || (active != nil && active !== conn) {
-            Self.close(conn, code: CloseCode.busy.rawValue)
+            self.close(conn, code: CloseCode.busy.rawValue)
             return
         }
         let ids = markerIDs.map(String.init).joined(separator: ",")
         if let code = object["pairing_code"] as? String {
             guard validCodes.contains(code), !usedCodes.contains(code) else {
-                Self.close(conn, code: CloseCode.pairingCodeRejected.rawValue)
+                self.close(conn, code: CloseCode.pairingCodeRejected.rawValue)
                 return
             }
             usedCodes.insert(code)
@@ -260,7 +264,7 @@ final class MockWindow: @unchecked Sendable {
             Self.sendText("{\"v\":1,\"type\":\"welcome\",\"dictionary\":\"aruco_4x4_50\",\"marker_ids\":[\(ids)],\"mode\":\"stereo\",\"state\":\"running\",\"device_token\":\"\(token)\"}", on: conn)
         } else if let token = object["device_token"] as? String {
             guard tokens.contains(token) else {
-                Self.close(conn, code: CloseCode.deviceUnknown.rawValue)
+                self.close(conn, code: CloseCode.deviceUnknown.rawValue)
                 return
             }
             active = conn
@@ -274,12 +278,13 @@ final class MockWindow: @unchecked Sendable {
         conn.send(content: Data(text.utf8), contentContext: context, isComplete: true, completion: .idempotent)
     }
 
-    private static func close(_ conn: NWConnection, code: UInt16) {
+    private func close(_ conn: NWConnection, code: UInt16) {
         let metadata = NWProtocolWebSocket.Metadata(opcode: .close)
         metadata.closeCode = code >= 4000 ? .privateCode(code) : .applicationCode(code)
         let context = NWConnection.ContentContext(identifier: "close", metadata: [metadata])
+        let delay = abruptClose ? 0.0 : 0.2
         conn.send(content: nil, contentContext: context, isComplete: true, completion: .contentProcessed { _ in
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { conn.cancel() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay) { conn.cancel() }
         })
     }
 

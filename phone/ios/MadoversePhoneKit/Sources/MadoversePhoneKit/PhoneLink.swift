@@ -68,6 +68,8 @@ public final class PhoneLink: @unchecked Sendable {
         public var maxProtocolErrors = 3
         /// A connection that stays without a protocol error this long clears the count of errors.
         public var protocolErrorsForgetAfter: Double = 10
+        /// After the connection ends, how long a close frame still being received may decide what happens next.
+        public var closeGrace: Double = 0.2
         public var backoff = Backoff()
 
         public init() {}
@@ -266,7 +268,14 @@ public final class PhoneLink: @unchecked Sendable {
                 teardown()
                 setState(.stopped(.certificateMismatch))
             } else {
-                retry("network: \(error.localizedDescription)")
+                // The Window's close frame may still be on its way through the receive: Network.framework reports
+                // the end of the connection and that frame in either order, and the close code decides what to do
+                // (4001, 4002 stop; docs/madoverse/phone-gateway.md 9.1). A moment's grace before calling it a
+                // network failure; a close frame arriving meanwhile ends this generation first.
+                queue.asyncAfter(deadline: .now() + configuration.closeGrace) { [weak self] in
+                    guard let self, gen == self.generation else { return }
+                    self.retry("network: \(error.localizedDescription)")
+                }
             }
         default:
             break
@@ -276,20 +285,22 @@ public final class PhoneLink: @unchecked Sendable {
     private func receiveNext(_ conn: NWConnection, gen: Int) {
         conn.receiveMessage { [weak self] data, context, _, error in
             guard let self, gen == self.generation else { return }
+            let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            // A close frame decides what happens next even when the connection ended together with it (error set).
+            if let metadata, metadata.opcode == .close {
+                self.serverClosed(metadata.closeCode)
+                return
+            }
             if let error {
                 self.retry("receive: \(error.localizedDescription)")
                 return
             }
-            let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
             guard let metadata else {
                 if data == nil { self.retry("closed") }
                 else { self.violation("frame without WebSocket metadata") }
                 return
             }
             switch metadata.opcode {
-            case .close:
-                self.serverClosed(metadata.closeCode)
-                return
             case .binary:
                 self.violation("binary frame")
                 return
