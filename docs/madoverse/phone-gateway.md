@@ -138,6 +138,12 @@ Studio の試験のところで make が止まったので、その後ろの `te
 最後の2つの修正（窓モードへ戻るときに出来事の待ち行列を空にする、捨てた数をロックの中で読む）の後に、Windowを作り直して
 `tests/madoverse_phone_check.py`・`madoverse_modes_check.py`・`madoverse_window_app_check.py`・`madoverse_studio_relay_check.py` を走らせ直した：pass。
 
+`madoverse-phase1`（5b60306：3画面の表示）を取り込んだ後（マージのコミット 93f6e66、衝突なし、2026-10-24）：`make` pass、`make app` pass、
+`make madoverse-test`：1回目は `tests/madoverse_motion_check.py` の1件（動きの描画の費用 8.06 ms が上限 4 ms を超えた。ほかのセッションの処理で load 20）で止まり、
+単独では pass。2回目は Studio の試験の手前まで pass（`madoverse-phone-test` 697項目、`madoverse_phone_check.py` を含む）、Studio の試験は固定のポートが
+ほかのセッション（M15・M13）の Studio の試験とぶつかって（Address already in use）エラー。ほかの Studio の試験が終わってから単独で走らせて pass（15件、
+深度モデルの1件は not_run）。その後ろの `tests/madoverse_studio_relay_check.py` も pass。
+
 `madoverse-phase1`（89e0f73：M15の判定、CGの後片付け、スマホのアプリ）を取り込んだ後（マージのコミット 19e8767。衝突は Makefile の `madoverse-test` の依存の行だけで、
 両方の試験を残した）：`make` pass、`make app` pass（ad-hoc署名、OpenSSL は Homebrew の openssl@4 にリンク）、`make madoverse-test` pass（約12分、Studio の試験を含む。
 従来どおり、領域分割・深度・YuNet のモデルを使う項目は not_run／skipped）。その後のコミット ff7d4a2 は SPEC.md・AGENTS.md・この文書だけ。
