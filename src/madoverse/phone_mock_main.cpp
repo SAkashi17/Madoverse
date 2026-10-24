@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -26,7 +27,9 @@ int usage() {
     std::cerr << "usage: madoverse-phone-mock --port N --cert-sha256 HEX (--pair CODE | --token-file FILE) [--host 127.0.0.1]\n"
                  "         [--markers markers-stereo.json] [--seconds 3] [--hz 60] [--eye X,Y,Z] [--target X,Y,Z] [--speed X,Y,Z]\n"
                  "         [--clock-offset-ms MS] [--latency-ms MS] [--noise-px PX] [--no-markers-after S] [--silent-after S]\n"
-                 "         [--token-out FILE] [--seed N]\n";
+                 "         [--up X,Y,Z] [--orientation-deg 0|90|180|270] [--path FILE] [--token-out FILE] [--received-out FILE] [--seed N]\n"
+                 "  --path: lines \"t,ex,ey,ez,tx,ty,tz\" (seconds, eye, target in W), followed piecewise linearly (the game's tests, M15);\n"
+                 "  --up: the top of the phone's screen in W; --orientation-deg: how the phone turns the sensor image on its screen\n";
     return 2;
 }
 
@@ -36,6 +39,52 @@ Vec3 vec(const std::string& t) {
     std::istringstream in(t);
     if (!(in >> v.x >> a >> v.y >> b >> v.z) || a != ',' || b != ',') throw std::runtime_error("expected X,Y,Z: " + t);
     return v;
+}
+
+// A trajectory: eye and target at times, followed piecewise linearly (held before the first and after the last).
+struct PathPoint {
+    double t = 0;
+    Vec3 eye, target;
+};
+std::vector<PathPoint> readPath(const std::string& file) {
+    std::ifstream in(file);
+    if (!in) throw std::runtime_error("cannot read " + file);
+    std::vector<PathPoint> out;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || line[0] == '#') continue;
+        std::istringstream l(line);
+        PathPoint p;
+        char c[6];
+        if (!(l >> p.t >> c[0] >> p.eye.x >> c[1] >> p.eye.y >> c[2] >> p.eye.z >> c[3] >> p.target.x >> c[4] >> p.target.y >> c[5] >> p.target.z))
+            throw std::runtime_error("expected t,ex,ey,ez,tx,ty,tz: " + line);
+        if (!out.empty() && p.t <= out.back().t) throw std::runtime_error("path times must increase: " + line);
+        out.push_back(p);
+    }
+    if (out.empty()) throw std::runtime_error("empty path " + file);
+    return out;
+}
+PathPoint pathAt(const std::vector<PathPoint>& path, double t) {
+    if (t <= path.front().t) return path.front();
+    for (size_t i = 1; i < path.size(); ++i)
+        if (t <= path[i].t) {
+            const double a = (t - path[i - 1].t) / (path[i].t - path[i - 1].t);
+            return {t, path[i - 1].eye + (path[i].eye - path[i - 1].eye) * a, path[i - 1].target + (path[i].target - path[i - 1].target) * a};
+        }
+    return path.back();
+}
+
+// The camera at eye looking at target whose image, turned clockwise by rotationDeg on the phone's screen,
+// has its top towards up: the look-at camera turned about its line of sight.
+RigidTransform phoneCamera(const Vec3& eye, const Vec3& target, const Vec3& up, int rotationDeg) {
+    RigidTransform c = lookAtCamera(eye, target, up);
+    const double a = rotationDeg * 3.14159265358979323846 / 180, ca = std::cos(a), sa = std::sin(a);
+    for (int row = 0; row < 3; ++row) {
+        const double x = c.r[size_t(row * 3)], y = c.r[size_t(row * 3 + 1)];
+        c.r[size_t(row * 3)] = x * ca + y * sa;
+        c.r[size_t(row * 3 + 1)] = -x * sa + y * ca;
+    }
+    return c;
 }
 
 void writePrivate(const std::string& path, const std::string& text) {
@@ -90,6 +139,12 @@ int main(int argc, char** argv) {
         const Json w = Json::parse(*welcome);
         if (const Json* token = w.find("device_token"); token && o.count("--token-out")) writePrivate(o["--token-out"], token->string() + "\n");
         const Vec3 eye = vec(o["--eye"]), target = vec(o["--target"]), speed = vec(o["--speed"]);
+        // Without --up and --orientation-deg: the sensor's top towards +Y and 90 reported (the M14 tests' camera).
+        const bool turned = o.count("--up") || o.count("--orientation-deg");
+        const Vec3 up = o.count("--up") ? vec(o["--up"]) : Vec3{0, 1, 0};
+        const int orientation = o.count("--orientation-deg") ? std::stoi(o["--orientation-deg"]) : 90;
+        if (orientation % 90 != 0 || orientation < 0 || orientation >= 360) throw std::runtime_error("--orientation-deg is 0, 90, 180 or 270");
+        const std::vector<PathPoint> path = o.count("--path") ? readPath(o["--path"]) : std::vector<PathPoint>{};
         const double seconds = std::stod(o["--seconds"]), hz = std::stod(o["--hz"]), noBefore = std::stod(o["--no-markers-after"]),
                      silentAfter = std::stod(o["--silent-after"]);
         const int64_t latency = int64_t(std::stod(o["--latency-ms"]) * 1e6);
@@ -108,13 +163,15 @@ int main(int argc, char** argv) {
                 continue;
             }
             const int64_t capture = phoneNowNs() - latency; // the frame was taken latency ago
-            const Vec3 at = eye + speed * (double(capture - start) * 1e-9);
+            const double since = double(capture - start) * 1e-9;
+            const PathPoint here = path.empty() ? PathPoint{since, eye + speed * since, target} : pathAt(path, since);
             PhoneMarkersFrame f;
             f.seq = ++seq;
             f.capturePhoneNs = capture + phone.clockOffsetNs;
             f.intrinsics = iphoneLikeIntrinsics();
-            f.orientationDeg = 90;
-            if (t < noBefore) f.markers = projectMarkers(layout, f.intrinsics, lookAtCamera(at, target), projection, &rng);
+            f.orientationDeg = orientation;
+            const RigidTransform camera = turned ? phoneCamera(here.eye, here.target, up, orientation) : lookAtCamera(here.eye, here.target);
+            if (t < noBefore) f.markers = projectMarkers(layout, f.intrinsics, camera, projection, &rng);
             if (phone.send(phoneMarkersJson(f))) ++sent;
             if (phoneNowNs() >= nextPing) {
                 phone.ping();

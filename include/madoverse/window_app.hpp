@@ -39,6 +39,7 @@ struct WindowOptions {
     double videoPlaneDistanceM = 0.6, videoPlaneFill = 1.3;
     std::string audioBackend;               // default | null | none; empty: runtime audio settings
     std::string mediaReplayPath;            // mode replay: the media log recorded with the eye log
+    std::string gameReplayPath;             // mode replay: the trick-art game's log (game.jsonl) recorded with it
     bool testHooks = false;                 // POST /api/v1/debug/decode-stall (tests only)
     // The experience mode at start (SPEC 2.4, 6.9): window | stereo; empty: runtime experience. The
     // mode's screens come from runtime experience_screens (the window mode falls back to screensPath).
