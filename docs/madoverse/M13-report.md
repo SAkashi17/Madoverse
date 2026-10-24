@@ -123,3 +123,7 @@ SPEC 2.4「雨粒は風景ごとの既定に加え、利用者がOn／Offと強�
 
 アプリのメニューの見え方と操作、雨の見え方・聞こえ方（`window_1_macbook`）は利用者の確認待ち（not_run）。
 
+madoverse-phase1（7e46935：M14 の PhoneGateway の直し、M15 の判定の Window への組み込み、スマホのアプリ）をこのブランチに取り込んだ。衝突は `window_app.cpp` の1か所
+（音の場面を作る所：M15 は判定の合図を渡すために `in->sound` を持ち、こちらは利用者の雨の倍率をつなぐ。M15 の `in->sound` に `followRainScale` を足して両方残した）。
+`make -j8`・`make app`：pass。`make madoverse-test`：pass（終了0、12分35秒、Pythonの試験21本すべてOK。skip は上と同じ既存の条件）。
+

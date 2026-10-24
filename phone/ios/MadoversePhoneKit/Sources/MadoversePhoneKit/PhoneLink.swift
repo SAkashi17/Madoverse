@@ -68,6 +68,8 @@ public final class PhoneLink: @unchecked Sendable {
         public var maxProtocolErrors = 3
         /// A connection that stays without a protocol error this long clears the count of errors.
         public var protocolErrorsForgetAfter: Double = 10
+        /// After the connection is reported lost, how long a close frame still on its way may decide what to do.
+        public var closeGrace: Double = 0.3
         public var backoff = Backoff()
 
         public init() {}
@@ -101,6 +103,8 @@ public final class PhoneLink: @unchecked Sendable {
     private var state: LinkState = .unpaired
     private var welcomed = false
     private var pinFailed = false
+    /// The generation whose loss is waiting for `closeGrace` (a close code in that time decides instead).
+    private var lossPending = -1
     private var backoff: Backoff
     private var protocolErrors = 0
     private var retryWork: DispatchWorkItem?
@@ -266,21 +270,33 @@ public final class PhoneLink: @unchecked Sendable {
                 teardown()
                 setState(.stopped(.certificateMismatch))
             } else {
-                retry("network: \(error.localizedDescription)")
+                lost("network: \(error.localizedDescription)", gen: gen)
             }
         default:
             break
         }
     }
 
-    private func receiveNext(_ conn: NWConnection, gen: Int) {
+    private func receiveNext(_ conn: NWConnection, gen: Int, draining: Int = 0) {
         conn.receiveMessage { [weak self] data, context, _, error in
             guard let self, gen == self.generation else { return }
-            if let error {
-                self.retry("receive: \(error.localizedDescription)")
+            // The close frame first: when the connection ends right after it, the same completion also carries an
+            // error ("Socket is not connected"), and the code must still decide (4001, 4002, 4004).
+            let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if let metadata, metadata.opcode == .close {
+                self.serverClosed(metadata.closeCode)
                 return
             }
-            let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if let error {
+                // The WebSocket layer answers the Window's close frame and ends the connection by itself, while the
+                // messages sent before it (a notice, then the close) are still waiting to be read: the first of them
+                // arrives with the error. Read it and the rest, so that the close code still decides.
+                self.lost("receive: \(error.localizedDescription)", gen: gen)
+                guard let data, !data.isEmpty, metadata?.opcode == .text, draining < PhoneLink.maxDrained else { return }
+                self.received(data)
+                if gen == self.generation { self.receiveNext(conn, gen: gen, draining: draining + 1) }
+                return
+            }
             guard let metadata else {
                 if data == nil { self.retry("closed") }
                 else { self.violation("frame without WebSocket metadata") }
@@ -418,6 +434,19 @@ public final class PhoneLink: @unchecked Sendable {
         scheduleRetry(reason)
     }
 
+    /// The connection ended without a close code (yet). A close frame can still be in a receive completion, so the
+    /// retry waits `closeGrace`; `serverClosed` in that time tears the connection down and this does nothing.
+    private func lost(_ reason: String, gen: Int) {
+        guard gen == generation, lossPending != gen else { return }
+        lossPending = gen
+        pingTimer?.cancel()
+        pingTimer = nil
+        queue.asyncAfter(deadline: .now() + configuration.closeGrace) { [weak self] in
+            guard let self, gen == self.generation else { return }
+            self.retry(reason)
+        }
+    }
+
     private func scheduleRetry(_ reason: String) {
         guard target != nil else {
             setState(.unpaired)
@@ -494,7 +523,7 @@ public final class PhoneLink: @unchecked Sendable {
     }
 
     private func sendFrame(_ frame: MarkerFrame) {
-        guard welcomed else { return }
+        guard welcomed, lossPending != generation else { return }
         let seq = frameSeq
         frameSeq += 1
         var selected = frame
@@ -535,7 +564,7 @@ public final class PhoneLink: @unchecked Sendable {
         conn.send(content: data, contentContext: context, isComplete: true, completion: .contentProcessed { [weak self] error in
             guard let self, gen == self.generation else { return }
             self.pendingSends -= 1
-            if let error { self.retry("send: \(error.localizedDescription)") }
+            if let error { self.lost("send: \(error.localizedDescription)", gen: gen) }
         })
         return true
     }
@@ -552,6 +581,9 @@ public final class PhoneLink: @unchecked Sendable {
         let handler = self.handler
         eventQueue.async { handler(event) }
     }
+
+    /// Messages read after the connection is reported lost, looking for the close frame behind them.
+    static let maxDrained = 32
 
     static func leafMatches(trust: sec_trust_t, pin: [UInt8]) -> Bool {
         let secTrust = sec_trust_copy_ref(trust).takeRetainedValue()

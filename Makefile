@@ -335,6 +335,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_displays_check.py
 	$(PYTHON) tests/test_make_stereo_screens.py
 	$(PYTHON) tests/madoverse_phone_check.py
+	$(PYTHON) tests/madoverse_game_check.py
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py
 	$(PYTHON) tests/madoverse_icon_check.py
