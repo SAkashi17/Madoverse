@@ -3,148 +3,41 @@
 
 First written by the M14 Window session (docs/madoverse/phone-gateway.md 9.1); kept with the phone app so that it can
 be run again after changes on either side. The Window runs in the stereo mode with its phone listener on lo0 only,
-with private library, state and phone directories that are removed afterwards. The marker corners are synthetic
-(the layout's markers projected through an iPhone-like pinhole camera along a path), never camera images.
+with private library, state and phone directories that are removed afterwards (interop_common.py). The marker corners
+are synthetic (the layout's markers projected through an iPhone-like pinhole camera along a path), never camera images.
 
 Usage: phone/ios/InteropTests/run-window-interop.py [--window-repo DIR]
   DIR is a checkout whose build/madoverse-window is built with OpenSSL (default: this repository).
 Exit status: 0 all pass, 1 a failure, 2 not run (no Window binary).
 """
-import argparse, json, math, random, shutil, socket, subprocess, sys, tempfile, time
+import json, random, sys
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-parser = argparse.ArgumentParser()
-parser.add_argument("--window-repo", default=str(HERE.parents[2]))
-args = parser.parse_args()
-REPO = Path(args.window_repo).resolve()
-if not (REPO / "build" / "madoverse-window").exists():
-    print(f"not_run: {REPO / 'build' / 'madoverse-window'} is missing (make build/madoverse-window)")
-    sys.exit(2)
-sys.path.insert(0, str(REPO / "tests"))
-from madoverse_window_app_check import ENV, SAMPLES, Server, small_screens  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import interop_common as ic  # noqa: E402
 
-subprocess.run(["swift", "build", "--package-path", str(HERE / "Harness")], check=True, stdout=subprocess.DEVNULL)
-HARNESS = HERE / "Harness" / ".build" / "debug" / "PhoneInterop"
-results = []
+REPO = ic.window_repo()
+HARNESS = ic.build_harness()
+results = ic.Results()
+check, wait = results.check, ic.wait
 
+# The camera moves along x in front of the box, looking at its centre (the M14 session's path).
+markers = ic.layout_markers(ic.HERE.parents[2] / "config" / "sample" / "madoverse" / "markers-stereo.json")
+rng = random.Random(7)
+frames = []
+for i in range(240):
+    eye = [0.20 + 0.05 * i / 60, 0.25, 0.42]
+    frames.append((eye, ic.project(markers, eye, ic.camera(eye, [0.005, 0.005, -0.155]), rng)))
 
-def check(name, ok, detail=""):
-    results.append((name, bool(ok), detail))
-    print(("PASS " if ok else "FAIL ") + name + (f"  [{detail}]" if detail else ""), flush=True)
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
-# Synthetic frames: the mock phone's camera model (phone_mock.cpp: 1920x1440, fx 1450, looking at the box's centre).
-def sub(a, b): return [a[i] - b[i] for i in range(3)]
-def add(a, b): return [a[i] + b[i] for i in range(3)]
-def mul(a, s): return [x * s for x in a]
-def dot(a, b): return sum(a[i] * b[i] for i in range(3))
-def cross(a, b): return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-def norm(a): return mul(a, 1 / math.sqrt(dot(a, a)))
-
-
-def write_frames(layout_path, out, count=240):
-    k = {"width": 1920, "height": 1440, "fx": 1450.0, "fy": 1450.0, "cx": 960.0, "cy": 720.0}
-    markers = []
-    for m in json.loads(Path(layout_path).read_text())["markers"]:
-        if "corners_m" in m:
-            corners = m["corners_m"]
-        else:
-            c, r, u, h = m["center_m"], m["right"], m["up"], m["size_m"] / 2
-            corners = [add(sub(c, mul(r, h)), mul(u, h)), add(add(c, mul(r, h)), mul(u, h)),
-                       sub(add(c, mul(r, h)), mul(u, h)), sub(sub(c, mul(r, h)), mul(u, h))]
-        markers.append((m["id"], corners))
-    rng = random.Random(7)
-    frames = []
-    for i in range(count):
-        eye = [0.20 + 0.05 * i / 60, 0.25, 0.42]
-        z = norm(sub([0.005, 0.005, -0.155], eye))
-        x = norm(cross(z, [0, 1, 0]))
-        y = cross(z, x)  # image down
-        seen = []
-        for marker_id, corners in markers:
-            centre = mul(add(add(corners[0], corners[1]), add(corners[2], corners[3])), 0.25)
-            normal = norm(cross(sub(corners[1], corners[0]), sub(corners[0], corners[3])))
-            to_eye = norm(sub(eye, centre))
-            if dot(normal, to_eye) < math.cos(math.radians(75)):
-                continue
-            points = []
-            for p in corners:
-                d = sub(p, eye)
-                zc = dot(d, z)
-                if zc < 0.03:
-                    break
-                u = k["fx"] * dot(d, x) / zc + k["cx"] + rng.gauss(0, 0.3)
-                v = k["fy"] * dot(d, y) / zc + k["cy"] + rng.gauss(0, 0.3)
-                if not (2 <= u <= k["width"] - 3 and 2 <= v <= k["height"] - 3):
-                    break
-                points.append([round(u, 3), round(v, 3)])
-            if len(points) == 4 and min(math.dist(points[j], points[(j + 1) % 4]) for j in range(4)) >= 12:
-                seen.append({"id": marker_id, "corners": points})
-        frames.append({"eye": eye, "markers": seen})
-    out.write_text(json.dumps(dict(k, frames=frames)))
-    return sum(len(f["markers"]) for f in frames) / count
-
-
-work = Path(tempfile.mkdtemp(prefix="madoverse-phone-interop-"))
-env = dict(ENV, XDG_STATE_HOME=str(work / "state"))
-window_screens = small_screens("screens-one.json", work)
-small_screens("screens-stereo.json", work, "screens-stereo.json")
-shutil.copy(SAMPLES / "markers-stereo.json", work / "markers-stereo.json")
-(work / "library").mkdir()
-mean_markers = write_frames(work / "markers-stereo.json", work / "frames.json")
-port = free_port()
-runtime = work / "runtime.json"
-runtime.write_text(json.dumps({"schema_version": 1, "app": "madoverse_window", "experience": "stereo", "experience_screens": {"stereo": "screens-stereo.json"},
-                               "phone": {"enabled": True, "interface": "lo0", "port": port, "markers": "markers-stereo.json", "pairing_code_ttl_s": 120}}))
-print(f"Window {REPO}, listener lo0:{port}, {mean_markers:.1f} markers a frame", flush=True)
-server = Server(window_screens, "--mode", "mouse", "--runtime", str(runtime), "--library", str(work / "library"), "--audio-backend", "none",
-                "--phone-dir", str(work / "phone"), env=env)
-phone = subprocess.Popen([str(HARNESS), str(work / "frames.json")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-
-
-def say(command, until="done", timeout=60):
-    """Sends a command; returns the harness's answer to it (other lines are events, printed)."""
-    phone.stdin.write(command + "\n")
-    phone.stdin.flush()
-    end = time.time() + timeout
-    while time.time() < end:
-        line = phone.stdout.readline()
-        if not line:
-            raise RuntimeError("the harness ended")
-        msg = json.loads(line)
-        if until in msg:
-            return msg
-        print("   phone:", line.strip(), flush=True)
-    raise TimeoutError(command)
-
-
-def status():
-    return server.json("/api/v1/status")
-
-
-def p():
-    return status()["experience"]["phone"]
-
-
-def wait(pred, timeout=10):
-    end = time.time() + timeout
-    while time.time() < end:
-        v = pred()
-        if v:
-            return v
-        time.sleep(0.05)
-    return pred()
-
+window = ic.StereoWindow("madoverse-phone-interop-")
+mean_markers = ic.write_frames(window.work / "frames.json", frames)
+port = window.port
+print(f"Window {REPO}, listener {ic.LOOPBACK}:{port}, {mean_markers:.1f} markers a frame", flush=True)
+server = window.start()
+harness = ic.Harness(HARNESS, window.work / "frames.json")
+say, status, p = harness.say, window.status, window.phone
 
 try:
-    print(json.loads(phone.stdout.readline()), flush=True)
     check("Window listener open on lo0 (TLS 1.3)", wait(lambda: p()["listening"], 20), f"port {port}")
     code, _, body = server.request("/api/v1/phone/pairing", "POST")
     qr = json.loads(body)["qr_text"]
@@ -231,13 +124,7 @@ try:
     say("stop")
     check("app stops: Window phone_disconnected", wait(lambda: p()["state"] == "phone_disconnected", 5))
 finally:
-    try:
-        phone.kill()
-    except Exception:
-        pass
-    server.stop()
-    shutil.rmtree(work, ignore_errors=True)
+    harness.kill()
+    window.stop()
 
-passed = sum(1 for _, ok, _ in results if ok)
-print(f"\n{passed}/{len(results)} pass")
-sys.exit(0 if passed == len(results) else 1)
+results.finish()

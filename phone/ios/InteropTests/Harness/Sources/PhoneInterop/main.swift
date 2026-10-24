@@ -28,21 +28,29 @@ final class Log: @unchecked Sendable {
     var paired = 0, forgotten = 0, connected = 0
     var rttMs: Double = -1
     var welcomeHadToken = false
+    var games = 0
+    var maxHint = 0.0, maxHold = 0.0
+    var heldFigures: Set<String> = []
+    var lastGame: [String: Any] = [:]
+    var cleared: [[String: Any]] = []
     var lastState = "unpaired"
     var mark = 0 // waits look at the states after this index
 }
 let log = Log()
 
-// Synthetic frames: marker corners projected by run-window-interop.py (the mock phone's camera model).
-let frameData = try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]))
-let root = try! JSONSerialization.jsonObject(with: frameData) as! [String: Any]
-let width = root["width"] as! Int, height = root["height"] as! Int
-let intrinsics = CameraIntrinsics(fx: root["fx"] as! Double, fy: root["fy"] as! Double, cx: root["cx"] as! Double, cy: root["cy"] as! Double)
-let frames: [[DetectedMarker]] = (root["frames"] as! [[String: Any]]).map { f in
-    (f["markers"] as! [[String: Any]]).map { m in
-        DetectedMarker(id: m["id"] as! Int, corners: (m["corners"] as! [[Double]]).map { DetectedMarker.Point(x: $0[0], y: $0[1]) })
+// Synthetic frames: marker corners projected by interop_common.py (the mock phone's camera model).
+func loadFrames(_ path: String) -> (width: Int, height: Int, intrinsics: CameraIntrinsics, frames: [[DetectedMarker]]) {
+    let data = try! Data(contentsOf: URL(fileURLWithPath: path))
+    let root = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    let k = CameraIntrinsics(fx: root["fx"] as! Double, fy: root["fy"] as! Double, cx: root["cx"] as! Double, cy: root["cy"] as! Double)
+    let frames: [[DetectedMarker]] = (root["frames"] as! [[String: Any]]).map { f in
+        (f["markers"] as! [[String: Any]]).map { m in
+            DetectedMarker(id: m["id"] as! Int, corners: (m["corners"] as! [[Double]]).map { DetectedMarker.Point(x: $0[0], y: $0[1]) })
+        }
     }
+    return (root["width"] as! Int, root["height"] as! Int, k, frames)
 }
+var (width, height, intrinsics, frames) = loadFrames(CommandLine.arguments[1])
 
 let events = DispatchQueue(label: "interop.events")
 let link = PhoneLink(store: MemoryPairingStore(), app: AppInfo(appVersion: "interop", deviceName: "PhoneLink interop"), eventQueue: events) { event in
@@ -64,6 +72,18 @@ let link = PhoneLink(store: MemoryPairingStore(), app: AppInfo(appVersion: "inte
         case .notice(let n):
             log.notices.append(n.code)
             out(["event": "notice", "code": n.code])
+        case .game(let g):
+            log.games += 1
+            log.maxHint = max(log.maxHint, g.hint)
+            log.maxHold = max(log.maxHold, g.hold)
+            if g.hold > 0, let id = g.figureID { log.heldFigures.insert(id) }
+            log.lastGame = ["figures_total": g.figuresTotal, "figures_cleared": g.figuresCleared, "figure_id": g.figureID ?? "",
+                            "hold": g.hold, "hint": g.hint]
+        case .cleared(let c):
+            let entry: [String: Any] = ["figure_id": c.figureID, "label": c.label ?? "", "figures_cleared": c.figuresCleared ?? -1,
+                                        "figures_total": c.figuresTotal ?? -1]
+            log.cleared.append(entry)
+            out(["event": "cleared"].merging(entry) { a, _ in a })
         default: break
         }
     case .paired: log.paired += 1; out(["event": "paired"])
@@ -73,7 +93,7 @@ let link = PhoneLink(store: MemoryPairingStore(), app: AppInfo(appVersion: "inte
 }
 link.setCamera(width: width, height: height)
 
-func sendFrames(seconds: Double, empty: Bool) -> Int {
+@MainActor func sendFrames(seconds: Double, empty: Bool) -> Int {
     let start = Date()
     var i = 0
     while Date().timeIntervalSince(start) < seconds {
@@ -116,6 +136,9 @@ while let line = readLine() {
             out(["done": "pair"])
         } catch { out(["done": "pair", "error": "\(error)"]) }
     case "start": link.start(); out(["done": "start"])
+    case "frames":
+        (width, height, intrinsics, frames) = loadFrames(parts[1])
+        out(["done": "frames", "frames": frames.count])
     case "wait":
         let a = parts[1].split(separator: " ").map(String.init)
         out(["done": "wait", "state": a[0], "ok": waitState(a[0], Double(a[1])!)])
@@ -128,7 +151,8 @@ while let line = readLine() {
         log.lock.lock()
         out(["done": "summary", "states": log.states, "types": log.types, "last_pose": log.lastPose, "notices": log.notices, "paired": log.paired,
              "forgotten": log.forgotten, "connected": log.connected, "rtt_ms": log.rttMs, "welcome_had_token": log.welcomeHadToken,
-             "last_state": log.lastState])
+             "last_state": log.lastState, "games": log.games, "max_hint": log.maxHint, "max_hold": log.maxHold,
+             "held_figures": Array(log.heldFigures).sorted(), "last_game": log.lastGame, "cleared": log.cleared])
         log.lock.unlock()
     case "stop":
         link.stop()

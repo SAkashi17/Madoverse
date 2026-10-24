@@ -53,6 +53,12 @@ Window の実際の待受とつなぐ試験（21項目。`build/madoverse-window
 phone/ios/InteropTests/run-window-interop.py --window-repo .
 ```
 
+島のゲームの `game`・`cleared` を本物の `PhoneLink` で受ける試験（10項目。`build/madoverse-make-island` も要る）：
+
+```bash
+phone/ios/InteropTests/run-window-game.py --window-repo .
+```
+
 ビルドの確かめ（署名なし）：
 
 ```bash
