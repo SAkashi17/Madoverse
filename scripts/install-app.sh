@@ -98,7 +98,7 @@ if missing:
 args = ['--run', '--present', '--serve', '--mode', 'camera']
 for key, path in files.items():
     args += [key, str(path)]
-args += ['--audio-backend', 'none']
+args += ['--audio-backend', 'default']  # the Mac's own output (the user, 2026-10-24); tests pass none themselves
 config.write_text(json.dumps({'schema_version': 1, 'args': args, 'studio': studio_command}, ensure_ascii=False, indent=2) + '\n')
 print(f'wrote {config}')
 alignment_on_request(files['--runtime'])
