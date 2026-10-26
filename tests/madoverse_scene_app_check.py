@@ -9,6 +9,7 @@ F50 preview identical to the live images before JPEG (T45 Window side), the pack
 (T20, T30). No camera, display, browser or sound card.
 """
 import json
+import math
 import os
 import shutil
 import struct
@@ -363,6 +364,16 @@ class SceneWindow(unittest.TestCase):
             self.assertEqual(server.request("/api/v1/scenes/step", "POST", body={"step": 1})[0], 202)
             self.assertTrue(self.wait_scene(server, after), f"the next usable library scene after still_lab ({after})")
             self.assertEqual(server.request("/api/v1/alignment", "POST", body={"action": "restart"})[0], 409, "no alignment without the camera")
+            # The processing view (the user, 2026-10-26): off at start, switched through the API with the token;
+            # it shows in the window mode, here without the camera's picture (no camera in tests).
+            view = server.json("/api/v1/status")["debug_view"]
+            self.assertEqual(view, {"enabled": False, "available": True, "camera": False})
+            self.assertEqual(server.request("/api/v1/debug-view", "POST", body={"enabled": True}, token=False)[0], 403)
+            self.assertEqual(server.request("/api/v1/debug-view", "POST", body={"enabled": "yes"})[0], 400)
+            self.assertEqual(server.request("/api/v1/debug-view", "POST", body={"enabled": True})[0], 204)
+            self.assertTrue(server.wait_for(lambda: server.json("/api/v1/status")["debug_view"]["enabled"], 3))
+            self.assertEqual(server.request("/api/v1/debug-view", "POST", body={"enabled": False})[0], 204)
+            self.assertTrue(server.wait_for(lambda: not server.json("/api/v1/status")["debug_view"]["enabled"], 3))
             self.assertEqual(server.json("/api/v1/status")["alignment"]["start"], "off")
         finally:
             self.assertEqual(server.stop()[0], 0)
@@ -406,6 +417,34 @@ class SceneWindow(unittest.TestCase):
                                  str(self.library), "--scene", "nothing", "--frames", "2"], env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 5)
         self.assertIn("scene nothing", result.stderr)
+
+    def test_processing_view_drawn_at_the_top_left(self):
+        """--debug-view (the user, 2026-10-26): the window mode draws the processing view (here without a camera:
+        the maps and the numbers) over the top left of the anchor surface, and nothing else changes."""
+        screens = small_screens("screens-one.json", self.directory)
+        layout = json.loads(Path(screens).read_text())["surfaces"][0]
+        pictures = {}
+        for name, extra in (("plain", []), ("view", ["--debug-view"])):
+            out = Path(self.directory) / name
+            subprocess.run([str(BINARY), "--run", "--screens", str(screens), "--library", str(self.library), "--scene", "still_lab", "--mode", "fixed",
+                            "--eye", "0,0,0.8", "--paused", "--audio-backend", "none", "--frames", "45", "--output", str(out), "--output-png", *extra],
+                           check=True, env=self.env, capture_output=True, timeout=120)
+            pictures[name] = read_png(out / "A.png")
+            status = json.loads((out / "status.json").read_text())
+            self.assertEqual(status["debug_view"]["enabled"], name == "view")
+        (w, h, c, plain), (_, _, _, view) = pictures["plain"], pictures["view"]
+        aspect = math.dist(layout["bottom_left_m"], layout["bottom_right_m"]) / math.dist(layout["bottom_left_m"], layout["top_left_m"])
+        iw, ih = 0.40, min(0.85, 0.40 * aspect * 600 / 960)
+        def changed(x0, x1, y0, y1):
+            total = same = 0
+            for y in range(int(y0 * h) + 2, int(y1 * h) - 2, 3):
+                for x in range(int(x0 * w) + 2, int(x1 * w) - 2, 3):
+                    total += 1
+                    p, q = plain[y][x * c:x * c + 3], view[y][x * c:x * c + 3]
+                    same += max(abs(p[k] - q[k]) for k in range(3)) <= 2
+            return 1 - same / total
+        self.assertGreater(changed(0.012, 0.012 + iw, 0.11, 0.11 + ih), 0.5, "the view covers the top left")
+        self.assertLess(changed(0.6, 1.0, 0.6, 1.0), 0.01, "the rest of the surface is unchanged")
 
     def test_f50_preview_matches_live(self):
         screens = small_screens("screens-l2.json", self.directory)

@@ -1423,6 +1423,7 @@ static NSTextField* SceneLabel(void) {
     NSMutableArray* keys = [NSMutableArray arrayWithObject:@"← → 風景"];
     if (Dict(s[@"playback"])) [keys addObject:@"space 再生"];
     if (Bool(Dict(s[@"alignment"])[@"enabled"])) [keys addObject:@"R 顔合わせ"];
+    if (Bool(Dict(s[@"debug_view"])[@"available"])) [keys addObject:@"D 処理の様子"];
     [keys addObject:@"esc 終了"];
     NSString* keysShown = [NSString stringWithFormat:@"%@|%d", [keys componentsJoinedByString:@"|"], dark];
     if (![keysShown isEqualToString:self.keysShown ?: @""]) {
@@ -2191,6 +2192,7 @@ static void Place(NSWindow* w, NSRect r) {
     [self add:menu title:self.display.isVisible ? @"窓を隠す" : @"窓を開く" action:@selector(toggleDisplay:) key:@"o"];
     [self add:menu title:@"操作帯を表示（Tab）" action:@selector(showStripFromMenu:) key:nil].enabled = self.display.isVisible;
     [self add:menu title:@"顔合わせをやり直す" action:@selector(restartAlignment:) key:@"r"].enabled = Bool(Dict(s[@"alignment"])[@"enabled"]);
+    [self addDebugViewItem:menu status:s];
     NSDictionary* playback = Dict(s[@"playback"]);
     if (playback) [self add:menu title:Bool(playback[@"playing"]) ? @"一時停止（space）" : @"再生（space）" action:@selector(togglePlay:) key:nil];
     [self add:menu title:@"ライブラリと取込…" action:@selector(openLibrary:) key:@"l"];
@@ -2264,6 +2266,7 @@ static void Place(NSWindow* w, NSRect r) {
     track.state = Bool(Dict(s[@"tracking"])[@"enabled"]) ? NSControlStateValueOn : NSControlStateValueOff;
     track.enabled = s != nil;
     [self add:menu title:@"顔合わせをやり直す（R）" action:@selector(restartAlignment:) key:@"r"].enabled = Bool(Dict(s[@"alignment"])[@"enabled"]);
+    [self addDebugViewItem:menu status:s];
     NSDictionary* playback = Dict(s[@"playback"]);
     [self add:menu title:Bool(playback[@"playing"]) ? @"一時停止（space）" : @"再生（space）" action:@selector(togglePlay:) key:nil].enabled = playback != nil;
     NSDictionary* audio = Dict(playback[@"audio"]);
@@ -2398,6 +2401,18 @@ static void Place(NSWindow* w, NSRect r) {
     (void)sender;
     self.lastActivity = NSDate.timeIntervalSinceReferenceDate;
     [self post:@"/api/v1/tracking" body:@{@"enabled" : @(!Bool(Dict(self.status[@"tracking"])[@"enabled"]))}];
+}
+// The processing view (the Window draws it at the top left: the camera, the face, the eye and the view).
+- (void)addDebugViewItem:(NSMenu*)menu status:(NSDictionary*)s {
+    NSDictionary* debug = Dict(s[@"debug_view"]);
+    NSMenuItem* item = [self add:menu title:@"処理の様子を表示（D）" action:@selector(toggleDebugView:) key:nil];
+    item.state = Bool(debug[@"enabled"]) ? NSControlStateValueOn : NSControlStateValueOff;
+    item.enabled = Bool(debug[@"available"]) || Bool(debug[@"enabled"]);
+    if (debug && !Bool(debug[@"available"])) item.toolTip = @"窓モードの時だけ出ます";
+}
+- (void)toggleDebugView:(id)sender {
+    (void)sender;
+    [self post:@"/api/v1/debug-view" body:@{@"enabled" : @(!Bool(Dict(self.status[@"debug_view"])[@"enabled"]))}];
 }
 - (void)restartAlignment:(id)sender {
     (void)sender;

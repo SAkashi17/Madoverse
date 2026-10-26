@@ -91,6 +91,7 @@ void usage(std::ostream& out) {
            "        [--no-loop] [--paused] [--video-plane DISTANCE_M,FILL]\n"
            "        [--audio-backend default|null|none] [--media-replay MEDIA_LOG] [--game-replay GAME_LOG] [--test-hooks] [--present | --present-fake DISPLAYS_JSON]\n"
            "        [--timecode] (every surface shows the render cycle's code; with --record also timecode.csv)\n"
+           "        [--debug-view] (camera mode, window mode: the processing view at the top left from the start; D toggles it)\n"
            "        [--experience window|stereo] (the experience mode at start; default runtime experience)\n"
            "        [--phone-dir DIR] (the stereo mode's phone listener: TLS key, certificate, phone-devices.json)\n"
            "                       run the display core: render foundation_lab through every surface and publish\n"
@@ -463,6 +464,7 @@ int main(int argc, char** argv) {
                 } else if (key == "--media-replay") o.mediaReplayPath = value();
                 else if (key == "--game-replay") o.gameReplayPath = value();
                 else if (key == "--test-hooks") o.testHooks = true;
+                else if (key == "--debug-view") o.debugView = true;
                 else if (key == "--experience") o.experience = value();
                 else if (key == "--phone-dir") o.phoneDir = value();
                 else if (key == "--present") present = true;

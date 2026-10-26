@@ -41,6 +41,7 @@ struct WindowOptions {
     std::string mediaReplayPath;            // mode replay: the media log recorded with the eye log
     std::string gameReplayPath;             // mode replay: the trick-art game's log (game.jsonl) recorded with it
     bool testHooks = false;                 // POST /api/v1/debug/decode-stall (tests only)
+    bool debugView = false;                 // the processing view at the top left from the start (--debug-view; D toggles it)
     // The experience mode at start (SPEC 2.4, 6.9): window | stereo; empty: runtime experience. The
     // mode's screens come from runtime experience_screens (the window mode falls back to screensPath).
     std::string experience;
@@ -76,6 +77,8 @@ void requestWindowReload();
 // The start-up alignment (runtime startup_alignment): skip it now (Space, Return), or start it again (R).
 void requestAlignmentSkip();
 void requestAlignmentRestart();
+// The processing view (the window mode's camera, face, eye and view at the top left): on, off (D on the display).
+void requestDebugViewToggle();
 // The next (+1) or previous (-1) scene of the library, in its order (N / P, arrow keys on the display).
 void requestSceneStep(int step);
 

@@ -65,6 +65,7 @@ namespace {
 
 std::atomic<bool> gStop{false}, gReload{false}, gAlignSkip{false}, gAlignRestart{false};
 std::atomic<int> gSceneStep{0};
+std::atomic<int> gDebugViewToggles{0};
 
 int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -255,6 +256,7 @@ void requestWindowStop() { gStop.store(true); }
 void requestWindowReload() { gReload.store(true); }
 void requestAlignmentSkip() { gAlignSkip.store(true); }
 void requestAlignmentRestart() { gAlignRestart.store(true); }
+void requestDebugViewToggle() { gDebugViewToggles.fetch_add(1); }
 void requestSceneStep(int step) { gSceneStep.fetch_add(step); }
 
 struct WindowApp::Impl {
@@ -377,6 +379,28 @@ struct WindowApp::Impl {
     cv::Ptr<cv::freetype::FreeType2> alignFont; // inference thread
     bool alignFontTried = false;
 #endif
+    // The processing view (composeDebugInset): on or off, the last face observation (inference thread)
+    // and render eye (render thread) it draws, and its picture for the top left of the anchor surface.
+    std::atomic<bool> debugView{false};
+    struct DebugObservation {
+        bool have = false, captureTimeKnown = false;
+        int64_t receivedNs = 0, completedNs = 0;
+        std::vector<portal::EyeCandidate> candidates;
+    };
+    std::mutex debugMutex; // debugObservation, debugEye, debugInset
+    DebugObservation debugObservation;
+    std::optional<RenderEye> debugEye;
+    std::shared_ptr<const ScreenInset> debugInset;
+    uint64_t debugInsetSerial = 0;
+    std::optional<portal::TrackingCalibration> debugCalibration; // world <-> the camera's picture
+    int64_t debugLastPreviewNs = 0, debugLastComposeNs = 0;     // inference thread
+    double debugFrameHz = 0;
+    std::thread debugComposer; // without the camera: composes the maps and numbers at 10 Hz
+    std::atomic<bool> debugComposerStop{false};
+#ifdef MADOVERSE_HAVE_FREETYPE
+    cv::Ptr<cv::freetype::FreeType2> debugFont; // inference thread (or debugComposer, never both)
+    bool debugFontTried = false;
+#endif
     std::shared_ptr<const PreparedScene> activeScene;  // null: foundation_lab
     ZModeChoice sceneZ{ZAxisMode::tracked, "builtin"}; // the active scene's depth-axis mode (render thread)
     // ---- experience modes (SPEC 2.4, 6.9) --------------------------------------------------------
@@ -495,6 +519,7 @@ struct WindowApp::Impl {
         // Also on an exception from run(): decoder threads may be held by the stall hook, whose
         // mutex and condition variable would otherwise be destroyed before the sessions.
         if (http) http->stop();
+        stopDebugComposer();
         stopPhone();
         stopBackground();
         releaseStall();
@@ -1149,6 +1174,10 @@ struct WindowApp::Impl {
                                                                                  const std::vector<portal::EyeCandidate>& candidates,
                                                                                  bool captureTimeKnown) {
             Observation observation{sequence, received, completed, EyeSource::monoPrimary, candidates, generation};
+            if (debugView.load()) {
+                std::lock_guard<std::mutex> lock(debugMutex);
+                debugObservation = {true, captureTimeKnown, received, completed, candidates};
+            }
             if (runtime.startupAlignment) {
                 std::lock_guard<std::mutex> lock(alignMutex);
                 alignView.haveEyes = false;
@@ -1194,10 +1223,12 @@ struct WindowApp::Impl {
                 ++cameraQueueDropped;
             }
         };
-        if (runtime.startupAlignment) {
-            alignCalibration = calibration;
-            o.onPreview = [this](const cv::Mat& bgr) { composeAlignmentInset(bgr); };
-        }
+        if (runtime.startupAlignment) alignCalibration = calibration;
+        debugCalibration = calibration;
+        o.onPreview = [this](const cv::Mat& bgr) {
+            if (runtime.startupAlignment) composeAlignmentInset(bgr);
+            composeDebugInset(bgr);
+        };
         cameraOptions = o;
         if (cameraPaused.load()) { // started in the stereo mode: the supervisor opens it in the window mode
             {
@@ -2208,6 +2239,246 @@ struct WindowApp::Impl {
         alignInset = std::move(inset);
     }
 
+    // ---- the processing view (the user, 2026-10-26) ---------------------------------------------
+    // "画面の左上とかに、実際に途中にどのような処理をしているのかが分かる画像も同時に表示できるように":
+    // what each step of the window mode does, at the top left of the anchor surface while the camera
+    // runs: (1) the camera's picture, mirrored, with the face the detector found (or the optical flow
+    // followed), the five landmarks the pose uses and the eye it solved, projected back into the
+    // picture; (2) the eyes from above and from the side: measured (PnP), filtered, and the render eye
+    // with what it sees through the screen; (3) the numbers of each step and the delays. Composed on
+    // the inference thread at up to 15 Hz. Shown, never saved: with --output (frames written to disk)
+    // the camera's picture is left out.
+    void stopDebugComposer() {
+        debugComposerStop.store(true);
+        if (debugComposer.joinable()) debugComposer.join();
+    }
+
+    void setDebugView(bool on) {
+        debugView.store(on);
+        std::lock_guard<std::mutex> lock(debugMutex);
+        if (!on) { // nothing old shows when it is turned on again
+            debugInset.reset();
+            debugObservation = {};
+            debugEye.reset();
+        }
+    }
+
+    // bgr: the camera's frame (inference thread); empty without the camera (mouse, trajectory, replay:
+    // the debug thread, the maps and the numbers only).
+    void composeDebugInset(const cv::Mat& bgr) {
+        if (!debugView.load() || (!bgr.empty() && !debugCalibration)) return;
+        const int64_t now = nowNs();
+        if (bgr.empty()) debugFrameHz = 0;
+        else if (debugLastPreviewNs > 0) {
+            const double hz = 1e9 / double(std::max<int64_t>(1, now - debugLastPreviewNs));
+            debugFrameHz = debugFrameHz > 0 ? debugFrameHz * 0.9 + hz * 0.1 : hz;
+        }
+        debugLastPreviewNs = now;
+        if (now - debugLastComposeNs < 66'000'000) return;
+        debugLastComposeNs = now;
+        DebugObservation obs;
+        std::optional<RenderEye> eye;
+        {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            obs = debugObservation;
+            eye = debugEye;
+        }
+        const bool haveCamera = !bgr.empty();
+        const portal::TrackingCalibration cal = haveCamera ? *debugCalibration : portal::TrackingCalibration{};
+        constexpr int kW = 960, kH = 600, kTop = 360;
+        cv::Mat canvas(kH, kW, CV_8UC3, cv::Scalar(34, 30, 28));
+        const cv::Scalar white(240, 240, 240), grey(150, 150, 150), dim(80, 80, 80);
+        const cv::Scalar red(70, 70, 255), orange(40, 160, 255), green(110, 230, 110), yellow(60, 220, 240), cyan(230, 200, 80);
+#ifdef MADOVERSE_HAVE_FREETYPE
+        if (!debugFontTried) {
+            debugFontTried = true;
+            try {
+                debugFont = cv::freetype::createFreeType2();
+                debugFont->loadFontData("/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc", 0);
+            } catch (const cv::Exception&) {
+                debugFont.release();
+            }
+        }
+#endif
+        // Japanese where the font is there, else the English words.
+        auto say = [&](const std::string& ja, const std::string& en, cv::Point at, int height, const cv::Scalar& colour) {
+#ifdef MADOVERSE_HAVE_FREETYPE
+            if (debugFont) {
+                debugFont->putText(canvas, ja, at, height, colour, -1, cv::LINE_AA, false);
+                return;
+            }
+#endif
+            cv::putText(canvas, en, at + cv::Point(0, height), cv::FONT_HERSHEY_SIMPLEX, height / 30.0, colour, 1, cv::LINE_AA);
+        };
+        auto fmt = [](const char* f, double a, double b = 0, double c = 0) {
+            char text[96];
+            std::snprintf(text, sizeof text, f, a, b, c);
+            return std::string(text);
+        };
+        auto cmText = [&](const Vec3& v) { return fmt("x %+.1f  y %+.1f  z %.1f cm", v.x * 100, v.y * 100, v.z * 100); };
+
+        // (1) The camera, mirrored as in a mirror.
+        const cv::Rect camera(0, 0, 480, kTop);
+        const int frameW = haveCamera ? bgr.cols : 640, frameH = haveCamera ? bgr.rows : 480;
+        const double s = std::min(double(camera.width) / frameW, double(camera.height - 28) / frameH);
+        const int cw = int(frameW * s), ch = int(frameH * s), ox = (camera.width - cw) / 2, oy = 28 + (camera.height - 28 - ch) / 2;
+        if (haveCamera && options.outputDir.empty()) {
+            cv::Mat small;
+            cv::resize(bgr, small, cv::Size(cw, ch), 0, 0, cv::INTER_AREA);
+            cv::flip(small, small, 1);
+            small.copyTo(canvas(cv::Rect(ox, oy, cw, ch)));
+        } else
+            cv::rectangle(canvas, cv::Rect(ox, oy, cw, ch), dim, cv::FILLED);
+        auto picture = [&](double x, double y) { return cv::Point(int(std::lround(ox + cw - 1 - x * s)), int(std::lround(oy + y * s))); };
+        const auto& m = cal.worldFromCamera.m; // column-major T_W_C; camera = R^T (world - t)
+        auto project = [&](const Vec3& w, cv::Point& out) {
+            const double d[3] = {w.x - m[12], w.y - m[13], w.z - m[14]};
+            const cv::Point3d p(m[0] * d[0] + m[1] * d[1] + m[2] * d[2], m[4] * d[0] + m[5] * d[1] + m[6] * d[2], m[8] * d[0] + m[9] * d[1] + m[10] * d[2]);
+            if (p.z < 0.02) return false;
+            std::vector<cv::Point2d> px;
+            cv::projectPoints(std::vector<cv::Point3d>{p}, cv::Vec3d(0, 0, 0), cv::Vec3d(0, 0, 0), cv::Matx33d(cal.cameraMatrix.data()),
+                              cv::Mat(cal.distortion, true), px);
+            out = picture(px[0].x, px[0].y);
+            return true;
+        };
+        const portal::EyeCandidate* face = nullptr;
+        int faces = 0;
+        for (const auto& c : obs.candidates) {
+            if (!c.hasImageGeometry) continue;
+            ++faces;
+            const bool used = c.rejectionReason.empty();
+            if (used && (!face || c.confidence > face->confidence)) face = &c;
+            const auto& r = c.rectanglePx;
+            const cv::Scalar box = !used ? grey : c.landmarksFromFlow ? cyan : yellow;
+            cv::rectangle(canvas, cv::Rect(picture(r[0] + r[2], r[1]), picture(r[0], r[1] + r[3])), box, 2, cv::LINE_AA);
+            for (size_t k = 0; k < 5; ++k)
+                cv::circle(canvas, picture(c.landmarksPx[k][0], c.landmarksPx[k][1]), 4, c.landmarkVisible[k] ? green : grey, cv::FILLED, cv::LINE_AA);
+        }
+        cv::Point at;
+        if (face && project(face->eyeWorldM, at)) { // the solved eye (between the eyes), back in the picture
+            cv::drawMarker(canvas, at, red, cv::MARKER_CROSS, 22, 2, cv::LINE_AA);
+        }
+        if (!haveCamera)
+            say("カメラを使っていません（入力：" + options.mode + "）", "no camera (input: " + options.mode + ")", cv::Point(ox + 16, oy + ch / 2 - 10), 17, grey);
+        say(!haveCamera ? "① カメラ：なし" : face ? (face->landmarksFromFlow ? "① カメラ：顔を追従中（光学フロー）" : "① カメラ：顔を検出（YuNet・特徴点）")
+                 : (faces ? "① カメラ：顔はあるが使えない" : "① カメラ：顔が見つかりません"),
+            face ? (face->landmarksFromFlow ? "1 camera: face followed (optical flow)" : "1 camera: face detected") : "1 camera: no usable face",
+            cv::Point(10, 4), 18, white);
+
+        // (2) From above (x right, z towards the viewer) and from the side (z right, y up), one scale.
+        const double zNear = -0.25, zFar = 1.15, half = 0.45;
+        const double px = std::min(240.0 / (2 * half), (kTop - 40) / (zFar - zNear));
+        const cv::Rect top(480, 0, 240, kTop), side(720, 0, 240, kTop);
+        auto above = [&](double x, double z) { return cv::Point(int(std::lround(top.x + 120 + x * px)), int(std::lround(32 + (z - zNear) * px))); };
+        auto beside = [&](double z, double y) { return cv::Point(int(std::lround(side.x + 8 + (z - zNear) * px)), int(std::lround(32 + (kTop - 40) / 2.0 - y * px))); };
+        for (const cv::Rect& r : {top, side}) cv::rectangle(canvas, r, cv::Scalar(46, 42, 40), cv::FILLED);
+        for (double g = -0.4; g <= 0.41; g += 0.1) cv::line(canvas, above(g, zNear), above(g, zFar), cv::Scalar(58, 54, 52), 1);
+        for (double g = -0.2; g <= 1.11; g += 0.1) {
+            cv::line(canvas, above(-half, g), above(half, g), cv::Scalar(58, 54, 52), 1);
+            cv::line(canvas, beside(g, -half), beside(g, half), cv::Scalar(58, 54, 52), 1);
+        }
+        for (double g = -0.4; g <= 0.41; g += 0.1) cv::line(canvas, beside(zNear, g), beside(zFar, g), cv::Scalar(58, 54, 52), 1);
+        const EyeBox& box = screens.observationVolume;
+        if (!isEmpty(box)) {
+            cv::rectangle(canvas, above(box.min.x, box.min.z), above(box.max.x, box.max.z), dim, 1, cv::LINE_AA);
+            cv::rectangle(canvas, beside(box.min.z, box.min.y), beside(box.max.z, box.max.y), dim, 1, cv::LINE_AA);
+        }
+        for (const auto& surface : screens.layout.surfaces) {
+            if (!surface.enabled) continue;
+            cv::line(canvas, above(surface.a.x, surface.a.z), above(surface.b.x, surface.b.z), white, 3, cv::LINE_AA);
+            cv::line(canvas, beside(surface.a.z, surface.a.y), beside(surface.c.z, surface.c.y), white, 3, cv::LINE_AA);
+        }
+        if (haveCamera) {
+            const Vec3 cameraAt{m[12], m[13], m[14]};
+            cv::rectangle(canvas, above(cameraAt.x, cameraAt.z) - cv::Point(4, 4), above(cameraAt.x, cameraAt.z) + cv::Point(4, 4), cyan, cv::FILLED);
+            cv::rectangle(canvas, beside(cameraAt.z, cameraAt.y) - cv::Point(4, 4), beside(cameraAt.z, cameraAt.y) + cv::Point(4, 4), cyan, cv::FILLED);
+        }
+        if (eye) {
+            // What the render eye sees: through the anchor surface's edges, on into the scene.
+            if (const portal::Surface* a = findSurface(screens, screens.anchorSurfaceId)) {
+                const Vec3 e = eye->renderEyeWorldM;
+                auto ray = [&](const Vec3& through) {
+                    const Vec3 d = through - e;
+                    const double t = std::abs(d.z) > 1e-6 ? (zNear - e.z) / d.z : 1;
+                    return e + d * std::max(1.0, t);
+                };
+                for (const Vec3& corner : {a->a, a->b}) {
+                    const Vec3 far = ray(corner);
+                    cv::line(canvas, above(e.x, e.z), above(far.x, far.z), cv::Scalar(70, 150, 70), 1, cv::LINE_AA);
+                }
+                for (const Vec3& corner : {a->a, a->c}) {
+                    const Vec3 far = ray(corner);
+                    cv::line(canvas, beside(e.z, e.y), beside(far.z, far.y), cv::Scalar(70, 150, 70), 1, cv::LINE_AA);
+                }
+            }
+            const Vec3 points[3] = {eye->measuredWorldM, eye->filteredWorldM, eye->renderEyeWorldM};
+            const cv::Scalar colours[3] = {red, orange, green};
+            for (int i = 0; i < 3; ++i) { // measured, filtered, and the render eye (larger) on top
+                cv::circle(canvas, above(points[i].x, points[i].z), i == 2 ? 7 : 5, colours[i], cv::FILLED, cv::LINE_AA);
+                cv::circle(canvas, beside(points[i].z, points[i].y), i == 2 ? 7 : 5, colours[i], cv::FILLED, cv::LINE_AA);
+            }
+        }
+        say("② 上から", "2 from above", cv::Point(top.x + 8, 4), 18, white);
+        say("横から", "side", cv::Point(side.x + 8, 4), 18, white);
+        say("画面", "screen", above(-half, 0) + cv::Point(4, -22), 14, grey);
+        say("10 cmの格子", "10 cm grid", cv::Point(side.x + 8, kTop - 22), 13, grey);
+
+        // (3) The steps and their numbers.
+        cv::rectangle(canvas, cv::Rect(0, kTop, kW, kH - kTop), cv::Scalar(26, 23, 22), cv::FILLED);
+        int y = kTop + 10;
+        const int line = 36, size = 19;
+        auto row = [&](const std::string& ja, const std::string& en, const cv::Scalar& colour) {
+            say(ja, en, cv::Point(14, y), size, colour);
+            y += line;
+        };
+        const std::string state = eye ? eye->state : std::string("unacquired");
+        const std::map<std::string, std::string> states{{"tracking", "追跡中"}, {"holding", "直前の視点を保持"}, {"outside_eyebox", "観察範囲の外"},
+                                                        {"unacquired", "顔を探しています"}, {"waiting", "追跡を待っています"}, {"recovering", "復帰中"}};
+        const auto named = states.find(state);
+        row("状態：" + (named != states.end() ? named->second : state) + (haveCamera ? fmt("　　カメラ %.0f 枚/秒", debugFrameHz) : std::string()) +
+                (obs.have ? fmt("　　推定 %.0f ms（撮影から）", (obs.completedNs - obs.receivedNs) / 1e6) : std::string()),
+            "state: " + state + fmt("   camera %.0f fps", debugFrameHz), white);
+        if (face) {
+            int seen = 0;
+            for (bool v : face->landmarkVisible) seen += v ? 1 : 0;
+            row(std::string("● 顔：") + (face->landmarksFromFlow ? "光学フローで追従" : "検出器で検出") + fmt("　信頼度 %.2f", face->confidence) +
+                    fmt("　見えた特徴点 %.0f/5", seen) + fmt("　再投影の誤差 %.1f mm", face->reprojectionRmsM * 1000),
+                fmt("face: confidence %.2f   reprojection %.1f mm", face->confidence, face->reprojectionRmsM * 1000), yellow);
+        }
+        else
+            row(faces ? "● 顔：見つかったが使えない（" + obs.candidates.front().rejectionReason + "）" : "● 顔：なし", "face: none", grey);
+        if (eye) {
+            row((haveCamera ? "● 測った目（5点からPnP）：" : "● 入力の目（カメラなし）：") + cmText(eye->measuredWorldM),
+                "measured eye: " + cmText(eye->measuredWorldM), red);
+            const double speed = std::sqrt(eye->velocityWorldMps.x * eye->velocityWorldMps.x + eye->velocityWorldMps.y * eye->velocityWorldMps.y +
+                                           eye->velocityWorldMps.z * eye->velocityWorldMps.z) * 100;
+            row("● ならした目（フィルター）：" + cmText(eye->filteredWorldM) + fmt("　速さ %.0f cm/s", speed),
+                "filtered eye: " + cmText(eye->filteredWorldM), orange);
+            row("● 描画の眼：" + cmText(eye->renderEyeWorldM) + "　奥行き軸 " + toString(eye->zMode) +
+                    fmt("　先読み %.0f ms×%.2f", eye->extrapolationNs / 1e6, eye->extrapolationWeight),
+                "render eye: " + cmText(eye->renderEyeWorldM) + "  z " + toString(eye->zMode), green);
+            const std::string why = "（" + (eye->selection.empty() ? std::string("-") : eye->selection) + "）";
+            if (eye->observedNs > 0)
+                row(fmt("● 遅れ：撮影→推定 %.0f ms　撮影→描画の眼 %.0f ms", (eye->completedNs - eye->observedNs) / 1e6, (eye->renderNs - eye->observedNs) / 1e6) + why,
+                    fmt("delay: capture->estimate %.0f ms, capture->render eye %.0f ms", (eye->completedNs - eye->observedNs) / 1e6,
+                        (eye->renderNs - eye->observedNs) / 1e6),
+                    grey);
+            else
+                row("● 遅れ：撮影がない入力" + why, "delay: no capture", grey);
+        }
+        cv::rectangle(canvas, cv::Rect(0, 0, kW, kH), cv::Scalar(200, 200, 200), 2);
+        auto inset = std::make_shared<ScreenInset>();
+        cv::Mat rgba;
+        cv::cvtColor(canvas, rgba, cv::COLOR_BGR2RGBA);
+        inset->width = rgba.cols;
+        inset->height = rgba.rows;
+        inset->rgba.assign(rgba.data, rgba.data + rgba.total() * 4);
+        std::lock_guard<std::mutex> lock(debugMutex);
+        if (!debugView.load()) return; // turned off meanwhile
+        inset->serial = ++debugInsetSerial;
+        debugInset = std::move(inset);
+    }
+
     // ---- render loop ------------------------------------------------------------------------
     // slot: the scheduled time of this cycle. Media is sampled there, not at the (jittery) wake-up
     // time, so a 30 fps video on the 30 Hz cycle shows every frame once instead of skipping one
@@ -2264,6 +2535,10 @@ struct WindowApp::Impl {
         family.frameSetNumber = ++setNumber;
         family.startedNs = now;
         family.eye = eye;
+        if (debugView.load()) {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            debugEye = eye;
+        }
         family.packId = activePack ? activePack->id : "foundation_lab";
         family.packVersion = activePack ? activePack->version : 1;
         family.contentEpoch = contentEpochBase + (media.active ? media.contentEpoch : 1);
@@ -2305,6 +2580,22 @@ struct WindowApp::Impl {
                 family.insetSurface = a->id;
                 family.insetRect = {(1 - w) / 2, 0.04, w, h};
                 family.insetAlpha = alignPhase == AlignPhase::aligning ? 1.0 : std::max(0.0, 1.0 - double(now - alignBlendNs) / 800e6);
+            }
+        }
+        if (alignPhase == AlignPhase::off && debugView.load() && experienceMode == "window") { // the processing view, top left
+            std::shared_ptr<const ScreenInset> inset;
+            {
+                std::lock_guard<std::mutex> lock(debugMutex);
+                inset = debugInset;
+            }
+            const portal::Surface* a = findSurface(screens, screens.anchorSurfaceId);
+            if (inset && a && inset->width > 0) {
+                const double aspect = portal::length(a->b - a->a) / portal::length(a->c - a->a);
+                const double w = 0.40, h = std::min(0.85, w * aspect * inset->height / inset->width);
+                family.inset = inset;
+                family.insetSurface = a->id;
+                family.insetRect = {0.012, std::max(0.0, 1 - h - 0.11), w, h}; // below the logo and the scene's name
+                family.insetAlpha = 0.94; // the scene shows a little through it (the user, 2026-10-26: "透けて見えて大丈夫", keep it so)
             }
         }
         family.glassDropsOn = glassDropsOn.load(); // the user's rain (SPEC 2.4)
@@ -2780,6 +3071,9 @@ struct WindowApp::Impl {
                 << ",\"progress\":" << alignView.progress << ",\"offset_mm\":[" << alignView.offset.x * 1e3 << ',' << alignView.offset.y * 1e3 << ','
                 << alignView.offset.z * 1e3 << "]}";
         }
+        // The processing view (top left): asked for, whether it can show (the window mode), with the camera's picture or not.
+        out << ",\"debug_view\":{\"enabled\":" << (debugView.load() ? "true" : "false")
+            << ",\"available\":" << (experienceMode == "window" ? "true" : "false") << ",\"camera\":" << (options.mode == "camera" ? "true" : "false") << '}';
         {
             std::lock_guard<std::mutex> lock(grabStatusMutex);
             out << ",\"hand\":{\"enabled\":" << (options.handModelsDir.empty() ? "false" : "true") << ",\"grab\":" << grabStatus << '}';
@@ -3354,6 +3648,19 @@ struct WindowApp::Impl {
             }
             return {204, "application/json", "", {}};
         }
+        if (path == "/api/v1/debug-view" && r.method == "POST") {
+            // The processing view at the top left (the app's menu; D on the display).
+            try {
+                const Json body = Json::parse(r.body);
+                const Json* e = body.isObject() ? body.find("enabled") : nullptr;
+                if (!e || !e->isBool() || body.members().size() != 1) return error(400, "{\"enabled\": true|false} required");
+                setDebugView(e->boolean());
+            } catch (const std::exception& ex) {
+                return error(400, ex.what());
+            }
+            lastSnapshotNs = 0;
+            return {204, "application/json", "", {}};
+        }
         if (path == "/api/v1/scenes/activate" && r.method == "POST") return handleActivate(r);
         if (path == "/api/v1/experience" && r.method == "POST") return handleExperience(r);
         if (path == "/api/v1/experience/game" && r.method == "POST") return handleGame(r);
@@ -3436,6 +3743,14 @@ struct WindowApp::Impl {
         loadConfiguration();
         startedNs = nowNs();
         sessionToken = randomToken();
+        setDebugView(options.debugView);
+        if (options.mode != "camera")
+            debugComposer = std::thread([this] {
+                while (!debugComposerStop.load()) {
+                    if (debugView.load()) composeDebugInset(cv::Mat());
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            });
         PublisherLimits limits;
         limits.jpegQuality = runtime.jpegQuality;
         limits.workers = runtime.encoderWorkers;
@@ -3522,6 +3837,7 @@ struct WindowApp::Impl {
             if (gReload.exchange(false)) reload();
             if (options.presenter && options.presenter->displaysChanged()) configurePresenter("displays");
             if (const int step = gSceneStep.exchange(0); step != 0 && options.mode != "replay") stepScene(step);
+            if (const int toggles = gDebugViewToggles.exchange(0); toggles % 2) setDebugView(!debugView.load());
             int64_t now = nowNs();
             advanceScene(now, next);
             now = nowNs();
@@ -3559,6 +3875,7 @@ struct WindowApp::Impl {
         writeOutput();
         stopPhone();
         if (http) http->stop();
+        stopDebugComposer();
         stopCameraSupervisor = true;
         if (cameraSupervisor.joinable()) cameraSupervisor.join();
         {
