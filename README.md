@@ -32,6 +32,9 @@
 - 自分の動画・写真・パノラマの取り込み（Studio）。区間の選択、奥行きの推定、層への分割、要素ごとの動きと環境音ができ、外部サービスは使わない。
   手順は [import-studio.md](docs/madoverse/import-studio.md)。
 - 体験としての受け入れ：利用者の体験で受け入れ済み（2026-10-24。数値の測定は未実施）。記録は [M13-report.md](docs/madoverse/M13-report.md)。
+- **iPadだけでも**（2026-10-27）。iPadアプリ（[ipad](ipad/README.md)）が、iPadの画面を窓にし、前面カメラ（ARKitの顔の追跡）で目を測って、
+  Macで作った窓モードの風景を雨・ガラスの雨粒・雨音ごと描く。シミュレーターと試験で確かめた段階で、実機のiPadでは未確認。
+  記録は [ipad-window.md](docs/madoverse/ipad-window.md)。
 
 ### 立体視モード
 
@@ -85,6 +88,15 @@ make install-app        # build/Madoverse.app を作って ~/Applications に入
 
 Finder・Spotlight・Launchpadから起動し、Escで終わる。日常の起動と停止は [daily-operation.md](docs/madoverse/daily-operation.md) を参照。
 
+### iPadのアプリ（窓モード）
+
+```bash
+ipad/scripts/bundle-packs.sh   # 窓モードの3つの風景を ipad/Packs に写す（アプリに入る）
+make ipad-test                 # 計算の部品の試験（このMacで）
+```
+
+`ipad/MadoverseWindow.xcodeproj` をXcodeで開き、iPadをつないで実行する。署名はiPhoneアプリと同じ（[ipad/README.md](ipad/README.md)）。
+
 ### Windowを直接動かす
 
 ```bash
@@ -125,7 +137,7 @@ scripts/fetch-segmentation-model.sh   # 写真の動き用の領域分割（ADE2
 | 分類 | 文書 |
 |---|---|
 | 全体・状態 | [SPEC.md](SPEC.md)、[AGENTS.md](AGENTS.md)、[phase1-status.md](docs/madoverse/phase1-status.md)、[defaults.md](docs/madoverse/defaults.md)、[daily-operation.md](docs/madoverse/daily-operation.md)、[M0-audit.md](docs/madoverse/M0-audit.md) |
-| 窓モード | [modes.md](docs/madoverse/modes.md)、[window-installation.md](docs/madoverse/window-installation.md)、[viewpoint-tuning.md](docs/madoverse/viewpoint-tuning.md)、[camera-calibration.md](docs/madoverse/camera-calibration.md)、[mac-display.md](docs/madoverse/mac-display.md)、[macos-port.md](docs/madoverse/macos-port.md)、[app-ui.md](docs/madoverse/app-ui.md) |
+| 窓モード | [modes.md](docs/madoverse/modes.md)、[window-installation.md](docs/madoverse/window-installation.md)、[viewpoint-tuning.md](docs/madoverse/viewpoint-tuning.md)、[camera-calibration.md](docs/madoverse/camera-calibration.md)、[mac-display.md](docs/madoverse/mac-display.md)、[macos-port.md](docs/madoverse/macos-port.md)、[app-ui.md](docs/madoverse/app-ui.md)、[ipad-window.md](docs/madoverse/ipad-window.md) |
 | 風景と取り込み | [pack-format.md](docs/madoverse/pack-format.md)、[import-studio.md](docs/madoverse/import-studio.md)、[screen-measurement.md](docs/madoverse/screen-measurement.md) |
 | 立体視モード | [stereo-displays.md](docs/madoverse/stereo-displays.md)、[remote-surface.md](docs/madoverse/remote-surface.md)、[phone-markers.md](docs/madoverse/phone-markers.md)、[phone-gateway.md](docs/madoverse/phone-gateway.md)、[phone-app.md](docs/madoverse/phone-app.md)、[stereo-island.md](docs/madoverse/stereo-island.md)、[trick-game.md](docs/madoverse/trick-game.md) |
 | 段階ごとの記録 | [M1](docs/madoverse/M1-report.md)・[M2](docs/madoverse/M2-report.md)・[M3](docs/madoverse/M3-report.md)・[M4](docs/madoverse/M4-report.md)・[M5](docs/madoverse/M5-report.md)・[M6](docs/madoverse/M6-report.md)・[M7](docs/madoverse/M7-report.md)・[M8](docs/madoverse/M8-report.md)・[M9](docs/madoverse/M9-report.md)・[M10](docs/madoverse/M10-report.md)・[M11](docs/madoverse/M11-report.md)・[M12](docs/madoverse/M12-report.md)・[M13](docs/madoverse/M13-report.md) |
