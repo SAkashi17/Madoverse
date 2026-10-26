@@ -64,7 +64,7 @@ double meanLuma(const uint8_t* pixels, int width, int height, int bytesPerRow, i
 std::string sceneKind(bool builtin, const std::string& origin, const std::string& representation, const std::string& modeTitle) {
     if (builtin) return "基準シーン";
     if (origin == "imported") {
-        if (representation == "layered_scene_image") return "写真";
+        if (representation == "layered_scene_image" || representation == "planar_image") return "写真";
         if (representation == "panorama_video") return "パノラマ動画";
         if (representation == "planar_video" || representation == "layered_scene_video") return "動画";
     }
@@ -88,7 +88,8 @@ std::string sceneLabel(int index, const std::string& kind, const std::string& de
 bool inLibraryFilter(LibraryFilter filter, const LibraryRow& row) {
     switch (filter) {
     case LibraryFilter::all: return true;
-    case LibraryFilter::photos: return !row.builtin && row.origin == "imported" && row.representation == "layered_scene_image";
+    case LibraryFilter::photos:
+        return !row.builtin && row.origin == "imported" && (row.representation == "layered_scene_image" || row.representation == "planar_image");
     case LibraryFilter::miniatures: return !row.builtin && row.mode == "peek";
     case LibraryFilter::favourites: return !row.builtin && row.favourite;
     }

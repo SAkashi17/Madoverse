@@ -134,6 +134,8 @@ class Studio:
             return e.code, json.loads(e.read() or b"{}")
 
     def submit(self, file: Path, **params) -> str:
+        # The photos here test the depth path; a photo as it is (the default since 2026-10-26) has its own test.
+        params.setdefault("photo_depth", "estimated")
         target = self.dir / "import" / file.name
         if not target.exists():
             shutil.copy(file, target)
@@ -507,6 +509,47 @@ class Checks(unittest.TestCase):
             s.stop()
             down.stop()
             window.shutdown()
+
+    def test_photo_as_it_is(self):
+        """A photo as it is (the user, 2026-10-26: no depth estimated, the default of photo_depth): one plane far
+        away (planar_image, D0, the window mode) and a direction background; no provider, no elements; levelled
+        as the checks found it; a panorama still goes the depth way."""
+        s = Studio("flat").start()
+        try:
+            status, job = s.call("POST", "/imports", {"candidate": "x.jpg", "params": {"photo_depth": "deep"},
+                                                       "rights": {"confirmed": True, "author": "test", "license": "own recording"}}, via_window=True)
+            self.assertEqual(status, 400, job)
+            photo = s.submit(media() / "photo.jpg", title="As it is", photo_depth="flat")
+            job = s.wait(photo, ("preview_ready",))
+            r = job["result"]
+            self.assertEqual((r["kind"], r["depth_level"], r["projection"]), ("photo", "D0", "perspective"))
+            self.assertIn("flat_photo_no_depth", r["approximations"])
+            self.assertEqual((r["scene_items"], r["motion_effects"], r["layer_depths_m"]), ([], [], [1500]))
+            self.assertEqual(r["validation"]["holes_px"], 0)
+            self.assertEqual(job["stage_results"]["I5"]["provider"], {"provider": "none", "model": "photo as it is (D0)"})
+            self.assertEqual(s.call("POST", f"/jobs/{photo}/approve")[0], 200)
+            pack = s.dir / "library" / r["pack_id"] / "1"
+            manifest = json.loads((pack / "manifest.json").read_text())
+            self.assertEqual((manifest["schema_version"], manifest["representation"], manifest["experience"], manifest["eye_z_mode"]),
+                             (4, "planar_image", {"mode": "window"}, "fixed"))
+            self.assertEqual([n["geometry"] for n in manifest["nodes"]], ["infinite_direction_background", "plane"])
+            plane = manifest["nodes"][1]["corners_m"]
+            self.assertLess(plane["bottom_left"][2], -1000, "the photo is far away")
+            self.assertFalse((pack / "motion.json").exists() or (pack / "sound.json").exists())
+            provenance = json.loads((pack / "provenance.json").read_text())
+            self.assertEqual(provenance["import"]["depth"], {"provider": "none", "model": "photo as it is (D0)"})
+            self.assertTrue(provenance["sources"][0]["rights_confirmed"])
+            # A tilted photo is levelled before it is placed; the view narrows by the zoom.
+            tilted = s.submit(media() / "photo_tilted.jpg", photo_depth="flat", auto_accept=True)
+            r = s.wait(tilted, ("preview_ready",))["result"]
+            self.assertIn("levelled_horizon", r["approximations"])
+            self.assertNotEqual(r["quality"].get("roll_corrected_deg", 0), 0)
+            # A 360 panorama is not a flat picture: it goes the depth way even when flat is asked for.
+            pano = s.submit(media() / "photo360.jpg", photo_depth="flat", auto_accept=True, front_azimuth_deg=0)
+            r = s.wait(pano, ("preview_ready",))["result"]
+            self.assertNotEqual(r["depth_level"], "D0")
+        finally:
+            s.stop()
 
     def test_unusable_clip_kept_as_flat_video(self):
         """SPEC 14.5: a clip with no still segment asks: keep it as a flat video (D0), another start, or cancel."""

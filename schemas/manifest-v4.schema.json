@@ -35,6 +35,7 @@
     "representation": {
       "enum": [
         "planar_video",
+        "planar_image",
         "panorama_video",
         "layered_scene_video",
         "layered_scene_image",

@@ -41,7 +41,7 @@ JSON（UTF-8）。重複キー・コメント・`NaN` は不可、未知のキ�
 | `id` | 文字列 | ○ | `[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}` |
 | `version` | 整数 | ○ | 1以上 |
 | `title` | 文字列 | | 表示名 |
-| `representation` / `depth_level` | 文字列 | ○ | `planar_video`/`D0`、`panorama_video`/`D1`、`layered_scene_video`/`D2`、`world_scene`/`D3`（組は固定）。D0は動画の平面1枚以上とGLBなし（方向背景を添えてよい。取込で静止区間がない動画を残すとき、M11） |
+| `representation` / `depth_level` | 文字列 | ○ | `planar_video`/`D0`、`planar_image`/`D0`、`panorama_video`/`D1`、`layered_scene_video`/`D2`、`world_scene`/`D3`（組は固定）。D0は動画の平面1枚以上とGLBなし（方向背景を添えてよい。取込で静止区間がない動画を残すとき、M11）。`planar_image` はschema_version 4だけ：静止画の平面ちょうど1枚と方向背景だけ（写真を奥行きの推定なしでそのまま遠景として見せる取込、2026-10-26） |
 | `origin` | 文字列 | ○ | `authored`、`imported`、`generated` |
 | `world_units` | 文字列 | ○ | `meters` |
 | `T_W_S` | 4×4数値 | | 行優先。素材座標SからWへ。回転×一様な縮尺＋平行移動、最終行 `[0,0,0,1]`、鏡像不可。既定は単位行列 |

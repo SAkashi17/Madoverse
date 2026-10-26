@@ -231,6 +231,17 @@ struct PlanarOptions {
     double hfovDeg = 65, distanceM = 30;
 };
 std::string writePlanarPack(const PlanarOptions& options); // returns the report JSON
+// A photo as it is (the user, 2026-10-26: "画像を入れた時に推定を挟まずにそのまま表示"): no depth, the
+// window mode's far plate (manifest v4 planar_image, D0). The photo, levelled by rollDeg (as the image
+// checks found it), on one plane distanceM behind the anchor surface covering its field of view from
+// the reference eye, and around it a direction background carried out from its edges.
+struct FlatPhotoOptions {
+    std::string imagePath, outputDir, packId, title, screensPath, provenanceJson, hfovSource = "estimated";
+    uint64_t version = 1;
+    double hfovDeg = 65, distanceM = 1500, rollDeg = 0;
+    int maxLongEdge = 8192; // larger photos are scaled down (texture limits)
+};
+std::string writeFlatPhotoPack(const FlatPhotoOptions& options); // returns the report JSON
 std::string reconstructJson(const ReconstructReport&);
 
 // MiDaS small through OpenCV DNN: relative inverse depth (larger is nearer) at the image size.

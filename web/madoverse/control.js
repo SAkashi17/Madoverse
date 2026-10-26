@@ -42,7 +42,7 @@
 
   function depthLabel(scene) {
     if (scene.depth_window) return { text: `奥行きあり ${scene.depth_level}`, depth: true };
-    if (scene.depth_level === 'D0') return { text: '平面動画（奥行きなし）', depth: false };
+    if (scene.depth_level === 'D0') return { text: scene.representation === 'planar_image' ? '写真（奥行きなし）' : '平面動画（奥行きなし）', depth: false };
     if (scene.depth_level === 'D1') return { text: '全方位（並進の奥行きなし）', depth: false };
     return { text: '基準シーン', depth: false };
   }

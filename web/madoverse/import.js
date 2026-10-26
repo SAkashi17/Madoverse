@@ -132,6 +132,8 @@
       if ($('#projection').value) params.projection = $('#projection').value;
       if ($('#vfov').value) params.vfov_deg = Number($('#vfov').value);
       if ($('#no-motion').checked) params.motion = false;
+      // A photo as it is, far away (the default since 2026-10-26), or with its depth estimated.
+      params.photo_depth = $('#photo-depth') ? $('#photo-depth').value : 'flat';
     }
     const job = await post(`${api}/imports`, {
       candidate: chosen.name, params,

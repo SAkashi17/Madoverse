@@ -17,6 +17,9 @@
 //               [--cylindrical --vfov DEG [--view-hfov DEG]]  a cylindrical panorama (hfov x vfov)
 //               [--roll-deg D]  level a photo whose horizon rises D degrees to the right
 //   planar --clip P [--audio A] --output DIR --id ID --screens S --hfov DEG [--title T] [--version N]
+//   flat-photo --image P --output DIR --id ID --screens S --hfov DEG [--hfov-source metadata|user|estimated]
+//              [--roll-deg D] [--distance M (1500)] [--title T] [--version N] [--provenance FILE]
+//                                       a photo as it is, no depth: the window mode's far plate (planar_image, D0)
 //          [--distance M] [--provenance FILE]                           a flat video pack (D0, SPEC 14.5)
 //   inspect PATH --projection perspective|cylindrical|equirectangular --hfov DEG
 //           [--segmentation-model P] [--roll-deg D]                      SPEC 5.4 image checks (after levelling by D)
@@ -228,6 +231,22 @@ int run(int argc, char** argv) {
         o.distanceM = a.number("--distance", o.distanceM);
         if (a.has("--provenance")) o.provenanceJson = readFile(a.values.at("--provenance"));
         std::cout << writePlanarPack(o) << '\n';
+    } else if (command == "flat-photo") {
+        const Args a(argc, argv, 2, {});
+        a.only({"--image", "--output", "--id", "--screens", "--hfov", "--hfov-source", "--title", "--version", "--distance", "--roll-deg", "--provenance"});
+        FlatPhotoOptions o;
+        o.imagePath = a.required("--image");
+        o.outputDir = a.required("--output");
+        o.packId = a.required("--id");
+        o.screensPath = a.required("--screens");
+        o.hfovDeg = std::stod(a.required("--hfov"));
+        o.hfovSource = a.text("--hfov-source").empty() ? o.hfovSource : a.text("--hfov-source");
+        o.title = a.text("--title");
+        o.version = uint64_t(a.integer("--version", 1));
+        o.distanceM = a.number("--distance", o.distanceM);
+        o.rollDeg = a.number("--roll-deg", 0);
+        if (a.has("--provenance")) o.provenanceJson = readFile(a.values.at("--provenance"));
+        std::cout << writeFlatPhotoPack(o) << '\n';
     } else if (command == "inspect") {
         const Args a(argc, argv, 2, {});
         a.only({"--projection", "--hfov", "--segmentation-model", "--roll-deg"});
@@ -256,7 +275,7 @@ int main(int argc, char** argv) {
     try {
         return run(argc, argv);
     } catch (const UsageError& e) {
-        std::cerr << "madoverse-import: " << e.what() << "\nusage: madoverse-import probe|motion|normalize|coverage|reconstruct|planar|inspect ... (see the source header)\n";
+        std::cerr << "madoverse-import: " << e.what() << "\nusage: madoverse-import probe|motion|normalize|coverage|reconstruct|planar|flat-photo|inspect ... (see the source header)\n";
         return 2;
     } catch (const std::exception& e) {
         std::cout << "{\"error\":" << jsonQuote(e.what()) << "}\n";

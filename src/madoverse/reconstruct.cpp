@@ -1330,6 +1330,30 @@ std::string reconstructJson(const ReconstructReport& r) {
     return o.str();
 }
 
+// A direction background (equirectangular, width x width/2) around a picture of horizontal field of
+// view hfovDeg seen straight ahead: the picture itself where it reaches, carried out from its edges
+// and graded to its top and bottom colours beyond, blurred (planar video and flat photo imports).
+static cv::Mat directionBackground(const cv::Mat& frame, double hfovDeg, int width) {
+    const SourceCamera cam{frame.cols, frame.rows, hfovDeg};
+    const int PW = width, PH = width / 2;
+    cv::Mat pano(PH, PW, CV_8UC3);
+    const cv::Scalar top = cv::mean(frame.rowRange(0, std::max(1, frame.rows / 10))), bottom = cv::mean(frame.rowRange(frame.rows - std::max(1, frame.rows / 10), frame.rows));
+    for (int y = 0; y < PH; ++y)
+        for (int x = 0; x < PW; ++x) {
+            const double lon = ((x + 0.5) / PW - 0.5) * 2 * kPi, lat = (0.5 - (y + 0.5) / PH) * kPi;
+            const double cu = frame.cols / 2.0 + cam.focalPx() * std::tan(std::clamp(lon, -1.45, 1.45)),
+                         cv_ = frame.rows / 2.0 - cam.focalPx() * std::tan(std::clamp(lat, -1.2, 1.2));
+            const cv::Vec3b e = frame.at<cv::Vec3b>(std::clamp(int(cv_), 0, frame.rows - 1), std::clamp(int(cu), 0, frame.cols - 1));
+            const double away = std::clamp((std::abs(lon) - hfovDeg * kPi / 360) / 0.6, 0.0, 1.0);
+            const cv::Scalar& g = lat >= 0 ? top : bottom;
+            cv::Vec3b c;
+            for (int i = 0; i < 3; ++i) c[i] = uint8_t(std::lround(e[i] * (1 - away) + g[i] * away));
+            pano.at<cv::Vec3b>(y, x) = c;
+        }
+    cv::GaussianBlur(pano, pano, {0, 0}, 6.0 * width / 2048);
+    return pano;
+}
+
 std::string writePlanarPack(const PlanarOptions& o) {
     if (o.clipPath.empty() || o.outputDir.empty() || o.packId.empty()) throw std::invalid_argument("planar: clip, output and id required");
     if (fs::exists(o.outputDir)) throw std::invalid_argument("output directory must be new: " + o.outputDir);
@@ -1356,24 +1380,7 @@ std::string writePlanarPack(const PlanarOptions& o) {
         cv::Mat frame;
         int64_t t = 0;
         if (!reader.next(frame, t)) throw std::runtime_error("planar: no picture in " + o.clipPath);
-        const SourceCamera cam{frame.cols, frame.rows, o.hfovDeg};
-        const int PW = 2048, PH = 1024;
-        cv::Mat pano(PH, PW, CV_8UC3);
-        const cv::Scalar top = cv::mean(frame.rowRange(0, std::max(1, frame.rows / 10))), bottom = cv::mean(frame.rowRange(frame.rows - std::max(1, frame.rows / 10), frame.rows));
-        for (int y = 0; y < PH; ++y)
-            for (int x = 0; x < PW; ++x) {
-                const double lon = ((x + 0.5) / PW - 0.5) * 2 * kPi, lat = (0.5 - (y + 0.5) / PH) * kPi;
-                const double cu = frame.cols / 2.0 + cam.focalPx() * std::tan(std::clamp(lon, -1.45, 1.45)),
-                             cv_ = frame.rows / 2.0 - cam.focalPx() * std::tan(std::clamp(lat, -1.2, 1.2));
-                const cv::Vec3b e = frame.at<cv::Vec3b>(std::clamp(int(cv_), 0, frame.rows - 1), std::clamp(int(cu), 0, frame.cols - 1));
-                const double away = std::clamp((std::abs(lon) - o.hfovDeg * kPi / 360) / 0.6, 0.0, 1.0);
-                const cv::Scalar& g = lat >= 0 ? top : bottom;
-                cv::Vec3b c;
-                for (int i = 0; i < 3; ++i) c[i] = uint8_t(std::lround(e[i] * (1 - away) + g[i] * away));
-                pano.at<cv::Vec3b>(y, x) = c;
-            }
-        cv::GaussianBlur(pano, pano, {0, 0}, 6);
-        writePng(out / "media/background.png", pano);
+        writePng(out / "media/background.png", directionBackground(frame, o.hfovDeg, 2048));
     }
     const PackNode& n = p.nodes.front();
     std::ostringstream m;
@@ -1395,6 +1402,72 @@ std::string writePlanarPack(const PlanarOptions& o) {
     loadPackManifest(out.string());
     return "{\"depth_level\":\"D0\",\"quality\":{\"coverage_ratio\":0,\"inpainted_ratio\":0,\"outpainted_ratio\":0},\"approximations\":[\"planar_video_no_depth\",\"extrapolated_directions\"],"
            "\"layer_depths_m\":[],\"duration_ns\":" + std::to_string(info.loopLengthNs) + "}";
+}
+
+std::string writeFlatPhotoPack(const FlatPhotoOptions& o) {
+    if (o.imagePath.empty() || o.outputDir.empty() || o.packId.empty()) throw std::invalid_argument("flat-photo: image, output and id required");
+    if (fs::exists(o.outputDir)) throw std::invalid_argument("output directory must be new: " + o.outputDir);
+    if (!(o.hfovDeg >= 10 && o.hfovDeg <= 150) || !(o.distanceM >= 1) || std::abs(o.rollDeg) > 10)
+        throw std::invalid_argument("flat-photo: hfov 10..150 degrees, distance from 1 m, roll within 10 degrees");
+    const Screens screens = loadScreens(o.screensPath);
+    cv::Mat photo = cv::imread(o.imagePath, cv::IMREAD_COLOR); // the camera's orientation (EXIF) applied
+    if (photo.empty()) throw std::runtime_error("flat-photo: cannot read " + o.imagePath);
+    std::vector<std::string> approximations{"flat_photo_no_depth", "extrapolated_directions"};
+    if (o.hfovSource != "metadata" && o.hfovSource != "measured" && o.hfovSource != "specified") approximations.push_back("unmeasured_hfov");
+    double hfov = o.hfovDeg;
+    if (o.rollDeg != 0) { // levelled as the image checks found it (SPEC 5.4): the view narrows by the zoom
+        double k = 1;
+        photo = levelPhoto(photo, o.rollDeg, cv::INTER_LINEAR, k);
+        hfov = 2 * std::atan(k * std::tan(hfov * kPi / 360)) * 180 / kPi;
+        approximations.push_back("levelled_horizon");
+    }
+    if (std::max(photo.cols, photo.rows) > o.maxLongEdge) {
+        const double s = double(o.maxLongEdge) / std::max(photo.cols, photo.rows);
+        cv::resize(photo, photo, cv::Size(), s, s, cv::INTER_AREA);
+    }
+    const fs::path out = o.outputDir;
+    fs::create_directories(out / "media");
+    if (!cv::imwrite((out / "media/photo.jpg").string(), photo, {cv::IMWRITE_JPEG_QUALITY, 95}))
+        throw std::runtime_error("flat-photo: cannot write the photo");
+    cv::Mat small;
+    const double s = 640.0 / std::max(photo.cols, photo.rows);
+    cv::resize(photo, small, cv::Size(), std::min(1.0, s), std::min(1.0, s), cv::INTER_AREA);
+    writePng(out / "media/background.png", directionBackground(small, hfov, 4096));
+    // The plane: distanceM behind the anchor, covering the photo's field of view from the reference eye.
+    const Surface* anchor = findSurface(screens, screens.anchorSurfaceId);
+    if (!anchor) throw std::runtime_error("flat-photo: no anchor surface");
+    const SurfaceFrame f = surfaceFrame(*anchor);
+    const Vec3 middle = f.origin + f.axisR * (f.widthM / 2) + f.axisU * (f.heightM / 2);
+    const double eyeDistance = portal::dot(screens.layout.referenceEye - middle, f.normal);
+    if (!(eyeDistance > 0)) throw std::runtime_error("flat-photo: the reference eye is behind the anchor surface");
+    const double fill = 2 * eyeDistance * std::tan(hfov * kPi / 360) / f.widthM;
+    const PackManifest geometry = planarVideoPack(screens, "media/photo.jpg", double(photo.cols) / photo.rows, "", 1, true, o.distanceM, fill);
+    const PackNode& n = geometry.nodes.front();
+    std::ostringstream m;
+    auto v3 = [&](const Vec3& v) { return "[" + num(v.x) + "," + num(v.y) + "," + num(v.z) + "]"; };
+    auto list = [&](const std::vector<std::string>& items) {
+        std::string t;
+        for (size_t i = 0; i < items.size(); ++i) t += (i ? "," : "") + jsonQuote(items[i]);
+        return "[" + t + "]";
+    };
+    m << "{\n\"schema_version\":4,\"id\":" << jsonQuote(o.packId) << ",\"version\":" << o.version << ",\"title\":" << jsonQuote(o.title.empty() ? o.packId : o.title)
+      << ",\n\"representation\":\"planar_image\",\"depth_level\":\"D0\",\"origin\":\"imported\",\"world_units\":\"meters\",\n"
+      << "\"experience\":{\"mode\":\"window\"},\"eye_z_mode\":\"fixed\",\n"
+      << "\"source_camera\":{\"hfov_deg\":" << num(hfov) << "},\n"
+      << "\"supported_eye_volume\":{\"min_m\":" << v3(geometry.supportedEyeVolume.min) << ",\"max_m\":" << v3(geometry.supportedEyeVolume.max) << "},\n"
+      << "\"assets\":[\n {\"id\":\"photo\",\"kind\":\"image\",\"path\":\"media/photo.jpg\",\"transfer\":\"srgb\"},\n"
+      << " {\"id\":\"background\",\"kind\":\"image\",\"path\":\"media/background.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}\n],\n"
+      << "\"nodes\":[\n {\"id\":\"background\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"background\"},\n {\"id\":\"photo\",\"geometry\":\"plane\",\"asset_id\":\"photo\",\"corners_m\":{\"bottom_left\":"
+      << v3(n.corners[0]) << ",\"bottom_right\":" << v3(n.corners[1]) << ",\"top_left\":" << v3(n.corners[2]) << "}}\n],\n"
+      << "\"quality\":{\"coverage_ratio\":0,\"inpainted_ratio\":0,\"outpainted_ratio\":0,\"scale_source\":\"unknown\",\"approximations\":" << list(approximations) << "},\n"
+      << "\"provenance_file\":\"provenance.json\"\n}\n";
+    std::ofstream(out / "manifest.json") << m.str();
+    std::ofstream(out / "provenance.json") << (o.provenanceJson.empty() ? "{\"schema_version\":1,\"sources\":[]}" : o.provenanceJson) << '\n';
+    loadPackManifest(out.string());
+    return "{\"depth_level\":\"D0\",\"quality\":{\"coverage_ratio\":0,\"inpainted_ratio\":0,\"outpainted_ratio\":0" +
+           std::string(o.rollDeg != 0 ? ",\"roll_corrected_deg\":" + num(o.rollDeg) : "") + "},\"approximations\":" + list(approximations) +
+           ",\"layer_depths_m\":[" + num(o.distanceM) + "],\"hfov_deg\":" + num(hfov) + ",\"photo_px\":[" + std::to_string(photo.cols) + "," +
+           std::to_string(photo.rows) + "]}";
 }
 
 } // namespace madoverse

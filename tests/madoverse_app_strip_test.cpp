@@ -80,6 +80,7 @@ void testLuma() {
 void testKind() {
     expect(sceneKind(true, "authored", "foundation", "") == "基準シーン", "built in");
     expect(sceneKind(false, "imported", "layered_scene_image", "どこでもドア") == "写真", "an imported photo");
+    expect(sceneKind(false, "imported", "planar_image", "") == "写真", "an imported photo as it is (D0)");
     expect(sceneKind(false, "imported", "planar_video", "どこでもドア") == "動画", "an imported video");
     expect(sceneKind(false, "imported", "panorama_video", "どこでもドア") == "パノラマ動画", "an imported panorama");
     expect(sceneKind(false, "authored", "layered_scene_image", "どこでもドア") == "どこでもドア", "authored: the mode");
@@ -96,6 +97,7 @@ void testLibrary() {
     for (const auto& r : {photo, door, miniature, lab}) expect(inLibraryFilter(LibraryFilter::all, r), "all shows everything");
     expect(inLibraryFilter(LibraryFilter::photos, photo) && !inLibraryFilter(LibraryFilter::photos, door), "photos: imported pictures");
     expect(!inLibraryFilter(LibraryFilter::photos, {false, false, "imported", "planar_video", "door"}), "an imported video is not a photo");
+    expect(inLibraryFilter(LibraryFilter::photos, {false, false, "imported", "planar_image", "window"}), "a photo as it is is a photo");
     expect(inLibraryFilter(LibraryFilter::miniatures, miniature) && !inLibraryFilter(LibraryFilter::miniatures, door), "miniatures: the peek mode");
     expect(!inLibraryFilter(LibraryFilter::miniatures, {false, false, "authored", "world_scene", ""}), "no mode known: not a miniature");
     expect(inLibraryFilter(LibraryFilter::favourites, door) && !inLibraryFilter(LibraryFilter::favourites, photo), "favourites");

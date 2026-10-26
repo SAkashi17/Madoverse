@@ -164,8 +164,10 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     p.version = uint64_t(version);
     if (const Json* t = root.find("title")) p.title = text(*t, "title");
     p.representation = oneOf(need(root, "representation", "manifest"), "representation",
-                             {"planar_video", "panorama_video", "layered_scene_video", "layered_scene_image", "world_scene"});
+                             {"planar_video", "planar_image", "panorama_video", "layered_scene_video", "layered_scene_image", "world_scene"});
     if (p.representation == "layered_scene_image") v3Only("layered_scene_image", "representation");
+    // A photo as it is (the user, 2026-10-26: no depth estimated), the window mode's far plate: schema 4.
+    if (p.representation == "planar_image" && schema < 4) bad("representation", "planar_image needs schema_version 4");
     p.depthLevel = oneOf(need(root, "depth_level", "manifest"), "depth_level", {"D0", "D1", "D2", "D3"});
     if (const Json* z = root.find("eye_z_mode")) p.eyeZMode = oneOf(*z, "eye_z_mode", {"fixed", "smoothed", "tracked"});
     if (const Json* t = root.find("screen_tilt_deg")) {
@@ -186,7 +188,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
         if (p.experience.mode == "stereo" && p.eyeZMode) bad("eye_z_mode", "the stereo mode uses the phone's position as it is (SPEC 10.7)");
     }
     const std::map<std::string, std::string> level{
-        {"planar_video", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"layered_scene_image", "D2"}, {"world_scene", "D3"}};
+        {"planar_video", "D0"}, {"planar_image", "D0"}, {"panorama_video", "D1"}, {"layered_scene_video", "D2"}, {"layered_scene_image", "D2"}, {"world_scene", "D3"}};
     if (level.at(p.representation) != p.depthLevel)
         bad("depth_level", p.depthLevel + " does not match representation " + p.representation + " (" + level.at(p.representation) + ")");
     p.origin = oneOf(need(root, "origin", "manifest"), "origin", {"authored", "imported", "generated"});
@@ -312,7 +314,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     const Json& nodes = *needed(root, "nodes", "manifest");
     if (!nodes.isArray() || nodes.items().empty()) bad("nodes", "expected a non-empty array");
     std::set<std::string> nodeIds;
-    int backgrounds = 0, finite = 0, glbs = 0, videoPlanes = 0;
+    int backgrounds = 0, finite = 0, glbs = 0, videoPlanes = 0, imagePlanes = 0;
     auto assetOf = [&](const std::string& id, const std::string& where, const char* kind) -> const PackAsset& {
         const PackAsset* a = p.asset(id);
         if (!a) bad(where, "unknown asset " + id);
@@ -398,6 +400,7 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
                 if (p.representation == "layered_scene_image" && main.kind != "image")
                     bad(where + ".asset_id", "layered_scene_image layers are images (partial videos are video_patch motions)");
                 if (main.kind == "video" && x.geometry == "plane") ++videoPlanes;
+                if (main.kind == "image" && x.geometry == "plane") ++imagePlanes;
                 if (x.uvSpace == "video") {
                     const bool hasVideo = main.kind == "video" || !x.dynamicAssetId.empty();
                     if (!hasVideo) bad(where + ".uv_space", "\"video\" needs a video as asset_id or dynamic_asset_id");
@@ -419,8 +422,10 @@ PackManifest parsePackManifest(const std::string& jsonText, const std::string& d
     }
     if (backgrounds > 1) bad("nodes", "at most one direction background");
     // Representation and content must agree (SPEC 6.1).
-    if (p.depthLevel == "D0" && (videoPlanes < 1 || glbs > 0))
+    if (p.representation == "planar_video" && (videoPlanes < 1 || glbs > 0))
         bad("representation", "planar_video (D0) shows video on finite planes and has no meshes");
+    if (p.representation == "planar_image" && (imagePlanes != 1 || videoPlanes > 0 || glbs > 0 || finite != 1))
+        bad("representation", "planar_image (D0) shows one still image on one plane (and a direction background), nothing else");
     if (p.depthLevel == "D1" && finite > 0) bad("representation", "panorama_video (D1) has only a direction background");
     if (p.depthLevel == "D1" && backgrounds == 0) bad("representation", "panorama_video (D1) needs a direction background");
     if (p.depthLevel == "D2" && finite < 2) bad("representation", p.representation + " (D2) needs at least two finite layers");

@@ -116,7 +116,7 @@ NSString* DepthText(NSDictionary* scene) {
     if (Bool(scene[@"builtin"]) || [Str(scene[@"pack_id"]) isEqualToString:@"foundation_lab"]) return @"基準シーン";
     NSString* level = Str(scene[@"depth_level"]);
     if (Bool(scene[@"depth_window"])) return [NSString stringWithFormat:@"奥行きあり %@", level];
-    if ([level isEqualToString:@"D0"]) return @"平面動画（奥行きなし）";
+    if ([level isEqualToString:@"D0"]) return [Str(scene[@"representation"]) isEqualToString:@"planar_image"] ? @"写真（奥行きなし）" : @"平面動画（奥行きなし）";
     if ([level isEqualToString:@"D1"]) return @"全方位（並進の奥行きなし）";
     return level.length ? level : @"基準シーン";
 }

@@ -558,6 +558,25 @@ void experienceModes() {
     const PackManifest stereo = parsePackManifest(v4(R"({"mode":"stereo","game_file":"trick.json"})"), "");
     expect(stereo.experience.mode == "stereo" && stereo.experience.gameFile == "trick.json" && !stereo.turnWithLid, "modes: a v4 stereo pack with its game");
     expect(parsePackManifest(v4(R"({"mode":"stereo"})"), "").experience.gameFile.empty(), "modes: a stereo exhibit without the game");
+
+    // A photo as it is (the user, 2026-10-26): planar_image (D0), schema 4 only, exactly one still image on one plane.
+    auto photo = [](int schema, const std::string& nodes) {
+        return R"({"schema_version":)" + std::to_string(schema) +
+               R"(,"id":"p","version":1,"representation":"planar_image","depth_level":"D0","origin":"imported","world_units":"meters",)" +
+               (schema == 4 ? R"("experience":{"mode":"window"},)" : "") +
+               R"("supported_eye_volume":{"min_m":[-0.2,-0.15,0.5],"max_m":[0.2,0.15,1.0]},"assets":[{"id":"photo","kind":"image","path":"photo.jpg"},)"
+               R"({"id":"bg","kind":"image","path":"bg.png","projection":"equirectangular_360x180"}],)"
+               R"("nodes":[{"id":"bg","geometry":"infinite_direction_background","asset_id":"bg"})" + nodes + "]}";
+    };
+    auto plane = [](const std::string& id) {
+        return R"(,{"id":")" + id + R"(","geometry":"plane","asset_id":"photo","corners_m":{"bottom_left":[-900,-500,-1500],"bottom_right":[900,-500,-1500],"top_left":[-900,500,-1500]}})";
+    };
+    const PackManifest flatPhoto = parsePackManifest(photo(4, plane("photo")), "");
+    expect(flatPhoto.representation == "planar_image" && flatPhoto.depthLevel == "D0" && flatPhoto.experience.mode == "window" && !flatPhoto.turnWithLid,
+           "photo as it is: a v4 window pack, one plane");
+    expectFailure([&] { parsePackManifest(photo(3, plane("photo")), ""); }, "planar_image needs schema_version 4", "photo as it is: schema 4 only");
+    expectFailure([&] { parsePackManifest(photo(4, plane("a") + plane("b")), ""); }, "one still image on one plane", "photo as it is: one plane");
+    expectFailure([&] { parsePackManifest(photo(4, ""), ""); }, "one still image on one plane", "photo as it is: a plane is needed");
     auto bad = [](const std::string& text, const std::string& fragment, const std::string& what) {
         expectFailure([&] { parsePackManifest(text, ""); }, fragment, "modes: " + what);
     };

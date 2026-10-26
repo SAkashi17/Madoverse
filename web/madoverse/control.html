@@ -90,7 +90,8 @@
         <label>水平画角（度、分かれば） <input id="hfov" type="number" min="10" max="360" step="0.1"></label>
         <label>写真の種類 <select id="projection"><option value="">自動</option><option value="perspective">普通の写真</option><option value="cylindrical">円筒パノラマ</option><option value="equirectangular">360度パノラマ</option></select></label>
         <label>垂直画角（度、円筒パノラマ） <input id="vfov" type="number" min="10" max="160" step="0.1"></label>
-        <label class="check"><input id="no-motion" type="checkbox">写真に動き（雲・水面・葉）を付けない</label>
+        <label>写真の見せ方 <select id="photo-depth"><option value="flat">そのまま（遠くの景色として）</option><option value="estimated">奥行きを推定して立体に</option></select></label>
+        <label class="check"><input id="no-motion" type="checkbox">写真に動き（雲・水面・葉）を付けない（奥行きを推定する時だけ）</label>
         <label class="check"><input id="no-audio" type="checkbox">素材の音を使わない（話し声や風の音が目立つとき）</label>
         <div class="row"><button id="import-start" type="submit">取り込む</button><button id="import-close" type="button">やめる</button></div>
       </form>

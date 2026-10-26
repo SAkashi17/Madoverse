@@ -107,7 +107,7 @@ class Importer:
         if not rights.get("license"):
             raise ValueError("give the licence or terms (e.g. own recording)")
         allowed = {"title", "loop_length_s", "segment_start_s", "hfov_deg", "front_azimuth_deg", "audio", "auto_accept", "layers",
-                   "projection", "vfov_deg", "motion", "save_as"}
+                   "projection", "vfov_deg", "motion", "save_as", "photo_depth"}
         unknown = set(params) - allowed
         if unknown:
             raise ValueError(f"unknown parameters: {', '.join(sorted(unknown))}")
@@ -121,6 +121,9 @@ class Importer:
             raise ValueError("motion must be true or false")
         if params.get("save_as", "d2") not in ("d2", "d0"):
             raise ValueError("save_as must be d2 or d0")
+        # A photo as it is (the user, 2026-10-26; the default) or with its depth estimated (SPEC 5.0).
+        if params.get("photo_depth", "flat") not in ("flat", "estimated"):
+            raise ValueError("photo_depth must be flat or estimated")
         source = {"path": str(path), "name": path.name, "size_bytes": path.stat().st_size,
                   "rights": {"confirmed": True, "author": rights.get("author", ""), "url": rights.get("url", ""),
                              "license": rights["license"], "note": rights.get("note", ""),
@@ -554,6 +557,17 @@ class Importer:
                    "hfov": r["I4"]["hfov_deg"], "hfov_source": r["I4"]["hfov_source"], "layers": int(job["params"].get("layers", self.cfg.layers)),
                    "near": self.cfg.near_m, "far": self.cfg.far_m, "debug_dir": debug}
         segmentation = None
+        if kind == "photo" and job["params"].get("photo_depth", "flat") == "flat" and r["I4"].get("projection") == "perspective":
+            # A photo as it is (the user, 2026-10-26: "画像を入れた時に推定を挟まずにそのまま表示"): no depth, no
+            # provider, no elements; the window mode's far plate (planar_image, D0), levelled as the checks found it.
+            args = ["flat-photo", "--image", job["source"]["path"], "--output", out, "--id", pack_id, "--title", title, "--version", version,
+                    "--screens", self.cfg.screens_path, "--hfov", r["I4"]["hfov_deg"], "--hfov-source", r["I4"]["hfov_source"]]
+            if r["I4"].get("roll_deg"):
+                args += ["--roll-deg", r["I4"]["roll_deg"]]
+            report = self._tool(job, args, work)
+            flat = {"provider": "none", "model": "photo as it is (D0)"}
+            self._write_provenance(job, out, report, None, flat)
+            return {"pack_id": pack_id, "version": version, "report": report, "provider": flat, "elements": None}
         if kind == "photo":
             request["image"] = job["source"]["path"]
             i4 = r["I4"]
@@ -657,7 +671,7 @@ class Importer:
         return self.store.update(job_id, stage_results=stage, result=result, message="elements switched: " + ", ".join(
             f"{k} {'on' if v else 'off'}" for k, v in values.items()))
 
-    def _write_provenance(self, job: dict, pack: Path, report: dict, elements: dict | None = None):
+    def _write_provenance(self, job: dict, pack: Path, report: dict, elements: dict | None = None, depth: dict | None = None):
         """SPEC 15.5, F47: where the material came from and what was made up (T42: fill and extrapolation recorded)."""
         r = job["stage_results"]
         rights = job["source"]["rights"]
@@ -686,8 +700,8 @@ class Importer:
                 "sound_sources": report.get("sound_sources", []),
                 # SPEC 5.9: where every sound came from and on what terms.
                 "sounds": report.get("sounds", []),
-                "depth": {**self.provider.describe(), **{k: report.get("quality", {}).get(k) for k in ("depth_tiles", "depth_tile_disagreement")
-                                                          if k in report.get("quality", {})}},
+                "depth": depth or {**self.provider.describe(), **{k: report.get("quality", {}).get(k) for k in ("depth_tiles", "depth_tile_disagreement")
+                                                                   if k in report.get("quality", {})}},
                 "scale_source": "estimated",
             },
             "generated_pixels": {

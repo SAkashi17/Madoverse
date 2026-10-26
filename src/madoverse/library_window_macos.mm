@@ -1493,10 +1493,24 @@ static BOOL IsImage(NSURL* file) {
     NSStackView* material = Row(@[ thumb, names ]);
     material.spacing = theme::kPanelGap;
     [d addArrangedSubview:material];
-    // The photo's kind and motion (the Studio's params: projection, motion).
+    // The photo's kind and motion (the Studio's params: projection, motion), and whether its depth is
+    // estimated (photo_depth: the user, 2026-10-26, as it is by default).
     __block NSString* projection = nil;
     __block BOOL motion = YES;
+    __block NSString* depth = @"flat";
     if (image) {
+        NSStackView* depthRow = Choice(@[ @"そのまま（遠くの景色として）", @"奥行きを推定して立体に" ], @[ @"flat", @"estimated" ], @"flat", ^(id value) {
+            depth = [value isKindOfClass:NSString.class] ? value : @"flat";
+        });
+        NSStackView* depthBox = [NSStackView stackViewWithViews:@[
+            Body(@"見せ方", theme::kMenuTextSize, 500, nil), depthRow,
+            Body(@"「そのまま」は奥行きを推定せず、写真を窓の遠くに置きます（普通の写真だけ。パノラマは奥行きを推定します）。", theme::kTabTextSize, 400,
+                 theme::textMuted())
+        ]];
+        depthBox.orientation = NSUserInterfaceLayoutOrientationVertical;
+        depthBox.alignment = NSLayoutAttributeLeading;
+        depthBox.spacing = 10;
+        [d addArrangedSubview:depthBox];
         NSStackView* kindRow = Choice(@[ @"自動", @"普通の写真", @"円筒パノラマ", @"360度" ], @[ NSNull.null, @"perspective", @"cylindrical", @"equirectangular" ],
                                       NSNull.null, ^(id value) {
                                           projection = [value isKindOfClass:NSString.class] ? value : nil;
@@ -1508,7 +1522,7 @@ static BOOL IsImage(NSURL* file) {
         [d addArrangedSubview:kind];
         NSStackView* words = [NSStackView stackViewWithViews:@[
             Body(@"動きと音を自動で付ける", theme::kMenuTextSize, 500, nil),
-            Body(@"空・水・植物などを見つけて、雲の流れや水面の揺れ、環境音を割り当てます。", theme::kTabTextSize, 400, theme::textMuted())
+            Body(@"空・水・植物などを見つけて、雲の流れや水面の揺れ、環境音を割り当てます（奥行きを推定する時だけ）。", theme::kTabTextSize, 400, theme::textMuted())
         ]];
         words.orientation = NSUserInterfaceLayoutOrientationVertical;
         words.alignment = NSLayoutAttributeLeading;
@@ -1576,6 +1590,7 @@ static BOOL IsImage(NSURL* file) {
         if (t.length) params[@"title"] = t;
         if (image && projection) params[@"projection"] = projection;
         if (image && !motion) params[@"motion"] = @NO;
+        if (image) params[@"photo_depth"] = depth;
         [weakSelf.pending removeObject:file];
         [weakSelf startImport:file rights:rights params:params];
     });
