@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -29,9 +30,11 @@ int usage() {
                  "         [--markers markers-stereo.json | --screen-markers SCREENS_JSON] [--seconds 3] [--hz 60] [--eye X,Y,Z] [--target X,Y,Z] [--speed X,Y,Z]\n"
                  "         [--clock-offset-ms MS] [--latency-ms MS] [--noise-px PX] [--no-markers-after S] [--silent-after S]\n"
                  "         [--up X,Y,Z] [--orientation-deg 0|90|180|270] [--path FILE] [--token-out FILE] [--received-out FILE] [--seed N]\n"
+                 "         [--bad-markers ID,ID...]\n"
                  "  --screen-markers: the markers the Window draws on these screens (screen_markers.hpp, the default settings)\n"
                  "  --path: lines \"t,ex,ey,ez,tx,ty,tz\" (seconds, eye, target in W), followed piecewise linearly (the game's tests, M15);\n"
-                 "  --up: the top of the phone's screen in W; --orientation-deg: how the phone turns the sensor image on its screen\n";
+                 "  --up: the top of the phone's screen in W; --orientation-deg: how the phone turns the sensor image on its screen;\n"
+                 "  --bad-markers: these markers' corners 7 px off in 70% of their frames (as if half hidden behind the other lid)\n";
     return 2;
 }
 
@@ -155,6 +158,12 @@ int main(int argc, char** argv) {
         const int64_t latency = int64_t(std::stod(o["--latency-ms"]) * 1e6);
         MarkerProjection projection;
         projection.noisePx = std::stod(o["--noise-px"]);
+        std::set<int> bad;
+        if (o.count("--bad-markers")) {
+            std::istringstream ids(o["--bad-markers"]);
+            for (std::string id; std::getline(ids, id, ',');) bad.insert(std::stoi(id));
+        }
+        std::uniform_real_distribution<double> unit(0, 1);
         std::mt19937 rng(unsigned(std::stoul(o["--seed"])));
         const int64_t start = phoneNowNs(), period = int64_t(1e9 / hz);
         int64_t nextPing = start;
@@ -177,6 +186,9 @@ int main(int argc, char** argv) {
             f.orientationDeg = orientation;
             const RigidTransform camera = turned ? phoneCamera(here.eye, here.target, up, orientation) : lookAtCamera(here.eye, here.target);
             if (t < noBefore) f.markers = projectMarkers(layout, f.intrinsics, camera, projection, &rng);
+            for (auto& m : f.markers)
+                if (bad.count(m.id) && unit(rng) < 0.7)
+                    for (auto& c : m.corners) c.x += 7;
             if (phone.send(phoneMarkersJson(f))) ++sent;
             if (phoneNowNs() >= nextPing) {
                 phone.ping();

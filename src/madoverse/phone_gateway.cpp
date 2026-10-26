@@ -449,6 +449,9 @@ std::string phoneCodeText(const std::string& code) {
     static const std::map<std::string, std::string> texts{
         {"phone_lost", "箱のまわりの印をスマートフォンで映してください"},
         {"out_of_range", "箱から少し離して、外から画面を覗いてください"},
+        {"calibrating", "画面の置き方を測っています。両方の画面の角の印が写るように、スマートフォンをゆっくり動かしてください"},
+        {"calibrated", "画面の置き方を合わせました"},
+        {"calibration_failed", "画面の置き方を測れませんでした（両方の画面の印が十分に写りませんでした）。前の置き方のまま続けます"},
         {"unauthorized", "このスマートフォンは登録されていません。画面のQRコードでペアリングしてください"},
         {"pairing_expired", "ペアリングコードの期限が切れました。新しいQRコードを読み取ってください"},
         {"pairing_used", "このペアリングコードは使用済みです。新しいQRコードを読み取ってください"},

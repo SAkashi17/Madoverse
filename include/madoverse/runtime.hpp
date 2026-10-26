@@ -126,6 +126,14 @@ struct RuntimeConfig : ViewpointSettings {
             double seamGapM = 0;    // from an edge beside another screen (the screens' adjacency) to the black square; 0: as any edge (insetM)
             int firstId = 30;      // enabled surface n (configuration order): firstId + 4n + corner (bottom-left, bottom-right, top-right, top-left)
         } screenMarkers;
+        // The placement calibration at every start of the stereo mode (the user's decision, 2026-10-26;
+        // placement_calibration.hpp): the screen markers filmed for a few seconds give each other surface's true
+        // placement and the markers to leave out. It needs the screen markers and two surfaces or more.
+        struct Calibration {
+            bool enabled = true;
+            int minSamples = 150;      // frames with the anchor's and each other surface's pose (5 s at 30 fps)
+            double maxS = 20;          // from the first frame: not ready by then, the last placement stays
+        } calibration;
         bool configured() const { return enabled && !interface.empty(); }
     } phone;
     // Stereo-mode surfaces another Mac draws (remote_surface.hpp; the user's decision, 2026-10-26): the

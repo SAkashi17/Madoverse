@@ -379,6 +379,28 @@ RemoteHostMessage parseRemoteHostMessage(const std::string& raw) {
         out.type = RemoteHostMessage::Type::notice;
         out.noticeCode = text(need(m, "notice", "code"), "notice.code", 64);
         out.noticeText = text(need(m, "notice", "text"), "notice.text", 512);
+    } else if (type == "placement") {
+        onlyKeys(m, "placement", {"v", "type", "revision", "surfaces"});
+        out.type = RemoteHostMessage::Type::placement;
+        out.placement.revision = uint64_t(integer(need(m, "placement", "revision"), "placement.revision", 0, kMaxNs));
+        for (const auto& s : list(need(m, "placement", "surfaces"), "placement.surfaces", 16).items()) {
+            onlyKeys(s, "placement.surfaces[]", {"id", "r", "t"});
+            const auto r = numbers(need(s, "placement.surfaces[]", "r"), "placement.surfaces[].r", 9, -1.0000001, 1.0000001);
+            const auto t = numbers(need(s, "placement.surfaces[]", "t"), "placement.surfaces[].t", 3, -1, 1); // a correction, not a placement
+            portal::Mat4 matrix = portal::Mat4::identity();
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) matrix.m[size_t(col * 4 + row)] = r[size_t(row * 3 + col)];
+                matrix.m[size_t(12 + row)] = t[size_t(row)];
+            }
+            SurfaceCorrection correction;
+            correction.surfaceId = text(need(s, "placement.surfaces[]", "id"), "placement.surfaces[].id", 64);
+            try {
+                correction.correction = RigidTransform::fromMatrix(matrix);
+            } catch (const std::exception& e) {
+                bad("placement.surfaces[]", e.what());
+            }
+            out.placement.surfaces.push_back(correction);
+        }
     } else throw PhoneProtocolError("unknown_type", "unknown message type " + type);
     return out;
 }
@@ -394,6 +416,19 @@ std::string remoteWelcomeJson(const RemoteWelcome& w) {
 std::string remotePongJson(const RemotePong& p) {
     return "{\"v\":1,\"type\":\"pong\",\"seq\":" + std::to_string(p.seq) + ",\"t1\":" + std::to_string(p.t1) + ",\"t2\":" + std::to_string(p.t2) +
            ",\"t3\":" + std::to_string(p.t3) + "}";
+}
+
+std::string remotePlacementJson(const RemotePlacement& p) {
+    std::ostringstream o;
+    o << "{\"v\":1,\"type\":\"placement\",\"revision\":" << p.revision << ",\"surfaces\":[";
+    for (size_t i = 0; i < p.surfaces.size(); ++i) {
+        const RigidTransform& c = p.surfaces[i].correction;
+        o << (i ? "," : "") << "{\"id\":" << quote(p.surfaces[i].surfaceId) << ",\"r\":[";
+        for (size_t k = 0; k < 9; ++k) o << (k ? "," : "") << num(c.r[k]);
+        o << "],\"t\":[" << num(c.t.x) << "," << num(c.t.y) << "," << num(c.t.z) << "]}";
+    }
+    o << "]}";
+    return o.str();
 }
 
 std::string remoteCodeText(const std::string& code) {
@@ -467,10 +502,10 @@ struct Connection {
     std::string deviceId, deviceName, appVersion, surface;
     RemoteHello hello;
     std::deque<int64_t> recent;
-    // The sender: the newest view not yet written.
+    // The sender: the newest view not yet written, and the newest placement (before any view).
     std::mutex viewMutex;
     std::condition_variable viewReady;
-    std::optional<std::string> pendingView;
+    std::optional<std::string> pendingView, pendingPlacement;
     bool send(const std::string& text) {
         std::lock_guard<std::mutex> lock(writeMutex);
         return !closing && ws && ws->send(text, 500);
@@ -517,6 +552,7 @@ struct RemoteSurfaceGateway::Impl {
     PhoneDevices devices;
     PhonePairing pairing;
     RemoteExpected expected;
+    std::optional<RemotePlacement> placement;
     std::shared_ptr<Connection> active;
     std::set<std::shared_ptr<Connection>> open;
     int unauthenticated = 0;
@@ -616,18 +652,22 @@ struct RemoteSurfaceGateway::Impl {
 
     void sender(std::shared_ptr<Connection> c) {
         while (true) {
-            std::string view;
+            std::string text;
+            bool isView = false;
             {
                 std::unique_lock<std::mutex> lock(c->viewMutex);
-                c->viewReady.wait(lock, [&] { return c->closing || c->pendingView; });
+                c->viewReady.wait(lock, [&] { return c->closing || c->pendingView || c->pendingPlacement; });
                 if (c->closing) return;
-                view = std::move(*c->pendingView);
-                c->pendingView.reset();
+                auto& next = c->pendingPlacement ? c->pendingPlacement : c->pendingView;
+                isView = !c->pendingPlacement;
+                text = std::move(*next);
+                next.reset();
             }
-            if (!c->send(view)) {
+            if (!c->send(text)) {
                 c->end("", 1001);
                 return;
             }
+            if (!isView) continue;
             std::lock_guard<std::mutex> lock(mutex);
             ++counters.sent;
         }
@@ -730,6 +770,13 @@ struct RemoteSurfaceGateway::Impl {
         {
             std::lock_guard<std::mutex> lock(c->writeMutex);
             c->welcomed = true;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (placement) {
+                std::lock_guard<std::mutex> view(c->viewMutex);
+                c->pendingPlacement = remotePlacementJson(*placement);
+            }
         }
         std::thread send([this, c] { sender(c); });
         int64_t lastMessage = steadyNs();
@@ -946,6 +993,21 @@ bool RemoteSurfaceGateway::ready(const std::string& surfaceId) const {
     return impl_->active && !impl_->active->closing && impl_->active->surface == surfaceId;
 }
 
+void RemoteSurfaceGateway::setPlacement(const RemotePlacement& placement) {
+    std::shared_ptr<Connection> c;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->placement = placement;
+        c = impl_->active;
+    }
+    if (!c || c->closing) return;
+    {
+        std::lock_guard<std::mutex> lock(c->viewMutex);
+        c->pendingPlacement = remotePlacementJson(placement);
+    }
+    c->viewReady.notify_one();
+}
+
 void RemoteSurfaceGateway::sendView(const RemoteViewSample& view) {
     std::shared_ptr<Connection> c;
     {
@@ -1001,6 +1063,7 @@ struct RemoteClient::Impl {
     mutable std::mutex mutex;
     std::condition_variable viewReady;
     std::optional<RemoteViewSample> view;
+    std::optional<RemotePlacement> placement;
     uint64_t superseded = 0, pingSeq = 0;
     std::map<uint64_t, int64_t> pings; // seq -> t1
     RemoteClock clock;
@@ -1033,6 +1096,7 @@ struct RemoteClient::Impl {
                 pings.erase(it);
             }
         } else if (m.type == RemoteHostMessage::Type::notice) notice = m.noticeCode;
+        else if (m.type == RemoteHostMessage::Type::placement) placement = m.placement;
     }
 
     // The host closed (or the connection ended): answer the close frame and end the connection, so the
@@ -1132,6 +1196,13 @@ std::optional<RemoteViewSample> RemoteClient::takeView(int timeoutMs) {
     if (!p.view) return std::nullopt;
     std::optional<RemoteViewSample> out = std::move(p.view);
     p.view.reset();
+    return out;
+}
+
+std::optional<RemotePlacement> RemoteClient::takePlacement() {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    std::optional<RemotePlacement> out = std::move(impl_->placement);
+    impl_->placement.reset();
     return out;
 }
 

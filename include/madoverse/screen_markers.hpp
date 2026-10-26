@@ -13,6 +13,8 @@
 #include <opencv2/core.hpp>
 
 #include <cstdint>
+#include <map>
+#include <string>
 #include <vector>
 
 namespace madoverse {
@@ -41,6 +43,8 @@ std::vector<ScreenMarkerSpot> screenMarkerSpots(const Screens& screens, const st
 // id firstId + 4n + corner, upright on the surface (its up and right are the surface's). Throws when they
 // do not fit or the ids pass the dictionary.
 std::vector<MarkerPlacement> screenMarkerPlacements(const Screens& screens, const ScreenMarkerSettings& settings);
+// Which surface each screen marker id is drawn on (the same ids as screenMarkerPlacements).
+std::map<int, std::string> screenMarkerSurfaces(const Screens& screens, const ScreenMarkerSettings& settings);
 
 // The printed layout (none when markersPath is empty) and, when enabled, the screen markers: one
 // dictionary (aruco_4x4_50), no id twice. Throws when there are no markers at all.

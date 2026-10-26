@@ -247,6 +247,8 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     require(std::isfinite(sm.seamGapM) && (sm.seamGapM == 0 || (sm.seamGapM >= sm.insetM && sm.seamGapM <= 0.2)),
             "phone.screen_markers.seam_gap_m must be 0 (in the corners) or inset_m .. 0.2");
     require(sm.firstId >= 0 && sm.firstId <= 46, "phone.screen_markers.first_id must be 0..46 (aruco_4x4_50)");
+    require(ph.calibration.minSamples >= 30 && ph.calibration.minSamples <= 2000, "phone.calibration.min_samples must be 30..2000");
+    require(std::isfinite(ph.calibration.maxS) && ph.calibration.maxS >= 5 && ph.calibration.maxS <= 120, "phone.calibration.max_s must be 5..120");
     const auto& rs = c.remoteSurfaces;
     require(rs.interface.size() <= 15 && std::all_of(rs.interface.begin(), rs.interface.end(), [](char ch) {
                 return std::isalnum(static_cast<unsigned char>(ch)) || ch == '.' || ch == '_' || ch == '-';
@@ -417,7 +419,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             const auto ph = root["phone"];
             require(ph.isMap(), "runtime phone must be an object");
             const std::set<std::string> phoneKeys{"enabled", "interface", "port", "pairing_code_ttl_s", "stale_ms", "lost_s", "markers",
-                                                  "pose_inlier_px", "pose_max_rms_px", "screen_markers"};
+                                                  "pose_inlier_px", "pose_max_rms_px", "screen_markers", "calibration"};
             for (const auto& n : ph) require(phoneKeys.count(n.name()) > 0, "unknown runtime key: phone." + n.name());
             if (!ph["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
                 require(ph["enabled"].isInt() && (int(ph["enabled"]) == 0 || int(ph["enabled"]) == 1), "runtime: phone.enabled must be true or false");
@@ -462,6 +464,23 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                     require(std::floor(v) == v, "runtime: integer required for phone.screen_markers.first_id");
                     c.phone.screenMarkers.firstId = static_cast<int>(v);
                 }
+            }
+            if (!ph["calibration"].empty()) {
+                const auto cal = ph["calibration"];
+                require(cal.isMap(), "runtime phone.calibration must be an object");
+                for (const auto& n : cal)
+                    require(n.name() == "enabled" || n.name() == "min_samples" || n.name() == "max_s", "unknown runtime key: phone.calibration." + n.name());
+                if (!cal["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
+                    require(cal["enabled"].isInt() && (int(cal["enabled"]) == 0 || int(cal["enabled"]) == 1),
+                            "runtime: phone.calibration.enabled must be true or false");
+                    c.phone.calibration.enabled = int(cal["enabled"]) == 1;
+                }
+                if (!cal["min_samples"].empty()) {
+                    const double v = number(cal["min_samples"], "phone.calibration.min_samples");
+                    require(std::floor(v) == v, "runtime: integer required for phone.calibration.min_samples");
+                    c.phone.calibration.minSamples = static_cast<int>(v);
+                }
+                if (!cal["max_s"].empty()) c.phone.calibration.maxS = number(cal["max_s"], "phone.calibration.max_s");
             }
         }
         if (!root["remote_surfaces"].empty()) {
@@ -583,7 +602,8 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ", \"pose_max_rms_px\": " << c.phone.poseMaxRmsPx << ", \"screen_markers\": {\"enabled\": " << (c.phone.screenMarkers.enabled ? "true" : "false")
         << ", \"size_m\": " << c.phone.screenMarkers.sizeM << ", \"inset_m\": " << c.phone.screenMarkers.insetM
         << ", \"seam_gap_m\": " << c.phone.screenMarkers.seamGapM
-        << ", \"first_id\": " << c.phone.screenMarkers.firstId << "}}";
+        << ", \"first_id\": " << c.phone.screenMarkers.firstId << "}, \"calibration\": {\"enabled\": " << (c.phone.calibration.enabled ? "true" : "false")
+        << ", \"min_samples\": " << c.phone.calibration.minSamples << ", \"max_s\": " << c.phone.calibration.maxS << "}}";
     out << ",\n  \"remote_surfaces\": {\"enabled\": " << (c.remoteSurfaces.enabled ? "true" : "false") << ", \"interface\": " << q(c.remoteSurfaces.interface)
         << ", \"port\": " << c.remoteSurfaces.port << ", \"budget_ms\": " << c.remoteSurfaces.budgetMs << ", \"pairing_code_ttl_s\": " << c.remoteSurfaces.pairingCodeTtlS
         << ", \"surfaces\": [";

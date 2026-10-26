@@ -12,7 +12,9 @@ the settings, that the phone's port answers no HTTP and never carries the sessio
 permissions, and the stereo rule (surfaces seen from behind are left out). No camera, display, browser
 or LAN listener. A mock phone's results are never a real phone's pass (SPEC 0.5).
 """
+import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -286,6 +288,113 @@ class Phone(unittest.TestCase):
             self.assertIsNotNone(manifest, server.latest()[2] and server.latest()[2]["eye"])
             out, _ = run.communicate(timeout=30)
             self.assertTrue(json.loads(out.strip().splitlines()[-1])["paired"], out)
+        finally:
+            server.stop()
+
+    def test_the_placement_calibration(self):
+        """The placement measured at every start of the stereo mode (the user's decision of 2026-10-26; SPEC 10.7,
+        placement_calibration.hpp): the mock phone films the screen markers of a box whose B and C stand off the
+        screens file (turned 2 and 1.5 degrees, moved a few mm) and whose marker 37 (B's top left, at the seam) is
+        half hidden. The Window guides the phone, finds both placements, leaves 37 out, keeps the result privately
+        and starts from it next time; a request measures again; another screens file does not take it."""
+        runtime = self.runtime(markers="", screen_markers={"enabled": True}, calibration={"min_samples": 60, "max_s": 20})
+        screens_file = self.directory / "screens-stereo.json"
+        nominal = json.loads(screens_file.read_text())
+        keys = ("bottom_left_m", "bottom_right_m", "top_left_m")
+
+        def turned(axis, degrees, pivot, shift):
+            a = math.radians(degrees)
+            c, s = math.cos(a), math.sin(a)
+            x, y, z = axis
+            r = [[c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s],
+                 [y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s],
+                 [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c)]]
+            return lambda p: [sum(r[i][k] * (p[k] - pivot[k]) for k in range(3)) + pivot[i] + shift[i] for i in range(3)]
+
+        moves = {"B": turned((0, 1, 0), 2.0, (0.16, 0.0, -0.16), (0.003, -0.002, 0.004)),
+                 "C": turned((1, 0, 0), -1.5, (0.0, 0.16, -0.16), (-0.002, 0.003, 0.002))}
+        truth = json.loads(json.dumps(nominal))
+        truth["adjacency"] = []  # the seams' gaps are the file's
+        for surface in truth["surfaces"]:
+            if surface["id"] in moves:
+                for k in keys:
+                    surface[k] = moves[surface["id"]](surface[k])
+        true_file = self.directory / "true-screens.json"
+        true_file.write_text(json.dumps(truth))
+        # Around the box's corner (along its diagonal, so that all three screens are in view), for 9 s.
+        path = self.directory / "path.csv"
+        eyes = [(0.45, 0.45, 0.30), (0.38, 0.50, 0.34), (0.52, 0.40, 0.28), (0.42, 0.42, 0.38), (0.50, 0.50, 0.26), (0.40, 0.46, 0.30),
+                (0.48, 0.38, 0.34), (0.44, 0.52, 0.32), (0.54, 0.44, 0.30), (0.40, 0.40, 0.34)]
+        path.write_text("".join(f"{i},{e[0]},{e[1]},{e[2]},{0.02 * math.sin(i)},{0.02 * math.cos(i)},-0.15\n" for i, e in enumerate(eyes)))
+
+        server = self.server(runtime)
+        try:
+            status = server.wait_for(lambda: (lambda s: s if s["experience"]["phone"]["listening"] else None)(server.json("/api/v1/status")), 20)
+            self.assertIsNotNone(status, server.json("/api/v1/status")["experience"]["phone"])
+            p = status["experience"]["phone"]
+            if "tls_unavailable" in p["error"]:
+                self.skipTest("built without OpenSSL: " + p["tls"])  # not_run
+            cal = p["calibration"]
+            self.assertEqual((cal["enabled"], cal["state"], cal["source"], cal["surfaces"], cal["excluded_markers"]), (True, "waiting", "file", [], []), cal)
+            code, _, body = server.request("/api/v1/phone/pairing", "POST")
+            self.assertEqual(code, 200, body)
+            qr = json.loads(json.loads(body)["qr_text"])
+            token_file = self.directory / "token"
+            run = self.mock("--cert-sha256", qr["cert_sha256"], "--pair", qr["code"], "--seconds", "9", "--path", str(path), "--screen-markers",
+                            str(true_file), "--bad-markers", "37", "--noise-px", "0.5", "--token-out", str(token_file), background=True)
+            done = server.wait_for(lambda: (lambda c: c if c["state"] in ("done", "failed") else None)(self.phone(server)["calibration"]), 25)
+            self.assertIsNotNone(done, self.phone(server)["calibration"])
+            self.assertEqual((done["state"], done["source"], done["error"]), ("done", "calibrated", ""), done)
+            self.assertEqual([s["id"] for s in done["surfaces"]], ["B", "C"], done)
+            self.assertEqual(done["excluded_markers"], [37], done["last"]["markers"])
+            self.assertTrue(done["last"]["markers"]["37"]["excluded"] and not done["last"]["markers"]["36"]["excluded"], done["last"]["markers"])
+            # Kept privately (0600 in the 0700 phone directory), for this screens file, with the true corners.
+            kept = self.phone_dir / "placement.json"
+            self.assertEqual((os.stat(self.phone_dir).st_mode & 0o777, os.stat(kept).st_mode & 0o777), (0o700, 0o600))
+            saved = json.loads(kept.read_text())
+            self.assertEqual(saved["screens_sha256"], hashlib.sha256(screens_file.read_bytes()).hexdigest())
+            self.assertEqual(saved["excluded_markers"], [37])
+            worst = 0
+            for correction in saved["surfaces"]:
+                r, t = correction["r"], correction["t"]
+                before = next(x for x in nominal["surfaces"] if x["id"] == correction["id"])
+                after = next(x for x in truth["surfaces"] if x["id"] == correction["id"])
+                for k in keys:
+                    placed = [sum(r[i * 3 + j] * before[k][j] for j in range(3)) + t[i] for i in range(3)]
+                    worst = max(worst, math.dist(placed, after[k]))
+            self.assertLess(worst, 0.002, "every corrected corner within 2 mm of the truth")
+            # The eye on the corrected placement: every screen's markers agree again.
+            time.sleep(0.5)
+            pose = self.phone(server)["pose"]
+            self.assertTrue(pose["ok"] and pose["markers_used"] >= 8 and pose["rms_px"] < 1.0, pose)
+            # A request measures again (the session token like every POST).
+            self.assertEqual(server.request("/api/v1/phone/calibrate", "POST", token=False)[0], 403)
+            self.assertEqual(server.request("/api/v1/phone/calibrate", "POST")[0], 202)
+            self.assertIsNotNone(server.wait_for(lambda: self.phone(server)["calibration"]["state"] in ("waiting", "measuring"), 3))
+            out, _ = run.communicate(timeout=30)
+            notices = json.loads(out.strip().splitlines()[-1])["notices"]
+            self.assertIn("calibrating", notices, out)
+            self.assertIn("calibrated", notices, out)
+        finally:
+            server.stop()
+        # The next start begins from the kept placement, and measures again.
+        server = self.server(runtime)
+        try:
+            cal = server.wait_for(lambda: (lambda c: c if c["state"] == "waiting" else None)(self.phone(server)["calibration"]), 20)
+            self.assertIsNotNone(cal)
+            self.assertEqual((cal["source"], [s["id"] for s in cal["surfaces"]], cal["excluded_markers"]), ("saved", ["B", "C"], [37]), cal)
+            self.assertLess(abs(cal["surfaces"][0]["rotation_deg"] - 2.0), 0.2, cal)
+        finally:
+            server.stop()
+        # Another screens file: the kept placement is not used.
+        nominal["reference_eye_world_m"] = [0.45, 0.40, 0.45]
+        screens_file.write_text(json.dumps(nominal))
+        server = self.server(runtime)
+        try:
+            cal = server.wait_for(lambda: (lambda c: c if c["state"] == "waiting" else None)(self.phone(server)["calibration"]), 20)
+            self.assertIsNotNone(cal)
+            self.assertEqual((cal["source"], cal["excluded_markers"]), ("file", []), cal)
+            self.assertIn("another screens file", cal["note"])
         finally:
             server.stop()
 

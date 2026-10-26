@@ -29,6 +29,9 @@ struct CameraPreview: UIViewRepresentable {
         }
 
         /// Portrait only: the back camera's landscape image turned 90° clockwise (`orientation_deg` 90).
+        /// No video stabilisation here: on the iPhone 17 Pro Max (iOS 26.6.1, 2026-10-26) stabilising the preview's
+        /// connection also cropped and warped the frames the markers are found in (their focal length changed frame
+        /// by frame, 1274 to 1349-1408 px, and markers of one screen disagreed by 6-15 px), so the pose broke.
         func applyRotation() {
             if let connection = previewLayer.connection, connection.isVideoRotationAngleSupported(90) {
                 connection.videoRotationAngle = 90

@@ -106,6 +106,17 @@ std::vector<MarkerPlacement> screenMarkerPlacements(const Screens& screens, cons
     return out;
 }
 
+std::map<int, std::string> screenMarkerSurfaces(const Screens& screens, const ScreenMarkerSettings& settings) {
+    std::map<int, std::string> out;
+    int n = 0;
+    for (const auto& s : screens.layout.surfaces) {
+        if (!s.enabled) continue;
+        for (const ScreenMarkerSpot& spot : screenMarkerSpots(screens, s.id, settings)) out[settings.firstId + 4 * n + spot.corner] = s.id;
+        ++n;
+    }
+    return out;
+}
+
 MarkerLayout markerLayoutWithScreens(const Screens& screens, const std::string& markersPath, const ScreenMarkerSettings& settings) {
     MarkerLayout layout;
     if (!markersPath.empty()) layout = loadMarkerLayout(markersPath);

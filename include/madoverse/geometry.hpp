@@ -87,6 +87,8 @@ struct Screens {
 // enabled surfaces). Validates before returning.
 Screens loadScreens(const std::string& path);
 void validateScreens(const Screens& screens);
+// The distance between an adjacency's two edges as the surfaces' corners put them (what its gap_m must match).
+double measuredGapM(const Screens& screens, const portal::Adjacency& adjacency);
 void saveScreens(const Screens& screens, const std::string& path); // always the screens format, atomic
 const Surface* findSurface(const Screens& screens, const std::string& id);
 

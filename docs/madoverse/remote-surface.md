@@ -203,7 +203,27 @@ macOSは2台の間に「Thunderbolt Bridge」のネットワーク（`bridge0`�
 | B（1440×900） | 0.71 ms | 0.81 ms | 0.99 ms |
 | A＋B | 1.23 ms | 1.70 ms | 2.33 ms |
 
-Airでの測定は **not_run**：2026-10-26はAirが手元になく（このMacは別のネットワーク）、利用者の帰宅後に行う。Airへ写す一式は `local/air-build/bundle/`（約11 MB：実行ファイル、面の設定、浮島のパック、`run-bench.sh`）。
+Airでの測定（2026-10-26の夜、利用者の帰宅後。一式をWi-FiのSSHで `~/madoverse-air/` へ写し、SSHの中で `run-bench.sh`。利用者はAirにログイン中）：
+Intel UHD Graphics 617（OpenGL 4.1 INTEL-22.5.12）、浮島（MacBook Pro＋Air向けに作り直したもの）、画面の印あり、600巡回。
+
+| 面 | p50 | p95 | p99 | 最大 | 16.7 ms超 |
+|---|---|---|---|---|---|
+| B（1440×900） | 6.26 ms | 7.23 ms | 7.64 ms | 14.88 ms | 0 |
+| A＋B | 13.73 ms | 43.18 ms | 46.20 ms | 60.21 ms | 165 |
+
+判定：Airが描くのはBだけなので、60 Hzに余裕がある（目安の p95 約8 ms以内）。予算 `budget_ms` は10 ms前後で足りる見込み（ケーブルの往復時間を測ってから決める）。
+SSHの中でもOpenGLの文脈は作れた。
+
+ケーブル（Thunderbolt、2026-10-26の夜）：つなぐとmacOSが2台に `bridge0` の自動のアドレスを付けた（MacBook Pro・Airとも 169.254.x.x。つなぎ直すと変わることがある）。
+ケーブル越しのSSHのホストの鍵（ED25519 `SHA256:Bf/O4k…`）はWi-Fi越しのものと同じで、同じAir。ping（0.1秒ごとに20回）は平均0.44 ms・最大0.56 ms。
+`scripts/measure-link-rtt.py`（SSHの上で512バイト×60件/s×60秒、3600件、届かなかった0件、`local/link-rtt/thunderbolt-run-1.json`）：
+
+| 経路 | p50 | p95 | p99 | 最大 | 10 ms超 | 100 ms超 |
+|---|---|---|---|---|---|---|
+| Wi-Fi 5 GHz＋`awdl0` 停止（2026-10-24、6.1節） | 7.4 ms | 11.4 ms | 104 ms | 812 ms | — | 1.0% |
+| Thunderboltのケーブル | 1.06 ms | 1.54 ms | 2.90 ms | 52.11 ms | 4件（0.1%） | 0件 |
+
+判定：片道は1 ms弱で、Wi-Fiの尾（1%が100 ms超）はなくなった。Airの描画（Bの p95 7.23 ms）と合わせても予算10 msに入る。以下は2026-10-26の昼の記録。Airへ写す一式は `local/air-build/bundle/`（約11 MB：実行ファイル、面の設定、浮島のパック、`run-bench.sh`）。
 
 帰宅後の手順：
 
@@ -245,3 +265,31 @@ SPEC（1.7、F63、7.1、7.3、10.7、13.7、16.2、18.2 T65〜T67、18.3、19 M
 Airへ写すのは `local/air-build/bundle/`（同じ面の設定と浮島、`madoverse-remote-renderer`・`madoverse-render-bench`、`run-remote.sh`・`run-bench.sh`）。
 
 残ること：Airでの実機（描画の速さ、ケーブルの往復時間、窓での表示、2画面のスキューを時刻コードで）。予算 `budget_ms` はその結果で決める。
+
+### 9.8 ケーブル越しの実機（2026-10-26の夜）
+
+構成：MacBook Pro（ホスト）でWindowを立体視モード・浮島・基準の眼（`--mode fixed --eye 0.4512,0.3582,0.45`、`--present`、`local/stereo-air/runtime-remote.json`：`remote_surfaces` は `bridge0`・`B`・10 ms）。
+Airは一式を `~/madoverse-air/` に置き、SSHから `madoverse-remote-renderer` を起動。ペアリングの文は `POST /api/v1/remote/pairing` で出してSSHでAirへ渡した（コードは画面とログに出さない）。
+
+| 走らせ方 | 結果 |
+|---|---|
+| 窓（全画面）、ペアリングの文で（1回目） | fail：`tls_handshake`。同じ時のAir付属の `openssl s_client`（LibreSSL、TLS 1.3）と、同じ OpenSSL 3.5.9 で組んだ確かめ用の小さなクライアントはつながった。原因は分かっていない（再び起きたら調べる） |
+| `--headless`、新しいペアリングの文で（5秒） | pass：ペアリング、写し334件のうち描いた333・間に合わない1、T_N からの遅れ p50 0.38 ms・p95 2.40 ms（最初の1件 610 ms）、描画 p50 9.03 ms・p95 10.21 ms、時計合わせの往復 0.44 ms |
+| 窓（全画面）、登録済みのトークンで | つながった。ホストの状態（つながって数秒）：表示682・間に合わない7・8.3 ms超の遅れ38、遅れ p50 3.14 ms・p95 12.83 ms（窓ではAirの画面の更新 60 Hz を待つので最大1コマ遅れる）、描画 p95 10.34 ms |
+
+メモ：Airの描画は、ベンチ（Bの p95 7.23 ms）より実際の描く側（p95 約10.3 ms）のほうが重い。予算10 msでは描き終わる前に T_N を過ぎることがあるので、13〜15 msにするのがよい（見え方を確かめてから決める）。
+
+目視（利用者、2026-10-26の夜）：「Airに面Bの浮島が出ている。MacBook Proの面Aとつながって見える」。基準の眼のあたりから見て、2画面の浮島が繋ぎ目でつながって見えることを確かめた（目視の合格。画面間のずれ（スキュー）の測定ではない：時刻コードで測るのは not_run）。
+
+### 9.9 スマホのアプリを入れた（2026-10-26の夜）
+
+同じThunderboltのケーブル（USB-C）で一度だけiPhone 17 Pro MaxをMacBook Proにつなぎ、デベロッパモードをオンにして、`xcodebuild -allowProvisioningUpdates`（無料のチーム、`phone/ios/Config/Local.xcconfig`：git の対象外）で署名して `xcrun devicectl device install app` で入れた。
+開発元を信頼した後に起動。ペアリングと画面の印での位置は [phone-markers.md](phone-markers.md) 9.6節。無料のチームのアプリは7日で切れる（Xcodeから入れ直す）。
+
+### 9.10 置き方の補正を描く側へ（2026-10-26）
+
+立体視モードの置き方の測り直し（SPEC 10.7節、[phone-markers.md](phone-markers.md) 10章）で決めた各面の補正を、ホストは `placement`（`{"v":1,"type":"placement","revision":N,"surfaces":[{"id":"B","r":[9],"t":[3]}]}`）で描く側へ送る。welcomeの直後（補正がなければ空のまま）と、補正が変わるたび。描く側は自分の面の設定のファイル（ホストと同じSHA-256）に当て直して描画器を設定し直す（大きさの変わらない面の描き先はそのまま使う）。補正は回転と1 m以内の並進だけを受け付ける。描く側の報告（`--report`）に受け取った回数 `placements` を足した。描く側のファイルは書き換えないので、Airで面の設定を写し直す必要はない。
+
+試験：`madoverse-remote-test`（伝言の往復、回転でないもの・1 mを超えるものの拒否、つながっている描く側へすぐ届くこと、次のwelcomeの後にも届くこと）、`madoverse_remote_check.py`（保存した置き方で起動したホストから、本物の描く側が1回受け取る）。
+
+メモ（2026-10-26）：`madoverse_remote_check.py` の「headlessの T_N からの遅れ p95 5 ms未満」は、この時のこのMacでは6.3〜6.8 msで落ちる。変更前（HEAD a55d223）を別の作業ツリーで組んでも同じ6.6 msだったので、今回の変更ではなく、このMacの今の状態によるもの（p50 4.7 ms。以前は p95 2.4 ms）。

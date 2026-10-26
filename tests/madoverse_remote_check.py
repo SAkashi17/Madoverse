@@ -11,7 +11,9 @@ status, the token on the second run, a changed pack refused, the remote port ans
 session token, the devices and revocation, and the listener closing in the window mode. No camera, display,
 browser or LAN listener. A remote on the same Mac is never a hardware pass of the remote surface (SPEC 0.5).
 """
+import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -102,12 +104,22 @@ class RemoteSurface(unittest.TestCase):
         return run.returncode, (json.loads(lines[-1]) if lines else {}), run.stderr
 
     def test_another_mac_draws_b(self):
+        # A placement kept from an earlier calibration of these screens (B turned 0.5 degree; SPEC 10.7): the host
+        # draws with it and sends it to the remote after the welcome.
+        self.phone_dir.mkdir(mode=0o700)
+        a = math.radians(0.5)
+        (self.phone_dir / "placement.json").write_text(json.dumps({
+            "schema_version": 1, "screens_sha256": hashlib.sha256(self.screens.read_bytes()).hexdigest(), "calibrated_unix_s": 0,
+            "surfaces": [{"id": "B", "r": [math.cos(a), 0, math.sin(a), 0, 1, 0, -math.sin(a), 0, math.cos(a)], "t": [0.001, 0, 0], "samples": 150}],
+            "excluded_markers": []}))
         server = self.server()
         status = server.wait_for(lambda: (lambda r: r if r and r["listening"] else None)(self.remote_status(server)), 30)
         self.assertIsNotNone(status, server.json("/api/v1/status")["experience"])
         self.assertEqual((status["address"], status["port"], status["transport"], status["surfaces"], status["budget_ms"]),
                          ("127.0.0.1", self.remote_port, "tls", ["B"], 15))
         self.assertEqual(server.json("/api/v1/status")["experience"]["mode"], "stereo")
+        calibration = server.json("/api/v1/status")["experience"]["phone"]["calibration"]
+        self.assertEqual((calibration["source"], [s["id"] for s in calibration["surfaces"]], calibration["state"]), ("saved", ["B"], "off"), calibration)
         # Pairing through the loopback API only, with the session token (SPEC 7.2).
         self.assertEqual(server.request("/api/v1/remote/pairing", "POST", token=False)[0], 403)
         code, _, body = server.request("/api/v1/remote/pairing", "POST")
@@ -127,6 +139,7 @@ class RemoteSurface(unittest.TestCase):
         self.assertGreater(report["drawn"], 30, report)
         self.assertLess(report["missed"], max(3, report["views"] // 10), report)
         self.assertEqual(report["wrong_pack"], 0)
+        self.assertEqual(report["placements"], 1, "the kept placement, once after the welcome")
         self.assertLess(report["late_ms"]["p95"], 5, "headless: shown at T_N on this Mac's clock")
         self.assertGreaterEqual(report["clock"]["exchanges"], 3)
         self.assertLess(abs(report["clock"]["offset_ms"]), 2, "the same machine's clock")

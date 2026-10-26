@@ -18,6 +18,7 @@
 // loopback API or its session token and carries no pictures.
 #include "madoverse/frame.hpp"
 #include "madoverse/phone_gateway.hpp"
+#include "madoverse/placement_calibration.hpp"
 
 #include <array>
 #include <cstdint>
@@ -105,7 +106,7 @@ std::string remoteHelloJson(const RemoteHello& hello);
 std::string remotePingJson(const RemotePing& ping);
 std::string remotePresentedJson(const RemotePresented& presented);
 
-// host -> remote: welcome, pong, view, notice.
+// host -> remote: welcome, pong, view, notice, placement.
 struct RemoteWelcome {
     std::string deviceId, deviceToken; // the token only right after pairing
     std::string surface;
@@ -115,17 +116,26 @@ struct RemotePong {
     uint64_t seq = 0;
     int64_t t1 = 0, t2 = 0, t3 = 0;
 };
+// The stereo mode's placement calibration (placement_calibration.hpp, SPEC 10.7): each corrected surface's
+// correction, which the remote applies to its own copy of the screens (applyPlacement). Sent after the welcome
+// and whenever it changes; revision counts the host's placements. No corrections: the screens file as it is.
+struct RemotePlacement {
+    uint64_t revision = 0;
+    std::vector<SurfaceCorrection> surfaces; // surfaceId and correction
+};
 struct RemoteHostMessage {
-    enum class Type { welcome, pong, view, notice };
+    enum class Type { welcome, pong, view, notice, placement };
     Type type = Type::view;
     RemoteWelcome welcome;
     RemotePong pong;
     RemoteViewSample view;
     std::string noticeCode, noticeText;
+    RemotePlacement placement;
 };
 RemoteHostMessage parseRemoteHostMessage(const std::string& text);
 std::string remoteWelcomeJson(const RemoteWelcome& welcome);
 std::string remotePongJson(const RemotePong& pong);
+std::string remotePlacementJson(const RemotePlacement& placement);
 std::string remoteNoticeJson(const std::string& code);
 std::string remoteCodeText(const std::string& code); // the Japanese text of a notice code
 
@@ -209,6 +219,8 @@ public:
     bool ready(const std::string& surfaceId) const;
     // Hands the view to the connection's sender (the newest replaces one not yet sent: superseded).
     void sendView(const RemoteViewSample& view);
+    // The surfaces' placement for every remote: sent now to a welcomed one and after each later welcome.
+    void setPlacement(const RemotePlacement& placement);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -235,6 +247,8 @@ public:
     void start();
     // The newest view not yet taken (older ones were superseded), waiting up to timeoutMs.
     std::optional<RemoteViewSample> takeView(int timeoutMs);
+    // The newest placement not yet taken.
+    std::optional<RemotePlacement> takePlacement();
     bool sendPresented(const RemotePresented& presented);
     bool closed() const;
     int closeCode() const;

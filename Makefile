@@ -170,7 +170,7 @@ MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp
 	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp \
 	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
 	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp src/madoverse/thumbnails.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) \
-	$(MADOVERSE_PHONE_SRC) src/madoverse/remote_surface.cpp
+	$(MADOVERSE_PHONE_SRC) src/madoverse/remote_surface.cpp src/madoverse/placement_calibration.cpp
 ifeq ($(UNAME_S),Darwin)
 MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o build/library_window_macos.o build/library_depth_macos.o build/library_globe_macos.o \
 	src/madoverse/app_strip.cpp src/madoverse/globe.cpp
@@ -216,6 +216,9 @@ build/madoverse-marker-pose-test: tests/madoverse_marker_pose_test.cpp src/madov
 # OpenCV's, the placements, the drawn picture through the detector and the pose from a synthetic photograph.
 build/madoverse-screen-markers-test: tests/madoverse_screen_markers_test.cpp src/madoverse/screen_markers.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_screen_markers_test.cpp src/madoverse/screen_markers.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+# The stereo mode's placement calibration (placement_calibration.hpp): a synthetic phone, a misplaced surface and the seam's hidden markers.
+build/madoverse-calibration-test: tests/madoverse_calibration_test.cpp src/madoverse/placement_calibration.cpp src/madoverse/screen_markers.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_calibration_test.cpp src/madoverse/placement_calibration.cpp src/madoverse/screen_markers.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 # Printable markers (ArUco: objdetect in OpenCV 4.7+, opencv_contrib's aruco in Ubuntu's 4.6).
 build/madoverse-make-markers: src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -273,7 +276,7 @@ MADOVERSE_RENDER_BENCH_SRC = src/madoverse/render_bench_main.cpp src/madoverse/r
 	src/madoverse/motion.cpp src/madoverse/sound.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/glass_drops.cpp $(MADOVERSE_GEOMETRY_SRC)
 # Another Mac's surface (remote_surface.hpp): the messages, the clock, T65 with the island of madoverse-make-island,
 # and the listener with a remote on the loopback interface (the plain test transport).
-MADOVERSE_REMOTE_TEST_SRC = tests/madoverse_remote_test.cpp src/madoverse/remote_surface.cpp src/madoverse/phone_gateway.cpp src/madoverse/phone_eye.cpp \
+MADOVERSE_REMOTE_TEST_SRC = tests/madoverse_remote_test.cpp src/madoverse/remote_surface.cpp src/madoverse/phone_gateway.cpp src/madoverse/phone_eye.cpp src/madoverse/placement_calibration.cpp \
 	$(filter-out src/madoverse/render_bench_main.cpp,$(MADOVERSE_RENDER_BENCH_SRC)) src/madoverse/video.cpp src/madoverse/media_time.cpp
 build/madoverse-remote-test: $(MADOVERSE_REMOTE_TEST_SRC) $(MADOVERSE_HEADERS) src/madoverse/scene_gl.hpp build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_REMOTE_TEST_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
@@ -282,7 +285,7 @@ build/madoverse-render-bench: $(MADOVERSE_RENDER_BENCH_SRC) $(MADOVERSE_HEADERS)
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) -DMADOVERSE_NO_FFMPEG $(MADOVERSE_RENDER_BENCH_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 # madoverse-remote-renderer: the program the other Mac runs (remote_surface.hpp); built here too for the tests.
 MADOVERSE_RENDER_CORE_SRC = $(filter-out src/madoverse/render_bench_main.cpp,$(MADOVERSE_RENDER_BENCH_SRC))
-MADOVERSE_REMOTE_SRC = src/madoverse/remote_surface.cpp src/madoverse/phone_gateway.cpp src/madoverse/phone_eye.cpp
+MADOVERSE_REMOTE_SRC = src/madoverse/remote_surface.cpp src/madoverse/phone_gateway.cpp src/madoverse/phone_eye.cpp src/madoverse/placement_calibration.cpp
 MADOVERSE_REMOTE_RENDERER_SRC = src/madoverse/remote_renderer_main.cpp $(MADOVERSE_REMOTE_SRC) $(MADOVERSE_RENDER_CORE_SRC)
 build/remote_present_macos.o: src/madoverse/remote_present_macos.mm include/madoverse/remote_present.hpp include/madoverse/raster.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/remote_present_macos.mm -o $@
@@ -361,13 +364,14 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test build/madoverse-globe-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-screen-markers-test build/madoverse-remote-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test build/madoverse-globe-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-screen-markers-test build/madoverse-calibration-test build/madoverse-remote-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
 	build/madoverse-display-test build/madoverse-display-timing
 	./build/madoverse-geometry-test
 	./build/madoverse-display-test
 	./build/madoverse-tracking-test
 	./build/madoverse-marker-pose-test
 	./build/madoverse-screen-markers-test
+	./build/madoverse-calibration-test
 	$(GL_TEST_ENV) ./build/madoverse-remote-test
 	./build/madoverse-phone-test
 	./build/madoverse-frameset-test

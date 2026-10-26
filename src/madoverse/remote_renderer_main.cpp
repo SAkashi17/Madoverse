@@ -127,8 +127,10 @@ struct Options {
 int runRenderer(const Options& o, RemotePresenter* presenter) {
     const std::string surfaceId = o.get("--surface");
     // Every surface as on the host (the screen markers' ids and the seams follow the enabled surfaces); only
-    // this one is drawn.
-    const Screens screens = loadScreens(o.get("--screens"));
+    // this one is drawn. The host's placement calibration corrects the file's placement (RemotePlacement).
+    const Screens fileScreens = loadScreens(o.get("--screens"));
+    Screens screens = fileScreens;
+    uint64_t generation = 1, placements = 0;
     const Surface* surface = findSurface(screens, surfaceId);
     if (!surface || !surface->enabled) throw std::runtime_error("the screens have no enabled surface " + surfaceId);
     const PackManifest pack = loadPackManifest(o.get("--pack"));
@@ -195,6 +197,11 @@ int runRenderer(const Options& o, RemotePresenter* presenter) {
     uint64_t views = 0, drawn = 0, missed = 0, wrongPack = 0, unsynced = 0;
     std::vector<double> late, renderMs;
     while (!gStop && nowNs() < until && !client.closed() && !(presenter && presenter->stopRequested())) {
+        if (const auto placement = client.takePlacement()) {
+            screens = applyPlacement(fileScreens, placement->surfaces);
+            renderer.configure(screens, ++generation);
+            ++placements;
+        }
         const auto view = client.takeView(100);
         if (!view) continue;
         ++views;
@@ -214,7 +221,7 @@ int runRenderer(const Options& o, RemotePresenter* presenter) {
             continue;
         }
         const int64_t start = nowNs();
-        renderer.submit(remoteViewFamily(*view, screens, 1));
+        renderer.submit(remoteViewFamily(*view, screens, generation));
         glFinish();
         presented.renderMs = double(nowNs() - start) * 1e-6;
         renderer.poll(false);
@@ -234,7 +241,7 @@ int runRenderer(const Options& o, RemotePresenter* presenter) {
     client.close();
     report << "{\"connected\":true,\"welcome\":true,\"device_id\":\"" << welcome->deviceId << "\",\"paired\":" << (welcome->deviceToken.empty() ? "false" : "true")
            << ",\"budget_ms\":" << welcome->budgetMs << ",\"renderer\":\"" << renderer.glRenderer() << "\",\"views\":" << views << ",\"drawn\":" << drawn
-           << ",\"missed\":" << missed << ",\"superseded\":" << superseded << ",\"wrong_pack\":" << wrongPack << ",\"unsynced\":" << unsynced
+           << ",\"missed\":" << missed << ",\"superseded\":" << superseded << ",\"placements\":" << placements << ",\"wrong_pack\":" << wrongPack << ",\"unsynced\":" << unsynced
            << ",\"late_ms\":{\"p50\":" << percentile(late, 0.5) << ",\"p95\":" << percentile(late, 0.95) << ",\"max\":" << percentile(late, 1.0)
            << "},\"render_ms\":{\"p50\":" << percentile(renderMs, 0.5) << ",\"p95\":" << percentile(renderMs, 0.95) << "},\"clock\":{\"offset_ms\":"
            << double(clock.offsetNs()) * 1e-6 << ",\"rtt_ms\":" << double(clock.rttNs()) * 1e-6 << ",\"exchanges\":" << clock.exchanges()

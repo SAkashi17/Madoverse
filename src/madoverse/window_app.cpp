@@ -10,6 +10,7 @@
 #include "madoverse/phone_eye.hpp"
 #include "madoverse/phone_gateway.hpp"
 #include "madoverse/phone_tls.hpp"
+#include "madoverse/placement_calibration.hpp"
 #include "madoverse/trick_judge.hpp"
 #include "madoverse/trick_pack.hpp"
 #include "madoverse/playback.hpp"
@@ -46,9 +47,11 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdlib>
+#include <ctime>
 #include <deque>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -444,7 +447,26 @@ struct WindowApp::Impl {
     std::vector<PhoneEvent> phoneEvents;
     uint64_t phoneEventsDropped = 0;
     std::unique_ptr<PhoneLog> phoneLog;
-    std::string phoneNotice;                            // the notice the phone and the screens were last given
+    std::string phoneNotice;                            // the notice (code and text) of the last cycle
+    std::string phoneNoticeSent = "none\n";             // the one the connected phone was last given
+    // ---- the stereo mode's placement calibration (placement_calibration.hpp, SPEC 10.7; 2026-10-26) ------
+    // The stereo screens as their file says (baseScreens) and the placement in use: the file's, the one kept
+    // from the last calibration of the same screens file (placement.json in the phone directory) or this
+    // session's. At every start of the stereo mode the phone's frames feed a new calibration (render thread);
+    // it is solved on a worker and applied at a cycle boundary. All on the render thread but the request flag.
+    Screens baseScreens;
+    std::string placementSource = "file";               // file | saved | calibrated
+    std::string placementNote;                          // why a kept placement was not used
+    std::vector<SurfaceCorrection> placementCorrections;
+    std::vector<int> placementExcluded;                 // markers the eye leaves out
+    uint64_t placementRevision = 0, placementJob = 0, remotePlacementRevision = 0;
+    std::shared_ptr<PlacementCalibrator> placementCalibrator; // measuring; null otherwise
+    std::future<std::pair<uint64_t, PlacementResult>> placementSolving;
+    std::string placementState = "off";                 // off | waiting | measuring | solving | done | failed
+    std::string placementError, placementResultText;
+    std::optional<PlacementResult> placementLast;
+    int64_t placementFirstFrameNs = 0, placementShownUntilNs = 0;
+    std::atomic<bool> placementRequested{false};        // POST /api/v1/phone/calibrate
     // ---- the stereo mode's surfaces another Mac draws (remote_surface.hpp, 2026-10-26) -------------------
     // The listener (opened by the render thread, used by the HTTP threads under remoteMutex) and the present
     // time of this cycle when a remote surface takes part (render thread).
@@ -571,7 +593,11 @@ struct WindowApp::Impl {
         }
         activeProfile = experienceMode;
         screensPathNow = screensPathFor(experienceMode);
-        screens = loadScreens(screensPathNow);
+        {
+            Placed placed = placedScreens(loadScreens(screensPathNow), screensPathNow, experienceMode);
+            screens = placed.screens;
+            adoptPlacement(std::move(placed));
+        }
         manualVolume = screens.hasObservationVolume
                            ? screens.observationVolume
                            : EyeBox{screens.layout.referenceEye - Vec3{0.2, 0.15, 0.3}, screens.layout.referenceEye + Vec3{0.2, 0.15, 0.3}};
@@ -805,7 +831,14 @@ struct WindowApp::Impl {
         phoneEyeError.clear();
         if (experienceMode != "stereo") return;
         try {
-            phoneEye = std::make_unique<PhoneEye>(screens, markerLayoutWithScreens(screens, markersPath(), runtime.phone.screenMarkers), phoneEyeConfig());
+            MarkerLayout layout = markerLayoutWithScreens(screens, markersPath(), runtime.phone.screenMarkers);
+            // The markers the placement calibration found disagreeing stay out of the eye (SPEC 10.7).
+            layout.markers.erase(std::remove_if(layout.markers.begin(), layout.markers.end(),
+                                                [&](const MarkerPlacement& m) {
+                                                    return std::find(placementExcluded.begin(), placementExcluded.end(), m.id) != placementExcluded.end();
+                                                }),
+                                 layout.markers.end());
+            phoneEye = std::make_unique<PhoneEye>(screens, layout, phoneEyeConfig());
         } catch (const std::exception& e) {
             phoneEyeError = e.what();
             return;
@@ -874,7 +907,8 @@ struct WindowApp::Impl {
             c.transport = "tls";
             c.fingerprint = phoneIdentity->fingerprint;
             c.dictionary = phoneEye->layout().dictionary;
-            for (const auto& m : phoneEye->layout().markers) c.markerIds.push_back(m.id);
+            // Every marker, the left-out ones too: the next calibration checks them again.
+            for (const auto& m : markerLayoutWithScreens(screens, markersPath(), runtime.phone.screenMarkers).markers) c.markerIds.push_back(m.id);
             g = std::make_shared<PhoneGateway>(c, phoneTls->factory(5000), [this](PhoneEvent e) { pushPhoneEvent(std::move(e)); });
             g->start(); // where it listens is in the status (experience.phone)
         } catch (const std::exception& e) {
@@ -911,6 +945,8 @@ struct WindowApp::Impl {
         }
         if (running) {
             running->setExpected(expected);
+            if (remotePlacementRevision != placementRevision) running->setPlacement(remotePlacement());
+            remotePlacementRevision = placementRevision;
             return;
         }
         std::shared_ptr<RemoteSurfaceGateway> g;
@@ -931,6 +967,8 @@ struct WindowApp::Impl {
             c.budgetMs = runtime.remoteSurfaces.budgetMs;
             g = std::make_shared<RemoteSurfaceGateway>(c, phoneTls->factory(5000));
             g->setExpected(expected);
+            g->setPlacement(remotePlacement()); // after every welcome
+            remotePlacementRevision = placementRevision;
             g->start(); // where it listens is in the status (experience.remote_surfaces)
         } catch (const std::exception& e) {
             error = e.what();
@@ -1023,6 +1061,221 @@ struct WindowApp::Impl {
         if (g) g->stop();
     }
 
+    // ---- the stereo mode's placement calibration (placement_calibration.hpp, SPEC 10.7) ----------------
+    std::string placementPath() const { return (std::filesystem::path(phoneDirectory()) / "placement.json").string(); }
+
+    // A mode's screens with the placement kept from the stereo mode's last calibration of the same screens file
+    // (its SHA-256); any other mode, no kept placement or another file's: as the file says.
+    struct Placed {
+        Screens screens, base;
+        std::string source = "file", note;
+        std::vector<SurfaceCorrection> corrections;
+        std::vector<int> excluded;
+    };
+    Placed placedScreens(const Screens& base, const std::string& screensPath, const std::string& mode) const {
+        Placed p;
+        p.screens = p.base = base;
+        if (mode != "stereo" || !runtime.phone.calibration.enabled) return p;
+        try {
+            const auto saved = loadPlacement(placementPath());
+            if (!saved) return p;
+            if (saved->screensSha256 != sha256File(screensPath)) {
+                p.note = "the kept placement is for another screens file";
+                return p;
+            }
+            for (const auto& c : saved->surfaces) {
+                const Surface* s = findSurface(base, c.surfaceId);
+                if (!s || !s->enabled) {
+                    p.note = "the kept placement names a surface these screens do not enable: " + c.surfaceId;
+                    return p;
+                }
+            }
+            Screens placed = applyPlacement(base, saved->surfaces);
+            validateScreens(placed);
+            p.screens = std::move(placed);
+            p.source = "saved";
+            p.corrections = saved->surfaces;
+            p.excluded = saved->excludedMarkers;
+        } catch (const std::exception& e) {
+            p.note = std::string("the kept placement is unreadable: ") + e.what();
+        }
+        return p;
+    }
+    // After the screens were applied (a start, a mode switch, a reload).
+    void adoptPlacement(Placed p) {
+        baseScreens = std::move(p.base);
+        placementSource = std::move(p.source);
+        placementNote = std::move(p.note);
+        placementCorrections = std::move(p.corrections);
+        placementExcluded = std::move(p.excluded);
+        ++placementRevision;
+    }
+
+    // A new calibration from the screens file's placement (every start of the stereo mode, a reload, a request):
+    // the phone's next frames feed it while the eye keeps the placement in use. It needs the phone as the eye,
+    // the screen markers and two surfaces or more.
+    void startPlacementCalibration() {
+        placementCalibrator.reset();
+        placementFirstFrameNs = 0;
+        placementError.clear();
+        ++placementJob; // a solve still running belongs to an older calibration: its result is dropped
+        if (experienceMode != "stereo" || !phoneInput() || !phoneEye || !runtime.phone.calibration.enabled || !runtime.phone.screenMarkers.enabled ||
+            enabledSurfaces(baseScreens) < 2) {
+            placementState = "off";
+            return;
+        }
+        PlacementCalibrationConfig config;
+        config.minSamples = runtime.phone.calibration.minSamples;
+        try {
+            placementCalibrator = std::make_shared<PlacementCalibrator>(baseScreens, markerLayoutWithScreens(baseScreens, "", runtime.phone.screenMarkers),
+                                                                        runtime.phone.screenMarkers, config);
+            placementState = "waiting";
+        } catch (const std::exception& e) {
+            placementState = "failed";
+            placementError = e.what();
+        }
+    }
+
+    // At a cycle boundary: a requested calibration starts; one with enough samples (or max_s after its first
+    // frame) is solved on a worker; a solved one is applied.
+    void advancePlacement(int64_t now) {
+        if (placementRequested.exchange(false)) startPlacementCalibration();
+        if (placementSolving.valid() && placementSolving.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            std::pair<uint64_t, PlacementResult> solved{placementJob, {}};
+            try {
+                solved = placementSolving.get();
+            } catch (const std::exception& e) {
+                solved.second.reason = std::string("solve: ") + e.what();
+            }
+            if (solved.first == placementJob) finishPlacement(solved.second, now);
+        }
+        if (!placementCalibrator || placementState == "solving" || placementSolving.valid()) return;
+        const bool timeUp = placementFirstFrameNs && now - placementFirstFrameNs > int64_t(runtime.phone.calibration.maxS * 1e9);
+        if (!placementCalibrator->ready() && !timeUp) return;
+        placementState = "solving";
+        placementSolving = std::async(std::launch::async, [c = placementCalibrator, job = placementJob] { return std::make_pair(job, c->solve()); });
+    }
+
+    // The solved placement: the screens corrected, the eye made again without the markers left out, another
+    // Mac told, and the result kept for the next start (placement.json). Not solved: the placement stays.
+    void finishPlacement(const PlacementResult& r, int64_t now) {
+        placementLast = r;
+        placementCalibrator.reset();
+        placementShownUntilNs = now + 4'000'000'000;
+        auto fail = [&](const std::string& why) {
+            placementState = "failed";
+            placementError = why;
+            placementResultText = phoneCodeText("calibration_failed");
+            notify(placementResultText);
+        };
+        if (!r.ok) return fail(r.reason);
+        try {
+            Screens placed = applyPlacement(baseScreens, r.surfaces);
+            validateScreens(placed); // as a screens file would be (the reference eye still sees every required surface)
+            applyScreens(std::move(placed));
+        } catch (const std::exception& e) {
+            return fail(e.what());
+        }
+        placementSource = "calibrated";
+        placementNote.clear();
+        placementCorrections = r.surfaces;
+        placementExcluded = r.excludedMarkers;
+        ++placementRevision;
+        makeProvider(); // the eye on the new placement (and the phone, still connected, stays so)
+        updateRemote(); // the placement to another Mac
+        {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            debugStereoState.markers.clear();
+        }
+        try {
+            SavedPlacement saved;
+            saved.screensSha256 = sha256File(screensPathNow);
+            saved.surfaces = r.surfaces;
+            saved.excludedMarkers = r.excludedMarkers;
+            saved.calibratedUnixS = int64_t(std::time(nullptr));
+            savePlacement(placementPath(), saved);
+        } catch (const std::exception& e) {
+            placementError = std::string("not kept: ") + e.what();
+        }
+        placementState = "done";
+        std::ostringstream text;
+        text << phoneCodeText("calibrated") << "（";
+        for (size_t i = 0; i < r.surfaces.size(); ++i)
+            text << (i ? "、" : "") << r.surfaces[i].surfaceId << " " << std::fixed << std::setprecision(1) << r.surfaces[i].rotationDeg << "°・"
+                 << std::setprecision(0) << r.surfaces[i].translationMm << " mm";
+        if (!r.excludedMarkers.empty()) {
+            text << "。使わない印：";
+            for (size_t i = 0; i < r.excludedMarkers.size(); ++i) text << (i ? "、" : "") << r.excludedMarkers[i];
+        }
+        text << "）";
+        placementResultText = text.str();
+        notify(placementResultText);
+    }
+
+    // While measuring the phone is guided (with the progress, in steps of 10%), then told the result for 4 s.
+    void placementNotice(int64_t now, std::string& notice, std::string& text) const {
+        if (placementState == "waiting" || placementState == "measuring") {
+            const int percent = placementCalibrator ? int(placementCalibrator->progress() * 10) * 10 : 0;
+            notice = "calibrating";
+            text = phoneCodeText("calibrating") + "（" + std::to_string(percent) + "%）";
+        } else if (placementState == "solving") {
+            notice = "calibrating";
+            text = "画面の置き方を計算しています";
+        } else if (now < placementShownUntilNs && (placementState == "done" || placementState == "failed")) {
+            notice = placementState == "done" ? "calibrated" : "calibration_failed";
+            text = placementResultText;
+        }
+    }
+
+    RemotePlacement remotePlacement() const {
+        RemotePlacement p;
+        p.revision = placementRevision;
+        p.surfaces = placementCorrections;
+        return p;
+    }
+
+    // experience.phone.calibration: what is being measured, the placement in use and the last result.
+    std::string placementStatusJson() const {
+        std::ostringstream o;
+        o << std::setprecision(6) << "{\"enabled\":" << (runtime.phone.calibration.enabled ? "true" : "false") << ",\"state\":" << jsonQuote(placementState)
+          << ",\"progress\":" << (placementCalibrator ? placementCalibrator->progress() : placementState == "done" ? 1.0 : 0.0) << ",\"samples\":{";
+        if (placementCalibrator) {
+            bool first = true;
+            for (const auto& [id, n] : placementCalibrator->samples()) {
+                o << (first ? "" : ",") << jsonQuote(id) << ':' << n;
+                first = false;
+            }
+        }
+        o << "},\"source\":" << jsonQuote(placementSource) << ",\"revision\":" << placementRevision << ",\"note\":" << jsonQuote(placementNote)
+          << ",\"error\":" << jsonQuote(placementError) << ",\"surfaces\":[";
+        for (size_t i = 0; i < placementCorrections.size(); ++i) {
+            const SurfaceCorrection& c = placementCorrections[i];
+            o << (i ? "," : "") << "{\"id\":" << jsonQuote(c.surfaceId) << ",\"rotation_deg\":" << rotationDifferenceDeg(c.correction, RigidTransform{})
+              << ",\"translation_mm\":" << portal::length(c.correction.t) * 1000 << '}';
+        }
+        o << "],\"excluded_markers\":[";
+        for (size_t i = 0; i < placementExcluded.size(); ++i) o << (i ? "," : "") << placementExcluded[i];
+        o << "],\"last\":";
+        if (!placementLast) o << "null";
+        else {
+            const PlacementResult& r = *placementLast;
+            o << "{\"ok\":" << (r.ok ? "true" : "false") << ",\"reason\":" << jsonQuote(r.reason) << ",\"frames\":" << r.frames << ",\"surfaces\":[";
+            for (size_t i = 0; i < r.surfaces.size(); ++i)
+                o << (i ? "," : "") << "{\"id\":" << jsonQuote(r.surfaces[i].surfaceId) << ",\"samples\":" << r.surfaces[i].samples << ",\"spread_deg\":"
+                  << r.surfaces[i].spreadDeg << ",\"spread_mm\":" << r.surfaces[i].spreadMm << '}';
+            o << "],\"markers\":{";
+            bool first = true;
+            for (const auto& [id, m] : r.markers) {
+                o << (first ? "" : ",") << '"' << id << "\":{\"seen\":" << m.seen << ",\"disagreed\":" << m.disagreed << ",\"median_px\":" << m.medianResidualPx
+                  << ",\"excluded\":" << (m.excluded ? "true" : "false") << '}';
+                first = false;
+            }
+            o << "}}";
+        }
+        o << '}';
+        return o.str();
+    }
+
     // The phone's eye for this cycle: the events delivered since the last one, in capture order (SPEC
     // 10.7), then the eye; the phone hears how its pose is doing and the notices (lost, out of range).
     RenderEye phoneFrame(int64_t now) {
@@ -1036,6 +1289,13 @@ struct WindowApp::Impl {
             phoneLog = std::make_unique<PhoneLog>((std::filesystem::path(options.recordDir) / "phone.jsonl").string());
         if (phoneEye)
             for (const auto& e : events) {
+                if (placementCalibrator && placementState != "solving" && e.kind == PhoneEvent::Kind::markers) {
+                    placementCalibrator->add(e.frame.markers, e.frame.intrinsics);
+                    if (!placementFirstFrameNs) {
+                        placementFirstFrameNs = now;
+                        placementState = "measuring";
+                    }
+                }
                 phoneEye->apply(e);
                 if (phoneLog) phoneLog->event(e, phoneEye->status());
                 if (e.kind == PhoneEvent::Kind::markers && debugView.load()) { // the processing view: the last markers seen
@@ -1066,12 +1326,17 @@ struct WindowApp::Impl {
             g = phoneGateway;
         }
         const PhoneEyeStatus& st = phoneEye->status();
-        const std::string notice = st.state == "phone_lost" ? "phone_lost" : st.state == "outside_eyebox" ? "out_of_range" : "none";
-        if (notice != phoneNotice) {
-            if (notice == "phone_lost") notify(phoneCodeText("phone_lost")); // on the three screens too (SPEC 10.7)
-            if (g && st.connected) g->sendNotice(notice, notice == "none" ? "" : phoneCodeText(notice));
-            phoneNotice = notice;
-        }
+        std::string notice = st.state == "phone_lost" ? "phone_lost" : st.state == "outside_eyebox" ? "out_of_range" : "none";
+        std::string text = notice == "none" ? "" : phoneCodeText(notice);
+        if (notice != "phone_lost") placementNotice(now, notice, text); // the calibration's guide, then its result
+        const std::string key = notice + "\n" + text;
+        if (notice == "phone_lost" && phoneNotice.rfind("phone_lost\n", 0) != 0) notify(text); // on the three screens too (SPEC 10.7)
+        phoneNotice = key;
+        // The phone hears each change; one that connects starts without a notice and hears the current one.
+        if (g && st.connected) {
+            if (key != phoneNoticeSent) g->sendNotice(notice, text);
+            phoneNoticeSent = key;
+        } else phoneNoticeSent = "none\n";
         if (g && st.connected) g->sendPoseStatus(phonePoseStatus(st));
         return r;
     }
@@ -1777,7 +2042,9 @@ struct WindowApp::Impl {
         if (incoming->screens) {
             // A mode switch (SPEC 6.9): the new mode's surfaces, in the black, before its first scene.
             try {
-                applyScreens(*incoming->screens);
+                Placed placed = placedScreens(*incoming->screens, incoming->request.screensPath, incoming->request.experience);
+                applyScreens(placed.screens);
+                adoptPlacement(std::move(placed));
             } catch (const std::exception& e) {
                 // The surfaces stay as they were: so do the mode and the scene.
                 {
@@ -1837,6 +2104,7 @@ struct WindowApp::Impl {
         sceneZ = incoming->zChoice;
         if (profileChanged || modeChanged) makeProvider(); // another mode's viewpoint settings and surfaces (filters start again)
         if (modeChanged) updatePhone(); // the phone's listener is open only in the stereo mode (SPEC 13.6)
+        if (modeChanged) startPlacementCalibration(); // every start of the stereo mode measures the placement again
         updateRemote();                 // another Mac's surfaces: open in the stereo mode, with this pack
         startGame(*incoming);           // the trick-art game of a stereo pack (SPEC 6.10)
         provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
@@ -3149,11 +3417,14 @@ struct WindowApp::Impl {
 
     void reload() {
         try {
-            applyScreens(loadScreens(screensPathNow));
+            Placed placed = placedScreens(loadScreens(screensPathNow), screensPathNow, experienceMode);
+            applyScreens(placed.screens);
+            adoptPlacement(std::move(placed));
             if (sceneZ.source == "geometry")
                 sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens, modeZDefault(activePack.get(), experienceMode));
             makeProvider();
             updatePhone();
+            startPlacementCalibration(); // the screens may have moved: measured again (SPEC 10.7)
             updateRemote();
             {
                 std::lock_guard<std::mutex> lock(modeCheckMutex);
@@ -3352,7 +3623,7 @@ struct WindowApp::Impl {
           << ",\"age_ms\":" << es.poseAgeMs << ",\"time_source\":" << jsonQuote(es.timeSource) << "},\"counts\":{\"messages\":" << es.messages
           << ",\"poses\":" << es.poses << ",\"failures\":" << es.failures << ",\"gated\":" << es.gated << ",\"out_of_order\":" << es.outOfOrder
           << ",\"too_old\":" << es.tooOld << ",\"dropped\":" << dropped << ",\"connections\":" << gs.connections << ",\"pings\":" << gs.pings
-          << "},\"rejected\":{";
+          << "},\"calibration\":" << placementStatusJson() << ",\"rejected\":{";
         bool first = true;
         for (const auto& [reason, count] : gs.rejected) {
             o << (first ? "" : ",") << jsonQuote(reason) << ':' << count;
@@ -3814,6 +4085,7 @@ struct WindowApp::Impl {
     //   POST /api/v1/phone/pairing           a new one-time code: the QR code's text (expires in pairing_code_ttl_s)
     //   GET  /api/v1/phone/devices           the registered phones (no tokens: only their hashes are kept)
     //   POST /api/v1/phone/devices/revoke    {"id": "..."}: the phone is disconnected and refused from now on
+    //   POST /api/v1/phone/calibrate         measures the screens' placement again (SPEC 10.7; it also runs at every start)
     // State-changing requests pass the Host, Origin and session-token checks (SPEC 7.2) like every POST.
     HttpResponse handlePhone(const HttpRequest& r) {
         std::shared_ptr<PhoneGateway> g;
@@ -3863,6 +4135,10 @@ struct WindowApp::Impl {
                 return error(500, e.what());
             }
             return {204, "application/json", "", {}};
+        }
+        if (r.path == "/api/v1/phone/calibrate" && r.method == "POST") {
+            placementRequested = true; // the render thread starts it at its next cycle boundary
+            return json(202, "{\"state\":\"requested\"}");
         }
         return error(404, "unknown phone request");
     }
@@ -4288,6 +4564,7 @@ struct WindowApp::Impl {
         if (options.mode == "camera") startCamera();
         lastEye = provider->last();
         updatePhone(); // the stereo mode's listener, when its eye is the phone (SPEC 13.6)
+        startPlacementCalibration(); // the stereo mode measures the placement at every start (SPEC 10.7)
         updateRemote(); // and the one for another Mac's surfaces (remote_surface.hpp)
         startBackground();
         if (options.serve) {
@@ -4317,6 +4594,7 @@ struct WindowApp::Impl {
         while (!gStop.load()) {
             const int64_t period = presentPeriodNs;
             if (gReload.exchange(false)) reload();
+            advancePlacement(nowNs());
             if (options.presenter && options.presenter->displaysChanged()) configurePresenter("displays");
             if (const int step = gSceneStep.exchange(0); step != 0 && options.mode != "replay") stepScene(step);
             if (const int toggles = gDebugViewToggles.exchange(0); toggles % 2) setDebugView(!debugView.load());

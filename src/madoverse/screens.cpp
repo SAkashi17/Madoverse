@@ -223,16 +223,20 @@ void validateScreens(const Screens& screens) {
         check(shownDisplays.insert(key).second, "surfaces share one display (" + d.kind + (d.value.empty() ? "" : " " + d.value) + ")");
     }
     for (const auto& a : l.adjacency) {
-        const auto e1 = edgeSegment(*findSurface(screens, a.surfaceA), a.edgeA);
-        const auto e2 = edgeSegment(*findSurface(screens, a.surfaceB), a.edgeB);
-        const double same = std::max(portal::length(e1.first - e2.first), portal::length(e1.second - e2.second));
-        const double reversed = std::max(portal::length(e1.first - e2.second), portal::length(e1.second - e2.first));
-        const double distance = std::min(same, reversed);
+        const double distance = measuredGapM(screens, a);
         std::ostringstream message;
         message << "Adjacency " << a.surfaceA << '.' << a.edgeA << " - " << a.surfaceB << '.' << a.edgeB
                 << ": measured edge distance " << distance << " m does not match gap " << a.gapM << " m";
         check(std::abs(distance - a.gapM) <= screens.adjacencyToleranceM, message.str());
     }
+}
+
+double measuredGapM(const Screens& screens, const portal::Adjacency& a) {
+    const auto e1 = edgeSegment(*findSurface(screens, a.surfaceA), a.edgeA);
+    const auto e2 = edgeSegment(*findSurface(screens, a.surfaceB), a.edgeB);
+    const double same = std::max(portal::length(e1.first - e2.first), portal::length(e1.second - e2.second));
+    const double reversed = std::max(portal::length(e1.first - e2.second), portal::length(e1.second - e2.first));
+    return std::min(same, reversed);
 }
 
 Screens loadScreens(const std::string& path) {

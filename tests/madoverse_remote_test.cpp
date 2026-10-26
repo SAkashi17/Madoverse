@@ -138,7 +138,32 @@ void viewMessages() {
     expect(pong.type == RemoteHostMessage::Type::pong && pong.pong.t3 == 3, "pong");
     const RemoteHostMessage notice = parseRemoteHostMessage(remoteNoticeJson("pack_mismatch"));
     expect(notice.noticeCode == "pack_mismatch" && notice.noticeText.find("パック") != std::string::npos, "notices carry Japanese text");
-    std::cout << "  messages: the view exactly (" << text.size() << " bytes), strict parsing, hello, ping, pong, presented, notice\n";
+    // The placement calibration's corrections (SPEC 10.7): exactly, and only rotations.
+    RemotePlacement placement;
+    placement.revision = 3;
+    SurfaceCorrection b;
+    b.surfaceId = "B";
+    {
+        const double a = 2.0 * M_PI / 180;
+        b.correction.r = {std::cos(a), 0, std::sin(a), 0, 1, 0, -std::sin(a), 0, std::cos(a)};
+        b.correction.t = {0.004, -0.001, 0.0025};
+    }
+    placement.surfaces = {b};
+    const RemoteHostMessage pl = parseRemoteHostMessage(remotePlacementJson(placement));
+    expect(pl.type == RemoteHostMessage::Type::placement && pl.placement.revision == 3 && pl.placement.surfaces.size() == 1 &&
+               pl.placement.surfaces[0].surfaceId == "B" && pl.placement.surfaces[0].correction.r == b.correction.r &&
+               pl.placement.surfaces[0].correction.t.z == 0.0025,
+           "placement reads back exactly");
+    expect(parseRemoteHostMessage(remotePlacementJson({7, {}})).placement.surfaces.empty(), "no corrections: the screens file as it is");
+    expectProtocol([&] { parseRemoteHostMessage(replace(remotePlacementJson(placement), "\"r\":[", "\"r\":[2,0,0,0,1,0,0,0,1],\"q\":[")); }, "bad_message",
+                   "unknown keys in a placement");
+    SurfaceCorrection scaled = b;
+    scaled.correction.r[0] *= 1.01;
+    expectProtocol([&] { parseRemoteHostMessage(remotePlacementJson({4, {scaled}})); }, "bad_message", "a correction that is not a rotation");
+    SurfaceCorrection far = b;
+    far.correction.t.x = 1.5;
+    expectProtocol([&] { parseRemoteHostMessage(remotePlacementJson({4, {far}})); }, "bad_message", "a correction of more than 1 m");
+    std::cout << "  messages: the view exactly (" << text.size() << " bytes), strict parsing, hello, ping, pong, presented, notice, placement\n";
 }
 
 void clockExchange() {
@@ -298,6 +323,17 @@ void listener(const fs::path& dir) {
     const std::string token = first.welcome->deviceToken;
     first.client->start();
     expect(waitFor([&] { return g.ready("B"); }), "ready for B");
+    // The placement: the one set before the remote came arrives after its welcome; a new one at once.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    expect(!first.client->takePlacement(), "no placement set yet: none sent");
+    SurfaceCorrection moved;
+    moved.surfaceId = "B";
+    moved.correction.t = {0.003, 0, 0};
+    g.setPlacement({1, {moved}});
+    std::optional<RemotePlacement> got1;
+    expect(waitFor([&] { return bool(got1 = first.client->takePlacement()); }) && got1->revision == 1 && got1->surfaces.size() == 1 &&
+               got1->surfaces[0].correction.t.x == 0.003,
+           "a new placement reaches the connected remote");
     expect(waitFor([&] { return first.client->clock().exchanges() >= 3; }), "the clock exchange (three pings at once)");
     const RemoteClock rc = first.client->clock();
     expect(std::abs(rc.offsetNs()) < 2'000'000 && rc.rttNs() < 20'000'000, "the same machine's clock: offset near 0");
@@ -346,6 +382,8 @@ void listener(const fs::path& dir) {
     expect(again.welcome && again.welcome->deviceToken.empty(), "a registered Mac gets no new token");
     again.client->start();
     expect(waitFor([&] { return g.ready("B"); }), "ready again");
+    std::optional<RemotePlacement> got2;
+    expect(waitFor([&] { return bool(got2 = again.client->takePlacement()); }) && got2->revision == 1, "the placement again after the next welcome");
     const auto devices = g.devices();
     expect(devices.size() == 1 && devices[0].name == "MacBook Air" && devices[0].tokenSha256 != token, "one device, its token kept only as a hash");
     expect(g.revoke(devices[0].id), "revoked");
