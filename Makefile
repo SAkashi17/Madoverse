@@ -166,11 +166,11 @@ MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp
 	src/madoverse/frameset.cpp src/madoverse/http.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp \
 	src/madoverse/media_time.cpp src/madoverse/video.cpp src/madoverse/playback.cpp src/madoverse/audio.cpp src/madoverse/audio_output.cpp \
 	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp src/madoverse/thumbnails.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) \
-	$(MADOVERSE_PHONE_SRC)
+	$(MADOVERSE_PHONE_SRC) src/madoverse/remote_surface.cpp
 ifeq ($(UNAME_S),Darwin)
 MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o build/library_window_macos.o build/library_depth_macos.o src/madoverse/app_strip.cpp
 # What madoverse-test builds only on macOS (the app's icon tool).
-MADOVERSE_MAC_TEST_BIN = build/madoverse-make-icon
+MADOVERSE_MAC_TEST_BIN = build/madoverse-make-icon build/madoverse-remote-renderer
 endif
 # The trick-art game (M15, SPEC 6.10): trick.json, its checks, the judge and the pack's game in W.
 MADOVERSE_TRICK_SRC = src/madoverse/trick.cpp src/madoverse/trick_judge.cpp src/madoverse/trick_pack.cpp
@@ -255,6 +255,53 @@ MADOVERSE_PACK_SRC = src/madoverse/json.cpp src/madoverse/mode.cpp src/madoverse
 build/madoverse-make-window-lab: src/madoverse/window_lab_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/window_lab_main.cpp src/madoverse/sound_library.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
+# The stereo mode's side surface drawn by another Mac (docs/madoverse/remote-surface.md 9.4): the 2018 MacBook
+# Air (Intel, macOS 14) gets programs built here, x86_64 for macOS 14, against the static OpenCV of
+# scripts/build-air-deps.sh (run it first; nothing is installed on the Air) and without FFmpeg.
+# madoverse-render-bench measures how fast a machine draws a pack with the Window's renderer.
+MADOVERSE_RENDER_BENCH_SRC = src/madoverse/render_bench_main.cpp src/madoverse/raster.cpp src/madoverse/screen_markers.cpp src/madoverse/marker_pose.cpp \
+	src/madoverse/timecode.cpp src/madoverse/gl_context.cpp src/madoverse/runtime.cpp src/madoverse/json.cpp src/madoverse/mode.cpp src/madoverse/pack.cpp \
+	src/madoverse/motion.cpp src/madoverse/sound.cpp src/madoverse/scene.cpp src/madoverse/scene_gl.cpp src/madoverse/glass_drops.cpp $(MADOVERSE_GEOMETRY_SRC)
+# Another Mac's surface (remote_surface.hpp): the messages, the clock, T65 with the island of madoverse-make-island,
+# and the listener with a remote on the loopback interface (the plain test transport).
+MADOVERSE_REMOTE_TEST_SRC = tests/madoverse_remote_test.cpp src/madoverse/remote_surface.cpp src/madoverse/phone_gateway.cpp src/madoverse/phone_eye.cpp \
+	$(filter-out src/madoverse/render_bench_main.cpp,$(MADOVERSE_RENDER_BENCH_SRC)) src/madoverse/video.cpp src/madoverse/media_time.cpp
+build/madoverse-remote-test: $(MADOVERSE_REMOTE_TEST_SRC) $(MADOVERSE_HEADERS) src/madoverse/scene_gl.hpp build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_REMOTE_TEST_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+ifeq ($(UNAME_S),Darwin)
+build/madoverse-render-bench: $(MADOVERSE_RENDER_BENCH_SRC) $(MADOVERSE_HEADERS) src/madoverse/scene_gl.hpp build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) -DMADOVERSE_NO_FFMPEG $(MADOVERSE_RENDER_BENCH_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+# madoverse-remote-renderer: the program the other Mac runs (remote_surface.hpp); built here too for the tests.
+MADOVERSE_RENDER_CORE_SRC = $(filter-out src/madoverse/render_bench_main.cpp,$(MADOVERSE_RENDER_BENCH_SRC))
+MADOVERSE_REMOTE_SRC = src/madoverse/remote_surface.cpp src/madoverse/phone_gateway.cpp src/madoverse/phone_eye.cpp
+MADOVERSE_REMOTE_RENDERER_SRC = src/madoverse/remote_renderer_main.cpp $(MADOVERSE_REMOTE_SRC) $(MADOVERSE_RENDER_CORE_SRC)
+build/remote_present_macos.o: src/madoverse/remote_present_macos.mm include/madoverse/remote_present.hpp include/madoverse/raster.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/remote_present_macos.mm -o $@
+build/madoverse-remote-renderer: $(MADOVERSE_REMOTE_RENDERER_SRC) $(PHONE_TLS_SRC) $(MADOVERSE_HEADERS) src/madoverse/scene_gl.hpp build/cgltf.o build/remote_present_macos.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(OPENSSL_FLAGS) -DMADOVERSE_NO_FFMPEG $(MADOVERSE_REMOTE_RENDERER_SRC) $(PHONE_TLS_SRC) build/cgltf.o build/remote_present_macos.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(OPENSSL_LIBS)
+AIR_OPENCV ?= $(LOCAL)/air-build/opencv-x86_64
+AIR_ARCH = -arch x86_64 -mmacosx-version-min=14.0
+AIR_FLAGS = $(AIR_ARCH) -DMADOVERSE_NO_FFMPEG -isystem $(AIR_OPENCV)/include/opencv4
+AIR_LIBS = -L$(AIR_OPENCV)/lib -lopencv_calib3d -lopencv_features2d -lopencv_flann -lopencv_imgcodecs -lopencv_imgproc -lopencv_core \
+	-L$(AIR_OPENCV)/lib/opencv4/3rdparty -llibjpeg-turbo -llibpng -lzlib -framework OpenGL -framework AppKit
+AIR_OPENSSL ?= $(LOCAL)/air-build/openssl-x86_64
+.PHONY: air
+air: build/air/madoverse-render-bench build/air/madoverse-remote-renderer
+build/air:
+	mkdir -p build/air
+build/air/cgltf.o: src/madoverse/cgltf_impl.c third_party/cgltf/cgltf.h | build/air
+	$(CC) $(AIR_ARCH) -O2 -std=c99 -w -Ithird_party/cgltf -c src/madoverse/cgltf_impl.c -o $@
+build/air/madoverse-render-bench: $(MADOVERSE_RENDER_BENCH_SRC) $(MADOVERSE_HEADERS) src/madoverse/scene_gl.hpp build/air/cgltf.o | build/air
+	@test -f $(AIR_OPENCV)/lib/libopencv_core.a || { echo 'the Air'"'"'s OpenCV is missing: run scripts/build-air-deps.sh' >&2; exit 1; }
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(AIR_FLAGS) $(MADOVERSE_RENDER_BENCH_SRC) build/air/cgltf.o -o $@ $(AIR_LIBS)
+build/air/remote_present_macos.o: src/madoverse/remote_present_macos.mm include/madoverse/remote_present.hpp include/madoverse/raster.hpp | build/air
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(AIR_FLAGS) -fobjc-arc -c src/madoverse/remote_present_macos.mm -o $@
+build/air/madoverse-remote-renderer: $(MADOVERSE_REMOTE_RENDERER_SRC) src/madoverse/phone_tls.cpp $(MADOVERSE_HEADERS) src/madoverse/scene_gl.hpp build/air/cgltf.o build/air/remote_present_macos.o | build/air
+	@test -f $(AIR_OPENCV)/lib/libopencv_core.a -a -f $(AIR_OPENSSL)/lib/libssl.a || { echo 'the Air'"'"'s OpenCV or OpenSSL is missing: run scripts/build-air-deps.sh' >&2; exit 1; }
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(AIR_FLAGS) -isystem $(AIR_OPENSSL)/include $(MADOVERSE_REMOTE_RENDERER_SRC) src/madoverse/phone_tls.cpp \
+		build/air/cgltf.o build/air/remote_present_macos.o -o $@ $(AIR_LIBS) $(AIR_OPENSSL)/lib/libssl.a $(AIR_OPENSSL)/lib/libcrypto.a
+endif
+
 # The synthesized starter sound library (M10, SPEC 5.9): madoverse-make-sounds DIR.
 # The peeking-mode prototype (SPEC 20.2): a procedural miniature island town behind surface A.
 # The procedural landscapes of the Door-mode samples (scenes/landscapes/, CC0): rendered offline on the GPU.
@@ -305,13 +352,14 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-screen-markers-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-screen-markers-test build/madoverse-remote-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
 	build/madoverse-display-test build/madoverse-display-timing
 	./build/madoverse-geometry-test
 	./build/madoverse-display-test
 	./build/madoverse-tracking-test
 	./build/madoverse-marker-pose-test
 	./build/madoverse-screen-markers-test
+	$(GL_TEST_ENV) ./build/madoverse-remote-test
 	./build/madoverse-phone-test
 	./build/madoverse-frameset-test
 	./build/madoverse-media-test
@@ -340,6 +388,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_displays_check.py
 	$(PYTHON) tests/test_make_stereo_screens.py
 	$(PYTHON) tests/madoverse_phone_check.py
+	$(PYTHON) tests/madoverse_remote_check.py
 	$(PYTHON) tests/madoverse_game_check.py
 	$(PYTHON) tests/madoverse_operations_check.py
 	$(PYTHON) tests/madoverse_launcher_check.py

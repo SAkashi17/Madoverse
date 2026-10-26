@@ -115,19 +115,30 @@ struct RuntimeConfig : ViewpointSettings {
         std::string markers = "markers-stereo.json";
         double poseInlierPx = 4, poseMaxRmsPx = 2;
         // Markers shown on the screens themselves (the user's decision, 2026-10-26; screen_markers.hpp):
-        // ArUco 4x4 squares by the four corners of every enabled surface, off the seams, placed from the
-        // screens' corners and added to the printed layout (or used alone when markers is "").
+        // ArUco 4x4 squares by the four corners of every enabled surface (seamGapM > 0: off the seams), placed
+        // from the screens' corners and added to the printed layout (or used alone when markers is "").
         struct ScreenMarkers {
             bool enabled = false;
             // The black square's side. 20 mm: in blurred, low-contrast synthetic photographs (1920 x 1440, fx 1450)
             // found and within 5 mm up to 65 cm from the box; 15 mm only to 50 cm (2026-10-26).
             double sizeM = 0.02;
             double insetM = 0.004; // from the lit edge to the black square (holds the white border, size / 6)
-            double seamGapM = 0.05; // from an edge beside another screen (the screens' adjacency) to the black square
+            double seamGapM = 0;    // from an edge beside another screen (the screens' adjacency) to the black square; 0: as any edge (insetM)
             int firstId = 30;      // enabled surface n (configuration order): firstId + 4n + corner (bottom-left, bottom-right, top-right, top-left)
         } screenMarkers;
         bool configured() const { return enabled && !interface.empty(); }
     } phone;
+    // Stereo-mode surfaces another Mac draws (remote_surface.hpp; the user's decision, 2026-10-26): the
+    // second listener off the loopback interface, on the cable to that Mac (Thunderbolt Bridge, bridge0).
+    struct RemoteSurfaces {
+        bool enabled = false;           // true: opens while the stereo mode runs (and an interface is set)
+        std::string interface;          // the interface to bind (bridge0); empty: never opens
+        int port = 8768;
+        double budgetMs = 10;           // T_N = the cycle's start + budget: every surface shows the cycle then
+        double pairingCodeTtlS = 300;
+        std::vector<std::string> surfaces; // the surfaces the other Mac draws (the host still draws them for its frame sets)
+        bool configured() const { return enabled && !interface.empty() && !surfaces.empty(); }
+    } remoteSurfaces;
     // Per experience mode (window | stereo): "viewpoint" with the profile's keys over it. A
     // profile's eye_z_mode is the mode's default: the pack's eye_z_mode wins over it, and a
     // non-auto eye_z_mode in "viewpoint" (the user's override) wins over both. The stereo mode

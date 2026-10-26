@@ -164,8 +164,9 @@ public:
     bool sendFrame(int opcode, const std::string& payload, bool fin = true, int timeoutMs = 500); // tests craft frames
     void close(int code, int timeoutMs = 200);
     // The opening handshake. Server: reads the request (4 KiB, timeoutMs); returns the HTTP status it
-    // answered (101 on success; 400, 403 with an Origin, 404 for another path). Client: sends the request.
-    int acceptHandshake(int timeoutMs);
+    // answered (101 on success; 400, 403 with an Origin, 404 for another path than expectedPath). Client:
+    // sends the request.
+    int acceptHandshake(int timeoutMs, const std::string& expectedPath = kPhonePath);
     bool clientHandshake(const std::string& host, const std::string& path, int timeoutMs,
                          const std::vector<std::pair<std::string, std::string>>& extraHeaders = {});
 private:

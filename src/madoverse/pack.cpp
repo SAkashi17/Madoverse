@@ -8,10 +8,17 @@
 
 #include "cgltf.h"
 
+// MADOVERSE_NO_FFMPEG: the remote renderer for another Mac (docs/madoverse/remote-surface.md 9.1) reads packs
+// without FFmpeg: SHA-256 with CommonCrypto, no audio or video probing (it draws only the stereo mode's packs,
+// which have no video, and plays no sound).
+#if defined(MADOVERSE_NO_FFMPEG)
+#include <CommonCrypto/CommonDigest.h>
+#else
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavutil/sha.h>
 }
+#endif
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -738,16 +745,26 @@ LinearImage loadMaskImage(const std::string& path) {
 std::string sha256File(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) throw std::runtime_error("cannot read " + path);
+    std::vector<char> buffer(1 << 20);
+    uint8_t digest[32];
+#if defined(MADOVERSE_NO_FFMPEG)
+    CC_SHA256_CTX sha;
+    CC_SHA256_Init(&sha);
+    while (in) {
+        in.read(buffer.data(), std::streamsize(buffer.size()));
+        if (in.gcount() > 0) CC_SHA256_Update(&sha, buffer.data(), CC_LONG(in.gcount()));
+    }
+    CC_SHA256_Final(digest, &sha);
+#else
     struct AVSHA* sha = av_sha_alloc();
     av_sha_init(sha, 256);
-    std::vector<char> buffer(1 << 20);
     while (in) {
         in.read(buffer.data(), std::streamsize(buffer.size()));
         if (in.gcount() > 0) av_sha_update(sha, reinterpret_cast<const uint8_t*>(buffer.data()), size_t(in.gcount()));
     }
-    uint8_t digest[32];
     av_sha_final(sha, digest);
     av_free(sha);
+#endif
     std::ostringstream out;
     for (uint8_t b : digest) out << std::hex << std::setw(2) << std::setfill('0') << int(b);
     return out.str();
@@ -764,6 +781,10 @@ bool PackCheck::ok() const {
 namespace {
 
 int64_t audioDurationNs(const std::string& path) {
+#if defined(MADOVERSE_NO_FFMPEG)
+    (void)path;
+    return -1; // not probed (unknown)
+#else
     AVFormatContext* f = nullptr;
     if (avformat_open_input(&f, path.c_str(), nullptr, nullptr) < 0) throw std::runtime_error("cannot open audio " + path);
     struct Close {
@@ -773,13 +794,16 @@ int64_t audioDurationNs(const std::string& path) {
     if (avformat_find_stream_info(f, nullptr) < 0) throw std::runtime_error("cannot read audio stream information " + path);
     if (av_find_best_stream(f, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0) < 0) throw std::runtime_error("no audio stream in " + path);
     return f->duration == AV_NOPTS_VALUE ? -1 : f->duration * 1000;
+#endif
 }
 
+#if !defined(MADOVERSE_NO_FFMPEG)
 std::string mapName(const std::string& tag) {
     if (tag == "tv") return "limited";
     if (tag == "pc") return "full";
     return tag;
 }
+#endif
 
 // Points of a finite node in W, for the in-front-of-screen check.
 std::vector<Vec3> samplePoints(const PackManifest& p, const PackNode& n, const MeshData* mesh) {
@@ -855,6 +879,9 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                     if (badPixels) error(where, std::to_string(badPixels) + " pixels have colour above alpha: not premultiplied");
                 }
             } else if (a.kind == "video") {
+#if defined(MADOVERSE_NO_FFMPEG)
+                throw std::runtime_error(where + ": this build reads no video (the remote renderer draws packs without video)");
+#else
                 VideoOptions o;
                 o.loopTrimLastFrame = p.loopTrimLastFrame;
                 const VideoInfo info = probeVideo(file(a.path), o);
@@ -870,6 +897,7 @@ PackCheck checkPackContent(const PackManifest& p, const Screens* screens) {
                     error(where, "color_primaries " + a.primaries + " but the stream says " + info.primaries);
                 if (!a.transfer.empty() && a.transfer != info.transfer) error(where, "transfer " + a.transfer + " but the stream says " + info.transfer);
                 for (const auto& w : info.warnings) warn(where, w);
+#endif
             } else {
                 const int64_t d = audioDurationNs(file(a.path));
                 if (p.soundFile.empty() && d >= 0 && d + 1'000'000 < p.durationNs)

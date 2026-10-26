@@ -244,8 +244,24 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     require(std::isfinite(sm.sizeM) && sm.sizeM >= 0.01 && sm.sizeM <= 0.1, "phone.screen_markers.size_m must be 0.01..0.1");
     require(std::isfinite(sm.insetM) && sm.insetM >= sm.sizeM / 6 && sm.insetM <= 0.05,
             "phone.screen_markers.inset_m must be size_m / 6 (the white border) .. 0.05");
-    require(std::isfinite(sm.seamGapM) && sm.seamGapM >= sm.insetM && sm.seamGapM <= 0.2, "phone.screen_markers.seam_gap_m must be inset_m .. 0.2");
+    require(std::isfinite(sm.seamGapM) && (sm.seamGapM == 0 || (sm.seamGapM >= sm.insetM && sm.seamGapM <= 0.2)),
+            "phone.screen_markers.seam_gap_m must be 0 (in the corners) or inset_m .. 0.2");
     require(sm.firstId >= 0 && sm.firstId <= 46, "phone.screen_markers.first_id must be 0..46 (aruco_4x4_50)");
+    const auto& rs = c.remoteSurfaces;
+    require(rs.interface.size() <= 15 && std::all_of(rs.interface.begin(), rs.interface.end(), [](char ch) {
+                return std::isalnum(static_cast<unsigned char>(ch)) || ch == '.' || ch == '_' || ch == '-';
+            }),
+            "remote_surfaces.interface must be an interface name such as bridge0");
+    require(rs.port > 0 && rs.port <= 65535 && rs.port != c.port && rs.port != c.studioPort && rs.port != ph.port,
+            "remote_surfaces.port must be 1..65535 and not the Window's, the Studio's or the phone's port");
+    require(std::isfinite(rs.budgetMs) && rs.budgetMs >= 0 && rs.budgetMs <= 100, "remote_surfaces.budget_ms must be 0..100");
+    require(std::isfinite(rs.pairingCodeTtlS) && rs.pairingCodeTtlS >= 30 && rs.pairingCodeTtlS <= 3600, "remote_surfaces.pairing_code_ttl_s must be 30..3600");
+    require(rs.surfaces.size() <= 8, "remote_surfaces.surfaces: at most 8");
+    for (size_t i = 0; i < rs.surfaces.size(); ++i) {
+        require(!rs.surfaces[i].empty() && rs.surfaces[i].size() <= 64, "remote_surfaces.surfaces: ids of 1..64 characters");
+        require(std::find(rs.surfaces.begin(), rs.surfaces.begin() + long(i), rs.surfaces[i]) == rs.surfaces.begin() + long(i),
+                "remote_surfaces.surfaces: " + rs.surfaces[i] + " twice");
+    }
     require(std::isfinite(ph.poseInlierPx) && ph.poseInlierPx >= 0.5 && ph.poseInlierPx <= 20, "phone.pose_inlier_px must be 0.5..20");
     require(std::isfinite(ph.poseMaxRmsPx) && ph.poseMaxRmsPx >= 0.2 && ph.poseMaxRmsPx <= ph.poseInlierPx,
             "phone.pose_max_rms_px must be 0.2..pose_inlier_px");
@@ -295,7 +311,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                                           "http_send_timeout_ms", "max_decoded_candidate_frames_per_asset", "max_media_cpu_bytes",
                                           "video_transfer_policy", "audio", "library_dir", "startup_scene", "scene_transition",
                                           "studio_port", "viewpoint", "viewpoint_profiles", "motion", "screen_tilt", "startup_alignment",
-                                          "experience", "experience_screens", "phone", "glass_drops"};
+                                          "experience", "experience_screens", "phone", "glass_drops", "remote_surfaces"};
         for (const auto& n : root) require(known.count(n.name()) > 0, "unknown runtime key: " + n.name());
         auto number = [&](const cv::FileNode& n, const std::string& key) {
             require(n.isInt() || n.isReal(), "runtime: expected number " + key);
@@ -448,6 +464,34 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
                 }
             }
         }
+        if (!root["remote_surfaces"].empty()) {
+            const auto rs = root["remote_surfaces"];
+            require(rs.isMap(), "runtime remote_surfaces must be an object");
+            const std::set<std::string> keys{"enabled", "interface", "port", "budget_ms", "pairing_code_ttl_s", "surfaces"};
+            for (const auto& n : rs) require(keys.count(n.name()) > 0, "unknown runtime key: remote_surfaces." + n.name());
+            if (!rs["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
+                require(rs["enabled"].isInt() && (int(rs["enabled"]) == 0 || int(rs["enabled"]) == 1), "runtime: remote_surfaces.enabled must be true or false");
+                c.remoteSurfaces.enabled = int(rs["enabled"]) == 1;
+            }
+            if (!rs["interface"].empty()) {
+                require(rs["interface"].isString(), "runtime: remote_surfaces.interface must be a string");
+                c.remoteSurfaces.interface = static_cast<std::string>(rs["interface"]);
+            }
+            if (!rs["port"].empty()) {
+                const double v = number(rs["port"], "remote_surfaces.port");
+                require(std::floor(v) == v, "runtime: integer required for remote_surfaces.port");
+                c.remoteSurfaces.port = static_cast<int>(v);
+            }
+            if (!rs["budget_ms"].empty()) c.remoteSurfaces.budgetMs = number(rs["budget_ms"], "remote_surfaces.budget_ms");
+            if (!rs["pairing_code_ttl_s"].empty()) c.remoteSurfaces.pairingCodeTtlS = number(rs["pairing_code_ttl_s"], "remote_surfaces.pairing_code_ttl_s");
+            if (!rs["surfaces"].empty()) {
+                require(rs["surfaces"].isSeq(), "runtime: remote_surfaces.surfaces must be a list of surface ids");
+                for (const auto& n : rs["surfaces"]) {
+                    require(n.isString(), "runtime: remote_surfaces.surfaces must be a list of surface ids");
+                    c.remoteSurfaces.surfaces.push_back(static_cast<std::string>(n));
+                }
+            }
+        }
         if (!root["glass_drops"].empty()) {
             const auto g = root["glass_drops"];
             require(g.isMap(), "runtime glass_drops must be an object");
@@ -540,6 +584,11 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
         << ", \"size_m\": " << c.phone.screenMarkers.sizeM << ", \"inset_m\": " << c.phone.screenMarkers.insetM
         << ", \"seam_gap_m\": " << c.phone.screenMarkers.seamGapM
         << ", \"first_id\": " << c.phone.screenMarkers.firstId << "}}";
+    out << ",\n  \"remote_surfaces\": {\"enabled\": " << (c.remoteSurfaces.enabled ? "true" : "false") << ", \"interface\": " << q(c.remoteSurfaces.interface)
+        << ", \"port\": " << c.remoteSurfaces.port << ", \"budget_ms\": " << c.remoteSurfaces.budgetMs << ", \"pairing_code_ttl_s\": " << c.remoteSurfaces.pairingCodeTtlS
+        << ", \"surfaces\": [";
+    for (size_t i = 0; i < c.remoteSurfaces.surfaces.size(); ++i) out << (i ? ", " : "") << q(c.remoteSurfaces.surfaces[i]);
+    out << "]}";
     out << ",\n  \"glass_drops\": {\"enabled\": " << (c.glassDropsEnabled ? "true" : "false") << ", \"scale\": " << c.rainScale << '}';
     out << ",\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();
