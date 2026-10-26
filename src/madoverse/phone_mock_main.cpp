@@ -7,6 +7,7 @@
 #include "madoverse/http.hpp"
 #include "madoverse/json.hpp"
 #include "madoverse/phone_mock.hpp"
+#include "madoverse/screen_markers.hpp"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -25,9 +26,10 @@ namespace {
 
 int usage() {
     std::cerr << "usage: madoverse-phone-mock --port N --cert-sha256 HEX (--pair CODE | --token-file FILE) [--host 127.0.0.1]\n"
-                 "         [--markers markers-stereo.json] [--seconds 3] [--hz 60] [--eye X,Y,Z] [--target X,Y,Z] [--speed X,Y,Z]\n"
+                 "         [--markers markers-stereo.json | --screen-markers SCREENS_JSON] [--seconds 3] [--hz 60] [--eye X,Y,Z] [--target X,Y,Z] [--speed X,Y,Z]\n"
                  "         [--clock-offset-ms MS] [--latency-ms MS] [--noise-px PX] [--no-markers-after S] [--silent-after S]\n"
                  "         [--up X,Y,Z] [--orientation-deg 0|90|180|270] [--path FILE] [--token-out FILE] [--received-out FILE] [--seed N]\n"
+                 "  --screen-markers: the markers the Window draws on these screens (screen_markers.hpp, the default settings)\n"
                  "  --path: lines \"t,ex,ey,ez,tx,ty,tz\" (seconds, eye, target in W), followed piecewise linearly (the game's tests, M15);\n"
                  "  --up: the top of the phone's screen in W; --orientation-deg: how the phone turns the sensor image on its screen\n";
     return 2;
@@ -112,7 +114,10 @@ int main(int argc, char** argv) {
     for (int i = 1; i + 1 < argc; i += 2) o[argv[i]] = argv[i + 1];
     if (argc % 2 == 0 || !o.count("--port") || !o.count("--cert-sha256") || (!o.count("--pair") && !o.count("--token-file"))) return usage();
     try {
-        const MarkerLayout layout = loadMarkerLayout(o["--markers"]);
+        ScreenMarkerSettings onScreens;
+        onScreens.enabled = true;
+        const MarkerLayout layout = o.count("--screen-markers") ? markerLayoutWithScreens(loadScreens(o["--screen-markers"]), "", onScreens)
+                                                                : loadMarkerLayout(o["--markers"]);
         MockPhone phone(o["--host"], std::stoi(o["--port"]), o["--cert-sha256"]);
         phone.clockOffsetNs = int64_t(std::stod(o["--clock-offset-ms"]) * 1e6);
         std::ostringstream out;

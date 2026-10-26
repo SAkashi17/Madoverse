@@ -238,7 +238,14 @@ void validateRuntimeConfig(const RuntimeConfig& c) {
     require(std::isfinite(ph.pairingCodeTtlS) && ph.pairingCodeTtlS >= 30 && ph.pairingCodeTtlS <= 3600, "phone.pairing_code_ttl_s must be 30..3600");
     require(std::isfinite(ph.staleMs) && ph.staleMs >= 20 && ph.staleMs <= 2000, "phone.stale_ms must be 20..2000");
     require(std::isfinite(ph.lostS) && ph.lostS >= 0.2 && ph.lostS <= 30 && ph.lostS * 1000 > ph.staleMs, "phone.lost_s must be 0.2..30 and longer than stale_ms");
-    require(!ph.markers.empty(), "phone.markers must name the markers' layout (markers-stereo.json)");
+    require(!ph.markers.empty() || ph.screenMarkers.enabled,
+            "phone.markers must name the markers' layout (markers-stereo.json), or phone.screen_markers be enabled");
+    const auto& sm = ph.screenMarkers;
+    require(std::isfinite(sm.sizeM) && sm.sizeM >= 0.01 && sm.sizeM <= 0.1, "phone.screen_markers.size_m must be 0.01..0.1");
+    require(std::isfinite(sm.insetM) && sm.insetM >= sm.sizeM / 6 && sm.insetM <= 0.05,
+            "phone.screen_markers.inset_m must be size_m / 6 (the white border) .. 0.05");
+    require(std::isfinite(sm.seamGapM) && sm.seamGapM >= sm.insetM && sm.seamGapM <= 0.2, "phone.screen_markers.seam_gap_m must be inset_m .. 0.2");
+    require(sm.firstId >= 0 && sm.firstId <= 46, "phone.screen_markers.first_id must be 0..46 (aruco_4x4_50)");
     require(std::isfinite(ph.poseInlierPx) && ph.poseInlierPx >= 0.5 && ph.poseInlierPx <= 20, "phone.pose_inlier_px must be 0.5..20");
     require(std::isfinite(ph.poseMaxRmsPx) && ph.poseMaxRmsPx >= 0.2 && ph.poseMaxRmsPx <= ph.poseInlierPx,
             "phone.pose_max_rms_px must be 0.2..pose_inlier_px");
@@ -394,7 +401,7 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             const auto ph = root["phone"];
             require(ph.isMap(), "runtime phone must be an object");
             const std::set<std::string> phoneKeys{"enabled", "interface", "port", "pairing_code_ttl_s", "stale_ms", "lost_s", "markers",
-                                                  "pose_inlier_px", "pose_max_rms_px"};
+                                                  "pose_inlier_px", "pose_max_rms_px", "screen_markers"};
             for (const auto& n : ph) require(phoneKeys.count(n.name()) > 0, "unknown runtime key: phone." + n.name());
             if (!ph["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
                 require(ph["enabled"].isInt() && (int(ph["enabled"]) == 0 || int(ph["enabled"]) == 1), "runtime: phone.enabled must be true or false");
@@ -420,6 +427,26 @@ RuntimeConfig loadRuntimeConfig(const std::string& path) {
             }
             if (!ph["pose_inlier_px"].empty()) c.phone.poseInlierPx = number(ph["pose_inlier_px"], "phone.pose_inlier_px");
             if (!ph["pose_max_rms_px"].empty()) c.phone.poseMaxRmsPx = number(ph["pose_max_rms_px"], "phone.pose_max_rms_px");
+            if (!ph["screen_markers"].empty()) {
+                const auto sm = ph["screen_markers"];
+                require(sm.isMap(), "runtime phone.screen_markers must be an object");
+                for (const auto& n : sm)
+                    require(n.name() == "enabled" || n.name() == "size_m" || n.name() == "inset_m" || n.name() == "seam_gap_m" || n.name() == "first_id",
+                            "unknown runtime key: phone.screen_markers." + n.name());
+                if (!sm["enabled"].empty()) { // OpenCV reads JSON true/false as integers 1/0
+                    require(sm["enabled"].isInt() && (int(sm["enabled"]) == 0 || int(sm["enabled"]) == 1),
+                            "runtime: phone.screen_markers.enabled must be true or false");
+                    c.phone.screenMarkers.enabled = int(sm["enabled"]) == 1;
+                }
+                if (!sm["size_m"].empty()) c.phone.screenMarkers.sizeM = number(sm["size_m"], "phone.screen_markers.size_m");
+                if (!sm["inset_m"].empty()) c.phone.screenMarkers.insetM = number(sm["inset_m"], "phone.screen_markers.inset_m");
+                if (!sm["seam_gap_m"].empty()) c.phone.screenMarkers.seamGapM = number(sm["seam_gap_m"], "phone.screen_markers.seam_gap_m");
+                if (!sm["first_id"].empty()) {
+                    const double v = number(sm["first_id"], "phone.screen_markers.first_id");
+                    require(std::floor(v) == v, "runtime: integer required for phone.screen_markers.first_id");
+                    c.phone.screenMarkers.firstId = static_cast<int>(v);
+                }
+            }
         }
         if (!root["glass_drops"].empty()) {
             const auto g = root["glass_drops"];
@@ -509,7 +536,10 @@ std::string runtimeConfigJson(const RuntimeConfig& c) {
     out << ",\n  \"phone\": {\"enabled\": " << (c.phone.enabled ? "true" : "false") << ", \"interface\": " << q(c.phone.interface)
         << ", \"port\": " << c.phone.port << ", \"pairing_code_ttl_s\": " << c.phone.pairingCodeTtlS << ", \"stale_ms\": " << c.phone.staleMs
         << ", \"lost_s\": " << c.phone.lostS << ", \"markers\": " << quotedPath(c.phone.markers) << ", \"pose_inlier_px\": " << c.phone.poseInlierPx
-        << ", \"pose_max_rms_px\": " << c.phone.poseMaxRmsPx << '}';
+        << ", \"pose_max_rms_px\": " << c.phone.poseMaxRmsPx << ", \"screen_markers\": {\"enabled\": " << (c.phone.screenMarkers.enabled ? "true" : "false")
+        << ", \"size_m\": " << c.phone.screenMarkers.sizeM << ", \"inset_m\": " << c.phone.screenMarkers.insetM
+        << ", \"seam_gap_m\": " << c.phone.screenMarkers.seamGapM
+        << ", \"first_id\": " << c.phone.screenMarkers.firstId << "}}";
     out << ",\n  \"glass_drops\": {\"enabled\": " << (c.glassDropsEnabled ? "true" : "false") << ", \"scale\": " << c.rainScale << '}';
     out << ",\n  \"motion\": {\"max_cost_ms\": " << c.motionMaxCostMs << "}\n}\n";
     return out.str();
