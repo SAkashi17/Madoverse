@@ -141,9 +141,21 @@ PackCheck checkPackContent(const PackManifest& pack, const Screens* screens);
 std::vector<std::pair<std::string, Vec3>> eyePointsP7(const EyeBox& box);
 std::vector<std::pair<std::string, Vec3>> eyePointsP15(const EyeBox& box);
 
+// A scene's place on the library's globe (Madoverse.app, ui-design-brief.md 6 C): library.json's
+// "place", set by the user (source "manual"; null: the user removed it), or when library.json says
+// nothing, the pack's provenance "place" (source "authored": the window mode's landscapes). A place is
+// personal: it is never logged.
+struct ScenePlace {
+    double lat = 0, lon = 0; // degrees, -90..90 and -180..180
+    std::string source;      // manual | authored
+};
+class Json;
+// {"lat", "lon", "source"} with that source: the place, or nullopt with the reason in *problem.
+std::optional<ScenePlace> parseScenePlace(const Json& value, const std::string& source, std::string* problem = nullptr);
+
 // The read-only library (SPEC 7.2): <root>/<packId>/<version>/manifest.json. ".staging" and
 // other dot directories are ignored; <root>/<packId>/library.json (written by Studio) may mark
-// a pack trashed, favourite, tagged or ordered.
+// a pack trashed, favourite, tagged, ordered or placed.
 struct LibraryEntry {
     std::string packId, title, representation, depthLevel, origin, directory;
     std::string experience;           // the pack's mode, window | stereo (SPEC 6.9); empty when unreadable
@@ -151,6 +163,7 @@ struct LibraryEntry {
     bool favourite = false;
     std::vector<std::string> tags;
     int order = 0;
+    std::optional<ScenePlace> place;  // none: a scene without a place
     std::string problem;              // manifest unreadable: listed with the reason, not activatable
 };
 std::vector<LibraryEntry> scanLibrary(const std::string& root); // newest version per pack, trashed excluded

@@ -1,15 +1,16 @@
 """The scene library as the Studio writes it (SPEC 7.2, pack-format.md, T48).
 
 <library>/<pack_id>/<version>/ are immutable once installed (moved in from .staging with one
-rename, then made read-only). <library>/<pack_id>/library.json holds favourite, tags, order and
-the trash mark; the Window only reads it. Trashed packs are deleted after trash_days, never the
-one on display.
+rename, then made read-only). <library>/<pack_id>/library.json holds favourite, tags, order, the
+trash mark and the place on the globe; the Window only reads it. Trashed packs are deleted after
+trash_days, never the one on display.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import shutil
@@ -49,6 +50,21 @@ def _set_writable(path: Path, writable: bool):
             p.chmod((mode | stat.S_IWUSR) if writable else (mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)))
     mode = path.stat().st_mode
     path.chmod((mode | stat.S_IWUSR) if writable else (mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH)))
+
+
+def manual_place(value):
+    """A place the user sets on the library's globe (library.json "place", ui-design-brief.md 6 C):
+    None removes it; {"lat", "lon"} (and "source": "manual") is kept to 0.01 degree (about 1 km).
+    A place is personal: it is never logged."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"lat", "lon", "source"} or value.get("source", "manual") != "manual":
+        raise ValueError("place must be null or {lat, lon}")
+    lat, lon = value.get("lat"), value.get("lon")
+    for v, limit in ((lat, 90), (lon, 180)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not -limit <= v <= limit:
+            raise ValueError("place needs lat within -90..90 and lon within -180..180")
+    return {"lat": round(float(lat), 2), "lon": round(float(lon), 2), "source": "manual"}
 
 
 class Library:
@@ -111,7 +127,9 @@ class Library:
                 if key in ("switches", "items") and not (isinstance(value, dict) and len(value) <= 256 and
                                                          all(isinstance(k, str) and isinstance(v, bool) for k, v in value.items())):
                     raise ValueError(f"{key} must map ids to true or false")
-                if key not in ("favorite", "tags", "order", "trashed_at", "switches", "items"):
+                if key == "place":
+                    value = manual_place(value)
+                if key not in ("favorite", "tags", "order", "trashed_at", "switches", "items", "place"):
                     raise ValueError(f"unknown metadata {key}")
                 data[key] = value
             self._write_meta(pack_id, data)
@@ -217,8 +235,29 @@ class Library:
                 pass
             out.append({"pack_id": d.name, "versions": versions, "title": title, "depth_level": depth, "origin": origin,
                         "quality": quality, "favorite": bool(meta.get("favorite")), "tags": meta.get("tags", []),
-                        "order": meta.get("order", 0), "trashed_at": meta.get("trashed_at"), "size_bytes": tree_size(d)})
+                        "order": meta.get("order", 0), "trashed_at": meta.get("trashed_at"), "place": self.place(d.name),
+                        "size_bytes": tree_size(d)})
         return out
+
+    def place(self, pack_id: str):
+        """The pack's place on the globe as the Window reads it: library.json's "place" when it says
+        (None: removed), else the newest version's provenance "place" (source "authored")."""
+        meta = self.meta(pack_id)
+        if "place" in meta:
+            try:
+                return manual_place(meta["place"])
+            except ValueError:
+                pass  # a bad place is as if not there
+        versions = self.versions(pack_id)
+        try:
+            place = self.provenance(pack_id, versions[-1]).get("place") if versions else None
+        except (OSError, KeyError, ValueError, AttributeError):
+            return None
+        if (isinstance(place, dict) and set(place) == {"lat", "lon", "source"} and place["source"] == "authored" and
+                all(not isinstance(place[k], bool) and isinstance(place[k], (int, float)) and math.isfinite(place[k]) and -limit <= place[k] <= limit
+                    for k, limit in (("lat", 90), ("lon", 180)))):
+            return place
+        return None
 
     def provenance(self, pack_id: str, version: int) -> dict:
         if not PACK_ID_RE.fullmatch(pack_id) or version not in self.versions(pack_id):

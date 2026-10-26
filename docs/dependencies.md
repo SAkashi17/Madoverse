@@ -77,6 +77,10 @@ OpenCV 5の `FaceDetectorYN` は YuNet 2022mar を読めないので、macOSで�
 手のモデル（任意、`--hand-models`）：MediaPipe Hand Landmarker（`hand_landmarker.task` 版1の中の `hand_detector.tflite`・`hand_landmarks_detector.tflite`、
 SHA-256 `945f713b…`・`6acda74a…`）、重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の写真。利用者の許可で取得（2026-10-22）。
 
+| 依存 | 版 | ライセンス | 用途 |
+|---|---|---|---|
+| Natural Earth 1:110m の陸地 `ne_110m_land` | 5.1.2（natural-earth-vector のタグ `v5.1.2` の `geojson/ne_110m_land.geojson`、SHA-256 `9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9`、138160バイト）。`scripts/fetch-natural-earth-land.sh` で明示的に一度だけ取得・検査し、`python3 -I` で小さな形（経度・緯度の輪、0.01°に丸め、128の輪・5001点）にして `third_party/natural-earth/ne_110m_land.json`（SHA-256 `4c67238f606229f140f538d5cea77e427e753c8af22c7c04fb4f91d28c62d922`、64746バイト）として同梱。起動時には何も取得しない | パブリックドメイン（Natural Earth、https://www.naturalearthdata.com/about/terms-of-use/ 。出典の表示は任意） | アプリのライブラリの窓の地球儀の陸地（ui-design-brief.md 6章のC、利用者の決定 2026-10-26）。読むのはアプリだけ（`src/madoverse/globe.cpp` の `parseLand` が形と範囲を検査）。取得は2026-10-26、利用者の決定を受けて |
+
 ## スマホのアプリ（立体視モード、`phone/ios/`、M14）
 
 | 依存 | 版 | ライセンス | 用途 |

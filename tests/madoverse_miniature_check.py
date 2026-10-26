@@ -77,6 +77,7 @@ class Miniature(unittest.TestCase):
         self.assertEqual(manifest["id"], "tilted")
         provenance = json.loads((pack / "provenance.json").read_text())
         self.assertEqual(provenance["sources"][0]["tilt_deg"], 20)
+        self.assertNotIn("place", provenance, "a miniature has no place on the globe")
         self.assertEqual(manifest["screen_tilt_deg"], 20)  # the Window turns it by the lid's change (runtime screen_tilt)
 
     def test_door_packs(self):
@@ -122,6 +123,10 @@ class Miniature(unittest.TestCase):
                 self.assertEqual((sounds[0]["license"], len(sounds[0]["sha256"])), ("CC0-1.0", 64), "the sound's licence and hash are recorded")
             else:
                 self.assertNotIn("motion_file", manifest)
+            # The default place on the app's library globe (ui-design-brief.md 6 C): in the provenance, authored.
+            place = json.loads((pack / "provenance.json").read_text())["place"]
+            want = {"door-fuji": (35.51, 138.76), "door-sea": (36.46, 25.38), "door-rain": (34.47, 135.82)}[kind]
+            self.assertEqual((place["lat"], place["lon"], place["source"]), (*want, "authored"))
             check = subprocess.run([str(WINDOW), "--validate-pack", str(pack), "--screens", str(SCREENS)], capture_output=True, text=True, timeout=300)
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
             report = json.loads(check.stdout)
@@ -130,6 +135,14 @@ class Miniature(unittest.TestCase):
         run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "nofar"), "--kind", "door-sea"],
                              capture_output=True, text=True, timeout=60)
         self.assertNotEqual(run.returncode, 0, "a door pack needs --far and --sky")
+        door = ["--far", str(far), "--sky", str(sky)]
+        pack = self.make("placed", "--kind", "door-sea", *door, "--place", "-33.8688,151.2093")
+        self.assertEqual(json.loads((pack / "provenance.json").read_text())["place"], {"lat": -33.87, "lon": 151.21, "source": "authored"}, "--place, to 0.01 degree")
+        pack = self.make("unplaced", "--kind", "door-sea", *door, "--place", "none")
+        self.assertNotIn("place", json.loads((pack / "provenance.json").read_text()), "--place none")
+        run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "badplace"), "--kind", "door-sea", *door, "--place", "91,0"],
+                             capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(run.returncode, 0, "a place out of range is refused")
 
     @unittest.skipUnless(os.environ.get("MADOVERSE_MINIATURE_REFERENCE"), "MADOVERSE_MINIATURE_REFERENCE names no reference build")
     def test_same_files_as_the_reference_build(self):

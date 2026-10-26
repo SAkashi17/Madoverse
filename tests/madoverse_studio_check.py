@@ -639,6 +639,17 @@ class Checks(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 (v1 / "manifest.json").write_text("{}")
             self.assertEqual(s.call("POST", f"/library/{pack_id}/meta", {"favorite": True, "tags": ["sea"]})[0], 200)
+            # The place on the library's globe (ui-design-brief.md 6 C): kept to 0.01 degree, checked, removable.
+            status, meta = s.call("POST", f"/library/{pack_id}/meta", {"place": {"lat": 35.40987, "lon": 138.72612}})
+            self.assertEqual((status, meta["place"]), (200, {"lat": 35.41, "lon": 138.73, "source": "manual"}))
+            for bad in ({"lat": 91, "lon": 0}, {"lat": 0, "lon": 181}, {"lat": True, "lon": 0}, {"lat": "35", "lon": 0}, {"lat": 0},
+                        {"lat": 0, "lon": 0, "source": "exif"}, {"lat": 0, "lon": 0, "x": 1}, [35, 138]):
+                self.assertEqual(s.call("POST", f"/library/{pack_id}/meta", {"place": bad})[0], 400, bad)
+            listed = {p["pack_id"]: p for p in s.call("GET", "/library")[1]["packs"]}
+            self.assertEqual(listed[pack_id]["place"], {"lat": 35.41, "lon": 138.73, "source": "manual"}, "listed with its place")
+            status, meta = s.call("POST", f"/library/{pack_id}/meta", {"place": None})
+            self.assertEqual((status, meta["place"]), (200, None))
+            self.assertIn("place", json.loads((s.dir / "library" / pack_id / "library.json").read_text()), "removed: null, not absent")
             self.assertEqual(s.call("POST", f"/library/{pack_id}/trash")[0], 200)
             meta = json.loads((s.dir / "library" / pack_id / "library.json").read_text())
             self.assertTrue(meta["trashed_at"] and meta["favorite"] and meta["tags"] == ["sea"])
@@ -655,6 +666,17 @@ class Checks(unittest.TestCase):
             self.assertEqual(lib.purge(set(), dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=29)), [], "not before 30 days")
             self.assertEqual(lib.purge(set(), later), [pack_id])
             self.assertFalse((s.dir / "library" / pack_id).exists())
+            # An authored pack's provenance gives its default place until library.json says otherwise.
+            authored = Library(s.dir / "authored", 30)
+            (s.dir / "authored" / "door" / "1").mkdir(parents=True)
+            (s.dir / "authored" / "door" / "1" / "manifest.json").write_text(json.dumps({"title": "Door", "provenance_file": "provenance.json"}))
+            (s.dir / "authored" / "door" / "1" / "provenance.json").write_text(json.dumps(
+                {"schema_version": 1, "origin": "authored", "sources": [], "place": {"lat": 35.51, "lon": 138.76, "source": "authored"}}))
+            self.assertEqual(authored.place("door"), {"lat": 35.51, "lon": 138.76, "source": "authored"})
+            authored.set_meta("door", place=None)
+            self.assertIsNone(authored.place("door"), "removed by the user")
+            authored.set_meta("door", place={"lat": -33.87, "lon": 151.21})
+            self.assertEqual(authored.place("door")["source"], "manual")
         finally:
             s.stop()
         q = Studio("quota", quota_bytes=1).start()

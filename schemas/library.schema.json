@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://madoverse.local/schemas/library.schema.json",
+  "title": "Madoverse library metadata (<library>/<pack_id>/library.json)",
+  "description": "docs/madoverse/pack-format.md chapter 1. Written by the Studio only (studio/madoverse_studio/library.py, POST /studio/api/v1/library/{pack_id}/meta, /trash, /restore, /{version}/items); the Window only reads it (src/madoverse/pack.cpp, scanLibrary) and ignores a file or a key it cannot read (nothing hidden, nothing switched, no place). A place is personal: it is never logged nor sent anywhere.",
+  "type": "object",
+  "properties": {
+    "favorite": {
+      "type": "boolean"
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "maxLength": 40
+      }
+    },
+    "order": {
+      "type": "integer"
+    },
+    "trashed_at": {
+      "description": "UTC time the pack went to the trash; null when it is not there. The Studio deletes it after 30 days, never the pack on display.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "switches": {
+      "description": "The elements' On/Off (SPEC 5.9): motion.json effect ids and sound.json source ids. The Window applies them when it shows the pack; the pack itself is unchanged.",
+      "type": "object",
+      "maxProperties": 256,
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "items": {
+      "description": "The Studio's element rows (its own display).",
+      "type": "object",
+      "maxProperties": 256,
+      "additionalProperties": {
+        "type": "boolean"
+      }
+    },
+    "place": {
+      "description": "The scene's place on the app's library globe (ui-design-brief.md 6 C), set by hand by the user (never read from a photo). null: the user removed it. Absent: the pack's provenance \"place\" (source authored) is the default. Kept to 0.01 degree.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/place"
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lat",
+        "lon",
+        "source"
+      ],
+      "properties": {
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "source": {
+          "const": "manual"
+        }
+      }
+    }
+  }
+}

@@ -27,7 +27,11 @@ Windowはv2・v3・v4を読む。動画起点の取込はv2、写真・パノラ
   `trashed_at` が `null` 以外のパックは一覧から外す（実ファイルの削除はStudioが30日後に行う。コントロールページの「ゴミ箱を空にする」で今すぐも消せる。
   表示中のパックは消さない）。`switches` は要素の一覧のOn／Off（SPEC 5.9）で、効果（`motion.json`）と音源（`sound.json`）の `id` ごとの
   有効・無効。Windowはそのパックを表示するときに上書きし、パック自体は変えない（状態の `scene.switches`）。`items` は一覧の行ごとの状態（Studioの表示用）。
-  読めない `library.json` は無視する（何も隠さず、何も切り替えない）。
+  読めない `library.json` は無視する（何も隠さず、何も切り替えない）。契約は `schemas/library.schema.json`。
+- `place`（2026-10-26、アプリのライブラリの地球儀、ui-design-brief.md 6章のC）：`{"lat": 35.41, "lon": 138.73, "source": "manual"}`（緯度 −90〜90・経度 −180〜180、0.01°に丸めて保存）は利用者が地球儀で手で置いた場所。
+  `null` は利用者が消したこと。キーがなければ、パックの版の `provenance.json` の `place`（`source: "authored"`、第5章）が既定になる。読めない `place` はキーがないのと同じ。
+  写真の位置情報（EXIF）は読まない。場所は個人の情報なので、ログに出さず、外へ送らない。書き手はStudio（`POST /studio/api/v1/library/{pack_id}/meta {"place": {"lat", "lon"} | null}`）、
+  Windowは `GET /api/v1/scenes` の各パックの `place`（`{"lat", "lon", "source"}` か `null`）に出す。
 - manifestの `id`・`version` はディレクトリ名と一致しなければならない（違えば一覧に理由付きで出し、切り替えない）。
 
 ## 2. manifest.json
@@ -196,6 +200,8 @@ uint32   添字 [I]（三角形。表は反時計回り）
 - `imported`：各ソースに `origin`・`rights_confirmed`（true）・`rights_confirmed_on`・`license`・`sha256` と、`author` か `url`。
 - `generated`（フェーズ2）：各ソースに `origin`・`provider`・`model_id`・`created_at`（プロンプト・seed・透かし・規約版は生成段で追加する）。
 - `authored`：任意。
+- `place`（任意、2026-10-26）：作った風景の既定の場所 `{"lat", "lon", "source": "authored"}`（アプリのライブラリの地球儀。`library.json` の `place` が上書きする、第1章）。
+  `madoverse-make-miniature --kind door-*` が書く（`--place LAT,LON` か `none`。既定は風景に似た場所：door-fuji は河口湖のあたり、door-sea はサントリーニの白い町、door-rain は明日香の棚田）。
 
 ## 6. 検査（validate-content、SPEC 6.5）
 

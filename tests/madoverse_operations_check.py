@@ -153,7 +153,8 @@ class Operations(unittest.TestCase):
 
     def test_5_9_library_switches_apply_to_the_shown_pack(self):
         (self.library / "sound_lab" / "library.json").write_text(json.dumps({"favorite": False, "tags": [], "order": 0, "trashed_at": None,
-                                                                              "switches": {"gulls": False, "chime": False, "haze": False}}))
+                                                                              "switches": {"gulls": False, "chime": False, "haze": False},
+                                                                              "place": {"lat": 35.41, "lon": 138.73, "source": "manual"}}))
         try:
             server = Server(self.screens, "--runtime", str(self.runtime()), "--library", str(self.library), "--scene", "sound_lab", "--mode", "fixed",
                             "--eye", "0,0,0.9", env=self.env)
@@ -167,6 +168,10 @@ class Operations(unittest.TestCase):
                 sources = {e["source"] for e in s["playback"]["audio"]["mix"]["events"]}
                 self.assertNotIn("chime", sources, "a switched-off source is silent")
                 self.assertNotIn("gull_calls", sources, "switched-off birds make no calls")
+                # The place on the app's library globe (ui-design-brief.md 6 C) comes with the scene list.
+                places = {sc["pack_id"]: sc["place"] for sc in server.json("/api/v1/scenes?all=1")["scenes"]}
+                self.assertEqual(places["sound_lab"], {"lat": 35.41, "lon": 138.73, "source": "manual"})
+                self.assertIsNone(places["foundation_lab"])
             finally:
                 self.assertEqual(server.stop()[0], 0)
             # The pack itself is unchanged.

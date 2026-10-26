@@ -133,6 +133,26 @@ MVPillButton* Pill(NSString* title, MVPillStyle style, void (^action)(void));
 - (void)stop;
 @end
 
+// ---- the globe (library_globe_macos.mm), the library window's third view ---------------------------
+// ui-design-brief.md 6 C, design/IdeaGlobe.dc.html: the scenes at their places on an orthographic
+// earth (Natural Earth's land, madoverse/globe.hpp), those without a place below. No place is kept or
+// logged here: the controller has the Studio keep them (library.json).
+@interface MVGlobeLibraryView : NSView
+@property(nonatomic, copy) void (^onPick)(NSString* key); // a scene chosen: a pin, a row, or one without a place
+@property(nonatomic, copy) void (^onOpen)(NSString* key); // its card's 「この窓をひらく」
+// The scenes: each {key, title, image (NSImage or none), active, lat, lon, source}; no lat and lon: no place.
+- (void)setPlaces:(NSArray<NSDictionary*>*)places chosen:(NSString*)chosen;
+- (void)choose:(NSString*)key; // turns its place to the front
+- (void)start;                 // 30 Hz while shown
+- (void)stop;
+@end
+// The scene panel's small globe that sets a place: drag it until the place is under the cross.
+@interface MVGlobePicker : NSView
+@property(nonatomic, copy) void (^onTurn)(void);
+- (void)showPlace:(NSDictionary*)place; // {lat, lon}, or nil for none
+- (NSDictionary*)centre;                // {lat, lon} under the cross, to 0.01 degree
+@end
+
 // ---- the library and import window (library_window_macos.mm) -------------------------------------
 @interface MVLibraryController : NSWindowController
 @property(nonatomic, weak) MVApi* api;
