@@ -108,6 +108,11 @@ make build/madoverse-make-island
 - 種1〜3で、どのステージも1回目の試行で図形を置け（半画角6.5〜9.5°）、`--validate-pack --screens screens-stereo.json` に合格した（問題0、
   穴・層の端・裏面0、雲の描画費用はこのMacのGPUで約1.2 ms）。三角形は3.2〜3.6万。
 - 確認の画：`python3 scripts/stereo-island-preview.py --stage sunset --out build/stereo-stages/sunset` など（合成、not_run）。
+- 利用者のライブラリーへ（2026-10-26、利用者「4つのステージを私のライブラリーに入れてください」、入れる先は利用者が選んだ立体視の試しのライブラリー
+  `local/stereo2/library`）：実機の2画面の配置（`local/stereo2/screens-stereo.json`：前A＝MacBook Pro 14の内蔵画面、横B＝SidecarのiPad）で作り直して
+  `--library` で入れた（`stereo_island_sunset`・`_snow`・`_desert`・`_night` の版1。報告は `local/stereo2/island-report-<ステージ>.json`）。
+  面が2つなので3つ目の図形は前の面から見る（例：夕焼けは家と花がA、猫がB）。4つとも1回目の試行で置け、その配置で `--validate-pack` に合格
+  （問題0、穴・層の端・裏面0、`experience` stereo）。前からあった `stereo_island` はそのまま。実機で遊べるかは利用者の確認待ち（not_run）。
 
 ## 3. `trick.json` の形式と検査（SPEC 6.10節）
 
