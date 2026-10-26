@@ -227,6 +227,48 @@ class Game(unittest.TestCase):
             server.stop(10)
         self.assertEqual(json.loads(progress.read_text())["packs"]["stereo_island"]["1"]["found"], [self.figures[0]["id"]], "untouched")
 
+    def test_processing_view_in_the_stereo_mode(self):
+        """--debug-view in the stereo mode (the user, 2026-10-26): the processing view (the phone's markers, the maps,
+        the numbers; here no phone) over the top centre of surface A, the corners and the other surfaces unchanged."""
+        from madoverse_scene_app_check import read_png
+        f = self.figures[1]
+        eye = [c + v * sum(f["distance_m"]) / 2 for c, v in zip(f["center_m"], f["view_direction"])]
+        pictures = {}
+
+        def drawn(out):  # the surfaces of the last frame set: from this viewpoint A and C are seen from behind
+            return [s["id"] for s in json.loads((out / "latest.json").read_text())["surfaces"]]
+        for name, extra in (("plain", []), ("view", ["--debug-view"])):
+            out = self.directory / name
+            run = subprocess.run([str(BINARY), "--run", "--screens", str(self.window_screens), "--mode", "fixed", "--eye", ",".join(map(str, eye)),
+                                  "--runtime", str(self.runtime), "--experience", "stereo", "--library", str(self.library), "--scene", "stereo_island",
+                                  "--audio-backend", "none", "--phone-dir", str(self.phone_dir), "--paused", "--frames", "45", "--output", str(out),
+                                  "--output-png", *extra], env=self.env, capture_output=True, text=True, timeout=180)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            status = json.loads((out / "status.json").read_text())
+            self.assertEqual(status["debug_view"], {"enabled": name == "view", "available": True, "camera": False, "mode": "stereo"})
+            pictures[name] = {s: read_png(out / f"{s}.png") for s in drawn(out)}
+
+        def changed(surface, x0, x1, y0, y1):
+            w, h, c, plain = pictures["plain"][surface]
+            view = pictures["view"][surface][3]
+            total = same = 0
+            for y in range(int(y0 * h) + 2, int(y1 * h) - 2, 3):
+                for x in range(int(x0 * w) + 2, int(x1 * w) - 2, 3):
+                    total += 1
+                    p, q = plain[y][x * c:x * c + 3], view[y][x * c:x * c + 3]
+                    same += max(abs(p[k] - q[k]) for k in range(3)) <= 2
+            return 1 - same / total
+        shown = list(pictures["view"])
+        self.assertEqual(shown, list(pictures["plain"]))
+        # The anchor A is not drawn from this viewpoint: the view goes to the first surface drawn.
+        self.assertNotIn("A", shown)
+        first, others = shown[0], shown[1:]
+        self.assertGreater(changed(first, 0.30, 0.70, 0.03, 0.28), 0.5, f"the view at the top centre of {first}")
+        for corner in ((0, 0.12, 0, 0.12), (0.88, 1, 0, 0.12), (0, 0.12, 0.88, 1), (0.88, 1, 0.88, 1)):
+            self.assertLess(changed(first, *corner), 0.01, f"{first}'s corner {corner} keeps what was there (the screen markers)")
+        for surface in others:
+            self.assertLess(changed(surface, 0, 1, 0, 1), 0.01, f"{surface} unchanged")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

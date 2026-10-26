@@ -254,9 +254,9 @@ class Phone(unittest.TestCase):
         def grey(x, y):
             return rows[y][x * channels]
 
-        # 20 mm (32 px, cells of 5.3 px) 4 mm in from A's free left and bottom edges; its bottom-right one 5 cm off
-        # the seam with B. Black square of the bottom-left: x 6.4-38.4, y 441.6-473.6 (y down).
-        for left, where in ((6.4, "bottom-left, by the lit edges"), (368.0, "bottom-right, 5 cm off the seam")):
+        # 20 mm (32 px, cells of 5.3 px) 4 mm in from A's lit edges, at the seam with B too. Black square of the
+        # bottom-left: x 6.4-38.4, y 441.6-473.6 (y down); of the bottom-right (by the seam): x 441.6-473.6.
+        for left, where in ((6.4, "bottom-left"), (441.6, "bottom-right, by the seam")):
             self.assertLess(grey(int(left + 2.7), 444), 30, where + ": the black frame")
             self.assertGreater(grey(int(left - 2.7), 457), 225, where + ": the white border")
         self.assertFalse(self.phone_dir.exists(), "fixed: no listener and no key")

@@ -248,6 +248,11 @@ int DisplayPresenter::run(const std::function<int(DisplayPresenter&)>& body) {
                                                       madoverse::requestAlignmentRestart();
                                                       return nil;
                                                   }
+                                                  // D: the processing view at the top left (the window mode's camera, face, eye and view).
+                                                  if (plain && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"d"]) {
+                                                      madoverse::requestDebugViewToggle();
+                                                      return nil;
+                                                  }
                                                   // Scenes of the library: N or the right arrow for the next, P or the left arrow for the previous.
                                                   NSString* key = event.charactersIgnoringModifiers.lowercaseString;
                                                   if ((plain && [key isEqualToString:@"n"]) || event.keyCode == 124) {

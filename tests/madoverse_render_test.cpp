@@ -220,7 +220,7 @@ void setCodes(RasterSceneRenderer& renderer) {
 
 // The stereo mode's screen markers (screen_markers.hpp): on every surface the GPU fills exactly the pixels
 // of the CPU picture the detector was checked on (madoverse-screen-markers-test), and nothing else changes
-// (the set code is left out), four on each surface, none at the seams.
+// (the set code is left out), four on each surface.
 void screenMarkers(RasterSceneRenderer& renderer) {
     const Screens flrf = sample("screens-flrf.json");
     renderer.configure(flrf, 8);

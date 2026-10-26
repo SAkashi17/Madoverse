@@ -3,11 +3,17 @@
 
 #include "madoverse/json.hpp"
 
+// MADOVERSE_NO_FFMPEG: the remote renderer for another Mac (remote_surface.hpp) uses the streams and the
+// WebSocket without FFmpeg: SHA with CommonCrypto, base64 here.
+#if defined(MADOVERSE_NO_FFMPEG)
+#include <CommonCrypto/CommonDigest.h>
+#else
 extern "C" {
 #include <libavutil/base64.h>
 #include <libavutil/mem.h>
 #include <libavutil/sha.h>
 }
+#endif
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -73,6 +79,54 @@ void randomBytes(uint8_t* out, size_t size) {
 #endif
 }
 
+#if defined(MADOVERSE_NO_FFMPEG)
+std::string digest(const std::string& data, int bits) {
+    uint8_t out[32];
+    if (bits == 160) CC_SHA1(data.data(), CC_LONG(data.size()), out);
+    else CC_SHA256(data.data(), CC_LONG(data.size()), out);
+    return std::string(reinterpret_cast<const char*>(out), size_t(bits / 8));
+}
+
+constexpr const char* kBase64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+std::string base64(const std::string& data) {
+    std::string out;
+    for (size_t i = 0; i < data.size(); i += 3) {
+        const uint32_t n = uint32_t(uint8_t(data[i])) << 16 | (i + 1 < data.size() ? uint32_t(uint8_t(data[i + 1])) << 8 : 0) |
+                           (i + 2 < data.size() ? uint32_t(uint8_t(data[i + 2])) : 0);
+        out += kBase64[n >> 18 & 63];
+        out += kBase64[n >> 12 & 63];
+        out += i + 1 < data.size() ? kBase64[n >> 6 & 63] : '=';
+        out += i + 2 < data.size() ? kBase64[n & 63] : '=';
+    }
+    return out;
+}
+// The decoded length, or -1 when text is not base64 (as av_base64_decode answers).
+int base64Decode(uint8_t* out, const char* text, int capacity) {
+    const std::string s(text);
+    if (s.size() % 4) return -1;
+    int length = 0;
+    for (size_t i = 0; i < s.size(); i += 4) {
+        uint32_t n = 0;
+        int pad = 0;
+        for (size_t k = 0; k < 4; ++k) {
+            const char c = s[i + k];
+            const char* at = c ? std::strchr(kBase64, c) : nullptr;
+            if (c == '=' && i + 4 == s.size() && k >= 2) {
+                ++pad;
+                n <<= 6;
+            } else if (at && !pad) n = n << 6 | uint32_t(at - kBase64);
+            else return -1;
+        }
+        for (int k = 0; k < 3 - pad; ++k) {
+            if (length >= capacity) return -1;
+            out[length++] = uint8_t(n >> (16 - 8 * k));
+        }
+    }
+    return length;
+}
+#else
+int base64Decode(uint8_t* out, const char* text, int capacity) { return av_base64_decode(out, text, capacity); }
+
 std::string digest(const std::string& data, int bits) {
     struct AVSHA* sha = av_sha_alloc();
     if (!sha) throw std::bad_alloc();
@@ -90,6 +144,7 @@ std::string base64(const std::string& data) {
     out.resize(std::strlen(out.c_str()));
     return out;
 }
+#endif
 
 std::string lower(std::string s) {
     for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
@@ -757,7 +812,7 @@ void WebSocket::close(int code, int timeoutMs) {
     sendFrame(0x8, payload, true, timeoutMs);
 }
 
-int WebSocket::acceptHandshake(int timeoutMs) {
+int WebSocket::acceptHandshake(int timeoutMs, const std::string& expectedPath) {
     const int64_t deadline = phoneNowNs() + int64_t(timeoutMs) * 1'000'000;
     size_t end;
     while ((end = buffer_.find("\r\n\r\n")) == std::string::npos) {
@@ -796,11 +851,11 @@ int WebSocket::acceptHandshake(int timeoutMs) {
     const std::string path = target.substr(0, target.find('?'));
     // A browser on the LAN sends an Origin: the phone's app never does (and nothing else may connect).
     if (headers.count("origin")) return answer(403, "Forbidden");
-    if (path != kPhonePath) return answer(404, "Not Found");
+    if (path != expectedPath) return answer(404, "Not Found");
     const std::string key = headers.count("sec-websocket-key") ? headers["sec-websocket-key"] : "";
     uint8_t decoded[32];
     if (lower(headers["upgrade"]) != "websocket" || lower(headers["connection"]).find("upgrade") == std::string::npos ||
-        headers["sec-websocket-version"] != "13" || key.size() != 24 || av_base64_decode(decoded, key.c_str(), sizeof decoded) != 16)
+        headers["sec-websocket-version"] != "13" || key.size() != 24 || base64Decode(decoded, key.c_str(), sizeof decoded) != 16)
         return answer(400, "Bad Request");
     const std::string response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
                                  websocketAccept(key) + "\r\n\r\n";

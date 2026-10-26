@@ -204,8 +204,14 @@ void placements() {
     expectThrows([&] { markerLayoutWithScreens(screens, "", off); }, "no markers", "no markers at all");
     fs::remove_all(dir);
 
-    // Not at the seams: seam_gap_m from an edge shared with another enabled surface, along the lit edge.
+    // By default in the corners at the seams too: the same places as without the seam.
     const Screens seamed = twoScreens();
+    const auto inCorners = screenMarkerPlacements(seamed, m);
+    expect(inCorners.size() == 8, "four on each screen");
+    for (size_t i = 0; i < inCorners.size(); ++i)
+        expect(portal::length(inCorners[i].centre() - markers[i].centre()) < 1e-12, "seam_gap_m 0: in the corners at the seam (" + inCorners[i].label + ")");
+    // With seam_gap_m: that far from an edge shared with another enabled surface, along the lit edge.
+    m.seamGapM = 0.05;
     const auto seamMarkers = screenMarkerPlacements(seamed, m);
     expect(seamMarkers.size() == 8 && seamMarkers.front().id == 30 && seamMarkers.back().id == 37, "still four on each screen, the same ids");
     for (const auto& p : seamMarkers) {
@@ -238,7 +244,7 @@ void placements() {
         expect(std::abs(std::min(spot.u, w - spot.u) - off) < 1e-9 && std::abs(std::min(spot.v, h - spot.v) - off) < 1e-9,
                std::string("the box: in from both seams where the three meet (") + id + ")");
     }
-    std::cout << "  placements: 8 markers on two surfaces, upright, inside the lit area, " << m.seamGapM * 100
+    std::cout << "  placements: 8 markers on two surfaces, upright, inside the lit area, in the corners or " << m.seamGapM * 100
               << " cm off the seams (also where three meet); layouts merged and checked\n";
 }
 
@@ -260,11 +266,8 @@ void drawnAndFound() {
         const Surface& s = screens.layout.surfaces[size_t(n)];
         const auto spots = screenMarkerSpots(screens, s.id, m);
         const auto rects = screenMarkerRects(s, n, spots, m);
-        const double clear = (m.seamGapM - m.sizeM / 6) * s.outputWidth / portal::length(s.b - s.a); // the white border's distance to the seam [px]
-        for (const auto& r : rects) {
+        for (const auto& r : rects)
             expect(r.x0 >= 0 && r.y0 >= 0 && r.x1 <= s.outputWidth && r.y1 <= s.outputHeight && r.x1 > r.x0 && r.y1 > r.y0, "rectangles inside the picture");
-            expect(n == 0 ? r.x1 <= s.outputWidth - clear + 1e-6 : r.x0 >= clear - 1e-6, "nothing drawn by the seam");
-        }
         size_t expected = 0;
         for (const auto& spot : spots) expected += 1 + 36 - std::bitset<16>(screenMarkerBits(m.firstId + 4 * n + spot.corner)).count();
         expect(spots.size() == 4 && rects.size() == expected, "per marker: the white border, the frame and the 0 bits");

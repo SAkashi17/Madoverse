@@ -670,8 +670,8 @@ void experienceModes() {
     // Markers on the screens (screen_markers.hpp, the user's decision of 2026-10-26): off by default; with them on,
     // the printed layout may be left out ("").
     expect(!defaults.phone.screenMarkers.enabled && defaults.phone.screenMarkers.sizeM == 0.02 && defaults.phone.screenMarkers.insetM == 0.004 &&
-               defaults.phone.screenMarkers.seamGapM == 0.05 && defaults.phone.screenMarkers.firstId == 30,
-           "screen markers: the defaults (off, 20 mm, 4 mm in, 5 cm off the seams, ids from 30)");
+               defaults.phone.screenMarkers.seamGapM == 0 && defaults.phone.screenMarkers.firstId == 30,
+           "screen markers: the defaults (off, 20 mm, 4 mm in, in the corners at the seams too, ids from 30)");
     std::ofstream(work / "runtime-screen-markers.json")
         << R"({"schema_version":1,"phone":{"markers":"","screen_markers":{"enabled":true,"size_m":0.024,"inset_m":0.005,"seam_gap_m":0.03,"first_id":10}}})";
     const RuntimeConfig sm = loadRuntimeConfig((work / "runtime-screen-markers.json").string());
@@ -688,11 +688,33 @@ void experienceModes() {
     badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"enabled":true,"inset_m":0.001}}})", "phone.screen_markers.inset_m",
                "the inset holds the white border");
     badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"seam_gap_m":0.002}}})", "phone.screen_markers.seam_gap_m",
-               "at least as far from a seam as from a lit edge");
+               "0, or at least as far from a seam as from a lit edge");
     badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"first_id":47}}})", "phone.screen_markers.first_id", "the ids stay in aruco_4x4_50");
     badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"enabled":"yes"}}})", "phone.screen_markers.enabled must be true or false",
                "enabled is a flag");
     badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"colour":1}}})", "phone.screen_markers.colour", "unknown keys");
+    // Surfaces another Mac draws (remote_surface.hpp, the user's decision of 2026-10-26): off by default.
+    expect(!defaults.remoteSurfaces.enabled && !defaults.remoteSurfaces.configured() && defaults.remoteSurfaces.port == 8768 &&
+               defaults.remoteSurfaces.budgetMs == 10 && defaults.remoteSurfaces.pairingCodeTtlS == 300 && defaults.remoteSurfaces.surfaces.empty(),
+           "remote surfaces: the defaults (off, port 8768, 10 ms)");
+    std::ofstream(work / "runtime-remote.json")
+        << R"({"schema_version":1,"remote_surfaces":{"enabled":true,"interface":"bridge0","port":8770,"budget_ms":12.5,"pairing_code_ttl_s":120,"surfaces":["B","C"]}})";
+    const RuntimeConfig remote = loadRuntimeConfig((work / "runtime-remote.json").string());
+    expect(remote.remoteSurfaces.configured() && remote.remoteSurfaces.interface == "bridge0" && remote.remoteSurfaces.port == 8770 &&
+               remote.remoteSurfaces.budgetMs == 12.5 && remote.remoteSurfaces.pairingCodeTtlS == 120 &&
+               remote.remoteSurfaces.surfaces == std::vector<std::string>{"B", "C"},
+           "remote surfaces: read");
+    std::ofstream(work / "runtime-remote-back.json") << runtimeConfigJson(remote);
+    const RuntimeConfig remoteBack = loadRuntimeConfig((work / "runtime-remote-back.json").string());
+    expect(remoteBack.remoteSurfaces.configured() && remoteBack.remoteSurfaces.budgetMs == 12.5 && remoteBack.remoteSurfaces.surfaces.size() == 2,
+           "remote surfaces: written back and read again");
+    badRuntime(R"({"schema_version":1,"remote_surfaces":{"interface":"bridge0; rm"}})", "remote_surfaces.interface", "an interface is a name");
+    badRuntime(R"({"schema_version":1,"remote_surfaces":{"port":8767}})", "remote_surfaces.port", "not the phone's port");
+    badRuntime(R"({"schema_version":1,"remote_surfaces":{"budget_ms":150}})", "remote_surfaces.budget_ms", "the budget is 0..100 ms");
+    badRuntime(R"({"schema_version":1,"remote_surfaces":{"surfaces":["B","B"]}})", "B twice", "a surface once");
+    badRuntime(R"({"schema_version":1,"remote_surfaces":{"surfaces":"B"}})", "list of surface ids", "surfaces is a list");
+    badRuntime(R"({"schema_version":1,"remote_surfaces":{"enabled":"yes"}})", "remote_surfaces.enabled must be true or false", "enabled is a flag");
+    badRuntime(R"({"schema_version":1,"remote_surfaces":{"colour":1}})", "remote_surfaces.colour", "unknown keys");
 
     // startup_alignment (ui-design-brief.md 4.4, S8): true, false or "on_request", kept as written.
     std::ofstream(work / "runtime-align.json") << R"({"schema_version":1,"startup_alignment":"on_request"})";

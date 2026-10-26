@@ -143,3 +143,32 @@ Madoverse.app を `madoverse-phase1` の 6e6e2b5 で入れ直し（`make`・`mak
 | 18.3節の数値（描画の更新が巡回を割らない、雨粒の止まり・跳び） | not_run（測っていない） |
 
 M12と同じく、体験による受け入れ（accepted_by_experience）として残し、数値の受入値による window_mode_validated の合格とは区別する（SPEC 0.5節）。
+
+## 9. 処理の様子の表示（2026-10-26、ブランチ `claude/window-debug-view`）
+
+利用者「窓モードについて、画面の左上とかに実際に途中にどのような処理をしているのかが分かる画像も同時に表示できるようにしておいてほしい」。
+SPEC 14.1節の「処理の様子」。`src/madoverse/window_app.cpp` の `composeDebugInset`（カメラの推論のスレッドで最大15回／秒。カメラがない時は専用のスレッドで10回／秒）。
+主面の左上、幅40%、不透明度0.94（線形の光で混ぜるので、暗い板に景色が少し透ける。利用者「透けて見えてるので大丈夫」「元に戻して」で、この透け方のまま）。顔合わせの間は顔合わせの絵が優先。
+
+| 切り替え | 方法 |
+|---|---|
+| 画面 | D |
+| アプリのメニュー | 「処理の様子を表示（D）」（メニューバーとアプリの「操作」）。四隅のキーの案内に「D 処理の様子」 |
+| API | `POST /api/v1/debug-view {"enabled": true\|false}`、状態は `/api/v1/status` の `debug_view`（`enabled`・`available`：窓モード・`camera`：映像あり） |
+| 起動 | `madoverse-window --run ... --debug-view` |
+
+試験（このMac、ソフトの描画）：`tests/madoverse_scene_app_check.py` の `test_app_controls_api`（切り替えのAPI：トークンなしは403、不正な本文は400、状態）と
+`test_processing_view_drawn_at_the_top_left`（`--debug-view` で主面の左上の50%以上の画素が変わり、残りは変わらない）：pass。
+カメラの映像を重ねた絵（顔の枠・5点・解いた眼）は、このセッションのコマンドラインにカメラの許可がないため not_run（アプリで利用者が確認）。
+
+### 9.1 立体視モード（2026-10-26）
+
+利用者「アプリで試してみました。立体視モードでも同じようなものを実装して欲しい」。`composeStereoDebugInset`（専用のスレッドで10回／秒）。
+スマートフォンは映像を送らない（SPEC 13.6）ので、①は届いた印の角（黄）と、Windowが解いた姿勢から描き戻した印（緑、スマホに向いている印だけ。
+見えた印は太く、見えない印は細く）で、両方が重なれば姿勢が正しい。上の中央に出し（四隅の画面の印を隠さない）、主面がスマホから裏向きの時は
+この巡回で描く最初の面に出す。状態の `debug_view` に `mode`。
+
+試験：`tests/madoverse_game_check.py` の `test_processing_view_in_the_stereo_mode`（図形の視点の固定の眼、主面Aは裏向きで描かれない：
+描く最初の面の上の中央の50%以上が変わり、四隅とほかの面は変わらない）：pass。模擬スマートフォン（`madoverse-phone-mock`、ループバック）で
+描いた絵を目で確認：届いた角と描き戻した印は0.5 px以内で重なった（印0の4隅で比較）。実際のiPhoneでは not_run。
+

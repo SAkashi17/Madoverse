@@ -77,6 +77,15 @@ OpenCV 5の `FaceDetectorYN` は YuNet 2022mar を読めないので、macOSで�
 手のモデル（任意、`--hand-models`）：MediaPipe Hand Landmarker（`hand_landmarker.task` 版1の中の `hand_detector.tflite`・`hand_landmarks_detector.tflite`、
 SHA-256 `945f713b…`・`6acda74a…`）、重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の写真。利用者の許可で取得（2026-10-22）。
 
+## 別のMacで描く面（立体視モードの横の面、2018年のMacBook Air、[remote-surface.md](madoverse/remote-surface.md) 9章）
+
+Airには何も入れない。このMacで x86_64・macOS 14 向けに組んだ実行ファイル（`madoverse-render-bench`・`madoverse-remote-renderer`）を写す（`make air`）。システムのフレームワーク（OpenGL・AppKit・CommonCrypto）のほかには動的なライブラリに依存しない。FFmpegは使わない（`-DMADOVERSE_NO_FFMPEG`：パックのSHA-256はCommonCrypto、音と動画は調べない）。
+
+| 依存 | 版 | ライセンス | 用途 |
+|---|---|---|---|
+| OpenCV | **4.12.0**、`https://github.com/opencv/opencv/archive/refs/tags/4.12.0.tar.gz`、**95254890バイト**、**SHA-256 `44c106d5bb47efec04e531fd93008b3fcd1d27138985c5baf4eafac0e1ec9e9d`**（2026-10-26に取得した実物の値を固定した。GitHubの公開値との照合はしていない） | Apache-2.0。同梱して組む zlib（zlibライセンス）、libpng（PNG Reference Library License）、libjpeg-turbo（IJG・BSD-3-Clause・zlib） | core・imgproc・imgcodecs・calib3d（features2d・flann）だけを静的に組む（`scripts/build-air-deps.sh`：新しい空のディレクトリへ取り、大きさとSHA-256、中のパスを確かめてから展開して組む。IPP・OpenCL・FFmpeg・構成時のダウンロードなし）。置き場所は git に入れない `local/air-build/`（約410 MB）。通常のビルドや起動では取らない。組むのに Homebrew の CMake 4.4.4 を使う（利用者の了承、2026-10-26） |
+| OpenSSL | **3.5.9**（長期サポートの3.5系）、`https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz`、**53279637バイト**、**SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`**（GitHubのリリースに付いた `.sha256` と一致を確かめた、2026-10-26） | Apache-2.0 | 描く側の TLS 1.3（ホストの証明書の指紋で固定）。libssl・libcrypto だけを静的に組む（`no-shared no-tests no-apps no-docs no-legacy no-engine`、`scripts/build-air-deps.sh`、同じ取得の確かめ方）。置き場所は `local/air-build/openssl-x86_64` |
+
 ## スマホのアプリ（立体視モード、`phone/ios/`、M14）
 
 | 依存 | 版 | ライセンス | 用途 |

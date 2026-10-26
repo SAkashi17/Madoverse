@@ -2,9 +2,9 @@
 
 // Markers shown on the screens themselves (the user's decision, 2026-10-26; SPEC 10.7): instead of (or
 // besides) printing markers and sticking them around the box, the Window draws an ArUco 4x4 square by
-// each of the four corners of every enabled surface, off the seams between screens. Their places follow
-// from the surfaces' corners and adjacency (screens JSON), so nothing is measured and the layout the
-// pose uses (marker_pose.hpp) is made here.
+// each of the four corners of every enabled surface (off the seams between screens when asked). Their
+// places follow from the surfaces' corners and adjacency (screens JSON), so nothing is measured and the
+// layout the pose uses (marker_pose.hpp) is made here.
 // The phone finds them like printed ones and sends only their corners (SPEC 13.6).
 #include "madoverse/geometry.hpp"
 #include "madoverse/marker_pose.hpp"
@@ -26,10 +26,11 @@ uint16_t screenMarkerBits(int id);
 
 // Where a surface's markers go: one per corner k (0 bottom-left, 1 bottom-right, 2 top-right, 3 top-left),
 // its centre (u, v) in metres from the surface's bottom-left along its bottom and left edges, the black
-// square insetM in from the corner's two lit edges. Not at the seams between screens (the screens'
-// adjacency with another enabled surface; the user's decision, 2026-10-26): from a shared edge it keeps
-// seamGapM instead, so a corner on one shared edge moves along its other edge, and one on two (where three
-// screens meet) moves in from both. Throws when the markers do not fit (their white borders apart).
+// square insetM in from the corner's two lit edges. With seamGapM set (> 0), off the seams between screens
+// (the screens' adjacency with another enabled surface): from a shared edge it keeps seamGapM instead, so a
+// corner on one shared edge moves along its other edge, and one on two (where three screens meet) moves in
+// from both. The default 0 keeps them in the corners (the user's decision, 2026-10-26: moved, they covered
+// the island). Throws when the markers do not fit (their white borders apart).
 struct ScreenMarkerSpot {
     int corner = 0;
     double u = 0, v = 0;

@@ -14,6 +14,7 @@
 #include "madoverse/trick_pack.hpp"
 #include "madoverse/playback.hpp"
 #include "madoverse/raster.hpp"
+#include "madoverse/remote_surface.hpp"
 #include "madoverse/runtime.hpp"
 #include "madoverse/scene.hpp"
 #include "madoverse/screen_markers.hpp"
@@ -66,6 +67,7 @@ namespace {
 
 std::atomic<bool> gStop{false}, gReload{false}, gAlignSkip{false}, gAlignRestart{false};
 std::atomic<int> gSceneStep{0};
+std::atomic<int> gDebugViewToggles{0};
 
 int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -256,6 +258,7 @@ void requestWindowStop() { gStop.store(true); }
 void requestWindowReload() { gReload.store(true); }
 void requestAlignmentSkip() { gAlignSkip.store(true); }
 void requestAlignmentRestart() { gAlignRestart.store(true); }
+void requestDebugViewToggle() { gDebugViewToggles.fetch_add(1); }
 void requestSceneStep(int step) { gSceneStep.fetch_add(step); }
 
 struct WindowApp::Impl {
@@ -378,6 +381,37 @@ struct WindowApp::Impl {
     cv::Ptr<cv::freetype::FreeType2> alignFont; // inference thread
     bool alignFontTried = false;
 #endif
+    // The processing view (composeDebugInset): on or off, the last face observation (inference thread)
+    // and render eye (render thread) it draws, and its picture for the top left of the anchor surface.
+    std::atomic<bool> debugView{false};
+    struct DebugObservation {
+        bool have = false, captureTimeKnown = false;
+        int64_t receivedNs = 0, completedNs = 0;
+        std::vector<portal::EyeCandidate> candidates;
+    };
+    std::mutex debugMutex; // debugObservation, debugEye, debugInset
+    DebugObservation debugObservation;
+    std::optional<RenderEye> debugEye;
+    std::shared_ptr<const ScreenInset> debugInset;
+    uint64_t debugInsetSerial = 0;
+    std::optional<portal::TrackingCalibration> debugCalibration; // world <-> the camera's picture
+    int64_t debugLastPreviewNs = 0, debugLastComposeNs = 0;     // inference thread
+    double debugFrameHz = 0;
+    std::thread debugComposer; // 10 Hz: the stereo mode's view, and the window mode's without the camera
+    std::atomic<bool> debugComposerStop{false}, debugStereo{false};
+    // The stereo mode's processing view (composeStereoDebugInset): copied on the render thread.
+    struct DebugStereo {
+        bool have = false, haveFrame = false, haveGame = false;
+        PhoneEyeStatus status;
+        PhoneView view;
+        RenderEye eye;
+        PhoneMarkersFrame frame;            // the last markers message (ids and image corners)
+        std::vector<MarkerPlacement> markers; // where they are (W)
+        TrickCycle game;
+        std::vector<TrickFigure> figures;
+        std::set<std::string> cleared;
+    };
+    DebugStereo debugStereoState; // debugMutex
     std::shared_ptr<const PreparedScene> activeScene;  // null: foundation_lab
     ZModeChoice sceneZ{ZAxisMode::tracked, "builtin"}; // the active scene's depth-axis mode (render thread)
     // ---- experience modes (SPEC 2.4, 6.9) --------------------------------------------------------
@@ -409,6 +443,13 @@ struct WindowApp::Impl {
     uint64_t phoneEventsDropped = 0;
     std::unique_ptr<PhoneLog> phoneLog;
     std::string phoneNotice;                            // the notice the phone and the screens were last given
+    // ---- the stereo mode's surfaces another Mac draws (remote_surface.hpp, 2026-10-26) -------------------
+    // The listener (opened by the render thread, used by the HTTP threads under remoteMutex) and the present
+    // time of this cycle when a remote surface takes part (render thread).
+    mutable std::mutex remoteMutex;
+    std::shared_ptr<RemoteSurfaceGateway> remoteGateway;
+    std::string remoteError;                            // why the listener is not open (remoteMutex)
+    int64_t remotePresentAtNs = 0;
 
     // ---- the trick-art game (SPEC 6.10, F61; M15) ------------------------------------------------
     // The judge runs on the render thread with the phone camera each cycle was drawn for; the status
@@ -496,7 +537,9 @@ struct WindowApp::Impl {
         // Also on an exception from run(): decoder threads may be held by the stall hook, whose
         // mutex and condition variable would otherwise be destroyed before the sessions.
         if (http) http->stop();
+        stopDebugComposer();
         stopPhone();
+        stopRemote();
         stopBackground();
         releaseStall();
         playback.reset();
@@ -744,7 +787,9 @@ struct WindowApp::Impl {
             return keys != runtime.viewpointProfileKeys.end() && std::find(keys->second.begin(), keys->second.end(), key) != keys->second.end();
         };
         c.predictionCapNs = std::min<int64_t>(100'000'000, int64_t(std::llround(vp.renderTimeExtrapolationMs * 1e6)));
-        c.displayLatencyNs = std::clamp<int64_t>(int64_t(std::llround(vp.displayLatencyMs * 1e6)), 0, 100'000'000);
+        // With another Mac drawing a surface, every display shows the cycle T_N later (remote_surfaces.budget_ms).
+        const double budgetMs = runtime.remoteSurfaces.configured() ? runtime.remoteSurfaces.budgetMs : 0;
+        c.displayLatencyNs = std::clamp<int64_t>(int64_t(std::llround((vp.displayLatencyMs + budgetMs) * 1e6)), 0, 100'000'000);
         c.restMps = vp.predictionRestMps;
         c.fullMps = vp.predictionFullMps;
         if (sets("kalman_accel")) c.accel = vp.kalmanAccel;
@@ -839,6 +884,134 @@ struct WindowApp::Impl {
         phoneError = error;
     }
 
+    // Opens the listener for the surfaces another Mac draws while the stereo mode runs with remote_surfaces
+    // configured (the cable's interface); closes it otherwise; keeps the pack and screens it requires current.
+    // Render thread (start-up, mode switches, scene changes, reloads).
+    void updateRemote() {
+        std::shared_ptr<RemoteSurfaceGateway> running;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            running = remoteGateway;
+        }
+        if (experienceMode != "stereo" || !runtime.remoteSurfaces.configured()) {
+            if (running) running->stop();
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            remoteGateway.reset();
+            remoteError.clear();
+            return;
+        }
+        std::string error;
+        RemoteExpected expected;
+        try {
+            expected = remoteExpected();
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        if (running) {
+            running->setExpected(expected);
+            return;
+        }
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        try {
+            if (!phoneTlsAvailable()) throw std::runtime_error("tls_unavailable: " + phoneTlsLibrary());
+            if (!phoneTls) {
+                phoneIdentity = loadOrCreatePhoneIdentity(phoneDirectory());
+                phoneTls = std::make_unique<PhoneTlsServer>(*phoneIdentity);
+            }
+            RemoteSurfaceConfig c;
+            c.interface = runtime.remoteSurfaces.interface;
+            c.port = runtime.remoteSurfaces.port;
+            c.pairingTtlNs = int64_t(std::llround(runtime.remoteSurfaces.pairingCodeTtlS * 1e9));
+            c.devicesPath = (std::filesystem::path(phoneDirectory()) / "remote-devices.json").string();
+            c.transport = "tls";
+            c.fingerprint = phoneIdentity->fingerprint;
+            c.surfaces = runtime.remoteSurfaces.surfaces;
+            c.budgetMs = runtime.remoteSurfaces.budgetMs;
+            g = std::make_shared<RemoteSurfaceGateway>(c, phoneTls->factory(5000));
+            g->setExpected(expected);
+            g->start(); // where it listens is in the status (experience.remote_surfaces)
+        } catch (const std::exception& e) {
+            error = e.what();
+            g.reset();
+        }
+        std::lock_guard<std::mutex> lock(remoteMutex);
+        remoteGateway = g;
+        remoteError = error;
+    }
+
+    // The pack and the screens a remote must have: the active pack's files and the screens file (SHA-256).
+    RemoteExpected remoteExpected() const {
+        RemoteExpected e;
+        if (!activePack) return e;
+        e.packId = activePack->id;
+        e.packVersion = activePack->version;
+        e.packSha256 = remotePackSha256(activePack->directory);
+        e.screensSha256 = sha256File(screensPathNow);
+        return e;
+    }
+
+    void stopRemote() {
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g.swap(remoteGateway);
+        }
+        if (g) g->stop();
+    }
+
+    // This cycle's view to each remote surface whose Mac is connected and matches; they and the local
+    // displays show it at T_N = the cycle's start + budget. Render thread, after the family is complete.
+    void sendRemoteViews(const ViewFamily& family) {
+        remotePresentAtNs = 0;
+        if (experienceMode != "stereo") return;
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g = remoteGateway;
+        }
+        if (!g) return;
+        const int64_t at = family.startedNs + int64_t(std::llround(runtime.remoteSurfaces.budgetMs * 1e6));
+        for (const auto& id : runtime.remoteSurfaces.surfaces)
+            if (g->ready(id)) {
+                g->sendView(remoteViewSample(family, id, at));
+                remotePresentAtNs = at;
+            }
+    }
+
+    // SPEC 6.9 and remote-surface.md: the listener, the remote Mac, what it showed and how late. Never a
+    // token or a code. Render thread.
+    std::string remoteJson() {
+        if (!runtime.remoteSurfaces.configured()) return "null";
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        std::string error;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g = remoteGateway;
+            error = remoteError;
+        }
+        const RemoteSurfaceStatus s = g ? g->status() : RemoteSurfaceStatus{};
+        std::ostringstream o;
+        o << "{\"listening\":" << (s.listening ? "true" : "false") << ",\"interface\":" << jsonQuote(runtime.remoteSurfaces.interface)
+          << ",\"address\":" << jsonQuote(s.address) << ",\"port\":" << (s.listening ? s.port : runtime.remoteSurfaces.port)
+          << ",\"transport\":" << jsonQuote(s.listening ? s.transport : "") << ",\"error\":" << jsonQuote(error) << ",\"surfaces\":[";
+        for (size_t i = 0; i < runtime.remoteSurfaces.surfaces.size(); ++i) o << (i ? "," : "") << jsonQuote(runtime.remoteSurfaces.surfaces[i]);
+        o << "],\"budget_ms\":" << runtime.remoteSurfaces.budgetMs << ",\"connected\":" << (s.connected ? "true" : "false") << ",\"device\":"
+          << (s.connected ? "{\"id\":" + jsonQuote(s.deviceId) + ",\"name\":" + jsonQuote(s.deviceName) + ",\"surface\":" + jsonQuote(s.surface) + "}"
+                          : std::string("null"))
+          << ",\"last_close\":" << jsonQuote(s.lastClose) << ",\"devices\":" << s.devices << ",\"pairing\":{\"active\":" << (s.pairingActive ? "true" : "false")
+          << ",\"expires_in_s\":" << s.pairingExpiresInS << "},\"counts\":{\"connections\":" << s.connections << ",\"sent\":" << s.sent
+          << ",\"superseded\":" << s.superseded << ",\"presented\":" << s.presented << ",\"missed\":" << s.missed << ",\"late\":" << s.late
+          << ",\"pings\":" << s.pings << "},\"late_ms\":{\"p50\":" << s.lateP50Ms << ",\"p95\":" << s.lateP95Ms << "},\"render_p95_ms\":" << s.renderP95Ms
+          << ",\"rejected\":{";
+        bool first = true;
+        for (const auto& [reason, count] : s.rejected) {
+            o << (first ? "" : ",") << jsonQuote(reason) << ":" << count;
+            first = false;
+        }
+        o << "}}";
+        return o.str();
+    }
+
     void stopPhone() {
         std::shared_ptr<PhoneGateway> g;
         {
@@ -863,6 +1036,11 @@ struct WindowApp::Impl {
             for (const auto& e : events) {
                 phoneEye->apply(e);
                 if (phoneLog) phoneLog->event(e, phoneEye->status());
+                if (e.kind == PhoneEvent::Kind::markers && debugView.load()) { // the processing view: the last markers seen
+                    std::lock_guard<std::mutex> lock(debugMutex);
+                    debugStereoState.frame = e.frame;
+                    debugStereoState.haveFrame = true;
+                }
             }
         if (!phoneEye || !trackingEnabled.load()) {
             // No layout of the markers, or tracking off (SPEC 14.1): the common reference eye.
@@ -871,6 +1049,15 @@ struct WindowApp::Impl {
         }
         const RenderEye r = phoneEye->frame(now);
         if (phoneLog) phoneLog->frame(now, r);
+        if (debugView.load()) {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            DebugStereo& d = debugStereoState;
+            d.have = true;
+            d.status = phoneEye->status();
+            d.view = phoneEye->view();
+            d.eye = r;
+            if (d.markers.empty()) d.markers = phoneEye->layout().markers;
+        }
         std::shared_ptr<PhoneGateway> g;
         {
             std::lock_guard<std::mutex> lock(phoneMutex);
@@ -975,6 +1162,13 @@ struct WindowApp::Impl {
             views.push_back(v);
         }
         for (const auto& v : views) judgeView(v);
+        if (debugView.load()) {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            debugStereoState.haveGame = true;
+            debugStereoState.game = lastGameCycle;
+            debugStereoState.figures = judge->game().figures;
+            debugStereoState.cleared = judge->cleared();
+        }
         family.cues = gameMotionCues;
         if (const TrickFigure* f = judge->figure(lastGameCycle.hintFigure)) family.glows = trickHintGlows(*f, lastGameCycle.hint);
         publishGame();
@@ -1153,6 +1347,10 @@ struct WindowApp::Impl {
                                                                                  const std::vector<portal::EyeCandidate>& candidates,
                                                                                  bool captureTimeKnown) {
             Observation observation{sequence, received, completed, EyeSource::monoPrimary, candidates, generation};
+            if (debugView.load()) {
+                std::lock_guard<std::mutex> lock(debugMutex);
+                debugObservation = {true, captureTimeKnown, received, completed, candidates};
+            }
             if (runtime.startupAlignment) {
                 std::lock_guard<std::mutex> lock(alignMutex);
                 alignView.haveEyes = false;
@@ -1198,10 +1396,12 @@ struct WindowApp::Impl {
                 ++cameraQueueDropped;
             }
         };
-        if (runtime.startupAlignment) {
-            alignCalibration = calibration;
-            o.onPreview = [this](const cv::Mat& bgr) { composeAlignmentInset(bgr); };
-        }
+        if (runtime.startupAlignment) alignCalibration = calibration;
+        debugCalibration = calibration;
+        o.onPreview = [this](const cv::Mat& bgr) {
+            if (runtime.startupAlignment) composeAlignmentInset(bgr);
+            composeDebugInset(bgr);
+        };
         cameraOptions = o;
         if (cameraPaused.load()) { // started in the stereo mode: the supervisor opens it in the window mode
             {
@@ -1635,6 +1835,7 @@ struct WindowApp::Impl {
         sceneZ = incoming->zChoice;
         if (profileChanged || modeChanged) makeProvider(); // another mode's viewpoint settings and surfaces (filters start again)
         if (modeChanged) updatePhone(); // the phone's listener is open only in the stereo mode (SPEC 13.6)
+        updateRemote();                 // another Mac's surfaces: open in the stereo mode, with this pack
         startGame(*incoming);           // the trick-art game of a stereo pack (SPEC 6.10)
         provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
         if (playback) playback->setAudioTransition(0, 0);
@@ -2212,6 +2413,467 @@ struct WindowApp::Impl {
         alignInset = std::move(inset);
     }
 
+    // ---- the processing view (the user, 2026-10-26) ---------------------------------------------
+    // "画面の左上とかに、実際に途中にどのような処理をしているのかが分かる画像も同時に表示できるように":
+    // what each step of the window mode does, at the top left of the anchor surface while the camera
+    // runs: (1) the camera's picture, mirrored, with the face the detector found (or the optical flow
+    // followed), the five landmarks the pose uses and the eye it solved, projected back into the
+    // picture; (2) the eyes from above and from the side: measured (PnP), filtered, and the render eye
+    // with what it sees through the screen; (3) the numbers of each step and the delays. Composed on
+    // the inference thread at up to 15 Hz. Shown, never saved: with --output (frames written to disk)
+    // the camera's picture is left out.
+#ifdef MADOVERSE_HAVE_FREETYPE
+    // Each thread that draws a processing view (the camera's inference, the debug composer) has its own font.
+    static cv::freetype::FreeType2* debugFontHere() {
+        thread_local cv::Ptr<cv::freetype::FreeType2> font;
+        thread_local bool tried = false;
+        if (!tried) {
+            tried = true;
+            try {
+                font = cv::freetype::createFreeType2();
+                font->loadFontData("/System/Library/Fonts/ヒラギノ角ゴシック W4.ttc", 0);
+            } catch (const cv::Exception&) {
+                font.release();
+            }
+        }
+        return font.get();
+    }
+#endif
+    // Japanese where the font is there, else the English words.
+    static void debugSay(cv::Mat& canvas, const std::string& ja, const std::string& en, cv::Point at, int height, const cv::Scalar& colour) {
+#ifdef MADOVERSE_HAVE_FREETYPE
+        if (cv::freetype::FreeType2* font = debugFontHere()) {
+            font->putText(canvas, ja, at, height, colour, -1, cv::LINE_AA, false);
+            return;
+        }
+#endif
+        cv::putText(canvas, en, at + cv::Point(0, height), cv::FONT_HERSHEY_SIMPLEX, height / 30.0, colour, 1, cv::LINE_AA);
+    }
+    static std::string debugFmt(const char* f, double a, double b = 0, double c = 0) {
+        char text[128];
+        std::snprintf(text, sizeof text, f, a, b, c);
+        return std::string(text);
+    }
+
+    void stopDebugComposer() {
+        debugComposerStop.store(true);
+        if (debugComposer.joinable()) debugComposer.join();
+    }
+
+    void setDebugView(bool on) {
+        debugView.store(on);
+        std::lock_guard<std::mutex> lock(debugMutex);
+        if (!on) { // nothing old shows when it is turned on again
+            debugInset.reset();
+            debugObservation = {};
+            debugEye.reset();
+            debugStereoState = {};
+        }
+    }
+
+    // bgr: the camera's frame (inference thread); empty without the camera (mouse, trajectory, replay:
+    // the debug thread, the maps and the numbers only).
+    void composeDebugInset(const cv::Mat& bgr) {
+        if (!debugView.load() || (!bgr.empty() && !debugCalibration)) return;
+        const int64_t now = nowNs();
+        if (bgr.empty()) debugFrameHz = 0;
+        else if (debugLastPreviewNs > 0) {
+            const double hz = 1e9 / double(std::max<int64_t>(1, now - debugLastPreviewNs));
+            debugFrameHz = debugFrameHz > 0 ? debugFrameHz * 0.9 + hz * 0.1 : hz;
+        }
+        debugLastPreviewNs = now;
+        if (now - debugLastComposeNs < 66'000'000) return;
+        debugLastComposeNs = now;
+        DebugObservation obs;
+        std::optional<RenderEye> eye;
+        {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            obs = debugObservation;
+            eye = debugEye;
+        }
+        const bool haveCamera = !bgr.empty();
+        const portal::TrackingCalibration cal = haveCamera ? *debugCalibration : portal::TrackingCalibration{};
+        constexpr int kW = 960, kH = 600, kTop = 360;
+        cv::Mat canvas(kH, kW, CV_8UC3, cv::Scalar(34, 30, 28));
+        const cv::Scalar white(240, 240, 240), grey(150, 150, 150), dim(80, 80, 80);
+        const cv::Scalar red(70, 70, 255), orange(40, 160, 255), green(110, 230, 110), yellow(60, 220, 240), cyan(230, 200, 80);
+        auto say = [&](const std::string& ja, const std::string& en, cv::Point at, int height, const cv::Scalar& colour) {
+            debugSay(canvas, ja, en, at, height, colour);
+        };
+        auto fmt = [](const char* f, double a, double b = 0, double c = 0) { return debugFmt(f, a, b, c); };
+        auto cmText = [&](const Vec3& v) { return fmt("x %+.1f  y %+.1f  z %.1f cm", v.x * 100, v.y * 100, v.z * 100); };
+
+        // (1) The camera, mirrored as in a mirror.
+        const cv::Rect camera(0, 0, 480, kTop);
+        const int frameW = haveCamera ? bgr.cols : 640, frameH = haveCamera ? bgr.rows : 480;
+        const double s = std::min(double(camera.width) / frameW, double(camera.height - 28) / frameH);
+        const int cw = int(frameW * s), ch = int(frameH * s), ox = (camera.width - cw) / 2, oy = 28 + (camera.height - 28 - ch) / 2;
+        if (haveCamera && options.outputDir.empty()) {
+            cv::Mat small;
+            cv::resize(bgr, small, cv::Size(cw, ch), 0, 0, cv::INTER_AREA);
+            cv::flip(small, small, 1);
+            small.copyTo(canvas(cv::Rect(ox, oy, cw, ch)));
+        } else
+            cv::rectangle(canvas, cv::Rect(ox, oy, cw, ch), dim, cv::FILLED);
+        auto picture = [&](double x, double y) { return cv::Point(int(std::lround(ox + cw - 1 - x * s)), int(std::lround(oy + y * s))); };
+        const auto& m = cal.worldFromCamera.m; // column-major T_W_C; camera = R^T (world - t)
+        auto project = [&](const Vec3& w, cv::Point& out) {
+            const double d[3] = {w.x - m[12], w.y - m[13], w.z - m[14]};
+            const cv::Point3d p(m[0] * d[0] + m[1] * d[1] + m[2] * d[2], m[4] * d[0] + m[5] * d[1] + m[6] * d[2], m[8] * d[0] + m[9] * d[1] + m[10] * d[2]);
+            if (p.z < 0.02) return false;
+            std::vector<cv::Point2d> px;
+            cv::projectPoints(std::vector<cv::Point3d>{p}, cv::Vec3d(0, 0, 0), cv::Vec3d(0, 0, 0), cv::Matx33d(cal.cameraMatrix.data()),
+                              cv::Mat(cal.distortion, true), px);
+            out = picture(px[0].x, px[0].y);
+            return true;
+        };
+        const portal::EyeCandidate* face = nullptr;
+        int faces = 0;
+        for (const auto& c : obs.candidates) {
+            if (!c.hasImageGeometry) continue;
+            ++faces;
+            const bool used = c.rejectionReason.empty();
+            if (used && (!face || c.confidence > face->confidence)) face = &c;
+            const auto& r = c.rectanglePx;
+            const cv::Scalar box = !used ? grey : c.landmarksFromFlow ? cyan : yellow;
+            cv::rectangle(canvas, cv::Rect(picture(r[0] + r[2], r[1]), picture(r[0], r[1] + r[3])), box, 2, cv::LINE_AA);
+            for (size_t k = 0; k < 5; ++k)
+                cv::circle(canvas, picture(c.landmarksPx[k][0], c.landmarksPx[k][1]), 4, c.landmarkVisible[k] ? green : grey, cv::FILLED, cv::LINE_AA);
+        }
+        cv::Point at;
+        if (face && project(face->eyeWorldM, at)) { // the solved eye (between the eyes), back in the picture
+            cv::drawMarker(canvas, at, red, cv::MARKER_CROSS, 22, 2, cv::LINE_AA);
+        }
+        if (!haveCamera)
+            say("カメラを使っていません（入力：" + options.mode + "）", "no camera (input: " + options.mode + ")", cv::Point(ox + 16, oy + ch / 2 - 10), 17, grey);
+        say(!haveCamera ? "① カメラ：なし" : face ? (face->landmarksFromFlow ? "① カメラ：顔を追従中（光学フロー）" : "① カメラ：顔を検出（YuNet・特徴点）")
+                 : (faces ? "① カメラ：顔はあるが使えない" : "① カメラ：顔が見つかりません"),
+            face ? (face->landmarksFromFlow ? "1 camera: face followed (optical flow)" : "1 camera: face detected") : "1 camera: no usable face",
+            cv::Point(10, 4), 18, white);
+
+        // (2) From above (x right, z towards the viewer) and from the side (z right, y up), one scale.
+        const double zNear = -0.25, zFar = 1.15, half = 0.45;
+        const double px = std::min(240.0 / (2 * half), (kTop - 40) / (zFar - zNear));
+        const cv::Rect top(480, 0, 240, kTop), side(720, 0, 240, kTop);
+        auto above = [&](double x, double z) { return cv::Point(int(std::lround(top.x + 120 + x * px)), int(std::lround(32 + (z - zNear) * px))); };
+        auto beside = [&](double z, double y) { return cv::Point(int(std::lround(side.x + 8 + (z - zNear) * px)), int(std::lround(32 + (kTop - 40) / 2.0 - y * px))); };
+        for (const cv::Rect& r : {top, side}) cv::rectangle(canvas, r, cv::Scalar(46, 42, 40), cv::FILLED);
+        for (double g = -0.4; g <= 0.41; g += 0.1) cv::line(canvas, above(g, zNear), above(g, zFar), cv::Scalar(58, 54, 52), 1);
+        for (double g = -0.2; g <= 1.11; g += 0.1) {
+            cv::line(canvas, above(-half, g), above(half, g), cv::Scalar(58, 54, 52), 1);
+            cv::line(canvas, beside(g, -half), beside(g, half), cv::Scalar(58, 54, 52), 1);
+        }
+        for (double g = -0.4; g <= 0.41; g += 0.1) cv::line(canvas, beside(zNear, g), beside(zFar, g), cv::Scalar(58, 54, 52), 1);
+        const EyeBox& box = screens.observationVolume;
+        if (!isEmpty(box)) {
+            cv::rectangle(canvas, above(box.min.x, box.min.z), above(box.max.x, box.max.z), dim, 1, cv::LINE_AA);
+            cv::rectangle(canvas, beside(box.min.z, box.min.y), beside(box.max.z, box.max.y), dim, 1, cv::LINE_AA);
+        }
+        for (const auto& surface : screens.layout.surfaces) {
+            if (!surface.enabled) continue;
+            cv::line(canvas, above(surface.a.x, surface.a.z), above(surface.b.x, surface.b.z), white, 3, cv::LINE_AA);
+            cv::line(canvas, beside(surface.a.z, surface.a.y), beside(surface.c.z, surface.c.y), white, 3, cv::LINE_AA);
+        }
+        if (haveCamera) {
+            const Vec3 cameraAt{m[12], m[13], m[14]};
+            cv::rectangle(canvas, above(cameraAt.x, cameraAt.z) - cv::Point(4, 4), above(cameraAt.x, cameraAt.z) + cv::Point(4, 4), cyan, cv::FILLED);
+            cv::rectangle(canvas, beside(cameraAt.z, cameraAt.y) - cv::Point(4, 4), beside(cameraAt.z, cameraAt.y) + cv::Point(4, 4), cyan, cv::FILLED);
+        }
+        if (eye) {
+            // What the render eye sees: through the anchor surface's edges, on into the scene.
+            if (const portal::Surface* a = findSurface(screens, screens.anchorSurfaceId)) {
+                const Vec3 e = eye->renderEyeWorldM;
+                auto ray = [&](const Vec3& through) {
+                    const Vec3 d = through - e;
+                    const double t = std::abs(d.z) > 1e-6 ? (zNear - e.z) / d.z : 1;
+                    return e + d * std::max(1.0, t);
+                };
+                for (const Vec3& corner : {a->a, a->b}) {
+                    const Vec3 far = ray(corner);
+                    cv::line(canvas, above(e.x, e.z), above(far.x, far.z), cv::Scalar(70, 150, 70), 1, cv::LINE_AA);
+                }
+                for (const Vec3& corner : {a->a, a->c}) {
+                    const Vec3 far = ray(corner);
+                    cv::line(canvas, beside(e.z, e.y), beside(far.z, far.y), cv::Scalar(70, 150, 70), 1, cv::LINE_AA);
+                }
+            }
+            const Vec3 points[3] = {eye->measuredWorldM, eye->filteredWorldM, eye->renderEyeWorldM};
+            const cv::Scalar colours[3] = {red, orange, green};
+            for (int i = 0; i < 3; ++i) { // measured, filtered, and the render eye (larger) on top
+                cv::circle(canvas, above(points[i].x, points[i].z), i == 2 ? 7 : 5, colours[i], cv::FILLED, cv::LINE_AA);
+                cv::circle(canvas, beside(points[i].z, points[i].y), i == 2 ? 7 : 5, colours[i], cv::FILLED, cv::LINE_AA);
+            }
+        }
+        say("② 上から", "2 from above", cv::Point(top.x + 8, 4), 18, white);
+        say("横から", "side", cv::Point(side.x + 8, 4), 18, white);
+        say("画面", "screen", above(-half, 0) + cv::Point(4, -22), 14, grey);
+        say("10 cmの格子", "10 cm grid", cv::Point(side.x + 8, kTop - 22), 13, grey);
+
+        // (3) The steps and their numbers.
+        cv::rectangle(canvas, cv::Rect(0, kTop, kW, kH - kTop), cv::Scalar(26, 23, 22), cv::FILLED);
+        int y = kTop + 10;
+        const int line = 36, size = 19;
+        auto row = [&](const std::string& ja, const std::string& en, const cv::Scalar& colour) {
+            say(ja, en, cv::Point(14, y), size, colour);
+            y += line;
+        };
+        const std::string state = eye ? eye->state : std::string("unacquired");
+        const std::map<std::string, std::string> states{{"tracking", "追跡中"}, {"holding", "直前の視点を保持"}, {"outside_eyebox", "観察範囲の外"},
+                                                        {"unacquired", "顔を探しています"}, {"waiting", "追跡を待っています"}, {"recovering", "復帰中"}};
+        const auto named = states.find(state);
+        row("状態：" + (named != states.end() ? named->second : state) + (haveCamera ? fmt("　　カメラ %.0f 枚/秒", debugFrameHz) : std::string()) +
+                (obs.have ? fmt("　　推定 %.0f ms（撮影から）", (obs.completedNs - obs.receivedNs) / 1e6) : std::string()),
+            "state: " + state + fmt("   camera %.0f fps", debugFrameHz), white);
+        if (face) {
+            int seen = 0;
+            for (bool v : face->landmarkVisible) seen += v ? 1 : 0;
+            row(std::string("● 顔：") + (face->landmarksFromFlow ? "光学フローで追従" : "検出器で検出") + fmt("　信頼度 %.2f", face->confidence) +
+                    fmt("　見えた特徴点 %.0f/5", seen) + fmt("　再投影の誤差 %.1f mm", face->reprojectionRmsM * 1000),
+                fmt("face: confidence %.2f   reprojection %.1f mm", face->confidence, face->reprojectionRmsM * 1000), yellow);
+        }
+        else
+            row(faces ? "● 顔：見つかったが使えない（" + obs.candidates.front().rejectionReason + "）" : "● 顔：なし", "face: none", grey);
+        if (eye) {
+            row((haveCamera ? "● 測った目（5点からPnP）：" : "● 入力の目（カメラなし）：") + cmText(eye->measuredWorldM),
+                "measured eye: " + cmText(eye->measuredWorldM), red);
+            const double speed = std::sqrt(eye->velocityWorldMps.x * eye->velocityWorldMps.x + eye->velocityWorldMps.y * eye->velocityWorldMps.y +
+                                           eye->velocityWorldMps.z * eye->velocityWorldMps.z) * 100;
+            row("● ならした目（フィルター）：" + cmText(eye->filteredWorldM) + fmt("　速さ %.0f cm/s", speed),
+                "filtered eye: " + cmText(eye->filteredWorldM), orange);
+            row("● 描画の眼：" + cmText(eye->renderEyeWorldM) + "　奥行き軸 " + toString(eye->zMode) +
+                    fmt("　先読み %.0f ms×%.2f", eye->extrapolationNs / 1e6, eye->extrapolationWeight),
+                "render eye: " + cmText(eye->renderEyeWorldM) + "  z " + toString(eye->zMode), green);
+            const std::string why = "（" + (eye->selection.empty() ? std::string("-") : eye->selection) + "）";
+            if (eye->observedNs > 0)
+                row(fmt("● 遅れ：撮影→推定 %.0f ms　撮影→描画の眼 %.0f ms", (eye->completedNs - eye->observedNs) / 1e6, (eye->renderNs - eye->observedNs) / 1e6) + why,
+                    fmt("delay: capture->estimate %.0f ms, capture->render eye %.0f ms", (eye->completedNs - eye->observedNs) / 1e6,
+                        (eye->renderNs - eye->observedNs) / 1e6),
+                    grey);
+            else
+                row("● 遅れ：撮影がない入力" + why, "delay: no capture", grey);
+        }
+        cv::rectangle(canvas, cv::Rect(0, 0, kW, kH), cv::Scalar(200, 200, 200), 2);
+        auto inset = std::make_shared<ScreenInset>();
+        cv::Mat rgba;
+        cv::cvtColor(canvas, rgba, cv::COLOR_BGR2RGBA);
+        inset->width = rgba.cols;
+        inset->height = rgba.rows;
+        inset->rgba.assign(rgba.data, rgba.data + rgba.total() * 4);
+        std::lock_guard<std::mutex> lock(debugMutex);
+        if (!debugView.load()) return; // turned off meanwhile
+        inset->serial = ++debugInsetSerial;
+        debugInset = std::move(inset);
+    }
+
+    // The stereo mode's processing view (the user, 2026-10-26: "立体視モードでも同じようなものを"), at the top
+    // centre of the anchor surface (its corners keep their markers): (1) the phone's image as the Window
+    // knows it — the phone sends no picture, only the markers' ids and image corners (SPEC 13.6) — the
+    // detected quadrilaterals, and every known marker drawn back from the pose the Window solved, so the
+    // two agree when the pose is right; the aim point and the figure the hint points at; (2) from above
+    // and from the side: the screens, the markers, the phone (measured, filtered, the render eye), where
+    // it looks and how wide, and each figure's viewpoint; (3) the numbers: the phone's state, markers seen
+    // and used, the residual and the pose's uncertainty, the eyes, the delays, the game. 10 Hz on the
+    // debug composer thread.
+    void composeStereoDebugInset() {
+        DebugStereo d;
+        {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            d = debugStereoState;
+        }
+        constexpr int kW = 960, kH = 600, kTop = 360;
+        cv::Mat canvas(kH, kW, CV_8UC3, cv::Scalar(34, 30, 28));
+        const cv::Scalar white(240, 240, 240), grey(150, 150, 150), dim(80, 80, 80);
+        const cv::Scalar red(70, 70, 255), orange(40, 160, 255), green(110, 230, 110), yellow(60, 220, 240), cyan(230, 200, 80), pink(200, 120, 255);
+        auto say = [&](const std::string& ja, const std::string& en, cv::Point at, int height, const cv::Scalar& colour) {
+            debugSay(canvas, ja, en, at, height, colour);
+        };
+        auto fmt = [](const char* f, double a, double b = 0, double c = 0) { return debugFmt(f, a, b, c); };
+        auto cmText = [&](const Vec3& v) { return fmt("x %+.1f  y %+.1f  z %+.1f cm", v.x * 100, v.y * 100, v.z * 100); };
+
+        // (1) The phone's image: the sensor's frame, the markers it found, the markers drawn back from the pose.
+        const CameraIntrinsics k = d.view.valid ? d.view.intrinsics : d.frame.intrinsics;
+        const cv::Rect panel(0, 28, 480, kTop - 28);
+        const int iw = k.width > 0 ? k.width : 1920, ih = k.height > 0 ? k.height : 1440;
+        const double s = std::min(double(panel.width - 16) / iw, double(panel.height - 8) / ih);
+        const int pw = int(iw * s), ph = int(ih * s), ox = panel.x + (panel.width - pw) / 2, oy = panel.y + (panel.height - ph) / 2;
+        cv::rectangle(canvas, cv::Rect(ox, oy, pw, ph), cv::Scalar(48, 44, 42), cv::FILLED);
+        cv::rectangle(canvas, cv::Rect(ox, oy, pw, ph), dim, 1);
+        auto image = [&](double x, double y) { return cv::Point(int(std::lround(ox + x * s)), int(std::lround(oy + y * s))); };
+        // World to the phone's image (no distortion: a drawing, not the measurement).
+        bool posed = d.view.valid && k.fx > 0;
+        const RigidTransform cameraFromWorld = posed ? d.view.worldFromCamera.inverse() : RigidTransform{};
+        auto project = [&](const Vec3& w, cv::Point& out) {
+            const Vec3 c = cameraFromWorld.apply(w);
+            if (c.z < 0.01) return false;
+            out = image(k.fx * c.x / c.z + k.cx, k.fy * c.y / c.z + k.cy);
+            return true;
+        };
+        std::set<int> seen;
+        if (d.haveFrame)
+            for (const MarkerDetection& m : d.frame.markers) seen.insert(m.id);
+        if (posed) // every known marker facing the phone, drawn back: thick green where it was seen, thin where not
+            for (const MarkerPlacement& m : d.markers) {
+                if (dot(m.normal(), d.view.worldFromCamera.t - m.centre()) <= 0) continue;
+                std::vector<cv::Point> q(4);
+                bool all = true;
+                for (size_t i = 0; i < 4; ++i) all = project(m.corners[i], q[i]) && all;
+                if (all) cv::polylines(canvas, q, true, seen.count(m.id) ? green : cv::Scalar(70, 120, 70), seen.count(m.id) ? 4 : 1, cv::LINE_AA);
+            }
+        if (d.haveFrame) // what the phone sent, on top
+            for (const MarkerDetection& m : d.frame.markers) {
+                std::vector<cv::Point> q;
+                for (const auto& c : m.corners) q.push_back(image(c.x, c.y));
+                cv::polylines(canvas, q, true, yellow, 1, cv::LINE_AA);
+                cv::putText(canvas, std::to_string(m.id), q[0] + cv::Point(3, -5), cv::FONT_HERSHEY_SIMPLEX, 0.4, yellow, 1, cv::LINE_AA);
+            }
+        if (posed) {
+            cv::drawMarker(canvas, image(iw / 2.0, ih / 2.0), white, cv::MARKER_CROSS, 16, 1, cv::LINE_AA); // the aim point (the image's centre)
+            if (d.haveGame)
+                for (const TrickFigure& f : d.figures)
+                    if (f.id == d.game.hintFigure) {
+                        cv::Point c;
+                        if (project(f.centre, c)) cv::drawMarker(canvas, c, pink, cv::MARKER_DIAMOND, 16, 2, cv::LINE_AA);
+                    }
+        } else
+            say("姿勢がまだありません", "no pose yet", cv::Point(ox + 16, oy + ph / 2 - 10), 17, grey);
+        say(d.haveFrame ? debugFmt("① スマホの画：印 %.0f 個", double(d.frame.markers.size())) : std::string("① スマホの画：印の知らせなし"),
+            "1 phone image", cv::Point(10, 4), 18, white);
+        say("黄：届いた角　緑：解いた姿勢から描き戻した印", "yellow: sent corners, green: drawn back", cv::Point(10, kTop - 20), 13, grey);
+
+        // (2) From above and from the side: the scale fits the screens' observation volume.
+        const EyeBox& box = screens.observationVolume;
+        Vec3 lo{1e9, 1e9, 1e9}, hi{-1e9, -1e9, -1e9};
+        auto include = [&](const Vec3& p) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        };
+        for (const auto& surface : screens.layout.surfaces)
+            if (surface.enabled)
+                for (const Vec3& p : {surface.a, surface.b, surface.c}) include(p);
+        for (const MarkerPlacement& m : d.markers) include(m.centre());
+        if (d.have) include(d.eye.renderEyeWorldM);
+        for (const TrickFigure& f : d.figures) include(f.eye());
+        if (lo.x > hi.x) { // nothing yet
+            lo = {-0.3, -0.3, -0.3};
+            hi = {0.3, 0.3, 0.3};
+        }
+        lo = lo - Vec3{0.08, 0.08, 0.08};
+        hi = hi + Vec3{0.08, 0.08, 0.08};
+        const cv::Rect top(480, 0, 240, kTop), side(720, 0, 240, kTop);
+        const double sa = std::min((top.width - 16) / (hi.x - lo.x), (kTop - 48) / (hi.z - lo.z));
+        const double sb = std::min((side.width - 16) / (hi.z - lo.z), (kTop - 48) / (hi.y - lo.y));
+        auto above = [&](double x, double z) { return cv::Point(int(std::lround(top.x + 8 + (x - lo.x) * sa)), int(std::lround(32 + (z - lo.z) * sa))); };
+        auto beside = [&](double z, double y) { return cv::Point(int(std::lround(side.x + 8 + (z - lo.z) * sb)), int(std::lround(kTop - 16 - (y - lo.y) * sb))); };
+        for (const cv::Rect& r : {top, side}) cv::rectangle(canvas, r, cv::Scalar(46, 42, 40), cv::FILLED);
+        if (!isEmpty(box)) {
+            cv::rectangle(canvas, above(box.min.x, box.min.z), above(box.max.x, box.max.z), dim, 1, cv::LINE_AA);
+            cv::rectangle(canvas, beside(box.min.z, box.min.y), beside(box.max.z, box.max.y), dim, 1, cv::LINE_AA);
+        }
+        for (const auto& surface : screens.layout.surfaces) {
+            if (!surface.enabled) continue;
+            // The surface's edges from its bottom left: along its bottom (to b) and up its left side (to c).
+            cv::line(canvas, above(surface.a.x, surface.a.z), above(surface.b.x, surface.b.z), white, 3, cv::LINE_AA);
+            cv::line(canvas, above(surface.a.x, surface.a.z), above(surface.c.x, surface.c.z), white, 3, cv::LINE_AA);
+            cv::line(canvas, beside(surface.a.z, surface.a.y), beside(surface.c.z, surface.c.y), white, 3, cv::LINE_AA);
+            cv::line(canvas, beside(surface.a.z, surface.a.y), beside(surface.b.z, surface.b.y), white, 3, cv::LINE_AA);
+        }
+        for (const MarkerPlacement& m : d.markers) {
+            const Vec3 c = m.centre();
+            cv::circle(canvas, above(c.x, c.z), 2, cyan, cv::FILLED);
+            cv::circle(canvas, beside(c.z, c.y), 2, cyan, cv::FILLED);
+        }
+        if (d.haveGame)
+            for (const TrickFigure& f : d.figures) { // each figure's viewpoint: where the phone should be
+                const bool found = d.cleared.count(f.id) > 0, hinted = f.id == d.game.hintFigure;
+                const cv::Scalar colour = found ? dim : hinted ? pink : cv::Scalar(150, 110, 200);
+                const Vec3 e = f.eye();
+                cv::line(canvas, above(f.centre.x, f.centre.z), above(e.x, e.z), colour, 1, cv::LINE_AA);
+                cv::line(canvas, beside(f.centre.z, f.centre.y), beside(e.z, e.y), colour, 1, cv::LINE_AA);
+                cv::circle(canvas, above(e.x, e.z), hinted ? 6 : 4, colour, 2, cv::LINE_AA);
+                cv::circle(canvas, beside(e.z, e.y), hinted ? 6 : 4, colour, 2, cv::LINE_AA);
+            }
+        if (d.have) {
+            if (d.view.valid) { // where the phone looks, and the image's width (the horizontal field of view)
+                const Vec3 e = d.eye.renderEyeWorldM;
+                const RigidTransform& w = d.view.worldFromCamera;
+                const Vec3 f = w.apply(Vec3{0, 0, 1}) - w.t;
+                const double half = k.fx > 0 ? std::atan2(iw / 2.0, k.fx) : 0.5;
+                const Vec3 rgt = w.apply(Vec3{1, 0, 0}) - w.t;
+                for (double sgn : {-1.0, 1.0}) {
+                    const Vec3 edge = e + (f * std::cos(half) + rgt * (sgn * std::sin(half))) * 0.25;
+                    cv::line(canvas, above(e.x, e.z), above(edge.x, edge.z), cv::Scalar(70, 150, 70), 1, cv::LINE_AA);
+                }
+                const Vec3 ahead = e + f * 0.25;
+                cv::arrowedLine(canvas, above(e.x, e.z), above(ahead.x, ahead.z), green, 1, cv::LINE_AA, 0, 0.2);
+                cv::arrowedLine(canvas, beside(e.z, e.y), beside(ahead.z, ahead.y), green, 1, cv::LINE_AA, 0, 0.2);
+            }
+            const Vec3 points[3] = {d.eye.measuredWorldM, d.eye.filteredWorldM, d.eye.renderEyeWorldM};
+            const cv::Scalar colours[3] = {red, orange, green};
+            for (int i = 0; i < 3; ++i) {
+                cv::circle(canvas, above(points[i].x, points[i].z), i == 2 ? 7 : 5, colours[i], cv::FILLED, cv::LINE_AA);
+                cv::circle(canvas, beside(points[i].z, points[i].y), i == 2 ? 7 : 5, colours[i], cv::FILLED, cv::LINE_AA);
+            }
+        }
+        say("② 上から", "2 from above", cv::Point(top.x + 8, 4), 18, white);
+        say("横から", "side", cv::Point(side.x + 8, 4), 18, white);
+
+        // (3) The steps and their numbers.
+        cv::rectangle(canvas, cv::Rect(0, kTop, kW, kH - kTop), cv::Scalar(26, 23, 22), cv::FILLED);
+        int y = kTop + 8;
+        auto row = [&](const std::string& ja, const std::string& en, const cv::Scalar& colour) {
+            say(ja, en, cv::Point(14, y), 18, colour);
+            y += 33;
+        };
+        const PhoneEyeStatus& st = d.status;
+        const std::map<std::string, std::string> states{{"tracking", "追跡中"}, {"phone_stale", "知らせが遅れている"}, {"phone_lost", "見失い"},
+                                                        {"phone_disconnected", "スマホがつながっていません"}, {"outside_eyebox", "観察範囲の外"}};
+        const auto named = states.find(st.state);
+        row("状態：" + (named != states.end() ? named->second : st.state) + (st.reason.empty() ? std::string() : "（" + st.reason + "）") +
+                (st.connected ? "　端末 " + st.device : std::string()) + debugFmt("　知らせ %.0f 件", double(st.messages)) +
+                (st.timeSource.empty() ? std::string() : "　時刻 " + st.timeSource),
+            "state: " + st.state, white);
+        row(debugFmt("● 印：見えた %.0f 個・使った %.0f 個", st.markersSeen, st.markersUsed) + debugFmt("　残差 %.2f px（最大 %.2f）", st.rmsPx, st.maxPx) +
+                debugFmt("　ばらつき %.1f mm・%.2f°", st.positionSigmaMm, st.rotationSigmaDeg) + (st.planar ? "　平面だけ" : "") +
+                (st.lastOk || st.lastReason.empty() ? std::string() : "　解けない：" + st.lastReason),
+            debugFmt("markers seen %.0f used %.0f, rms %.2f px", st.markersSeen, st.markersUsed, st.rmsPx), yellow);
+        if (d.have) {
+            row("● 解いた眼（スマホの光学中心）：" + cmText(d.eye.measuredWorldM), "solved eye: " + cmText(d.eye.measuredWorldM), red);
+            row("● 描画の眼：" + cmText(d.eye.renderEyeWorldM) + debugFmt("　先読み %.0f ms×%.2f", d.eye.extrapolationNs / 1e6, d.eye.extrapolationWeight) +
+                    (d.eye.observedNs > 0 ? debugFmt("　撮影→描画 %.0f ms", (d.eye.renderNs - d.eye.observedNs) / 1e6) : std::string()) +
+                    (st.poseAgeMs >= 0 ? debugFmt("　姿勢の古さ %.0f ms", st.poseAgeMs) : std::string()),
+                "render eye: " + cmText(d.eye.renderEyeWorldM), green);
+        }
+        if (d.haveGame && !d.figures.empty()) {
+            const TrickFigure* hinted = nullptr;
+            for (const TrickFigure& f : d.figures)
+                if (f.id == d.game.hintFigure) hinted = &f;
+            std::string line = debugFmt("● ゲーム：%.0f／%.0f 個見つけた", double(d.cleared.size()), double(d.figures.size()));
+            if (hinted) {
+                line += "　近い図形 " + (hinted->title.empty() ? hinted->id : hinted->title) + debugFmt("（ヒント %.2f）", d.game.hint);
+                if (const auto c = d.game.conditions.find(hinted->id); c != d.game.conditions.end()) {
+                    const TrickConditions& t = c->second;
+                    line += debugFmt("　向き %.1f°/%.1f°", t.angleDeg, hinted->toleranceDeg) +
+                            debugFmt("　距離 %.2f m", t.distanceM) + debugFmt("　傾き %.0f°", t.rollDeg) +
+                            debugFmt("　狙い %.2f　大きさ %.2f", t.aimRatio, t.sizeRatio);
+                }
+            }
+            if (!d.game.holding.empty()) line += debugFmt("　そろっている %.1f 秒", d.game.heldS);
+            row(line, debugFmt("game: %.0f / %.0f found", double(d.cleared.size()), double(d.figures.size())), pink);
+        } else
+            row("● ゲーム：この風景にはありません", "game: none", grey);
+        cv::rectangle(canvas, cv::Rect(0, 0, kW, kH), cv::Scalar(200, 200, 200), 2);
+        auto inset = std::make_shared<ScreenInset>();
+        cv::Mat rgba;
+        cv::cvtColor(canvas, rgba, cv::COLOR_BGR2RGBA);
+        inset->width = rgba.cols;
+        inset->height = rgba.rows;
+        inset->rgba.assign(rgba.data, rgba.data + rgba.total() * 4);
+        std::lock_guard<std::mutex> lock(debugMutex);
+        if (!debugView.load()) return;
+        inset->serial = ++debugInsetSerial;
+        debugInset = std::move(inset);
+    }
+
     // ---- render loop ------------------------------------------------------------------------
     // slot: the scheduled time of this cycle. Media is sampled there, not at the (jittery) wake-up
     // time, so a 30 fps video on the 30 Hz cycle shows every frame once instead of skipping one
@@ -2268,6 +2930,10 @@ struct WindowApp::Impl {
         family.frameSetNumber = ++setNumber;
         family.startedNs = now;
         family.eye = eye;
+        if (debugView.load()) {
+            std::lock_guard<std::mutex> lock(debugMutex);
+            debugEye = eye;
+        }
         family.packId = activePack ? activePack->id : "foundation_lab";
         family.packVersion = activePack ? activePack->version : 1;
         family.contentEpoch = contentEpochBase + (media.active ? media.contentEpoch : 1);
@@ -2331,10 +2997,36 @@ struct WindowApp::Impl {
         family.targets = plan.targets;
         family.excluded = plan.excluded;
         family.requiredMissing = plan.requiredMissing;
+        debugStereo.store(experienceMode == "stereo");
+        if (alignPhase == AlignPhase::off && debugView.load() && (experienceMode == "window" || experienceMode == "stereo")) { // the processing view
+            std::shared_ptr<const ScreenInset> inset;
+            {
+                std::lock_guard<std::mutex> lock(debugMutex);
+                inset = debugInset;
+            }
+            // On the anchor surface; in the stereo mode, when the phone sees it from behind (not drawn), on
+            // the first surface drawn this cycle.
+            const portal::Surface* a = nullptr;
+            for (const auto& v : family.targets)
+                if (v.id == screens.anchorSurfaceId || (!a && experienceMode == "stereo")) a = findSurface(screens, v.id);
+            if (experienceMode == "window") a = findSurface(screens, screens.anchorSurfaceId);
+            if (inset && a && inset->width > 0) {
+                const double aspect = portal::length(a->b - a->a) / portal::length(a->c - a->a);
+                const double w = 0.40, h = std::min(0.85, w * aspect * inset->height / inset->width);
+                family.inset = inset;
+                family.insetSurface = a->id;
+                // The window mode: top left, below the logo and the scene's name. The stereo mode: top centre, so the
+                // screens' corners keep their markers for the phone (screen markers, SPEC 10.7).
+                family.insetRect = experienceMode == "stereo" ? std::array<double, 4>{(1 - w) / 2, std::max(0.0, 1 - h - 0.03), w, h}
+                                                              : std::array<double, 4>{0.012, std::max(0.0, 1 - h - 0.11), w, h};
+                family.insetAlpha = 0.94; // the scene shows a little through it (the user, 2026-10-26: "透けて見えて大丈夫", keep it so)
+            }
+        }
         updateGame(eye, family); // the trick-art game: judged on this cycle's eye, its cues and hint light for every surface
         if (presenting) family.drawSetCode = false; // it would flicker on the display every publishEvery cycles
         if (options.timecode) family.timecode = int64_t(cycles & 0xffffu);
         if (screenMarkersShown()) family.screenMarkers = runtime.phone.screenMarkers;
+        sendRemoteViews(family);
         if (publish && !publisher->begin(headerOf(family))) {
             ++beginRejected;
             if (!presenting) {
@@ -2362,6 +3054,9 @@ struct WindowApp::Impl {
         c.surfaceSetGeneration = family.surfaceSetGeneration;
         c.timecode = family.timecode;
         for (const auto& v : family.targets) c.drawn.push_back(v.id);
+        // With another Mac drawing a surface of this cycle, every display shows it at T_N (remote_surface.hpp).
+        if (remotePresentAtNs > 0)
+            if (const int64_t wait = remotePresentAtNs - nowNs(); wait > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
         const PresentTiming t = options.presenter->present(*renderer, c);
         if (t.primaryDoneNs) {
             presentFlushMs = t.primaryFlushMs;
@@ -2450,6 +3145,7 @@ struct WindowApp::Impl {
                 sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens, modeZDefault(activePack.get(), experienceMode));
             makeProvider();
             updatePhone();
+            updateRemote();
             {
                 std::lock_guard<std::mutex> lock(modeCheckMutex);
                 modeChecks.clear(); // the screens files may have changed
@@ -2597,8 +3293,8 @@ struct WindowApp::Impl {
             << ",\"switching\":" << (switching ? "true" : "false") << ",\"pending\":" << jsonQuote(pending) << ",\"switches\":" << switches
             << ",\"last_error\":" << jsonQuote(error);
         // The phone (SPEC 6.9, 13.6) and the game (6.10, M15).
-        if (mode == "stereo") out << ",\"phone\":" << phoneJson() << ",\"game\":" << gameJson();
-        else out << ",\"phone\":null,\"game\":null";
+        if (mode == "stereo") out << ",\"phone\":" << phoneJson() << ",\"game\":" << gameJson() << ",\"remote_surfaces\":" << remoteJson();
+        else out << ",\"phone\":null,\"game\":null,\"remote_surfaces\":null";
         out << ",\"modes\":[";
         bool first = true;
         for (const auto& m : builtinExperienceModes()) {
@@ -2785,6 +3481,10 @@ struct WindowApp::Impl {
                 << ",\"progress\":" << alignView.progress << ",\"offset_mm\":[" << alignView.offset.x * 1e3 << ',' << alignView.offset.y * 1e3 << ','
                 << alignView.offset.z * 1e3 << "]}";
         }
+        // The processing view (top left): asked for, whether it can show (the window mode), with the camera's picture or not.
+        out << ",\"debug_view\":{\"enabled\":" << (debugView.load() ? "true" : "false")
+            << ",\"available\":" << (experienceMode == "window" || experienceMode == "stereo" ? "true" : "false")
+            << ",\"camera\":" << (options.mode == "camera" && experienceMode == "window" ? "true" : "false") << ",\"mode\":" << jsonQuote(experienceMode) << '}';
         {
             std::lock_guard<std::mutex> lock(grabStatusMutex);
             out << ",\"hand\":{\"enabled\":" << (options.handModelsDir.empty() ? "false" : "true") << ",\"grab\":" << grabStatus << '}';
@@ -3155,6 +3855,61 @@ struct WindowApp::Impl {
         return error(404, "unknown phone request");
     }
 
+    // Another Mac's pairing and devices (remote_surface.hpp), on the loopback API only (its listener has none):
+    //   POST /api/v1/remote/pairing           a new one-time code: the pairing text the other Mac reads (expires in pairing_code_ttl_s)
+    //   GET  /api/v1/remote/devices           the registered Macs (no tokens: only their hashes are kept)
+    //   POST /api/v1/remote/devices/revoke    {"id": "..."}: the Mac is disconnected and refused from now on
+    HttpResponse handleRemote(const HttpRequest& r) {
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        std::string why;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g = remoteGateway;
+            why = remoteError;
+        }
+        if (!g)
+            return error(409, "the listener for another Mac is not open (the stereo mode with remote_surfaces.enabled, .interface and .surfaces)" +
+                                  (why.empty() ? "" : ": " + why));
+        if (r.path == "/api/v1/remote/pairing" && r.method == "POST") {
+            try {
+                const RemotePairingInfo info = g->issuePairing();
+                return json(200, "{\"pairing_text\":" + jsonQuote(info.text) + ",\"expires_in_s\":" + std::to_string(double(info.expiresNs - nowNs()) * 1e-9) + "}");
+            } catch (const std::exception& e) {
+                return error(409, e.what());
+            }
+        }
+        if (r.path == "/api/v1/remote/devices" && r.method == "GET") {
+            std::ostringstream o;
+            o << "{\"devices\":[";
+            bool first = true;
+            for (const PhoneDevice& d : g->devices()) {
+                o << (first ? "" : ",") << "{\"id\":" << jsonQuote(d.id) << ",\"name\":" << jsonQuote(d.name) << ",\"registered_unix_s\":" << d.registeredUnixS
+                  << ",\"last_connected_unix_s\":" << d.lastConnectedUnixS << ",\"revoked\":" << (d.revoked ? "true" : "false") << '}';
+                first = false;
+            }
+            o << "]}";
+            return json(200, o.str());
+        }
+        if (r.path == "/api/v1/remote/devices/revoke" && r.method == "POST") {
+            std::string id;
+            try {
+                const Json body = Json::parse(r.body);
+                const Json* v = body.isObject() ? body.find("id") : nullptr;
+                if (!v || !v->isString() || body.members().size() != 1) return error(400, "{\"id\": \"...\"} required");
+                id = v->string();
+            } catch (const std::exception&) {
+                return error(400, "{\"id\": \"...\"} required");
+            }
+            try {
+                if (!g->revoke(id)) return error(404, "no such Mac (or revoked already)");
+            } catch (const std::exception& e) {
+                return error(500, e.what());
+            }
+            return {204, "application/json", "", {}};
+        }
+        return error(404, "unknown remote request");
+    }
+
     // POST /api/v1/experience {"mode": "window"|"stereo"} (SPEC 2.4, 6.9, 14.1): switches the mode in the
     // black, showing that mode's last scene (else its first pack, else the lab). 409 with the reason when
     // the mode cannot be chosen; 200 when it is the current mode already.
@@ -3359,10 +4114,24 @@ struct WindowApp::Impl {
             }
             return {204, "application/json", "", {}};
         }
+        if (path == "/api/v1/debug-view" && r.method == "POST") {
+            // The processing view at the top left (the app's menu; D on the display).
+            try {
+                const Json body = Json::parse(r.body);
+                const Json* e = body.isObject() ? body.find("enabled") : nullptr;
+                if (!e || !e->isBool() || body.members().size() != 1) return error(400, "{\"enabled\": true|false} required");
+                setDebugView(e->boolean());
+            } catch (const std::exception& ex) {
+                return error(400, ex.what());
+            }
+            lastSnapshotNs = 0;
+            return {204, "application/json", "", {}};
+        }
         if (path == "/api/v1/scenes/activate" && r.method == "POST") return handleActivate(r);
         if (path == "/api/v1/experience" && r.method == "POST") return handleExperience(r);
         if (path == "/api/v1/experience/game" && r.method == "POST") return handleGame(r);
         if (path.rfind("/api/v1/phone/", 0) == 0) return handlePhone(r);
+        if (path.rfind("/api/v1/remote/", 0) == 0) return handleRemote(r);
         if (path == "/api/v1/eye" && r.method == "POST") {
             if (options.mode != "mouse") return error(409, "mouse input is only accepted in mouse mode");
             try {
@@ -3441,6 +4210,16 @@ struct WindowApp::Impl {
         loadConfiguration();
         startedNs = nowNs();
         sessionToken = randomToken();
+        setDebugView(options.debugView);
+        debugComposer = std::thread([this] {
+            while (!debugComposerStop.load()) {
+                if (debugView.load()) {
+                    if (debugStereo.load()) composeStereoDebugInset();
+                    else if (options.mode != "camera") composeDebugInset(cv::Mat()); // with the camera: its inference thread
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        });
         PublisherLimits limits;
         limits.jpegQuality = runtime.jpegQuality;
         limits.workers = runtime.encoderWorkers;
@@ -3497,6 +4276,7 @@ struct WindowApp::Impl {
         if (options.mode == "camera") startCamera();
         lastEye = provider->last();
         updatePhone(); // the stereo mode's listener, when its eye is the phone (SPEC 13.6)
+        updateRemote(); // and the one for another Mac's surfaces (remote_surface.hpp)
         startBackground();
         if (options.serve) {
             http = std::make_unique<HttpServer>([this](const HttpRequest& r) { return handle(r); }, runtime.maxHttpConnections,
@@ -3527,6 +4307,7 @@ struct WindowApp::Impl {
             if (gReload.exchange(false)) reload();
             if (options.presenter && options.presenter->displaysChanged()) configurePresenter("displays");
             if (const int step = gSceneStep.exchange(0); step != 0 && options.mode != "replay") stepScene(step);
+            if (const int toggles = gDebugViewToggles.exchange(0); toggles % 2) setDebugView(!debugView.load());
             int64_t now = nowNs();
             advanceScene(now, next);
             now = nowNs();
@@ -3563,7 +4344,9 @@ struct WindowApp::Impl {
         recordPublished(nowNs());
         writeOutput();
         stopPhone();
+        stopRemote();
         if (http) http->stop();
+        stopDebugComposer();
         stopCameraSupervisor = true;
         if (cameraSupervisor.joinable()) cameraSupervisor.join();
         {
