@@ -280,6 +280,15 @@ class Island(unittest.TestCase):
         self.assertEqual([f["id"] for f in trick["figures"]], ["heart", "crescent", "drop"])
         self.assertEqual([f["title"] for f in trick["figures"]], ["ハート", "三日月", "雫"])
         self.assertTrue(report["pass"])
+        # The figures added on 2026-10-26, three at a time, each through a different screen.
+        titles = {"fish": "魚", "cat": "猫", "crown": "王冠", "bolt": "稲妻", "arrow": "矢印", "house": "家", "flower": "花", "sun": "太陽"}
+        for k, names in enumerate((["fish", "cat", "crown"], ["bolt", "arrow", "house"], ["flower", "sun", "drop"])):
+            out, report = self.make(f"more{k}", "--figures", ",".join(names), "--seed", "1")
+            trick = json.loads((out / "trick.json").read_text())
+            self.assertEqual([f["id"] for f in trick["figures"]], names)
+            self.assertEqual([f["title"] for f in trick["figures"]], [titles.get(n, "雫") for n in names])
+            self.assertTrue(report["pass"], [f["problems"] for f in report["figures"]])
+            self.assertEqual(sorted(f["surface"] for f in report["figures"]), ["A", "B", "C"])
 
     def test_refuses_bad_options(self):
         for extra in (["--figures", "teapot"], ["--tolerance-deg", "50"], ["--seed", "x"], ["--nonsense", "1"]):

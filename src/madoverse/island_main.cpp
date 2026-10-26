@@ -21,7 +21,8 @@
 // stdout).
 //
 // Figures (--figures, at least one, at most one per required surface is the intent: figure k is seen
-// through required surface k mod n): drop (雫), star (星), key (鍵), heart (ハート), crescent (三日月).
+// through required surface k mod n): drop (雫), star (星), key (鍵), heart (ハート), crescent (三日月), and since
+// 2026-10-26 fish (魚), cat (猫), crown (王冠), bolt (稲妻), arrow (矢印), house (家), flower (花), sun (太陽).
 //
 // How a figure is made (docs/madoverse/modes.md 3.4): its outline is split into convex cells; the
 // viewpoint and the direction are found by a search over the observation range (the figure must be
@@ -289,6 +290,24 @@ std::vector<Poly> split(const Poly& p, int k, Rng& rng) {
 }
 Poly rect(double x0, double y0, double x1, double y1) { return {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; }
 Point onCircle(double cx, double cy, double r, double deg) { return {cx + r * std::cos(radians(deg)), cy + r * std::sin(radians(deg))}; }
+// An ellipse (semi-axes a, b, turned by deg) as a convex polygon.
+Poly ellipse(double cx, double cy, double a, double b, double deg = 0, int n = 40) {
+    Poly p;
+    const double c = std::cos(radians(deg)), s = std::sin(radians(deg));
+    for (int k = 0; k < n; ++k) {
+        const double t = 2 * kPi * k / n, x = a * std::cos(t), y = b * std::sin(t);
+        p.push_back({cx + c * x - s * y, cy + s * x + c * y});
+    }
+    return p;
+}
+// The part of p on the far side of the line through a and b from `away`, `gap` from the line.
+Poly beyond(const Poly& p, const Point& a, const Point& b, const Point& away, double gap) {
+    const Point e = b - a;
+    Point n{e.y, -e.x};
+    n *= 1.0 / std::hypot(n.x, n.y);
+    if (n.dot(away - a) > 0) n = -n; // n points away from `away`
+    return clip(p, -n, -(n.dot(a) + gap));
+}
 
 // ---- Figures (the trick art) ---------------------------------------------------------------------
 // Each shape is a set of convex cells in figure units (x right, y up), normalised afterwards to its
@@ -373,7 +392,81 @@ std::vector<ShapeDef> shapeTable() {
                      }
                      return cells;
                  }});
+    // More figures (the user, 2026-10-26: "他に図形を作って欲しい"): chunky silhouettes of separate convex
+    // parts; thin parts (like the key's shaft) slide apart within the tolerance.
+    t.push_back({"fish", "魚", [](Rng& rng) {
+                     std::vector<Poly> cells = split(ellipse(-0.2, 0, 0.78, 0.44), 5, rng);
+                     cells.push_back(hull({{0.62, 0.04}, {1.02, 0.50}, {0.90, 0.04}})); // the forked tail
+                     cells.push_back(hull({{0.62, -0.04}, {1.02, -0.50}, {0.90, -0.04}}));
+                     return cells;
+                 }});
+    t.push_back({"cat", "猫", [](Rng& rng) {
+                     const Point c{0, -0.18};
+                     const double r = 0.78;
+                     Poly head = ellipse(c.x, c.y, r, r * 0.9);
+                     std::vector<Poly> cells;
+                     for (const double side : {-1.0, 1.0}) {
+                         // An ear on a chord of the head, the head cut along that chord.
+                         const Point p = c + Point{side * r * std::cos(radians(40)), 0.9 * r * std::sin(radians(40))};
+                         const Point q = c + Point{side * r * std::cos(radians(80)), 0.9 * r * std::sin(radians(80))};
+                         const Point tip = c + Point{side * 0.86, 1.12};
+                         head = beyond(head, p, q, tip, 0.0);
+                         cells.push_back(hull({p, q, tip}));
+                     }
+                     for (const auto& h : split(head, 5, rng)) cells.push_back(h);
+                     return cells;
+                 }});
+    t.push_back({"crown", "王冠", [](Rng& rng) {
+                     std::vector<Poly> cells = split(rect(-0.85, -0.62, 0.85, -0.22), 3, rng);
+                     cells.push_back(hull({{-0.85, -0.18}, {-0.36, -0.18}, {-0.78, 0.55}}));
+                     cells.push_back(hull({{-0.30, -0.18}, {0.30, -0.18}, {0.0, 0.72}}));
+                     cells.push_back(hull({{0.36, -0.18}, {0.85, -0.18}, {0.78, 0.55}}));
+                     return cells;
+                 }});
+    t.push_back({"bolt", "稲妻", [](Rng& rng) {
+                     std::vector<Poly> cells = split(hull({{-0.02, 1.0}, {0.50, 1.0}, {0.14, 0.12}, {-0.44, 0.12}}), 3, rng);
+                     for (const auto& c : split(hull({{-0.14, 0.04}, {0.44, 0.04}, {-0.46, -1.0}}), 2, rng)) cells.push_back(c);
+                     return cells;
+                 }});
+    t.push_back({"arrow", "矢印", [](Rng& rng) {
+                     std::vector<Poly> cells = split(hull({{-0.62, 0.18}, {0.62, 0.18}, {0.0, 1.0}}), 3, rng);
+                     const double cut1 = rng.range(-0.62, -0.52), cut2 = rng.range(-0.22, -0.12);
+                     cells.push_back(rect(-0.22, -1.0, 0.22, cut1));
+                     cells.push_back(rect(-0.22, cut1, 0.22, cut2));
+                     cells.push_back(rect(-0.22, cut2, 0.22, 0.14));
+                     return cells;
+                 }});
+    t.push_back({"house", "家", [](Rng& rng) {
+                     std::vector<Poly> cells = split(rect(-0.62, -0.88, 0.62, 0.14), 4, rng);
+                     const Point eaveL{-0.88, 0.18}, eaveR{0.88, 0.18}, ridge{0.0, 0.95};
+                     for (const auto& c : split(hull({eaveL, eaveR, ridge}), 3, rng)) cells.push_back(c);
+                     cells.push_back(beyond(rect(0.36, 0.30, 0.58, 0.92), eaveR, ridge, Point{0, 0.3}, 0.03)); // the chimney above the roof
+                     return cells;
+                 }});
+    t.push_back({"flower", "花", [](Rng&) {
+                     std::vector<Poly> cells = {ellipse(0, 0, 0.30, 0.30, 0, 24)};
+                     for (int k = 0; k < 6; ++k) {
+                         const double a = 90 + 60.0 * k;
+                         const Point c = onCircle(0, 0, 0.64, a);
+                         cells.push_back(ellipse(c.x, c.y, 0.33, 0.21, a, 24));
+                     }
+                     return cells;
+                 }});
+    t.push_back({"sun", "太陽", [](Rng& rng) {
+                     std::vector<Poly> cells = split(ellipse(0, 0, 0.52, 0.52, 0, 32), 3, rng);
+                     for (int k = 0; k < 8; ++k) {
+                         const double a = 22.5 + 45.0 * k;
+                         cells.push_back(hull({onCircle(0, 0, 0.60, a - 13), onCircle(0, 0, 0.60, a + 13), onCircle(0, 0, 1.0, a)}));
+                     }
+                     return cells;
+                 }});
     return t;
+}
+
+std::string shapeNames() {
+    std::string names;
+    for (const auto& s : shapeTable()) names += (names.empty() ? "" : ", ") + s.name;
+    return names;
 }
 
 std::vector<Poly> figureCells(const ShapeDef& shape, Rng& rng) {
@@ -1255,7 +1348,7 @@ int run(Options o) {
     std::vector<ShapeDef> shapes;
     for (const auto& name : o.figures) {
         const auto found = std::find_if(table.begin(), table.end(), [&](const ShapeDef& s) { return s.name == name; });
-        if (found == table.end()) throw std::runtime_error("unknown figure " + name + " (drop, star, key, heart, crescent)");
+        if (found == table.end()) throw std::runtime_error("unknown figure " + name + " (" + shapeNames() + ")");
         shapes.push_back(*found);
     }
     const Light light;
@@ -1482,7 +1575,8 @@ int run(Options o) {
 const char* kUsage =
     "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
     "                             [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
-    "  figures: drop, star, key, heart, crescent (one per required surface in turn)\n"
+    "  figures: drop, star, key, heart, crescent, fish, cat, crown, bolt, arrow, house, flower, sun\n"
+    "           (figure k through required surface k mod n)\n"
     "  exit 0: written and every figure passes SPEC 6.10 (a)-(e); 3: written but a check failed; 1: error\n";
 
 } // namespace
