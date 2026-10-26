@@ -33,7 +33,7 @@
   手順は [import-studio.md](docs/madoverse/import-studio.md)。
 - 体験としての受け入れ：利用者の体験で受け入れ済み（2026-10-24。数値の測定は未実施）。記録は [M13-report.md](docs/madoverse/M13-report.md)。
 - **iPadだけでも**（2026-10-27）。iPadアプリ（[ipad](ipad/README.md)）が、iPadの画面を窓にし、前面カメラ（ARKitの顔の追跡）で目を測って、
-  Macで作った窓モードの風景を雨・ガラスの雨粒・雨音ごと描く。シミュレーターと試験で確かめた段階で、実機のiPadでは未確認。
+  Macで作った窓モードの風景を雨・ガラスの雨粒・雨音ごと描く。iPadの写真もその場で遠くの景色にできる。シミュレーターと試験で確かめた段階で、実機のiPadでは未確認。
   記録は [ipad-window.md](docs/madoverse/ipad-window.md)。
 
 ### 立体視モード

@@ -45,6 +45,8 @@ final class AppModel {
     var notes: [String] = []
     var controlsShown = true
     var settingsShown = false
+    var photoImportShown = UserDefaults.standard.bool(forKey: "MVShowPhotoImport")   // the launch argument: checks in the simulator
+    var deleting: LibraryEntry?
     var status = ProcessingStatus()
 
     // Settings.
@@ -126,8 +128,33 @@ final class AppModel {
         UIApplication.shared.isIdleTimerDisabled = true
         tilt.start()
         applyTracking()
-        if entries.isEmpty { refreshLibrary() }
+        if entries.isEmpty {
+            refreshLibrary()
+            #if DEBUG
+            importDocumentAtLaunch()
+            #endif
+        }
     }
+
+    #if DEBUG
+    /// -MVImportDocument NAME makes the photo NAME in Documents into a view at launch, as "写真を追加" would (checks in
+    /// the simulator, where the photo picker needs a finger).
+    private func importDocumentAtLaunch() {
+        guard let name = UserDefaults.standard.string(forKey: "MVImportDocument"),
+              let data = try? Data(contentsOf: PackLibrary.documents.appendingPathComponent(name)) else { return }
+        let options = FlatPhotoOptions(title: "試しの写真", fileName: name, rights: PhotoRights(author: "試し", confirmed: true))
+        Task { @MainActor in
+            let result = await Task.detached { Result { try makeFlatPhotoPack(data, options: options, library: PackLibrary.documents) } }.value
+            switch result {
+            case let .success(made):
+                refreshLibrary()
+                if let e = entries.first(where: { $0.directory.resolvingSymlinksInPath().path == made.directory.resolvingSymlinksInPath().path }) { show(e) }
+            case let .failure(error):
+                problem = "\(error)"
+            }
+        }
+    }
+    #endif
 
     func becameInactive() {
         guard active else { return }
@@ -181,8 +208,28 @@ final class AppModel {
         }
     }
 
+    /// Removes a pack the user added (all its versions); the app's own packs stay.
+    func delete(_ entry: LibraryEntry) {
+        guard !entry.bundled else { return }
+        let documents = PackLibrary.documents.resolvingSymlinksInPath().path
+        var target = entry.directory.resolvingSymlinksInPath()
+        if Int(target.lastPathComponent) != nil { target.deleteLastPathComponent() }   // <id>/<version>: the whole <id>
+        guard target.deletingLastPathComponent().path == documents else { return }
+        try? FileManager.default.removeItem(at: target)
+        if current == entry {
+            current = nil
+            renderer?.scene = nil
+            scene = nil
+            beds.stop()
+        }
+        refreshLibrary()
+    }
+
     func show(_ entry: LibraryEntry) {
-        guard entry.problem == nil else { return }
+        if let p = entry.problem {
+            problem = "\(entry.title)：iPadではまだ表示できません（\(p)）"
+            return
+        }
         current = entry
         UserDefaults.standard.set(entry.packId, forKey: "last_pack")
         loading = entry.title

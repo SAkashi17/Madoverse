@@ -63,6 +63,12 @@ struct ContentView: View {
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .sheet(isPresented: $model.settingsShown) { SettingsView(model: model) }
+        .sheet(isPresented: $model.photoImportShown) { PhotoImportView(model: model) }
+        .confirmationDialog(model.deleting.map { "「\($0.title)」を削除しますか？" } ?? "", isPresented: Binding(get: { model.deleting != nil }, set: { if !$0 { model.deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("削除", role: .destructive) { if let e = model.deleting { model.delete(e) }; model.deleting = nil }
+            Button("やめる", role: .cancel) { model.deleting = nil }
+        } message: { Text("このiPadの書類フォルダから、この景色のパックを消します。元の写真は消えません。") }
         .onAppear { scheduleHide() }
     }
 
@@ -96,7 +102,8 @@ struct ControlStrip: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.title).font(.callout.weight(.semibold)).lineLimit(1)
-                                Text(entry.problem == nil ? (entry.bundled ? "アプリに入っている景色" : "書類フォルダの景色") : "iPadではまだ表示できません")
+                                Text(entry.problem == nil ? (entry.bundled ? "アプリに入っている景色" : entry.packId.hasPrefix("photo_") ? "写真（遠くの景色）" : "書類フォルダの景色")
+                                     : "iPadではまだ表示できません")
                                     .font(.caption2).lineLimit(1)
                                     .foregroundStyle(entry.problem == nil ? Color.white.opacity(0.7) : Color.orange)
                             }
@@ -104,7 +111,11 @@ struct ControlStrip: View {
                             .background(entry == model.current ? Color.white.opacity(0.28) : Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
                         }
                         .buttonStyle(.plain)
-                        .disabled(entry.problem != nil)
+                        .contextMenu {
+                            if !entry.bundled {
+                                Button(role: .destructive) { model.deleting = entry } label: { Label("この景色を削除", systemImage: "trash") }
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -112,6 +123,7 @@ struct ControlStrip: View {
             HStack(spacing: 12) {
                 Toggle(isOn: $model.processingView) { Label("処理の様子", systemImage: "waveform.path.ecg.rectangle") }
                     .toggleStyle(.button)
+                Button { interacted(); model.photoImportShown = true } label: { Label("写真を追加", systemImage: "photo.badge.plus") }
                 Button { interacted(); model.settingsShown = true } label: { Label("設定", systemImage: "gearshape") }
                 Button { interacted(); model.refreshLibrary() } label: { Label("景色を読み直す", systemImage: "arrow.clockwise") }
                 if !model.trackingOn || !model.faceTrackingSupported {
