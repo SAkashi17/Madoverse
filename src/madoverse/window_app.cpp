@@ -16,6 +16,7 @@
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
 #include "madoverse/scene.hpp"
+#include "madoverse/screen_markers.hpp"
 #include "madoverse/studio_relay.hpp"
 #include "madoverse/thumbnails.hpp"
 #include "madoverse/tracking.hpp"
@@ -758,7 +759,10 @@ struct WindowApp::Impl {
         return std::string(PORTAL_RESOURCE_ROOT) + "/local/phone";
 #endif
     }
-    std::string markersPath() const { return runtimeRelativePath(options.runtimePath, runtime.phone.markers); }
+    // "": no printed markers (the screen markers alone).
+    std::string markersPath() const { return runtime.phone.markers.empty() ? "" : runtimeRelativePath(options.runtimePath, runtime.phone.markers); }
+    // The markers drawn on the screens this cycle: the stereo mode's, while its eye's layout holds them.
+    bool screenMarkersShown() const { return experienceMode == "stereo" && runtime.phone.screenMarkers.enabled && phoneEye; }
 
     // The eye's settings: the runtime phone keys, and the stereo profile's prediction keys when it sets them
     // (otherwise the phone's own starting values, phone_eye.hpp).
@@ -788,7 +792,7 @@ struct WindowApp::Impl {
         phoneEyeError.clear();
         if (experienceMode != "stereo") return;
         try {
-            phoneEye = std::make_unique<PhoneEye>(screens, loadMarkerLayout(markersPath()), phoneEyeConfig());
+            phoneEye = std::make_unique<PhoneEye>(screens, markerLayoutWithScreens(screens, markersPath(), runtime.phone.screenMarkers), phoneEyeConfig());
         } catch (const std::exception& e) {
             phoneEyeError = e.what();
             return;
@@ -2881,6 +2885,7 @@ struct WindowApp::Impl {
         updateGame(eye, family); // the trick-art game: judged on this cycle's eye, its cues and hint light for every surface
         if (presenting) family.drawSetCode = false; // it would flicker on the display every publishEvery cycles
         if (options.timecode) family.timecode = int64_t(cycles & 0xffffu);
+        if (screenMarkersShown()) family.screenMarkers = runtime.phone.screenMarkers;
         if (publish && !publisher->begin(headerOf(family))) {
             ++beginRejected;
             if (!presenting) {

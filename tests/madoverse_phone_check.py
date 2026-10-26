@@ -7,7 +7,7 @@ macOS) with the phone listener bound to the loopback interface (lo0 / lo, never 
 phone (build/madoverse-phone-mock) pairs through POST /api/v1/phone/pairing and sends the marker corners
 a synthetic camera sees from a known pose. Checked: the eye's source phone and its position, the
 status (connection, markers used, residuals, state and reason), the holds (no_markers, no_messages,
-phone_lost), the device list and revocation, that the listener is closed in the window mode or without
+phone_lost), the device list and revocation, the markers drawn on the screens without printed ones, that the listener is closed in the window mode or without
 the settings, that the phone's port answers no HTTP and never carries the session token, the files'
 permissions, and the stereo rule (surfaces seen from behind are left out). No camera, display, browser
 or LAN listener. A mock phone's results are never a real phone's pass (SPEC 0.5).
@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from madoverse_window_app_check import BINARY, ENV, ROOT, SAMPLES, Server, small_screens  # noqa: E402
+from madoverse_icon_check import png  # noqa: E402
 
 MOCK = ROOT / "build" / "madoverse-phone-mock"
 LOOPBACK = "lo0" if platform.system() == "Darwin" else "lo"
@@ -233,6 +234,58 @@ class Phone(unittest.TestCase):
             self.assertEqual((p["listening"], p["state"]), (False, "phone_disconnected"))
             self.assertIn("missing.json", p["markers_error"])
             self.assertFalse(port_open(self.port))
+        finally:
+            server.stop()
+
+    def test_markers_on_the_screens_alone(self):
+        """No printed markers (phone.markers ""), the Window's own on the screens (phone.screen_markers; the user's
+        decision of 2026-10-26): drawn in the stereo mode's pictures where the screens put them, and the mock
+        phone seeing only them makes the phone the eye."""
+        runtime = self.runtime(markers="", screen_markers={"enabled": True})
+        out = self.directory / "out"
+        run = subprocess.run([str(BINARY), "--run", "--screens", str(self.window_screens), "--runtime", str(runtime), "--experience", "stereo",
+                              "--mode", "fixed", "--eye", "0.20,0.25,0.42", "--frames", "4", "--output", str(out), "--output-png",
+                              "--library", str(self.library), "--audio-backend", "none", "--phone-dir", str(self.phone_dir)],
+                             env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        width, height, channels, rows = png(out / "A.png")
+        self.assertEqual((width, height), (480, 480), "the sample's A at half size: 0.3 m, 1600 px/m")
+
+        def grey(x, y):
+            return rows[y][x * channels]
+
+        # 20 mm (32 px, cells of 5.3 px) 4 mm in from A's free left and bottom edges; its bottom-right one 5 cm off
+        # the seam with B. Black square of the bottom-left: x 6.4-38.4, y 441.6-473.6 (y down).
+        for left, where in ((6.4, "bottom-left, by the lit edges"), (368.0, "bottom-right, 5 cm off the seam")):
+            self.assertLess(grey(int(left + 2.7), 444), 30, where + ": the black frame")
+            self.assertGreater(grey(int(left - 2.7), 457), 225, where + ": the white border")
+        self.assertFalse(self.phone_dir.exists(), "fixed: no listener and no key")
+        server = self.server(runtime)
+        try:
+            status = server.wait_for(lambda: (lambda s: s if s["experience"]["phone"]["listening"] else None)(server.json("/api/v1/status")), 20)
+            self.assertIsNotNone(status, server.json("/api/v1/status")["experience"]["phone"])
+            p = status["experience"]["phone"]
+            if "tls_unavailable" in p["error"]:
+                self.skipTest("built without OpenSSL: " + p["tls"])  # not_run
+            self.assertEqual((p["markers_file"], p["markers_error"]), ("", ""), p)
+            code, _, body = server.request("/api/v1/phone/pairing", "POST")
+            self.assertEqual(code, 200, body)
+            qr = json.loads(json.loads(body)["qr_text"])
+            # From the box's corner: the markers of all three screens in view.
+            run = self.mock("--cert-sha256", qr["cert_sha256"], "--pair", qr["code"], "--seconds", "4", "--eye", "0.40,0.35,0.40",
+                            "--target", "0.0,0.0,-0.15", "--screen-markers", str(self.directory / "screens-stereo.json"), background=True)
+            tracking = server.wait_for(lambda: (lambda p: p if p["state"] == "tracking" else None)(self.phone(server)), 10)
+            self.assertIsNotNone(tracking, self.phone(server))
+            self.assertGreaterEqual(tracking["pose"]["markers_used"], 8, tracking)
+            self.assertFalse(tracking["pose"]["planar"], tracking)
+            self.assertLess(tracking["pose"]["rms_px"], 1.0, tracking)
+            # The frame sets carry the phone's eye once the eye's filter has come from the reference eye.
+            def near(m):
+                return m and m["eye"]["source"] == "phone" and all(abs(a - b) < 0.01 for a, b in zip(m["eye"]["render_eye_world_m"], (0.40, 0.35, 0.40)))
+            manifest = server.wait_for(lambda: (lambda m: m if near(m) else None)(server.latest()[2]), 3)
+            self.assertIsNotNone(manifest, server.latest()[2] and server.latest()[2]["eye"])
+            out, _ = run.communicate(timeout=30)
+            self.assertTrue(json.loads(out.strip().splitlines()[-1])["paired"], out)
         finally:
             server.stop()
 

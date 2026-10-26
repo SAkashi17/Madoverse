@@ -648,6 +648,32 @@ void experienceModes() {
     badRuntime(R"({"schema_version":1,"phone":{"pose_inlier_px":0.1}})", "phone.pose_inlier_px", "the inlier threshold is checked");
     badRuntime(R"({"schema_version":1,"phone":{"pose_inlier_px":3,"pose_max_rms_px":4}})", "phone.pose_max_rms_px", "the RMS limit is within the inlier threshold");
     badRuntime(R"({"schema_version":1,"phone":{"markers":3}})", "phone.markers must be a path", "the markers' layout is a path");
+    // Markers on the screens (screen_markers.hpp, the user's decision of 2026-10-26): off by default; with them on,
+    // the printed layout may be left out ("").
+    expect(!defaults.phone.screenMarkers.enabled && defaults.phone.screenMarkers.sizeM == 0.02 && defaults.phone.screenMarkers.insetM == 0.004 &&
+               defaults.phone.screenMarkers.seamGapM == 0.05 && defaults.phone.screenMarkers.firstId == 30,
+           "screen markers: the defaults (off, 20 mm, 4 mm in, 5 cm off the seams, ids from 30)");
+    std::ofstream(work / "runtime-screen-markers.json")
+        << R"({"schema_version":1,"phone":{"markers":"","screen_markers":{"enabled":true,"size_m":0.024,"inset_m":0.005,"seam_gap_m":0.03,"first_id":10}}})";
+    const RuntimeConfig sm = loadRuntimeConfig((work / "runtime-screen-markers.json").string());
+    expect(sm.phone.markers.empty() && sm.phone.screenMarkers.enabled && sm.phone.screenMarkers.sizeM == 0.024 && sm.phone.screenMarkers.insetM == 0.005 &&
+               sm.phone.screenMarkers.seamGapM == 0.03 && sm.phone.screenMarkers.firstId == 10,
+           "screen markers: read, without printed markers");
+    std::ofstream(work / "runtime-screen-markers-back.json") << runtimeConfigJson(sm);
+    const RuntimeConfig smBack = loadRuntimeConfig((work / "runtime-screen-markers-back.json").string());
+    expect(smBack.phone.markers.empty() && smBack.phone.screenMarkers.enabled && smBack.phone.screenMarkers.sizeM == 0.024 &&
+               smBack.phone.screenMarkers.seamGapM == 0.03 && smBack.phone.screenMarkers.firstId == 10,
+           "screen markers: written back and read again");
+    badRuntime(R"({"schema_version":1,"phone":{"markers":""}})", "or phone.screen_markers be enabled", "no markers at all");
+    badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"enabled":true,"size_m":0.005}}})", "phone.screen_markers.size_m", "the size is checked");
+    badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"enabled":true,"inset_m":0.001}}})", "phone.screen_markers.inset_m",
+               "the inset holds the white border");
+    badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"seam_gap_m":0.002}}})", "phone.screen_markers.seam_gap_m",
+               "at least as far from a seam as from a lit edge");
+    badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"first_id":47}}})", "phone.screen_markers.first_id", "the ids stay in aruco_4x4_50");
+    badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"enabled":"yes"}}})", "phone.screen_markers.enabled must be true or false",
+               "enabled is a flag");
+    badRuntime(R"({"schema_version":1,"phone":{"screen_markers":{"colour":1}}})", "phone.screen_markers.colour", "unknown keys");
 
     // startup_alignment (ui-design-brief.md 4.4, S8): true, false or "on_request", kept as written.
     std::ofstream(work / "runtime-align.json") << R"({"schema_version":1,"startup_alignment":"on_request"})";
