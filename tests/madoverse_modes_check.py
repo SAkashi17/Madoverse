@@ -113,6 +113,10 @@ class Modes(unittest.TestCase):
             self.assertTrue(modes["window"]["current"] and modes["window"]["available"])
             self.assertEqual((modes["stereo"]["available"], modes["stereo"]["reason_code"], modes["stereo"]["surfaces_required"]), (False, "no_screens", 2))
             self.assertIn("experience_screens.stereo", modes["stereo"]["reason"], "the reason says what is missing")
+            # The words of the app's mode screen come from the Window's mode definitions (mode.cpp).
+            self.assertEqual((modes["window"]["title_en"], modes["stereo"]["title_en"]), ("Window", "Stereo"))
+            self.assertTrue(all(len(m["description"]) > 20 for m in modes.values()), "each mode says what it is")
+            self.assertEqual((modes["window"]["eye_source"], modes["stereo"]["eye_source"]), ("face", "phone"))
 
             # The library and N/P: the window mode's packs only; ?all=1 shows every mode's.
             self.assertEqual(sorted(self.listed(server)), ["door_fuji", "foundation_lab", "miniature_island"])

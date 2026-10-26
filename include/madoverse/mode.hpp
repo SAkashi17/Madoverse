@@ -18,6 +18,7 @@ struct ExperienceMode {
     std::string eyeSource;            // face (the camera, SPEC 10.1-10.6) | phone (the phone camera, SPEC 10.7)
     std::string viewpointProfile;     // runtime viewpoint_profiles key: the mode's id
     bool game = false;                // the trick-art game (trick.json, SPEC 6.10)
+    std::string titleEn, description; // the app's mode screen (ui-design-brief.md 4.5), in SPEC 0.1's words
 };
 
 // window, stereo (in that order).
@@ -39,7 +40,8 @@ struct PackExperience {
 // surround, trick and "overrides") included.
 PackExperience parsePackExperience(const Json& experience);
 
-// The built-in modes for /api/v1/status and the app's menus (no availability: the Window adds it).
+// The built-in modes for /api/v1/status and the app's menus and mode screen: id, title, title_en,
+// description, surfaces_required, eye_source, viewpoint_profile, game (no availability: the Window adds it).
 std::string experienceModeJson(const ExperienceMode&);
 
 } // namespace madoverse

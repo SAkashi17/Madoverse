@@ -120,6 +120,67 @@ struct DepthPose {
 };
 DepthPose depthPose(const DepthCard& card, const DepthView& view, bool inFilter, bool chosen, bool hover);
 
+// ---- the modes (ui-design-brief.md 4.5; SPEC 2.4, 6.9, 14.1: the window mode and the stereo mode) -
+
+// A mode from the status's experience.modes (whatever their number), with the words of mode.cpp.
+struct ModeInfo {
+    std::string id, title, titleEn, description;
+    std::string eyeSource = "face";   // face | phone
+    bool current = false, available = true;
+    std::string reasonCode, reason;   // why it cannot be chosen
+    int surfacesRequired = 1, surfaces = 0; // surfaces: in the mode's screens (0 when not known)
+};
+// What this Mac has now, from the status: the face's tracking, and the phone (known only while the
+// stereo mode is the current one: phoneKnown).
+struct ModeMachine {
+    bool tracking = true, camera = false, faceFound = false;
+    bool phoneKnown = false, phoneConfigured = false, phoneListening = false, phoneConnected = false;
+    int phoneDevices = 0;
+};
+// The way out of a reason a mode cannot be chosen (never a grey button): where the app can send the
+// user now, or none (then the reason alone says what to do).
+enum class ModeWay { none, screens, displays, phonePairing };
+ModeWay modeWayOut(const std::string& reasonCode);
+const char* modeWayLabel(ModeWay way); // "" for none
+// One need of a mode with how it stands; marks: the row's short labels (up to three).
+struct ModeNeed {
+    std::string key; // "screens" or "eye"
+    std::string label, shortLabel, state;
+    bool ok = true;
+};
+struct ModeRow {
+    std::string id, number, title, titleEn, description;
+    std::vector<ModeNeed> needs, marks;
+    bool ready = true, current = false;
+    std::string reason;
+    ModeWay way = ModeWay::none;
+};
+std::vector<ModeRow> modeRows(const std::vector<ModeInfo>& modes, const ModeMachine& machine);
+
+// After 始める (POST /api/v1/experience): by the mode's eye. face: the start-up alignment once a run
+// (when the Window uses it), then the window; phone: no alignment, the phone's connection (and its
+// pairing when none is registered) before the window.
+enum class StartStep { align, window, phone };
+StartStep startStep(const std::string& eyeSource, bool alignmentUsable, bool alignedThisRun);
+// The phone's panel: what stands now and what to offer.
+struct PhoneWords {
+    std::string state, line;
+    bool offerPairing = false, ready = false; // ready: a phone is connected
+};
+PhoneWords phoneWords(const ModeMachine& machine);
+
+// The mode's settings panel: only what works now, from a small table per mode, drawn with general
+// parts (ui-design-brief.md 4.5). window: 頭の追跡, 動きの大きさ (the viewpoint gain), and with raindrops
+// in the scene ガラスの雨粒 and 雨の強さ; stereo: ゲームをやり直す (with a game) and スマートフォンをつなぐ.
+enum class SettingKind { toggle, choice, range, action };
+struct ModeSetting {
+    std::string key, label;
+    SettingKind kind = SettingKind::toggle;
+    double min = 0, max = 0, step = 0;
+    std::string unit;
+};
+std::vector<ModeSetting> modeSettings(const std::string& mode, bool sceneHasDrops, bool sceneHasGame);
+
 // ---- the alignment's words (ui-design-brief.md 4.3, Align.dc.html) ------------------------------
 
 // From the status's alignment: the headline, the line over it, what to do, and the bar's word. The
