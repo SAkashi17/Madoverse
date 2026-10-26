@@ -68,7 +68,7 @@ macOS（Apple M3、GPU描画。SPEC 0.5により実機の合格には数えな�
 | ゲート・項目 | 判定 |
 |---|---|
 | window_mode_software_complete（F57・F58、F54のモード別の設定。T59、T56の再実行、モードの切替） | **pass**（ソフトウェア。GPUはApple M3、合成の素材） |
-| window_mode_validated（`window_1_macbook`：窓モードの描画と見え方、18.3節） | **not_run**：利用者の体験での確認を待つ |
+| window_mode_validated（`window_1_macbook`：窓モードの描画と見え方、18.3節） | **accepted_by_experience**（2026-10-24、利用者の体験。8章）。18.3節の数値（窓モードの描画の更新）は測っていないので not_run のまま、数値の合格とは区別する |
 | 立体視モード（M14・M15） | 対象外（この段ではモードを選べて状態が出るまで。スマートフォンの待受・3面の配置・`trick.json`・浮島は別の依頼） |
 
 ## 5. 残したこと・決めたこと
@@ -127,3 +127,19 @@ madoverse-phase1（7e46935：M14 の PhoneGateway の直し、M15 の判定の W
 （音の場面を作る所：M15 は判定の合図を渡すために `in->sound` を持ち、こちらは利用者の雨の倍率をつなぐ。M15 の `in->sound` に `followRainScale` を足して両方残した）。
 `make -j8`・`make app`：pass。`make madoverse-test`：pass（終了0、12分35秒、Pythonの試験21本すべてOK。skip は上と同じ既存の条件）。
 
+## 8. 実機での確認（2026-10-24、`window_1_macbook`、利用者の体験）
+
+Madoverse.app を `madoverse-phase1` の 6e6e2b5 で入れ直し（`make`・`make install-app`）、`app.json` の `--audio-backend none` を `default` に変えて
+（`scripts/install-app.sh` も新しい `app.json` では `default`、f1f8c98）、利用者が窓モードを確かめた。利用者の言葉「全て大丈夫でした」。
+
+| 確かめたこと | 結果 |
+|---|---|
+| 音が鳴る（雨の山里など、音の付いた風景） | pass（体験） |
+| 雨の強さを変えられる（メニューバーの「雨」のスライダー） | pass（体験） |
+| 富士・地中海・雨の山里で、遠景が遠くに、手すりや植物が手前に見え、頭の動きで絵が滑らない | pass（体験） |
+| 雨粒が画面に貼り付いて見え、粒の中に景色が逆さに映り、大きな粒が流れ落ちる | pass（体験） |
+| 雨音と雨の強弱がそろう（スライダーで変えたときも） | pass（体験） |
+| メニューの「モード」で窓モードに印が付き、立体視モードが理由付きで選べない | pass（体験） |
+| 18.3節の数値（描画の更新が巡回を割らない、雨粒の止まり・跳び） | not_run（測っていない） |
+
+M12と同じく、体験による受け入れ（accepted_by_experience）として残し、数値の受入値による window_mode_validated の合格とは区別する（SPEC 0.5節）。

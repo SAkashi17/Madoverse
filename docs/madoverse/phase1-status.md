@@ -16,7 +16,7 @@ SPEC 19章のM11の成果物。M0〜M11の記録（`docs/madoverse/M*-report.md`
 | image_scene_software_complete | **保留**（M10） | T57の実写の検出率（利用者の判断で後で測る）、T41（画像）のしきい値（実写素材で後で決める） |
 | installation_validated（体験モードの土台、2026-10-23からフェーズ1の完成ではない） | not_run（M12は体験で受け入れ、[M12-report.md](M12-report.md)） | 18.3の全項目の数値 |
 | window_mode_software_complete | **pass**（ソフトウェア、M13、[M13-report.md](M13-report.md)） | — |
-| window_mode_validated（フェーズ1の完成の半分） | not_run | `window_1_macbook` での利用者の体験（雨の山里を含む） |
+| window_mode_validated（フェーズ1の完成の半分） | accepted_by_experience（2026-10-24。18.3節の数値は not_run） | `window_1_macbook` での利用者の体験（雨の山里・雨の強さ・音を含む、M13-report.md の8章） |
 | stereo_mode_software_complete・stereo_mode_validated（フェーズ1の完成の半分） | not_run | M14・M15（3面、スマートフォン、トリックアート） |
 
 ## 2. 実写の素材が要るもの（利用者が用意）
