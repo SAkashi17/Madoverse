@@ -12,7 +12,14 @@
 // islands of a well-known game, but every shape, colour and layout is Madoverse's own.
 //
 //   madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE]
-//                         [--seed N] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]
+//                         [--seed N] [--stage sky|sunset|snow|desert|night] [--figures drop,star,key] [--tolerance-deg 4]
+//                         [--id ID] [--title TITLE]
+//
+// --stage (2026-10-26): the island's world, its sky, light, colours and things, its pack id and title and
+// its figures (Stage, stageTable): sky (空の浮島, the first island, unchanged), sunset (夕焼けの浮島:
+// a low sun beyond the box, lanterns), snow (雪の浮島: snow, conifers under snow, a frozen fall),
+// desert (砂漠の空中遺跡: sand, an oasis with palms, a golden dome, falling sand), night (夜の浮島:
+// stars and the moon, lanterns, fireflies, faintly glowing rocks).
 //
 // --output writes the pack (manifest v4, experience {"mode":"stereo","game_file":"trick.json"},
 // SPEC 6.9; docs/madoverse/pack-format.md 2.6 and 11); --library writes DIR/ID/1. The pack is read
@@ -193,6 +200,141 @@ Colour lightUp(const Light& L, const Vec3& n, const Colour& albedo, double sunSh
     const double diffuse = std::max(0.0, dot(n, L.sun)) * sunShare, sky = (0.55 + 0.45 * n.y) * ao, bounce = std::max(0.0, -n.y) * ao;
     const Colour k = add(add(scale(L.sunColour, 0.80 * diffuse), scale(L.skyColour, 0.42 * sky)), scale(L.bounceColour, 0.30 * bounce));
     return multiply(albedo, k);
+}
+
+// ---- Stages ------------------------------------------------------------------------------------
+// The user (2026-10-26): "新しいステージを作って欲しい", "何個か作って". A stage is the island's world:
+// the sky picture, the light, the colours and things of the island and of the floating rocks, and the
+// figures it uses unless --figures names others. "sky" is the first island, with every value as before.
+struct Stage {
+    std::string name, id, title;
+    std::vector<std::string> figures;
+    Light light;
+    // The sky picture (linear light): above the horizon, its clouds, below it down to a sea of clouds.
+    Colour zenith{0.10, 0.27, 0.64}, horizon{0.62, 0.74, 0.88}, haze{0.74, 0.80, 0.88};
+    Colour cloudShade{0.80, 0.84, 0.92}, cloudLit{1.0, 0.99, 0.96};
+    double cloudFrom = 0.50, cloudTo = 0.68;
+    Colour airHigh{0.50, 0.63, 0.82}, airLow{0.14, 0.27, 0.55}, seaShade{0.36, 0.45, 0.62}, seaLit{0.90, 0.92, 0.96}, deepSea{0.03, 0.10, 0.26};
+    Colour sunDisc{1.0, 0.92, 0.75};
+    double sunGlow = 0.25, sunGlowPower = 6;
+    Colour horizonGlow{0, 0, 0}; // a band of the sun's colour along the horizon towards it (sunset)
+    bool stars = false;           // night: stars above, the "sun" is the moon
+    // The island.
+    Colour grass{0.44, 0.65, 0.29}, deepGrass{0.31, 0.53, 0.25}, dry{0.66, 0.68, 0.36}, path{0.72, 0.62, 0.46}, bank{0.86, 0.80, 0.62},
+        water{0.30, 0.60, 0.78}, shallow{0.50, 0.76, 0.80}, plaza{0.80, 0.76, 0.66}, earth{0.56, 0.47, 0.36};
+    std::array<Colour, 5> strata{{{0.70, 0.58, 0.44}, {0.60, 0.48, 0.38}, {0.78, 0.68, 0.53}, {0.54, 0.45, 0.39}, {0.66, 0.53, 0.43}}};
+    enum class Trees { mixed, conifers, palms } trees = Trees::mixed;
+    bool snowCaps = false;
+    Colour snow{0.95, 0.96, 0.99};
+    Colour bark{0.42, 0.30, 0.22};
+    std::vector<Colour> greens{{0.36, 0.60, 0.27}, {0.28, 0.52, 0.29}, {0.45, 0.66, 0.30}, {0.24, 0.46, 0.30}, {0.40, 0.58, 0.24}};
+    Colour landmarkLow{0.86, 0.62, 0.20}, landmarkHigh{0.97, 0.80, 0.30};
+    Colour boulder{0.66, 0.64, 0.60}, boulderTop{0.50, 0.62, 0.34};
+    Colour pale{0.88, 0.84, 0.74}, worn{0.80, 0.76, 0.67}, mossy{0.62, 0.70, 0.50};
+    Colour towerWall{0.90, 0.86, 0.76}, towerBand{0.74, 0.70, 0.62}, dome{0.36, 0.66, 0.60}, windows{0.20, 0.22, 0.26}, finial{0.95, 0.80, 0.38};
+    Colour fallWhite{0.92, 0.96, 1.0}, fallBlue{0.62, 0.80, 0.94}, mist{0.93, 0.95, 0.98};
+    // The floating rocks: the figures' pieces (moss or snow on their tops) and the islets.
+    Colour pieceStone{0.74, 0.70, 0.63}, pieceTop{0.62, 0.80, 0.45};
+    double pieceTopFrom = 0.86, pieceTopNoise = 0.5;
+    Colour decoyTop{0.46, 0.64, 0.30}, decoyRock{0.70, 0.62, 0.50};
+    // Lights: lit tower windows and lanterns along the paths (sunset, night), fireflies (night), and a
+    // faint glow of the floating rocks so they show against a dark sky (night).
+    bool lanterns = false, fireflies = false;
+    Colour lamp{1.0, 0.80, 0.45};
+    Colour rockGlow{0, 0, 0};
+};
+
+std::vector<Stage> stageTable() {
+    std::vector<Stage> t;
+    {
+        Stage s; // 空の浮島: the first island
+        s.name = "sky", s.id = "stereo_island", s.title = "立体視：空の浮島", s.figures = {"drop", "star", "key"};
+        t.push_back(s);
+    }
+    {
+        Stage s; // 夕焼けの浮島: a low sun on the left beyond the box, an orange sky, lanterns lit
+        s.name = "sunset", s.id = "stereo_island_sunset", s.title = "立体視：夕焼けの浮島", s.figures = {"house", "cat", "flower"};
+        s.light.sun = normalized(Vec3{-0.80, 0.22, -0.30});
+        s.light.sunColour = {1.0, 0.66, 0.38}, s.light.skyColour = {0.74, 0.62, 0.86}, s.light.bounceColour = {0.98, 0.72, 0.52};
+        s.zenith = {0.05, 0.07, 0.26}, s.horizon = {0.95, 0.42, 0.20}, s.haze = {0.98, 0.56, 0.30};
+        s.cloudShade = {0.40, 0.20, 0.30}, s.cloudLit = {1.0, 0.62, 0.38};
+        s.airHigh = {0.92, 0.48, 0.28}, s.airLow = {0.28, 0.15, 0.30}, s.seaShade = {0.34, 0.18, 0.30}, s.seaLit = {1.0, 0.64, 0.42}, s.deepSea = {0.06, 0.04, 0.12};
+        s.sunDisc = {1.0, 0.70, 0.40}, s.sunGlow = 0.9, s.sunGlowPower = 4;
+        s.horizonGlow = {0.9, 0.35, 0.12};
+        s.landmarkLow = {0.78, 0.20, 0.12}, s.landmarkHigh = {0.95, 0.42, 0.20}; // a maple in its autumn red
+        s.lanterns = true;
+        t.push_back(s);
+    }
+    {
+        Stage s; // 雪の浮島: snow, conifers under snow, a frozen fall, ice on the pond
+        s.name = "snow", s.id = "stereo_island_snow", s.title = "立体視：雪の浮島", s.figures = {"fish", "crown", "arrow"};
+        s.light.sun = normalized(Vec3{-0.35, 0.45, 0.60});
+        s.light.sunColour = {1.0, 0.96, 0.90}, s.light.skyColour = {0.80, 0.88, 1.0}, s.light.bounceColour = {0.92, 0.95, 1.0};
+        s.zenith = {0.12, 0.25, 0.52}, s.horizon = {0.70, 0.78, 0.88}, s.haze = {0.82, 0.86, 0.92};
+        s.airHigh = {0.62, 0.70, 0.82}, s.airLow = {0.30, 0.40, 0.58}, s.seaShade = {0.55, 0.62, 0.74}, s.seaLit = {0.94, 0.95, 0.98}, s.deepSea = {0.20, 0.28, 0.42};
+        s.grass = {0.94, 0.95, 0.98}, s.deepGrass = {0.80, 0.85, 0.93}, s.dry = {0.88, 0.90, 0.95}, s.path = {0.70, 0.66, 0.62}, s.bank = {0.82, 0.90, 0.96};
+        s.water = {0.62, 0.80, 0.90}, s.shallow = {0.80, 0.90, 0.96}, s.plaza = {0.82, 0.83, 0.86}, s.earth = {0.52, 0.50, 0.52};
+        s.strata = {{{0.62, 0.64, 0.68}, {0.52, 0.54, 0.58}, {0.70, 0.72, 0.76}, {0.46, 0.48, 0.52}, {0.58, 0.60, 0.64}}};
+        s.trees = Stage::Trees::conifers, s.snowCaps = true;
+        s.bark = {0.36, 0.28, 0.24};
+        s.greens = {{0.18, 0.36, 0.30}, {0.14, 0.30, 0.26}, {0.22, 0.40, 0.32}, {0.16, 0.34, 0.28}, {0.20, 0.38, 0.30}};
+        s.landmarkLow = {0.70, 0.84, 0.96}, s.landmarkHigh = {0.92, 0.97, 1.0}; // a tree of frost
+        s.boulder = {0.62, 0.64, 0.68}, s.boulderTop = {0.95, 0.96, 0.98};
+        s.pale = {0.90, 0.92, 0.95}, s.worn = {0.76, 0.78, 0.82}, s.mossy = {0.94, 0.95, 0.98};
+        s.towerWall = {0.86, 0.86, 0.88}, s.towerBand = {0.70, 0.72, 0.76}, s.dome = {0.92, 0.95, 0.99};
+        s.fallWhite = {0.90, 0.96, 1.0}, s.fallBlue = {0.66, 0.84, 0.95}, s.mist = {0.92, 0.96, 1.0};
+        // Dark slate rocks, snow only on their tops: against the pale clouds they must stay dark.
+        s.pieceStone = {0.42, 0.45, 0.52}, s.pieceTop = {0.96, 0.97, 0.99}, s.pieceTopFrom = 0.86, s.pieceTopNoise = 0.45;
+        s.decoyTop = {0.95, 0.96, 0.98}, s.decoyRock = {0.62, 0.64, 0.70};
+        t.push_back(s);
+    }
+    {
+        Stage s; // 砂漠の空中遺跡: a high sun, sand, an oasis with palms, a golden dome, falling sand
+        s.name = "desert", s.id = "stereo_island_desert", s.title = "立体視：砂漠の空中遺跡", s.figures = {"sun", "bolt", "crown"};
+        s.light.sun = normalized(Vec3{-0.30, 0.85, 0.42});
+        s.light.sunColour = {1.0, 0.93, 0.80}, s.light.skyColour = {0.88, 0.86, 0.92}, s.light.bounceColour = {0.98, 0.88, 0.72};
+        s.zenith = {0.16, 0.34, 0.66}, s.horizon = {0.82, 0.76, 0.62}, s.haze = {0.90, 0.82, 0.66};
+        s.cloudShade = {0.82, 0.76, 0.70}, s.cloudLit = {1.0, 0.96, 0.88}, s.cloudFrom = 0.58, s.cloudTo = 0.74;
+        s.airHigh = {0.84, 0.74, 0.58}, s.airLow = {0.50, 0.40, 0.32}, s.seaShade = {0.62, 0.50, 0.38}, s.seaLit = {0.96, 0.88, 0.72}, s.deepSea = {0.40, 0.28, 0.18};
+        s.sunDisc = {1.0, 0.95, 0.82}, s.sunGlow = 0.35;
+        s.grass = {0.92, 0.80, 0.56}, s.deepGrass = {0.84, 0.68, 0.46}, s.dry = {0.95, 0.86, 0.64}, s.path = {0.74, 0.60, 0.42}, s.bank = {0.46, 0.62, 0.30};
+        s.water = {0.18, 0.58, 0.62}, s.shallow = {0.40, 0.76, 0.70}, s.plaza = {0.90, 0.78, 0.58}, s.earth = {0.72, 0.52, 0.36};
+        s.strata = {{{0.80, 0.52, 0.34}, {0.70, 0.42, 0.28}, {0.88, 0.64, 0.42}, {0.62, 0.38, 0.26}, {0.76, 0.50, 0.32}}};
+        s.trees = Stage::Trees::palms;
+        s.bark = {0.56, 0.42, 0.28};
+        s.greens = {{0.34, 0.56, 0.24}, {0.28, 0.50, 0.22}, {0.40, 0.60, 0.26}, {0.30, 0.52, 0.26}, {0.36, 0.58, 0.22}};
+        s.boulder = {0.80, 0.60, 0.42}, s.boulderTop = {0.92, 0.80, 0.56};
+        s.pale = {0.94, 0.84, 0.64}, s.worn = {0.86, 0.72, 0.52}, s.mossy = {0.80, 0.66, 0.48};
+        s.towerWall = {0.92, 0.82, 0.62}, s.towerBand = {0.78, 0.62, 0.44}, s.dome = {0.90, 0.72, 0.32};
+        s.fallWhite = {0.96, 0.88, 0.68}, s.fallBlue = {0.86, 0.72, 0.50}, s.mist = {0.92, 0.84, 0.68};
+        s.pieceStone = {0.84, 0.64, 0.46}, s.pieceTop = {0.94, 0.82, 0.58};
+        s.decoyTop = {0.92, 0.80, 0.56}, s.decoyRock = {0.80, 0.54, 0.36};
+        t.push_back(s);
+    }
+    {
+        Stage s; // 夜の浮島: stars and the moon, lanterns and fireflies, the floating rocks glowing faintly
+        s.name = "night", s.id = "stereo_island_night", s.title = "立体視：夜の浮島", s.figures = {"fish", "cat", "flower"};
+        s.light.sun = normalized(Vec3{-0.45, 0.50, -0.74}); // the moon
+        s.light.sunColour = {0.62, 0.70, 0.95}, s.light.skyColour = {0.26, 0.30, 0.48}, s.light.bounceColour = {0.14, 0.16, 0.26};
+        s.zenith = {0.004, 0.008, 0.035}, s.horizon = {0.02, 0.035, 0.09}, s.haze = {0.03, 0.045, 0.10};
+        s.cloudShade = {0.02, 0.025, 0.05}, s.cloudLit = {0.10, 0.12, 0.20}, s.cloudFrom = 0.56, s.cloudTo = 0.72;
+        s.airHigh = {0.03, 0.045, 0.10}, s.airLow = {0.01, 0.015, 0.04}, s.seaShade = {0.03, 0.04, 0.08}, s.seaLit = {0.16, 0.19, 0.30}, s.deepSea = {0.005, 0.01, 0.03};
+        s.sunDisc = {0.85, 0.88, 0.95}, s.sunGlow = 0.08, s.sunGlowPower = 8;
+        s.stars = true;
+        s.landmarkLow = {0.62, 0.52, 0.92}, s.landmarkHigh = {0.86, 0.80, 1.0}; // pale violet blossoms
+        // Moonstones: pale, and glowing enough to stand out against the night sky.
+        s.pieceStone = {0.86, 0.88, 0.98};
+        s.lanterns = true, s.fireflies = true;
+        s.rockGlow = {0.36, 0.42, 0.62};
+        t.push_back(s);
+    }
+    return t;
+}
+
+std::string stageNames() {
+    std::string names;
+    for (const auto& s : stageTable()) names += (names.empty() ? "" : ", ") + s.name;
+    return names;
 }
 
 // ---- 2D helpers ----------------------------------------------------------------------------------
@@ -596,8 +738,8 @@ Island planIsland(const Box& box, Rng& rng, uint32_t seed) {
 }
 
 // Island-wide rock colours: layered sandstone, darker towards the points.
-Colour strata(const Island& is, const Vec3& p) {
-    static const Colour bands[5] = {{0.70, 0.58, 0.44}, {0.60, 0.48, 0.38}, {0.78, 0.68, 0.53}, {0.54, 0.45, 0.39}, {0.66, 0.53, 0.43}};
+Colour strata(const Island& is, const Stage& st, const Vec3& p) {
+    const auto& bands = st.strata;
     const double depth = (is.centre.y - p.y) / is.R + 0.10 * (noise(p.x / is.R * 3, p.z / is.R * 3, is.seed + 11) - 0.5);
     const int k = int(std::floor(depth / 0.085 + 50));
     Colour c = bands[size_t(k % 5)];
@@ -612,12 +754,13 @@ struct Feature {
 
 struct IslandParts {
     BakedMesh rock, life, ruins, tower, water;
+    BakedMesh lights; // lamps and fireflies: their own colour, no light baked (stages with lanterns)
     Occluders shade;
     std::vector<Feature> contacts; // trunks and footings that darken the ground around them
 };
 
 // The rock: the top heightfield, the cliff of the rim and the underside, one closed polar mesh.
-void buildRock(const Island& is, BakedMesh& m) {
+void buildRock(const Island& is, const Stage& st, BakedMesh& m) {
     const int rings = 44, sectors = 150;
     auto topAt = [&](int i, int j) {
         const double th = 2 * kPi * j / sectors, q = double(i) / rings;
@@ -629,8 +772,8 @@ void buildRock(const Island& is, BakedMesh& m) {
         const Point p = is.rim(th, q);
         return is.world(p.x, -is.bottom(p.x, p.y), p.y);
     };
-    const Colour grass{0.44, 0.65, 0.29}, deep{0.31, 0.53, 0.25}, dry{0.66, 0.68, 0.36}, path{0.72, 0.62, 0.46}, sand{0.86, 0.80, 0.62}, water{0.30, 0.60, 0.78},
-                 shallow{0.50, 0.76, 0.80}, plaza{0.80, 0.76, 0.66}, earth{0.56, 0.47, 0.36};
+    const Colour grass = st.grass, deep = st.deepGrass, dry = st.dry, path = st.path, sand = st.bank, water = st.water, shallow = st.shallow, plaza = st.plaza,
+                 earth = st.earth;
     auto topColour = [&](const Vec3& c) {
         const double lx = (c.x - is.centre.x) / is.R, lz = (c.z - is.centre.z) / is.R, r = is.rho(lx, lz);
         const double w = is.water(lx, lz);
@@ -662,12 +805,12 @@ void buildRock(const Island& is, BakedMesh& m) {
         // Underside.
         {
             const Vec3 a = cbot, b = bottomAt(1, j), c = bottomAt(1, k);
-            m.lit(a, b, c, strata(is, (a + b + c) / 3.0), (a + b + c) / 3.0 + Vec3{0, dy, 0});
+            m.lit(a, b, c, strata(is, st, (a + b + c) / 3.0), (a + b + c) / 3.0 + Vec3{0, dy, 0});
         }
         for (int i = 1; i < rings; ++i) {
             const Vec3 a = bottomAt(i, j), b = bottomAt(i, k), c = bottomAt(i + 1, k), d = bottomAt(i + 1, j);
-            m.lit(a, b, c, strata(is, (a + b + c) / 3.0), (a + b + c) / 3.0 + Vec3{0, dy, 0});
-            m.lit(a, c, d, strata(is, (a + c + d) / 3.0), (a + c + d) / 3.0 + Vec3{0, dy, 0});
+            m.lit(a, b, c, strata(is, st, (a + b + c) / 3.0), (a + b + c) / 3.0 + Vec3{0, dy, 0});
+            m.lit(a, c, d, strata(is, st, (a + c + d) / 3.0), (a + c + d) / 3.0 + Vec3{0, dy, 0});
         }
         // The cliff of the rim: three rows bulging a little.
         const int rows = 3;
@@ -684,7 +827,7 @@ void buildRock(const Island& is, BakedMesh& m) {
         for (int row = 0; row < rows; ++row) {
             const Vec3 a = cliff(row, j), b = cliff(row, k), c = cliff(row + 1, k), d = cliff(row + 1, j);
             const Vec3 mid = (a + b + c + d) / 4.0, inward = normalized(Vec3{is.centre.x - mid.x, 0, is.centre.z - mid.z}) * dy;
-            const Colour col = row == 0 ? scale(earth, 0.9) : strata(is, mid);
+            const Colour col = row == 0 ? scale(earth, 0.9) : strata(is, st, mid);
             m.lit(a, b, c, col, mid + inward);
             m.lit(a, c, d, col, mid + inward);
         }
@@ -711,7 +854,31 @@ void cylinderBetween(BakedMesh& m, const Vec3& p0, const Vec3& p1, double r, int
     }
 }
 
-void buildLife(const Island& is, Rng& rng, IslandParts& parts) {
+// A palm (the desert): a leaning trunk of closed drums and drooping fronds (closed slabs); its crown shades.
+void palm(BakedMesh& m, const Vec3& base, double height, double lean, double yaw, const Colour& bark, const Colour& frond, Rng& rng, Occluders& shade) {
+    const Vec3 dir{std::cos(yaw), 0, std::sin(yaw)}, up{0, 1, 0};
+    const int drums = 6;
+    auto at = [&](double f) { return base + dir * (lean * f * f) + up * (height * f); };
+    for (int k = 0; k < drums; ++k) {
+        const double f0 = double(k) / drums, f1 = double(k + 1) / drums;
+        cylinderBetween(m, at(f0), at(f1) + (at(f1) - at(f0)) * 0.08, height * 0.045 * (1 - 0.35 * f0), 6, scale(bark, 0.9 + 0.1 * (k % 2)));
+    }
+    const Vec3 crown = at(1.0);
+    const double length = height * 0.55;
+    const int fronds = 7;
+    for (int k = 0; k < fronds; ++k) {
+        const double a = 2 * kPi * (k + rng.range(-0.2, 0.2)) / fronds;
+        const Vec3 out{std::cos(a), 0, std::sin(a)}, side = cross(out, up);
+        const Vec3 mid = crown + out * (0.5 * length) + up * (0.12 * length), tip = crown + out * length - up * (0.30 * length);
+        const double w0 = length * 0.05, w1 = length * 0.11, t = length * 0.025;
+        const Colour c = scale(frond, rng.range(0.9, 1.08));
+        slab(m, crown - side * w0, crown + side * w0, mid + side * w1, mid - side * w1, t, c);
+        slab(m, mid - side * w1, mid + side * w1, tip + side * (w1 * 0.15), tip - side * (w1 * 0.15), t, scale(c, 0.92));
+    }
+    shade.spheres.push_back({crown, length * 0.55});
+}
+
+void buildLife(const Island& is, const Stage& st, Rng& rng, IslandParts& parts) {
     const double R = is.R;
     auto clearOf = [&](const Point& p, double extra) {
         if (is.rho(p.x, p.y) > 0.86 || is.rho(p.x, p.y) < 0.1) return false;
@@ -724,11 +891,18 @@ void buildLife(const Island& is, Rng& rng, IslandParts& parts) {
             if (polylineDistance(line, p) < 0.06 + extra) return false;
         return true;
     };
-    const Colour bark{0.42, 0.30, 0.22};
-    const std::vector<Colour> greens = {{0.36, 0.60, 0.27}, {0.28, 0.52, 0.29}, {0.45, 0.66, 0.30}, {0.24, 0.46, 0.30}, {0.40, 0.58, 0.24}};
+    const Colour bark = st.bark;
+    const std::vector<Colour>& greens = st.greens;
     std::vector<Point> trees;
-    // A golden tree on the hill next to the tower: the island's landmark.
-    {
+    // A golden tree on the hill next to the tower: the island's landmark (a red maple at sunset, a tree of
+    // frost in the snow, pale violet blossoms at night, a tall palm in the desert).
+    if (st.trees == Stage::Trees::palms) {
+        const double a = rng.range(0, 2 * kPi);
+        const Point p = is.tower + Point{0.20 * std::cos(a), 0.20 * std::sin(a)};
+        trees.push_back(p);
+        palm(parts.life, is.world(p.x, is.top(p.x, p.y) - 0.02, p.y), 0.42 * R, 0.08 * R, a, bark, greens[0], rng, parts.shade);
+        parts.contacts.push_back({p, 0.03});
+    } else {
         const double a = rng.range(0, 2 * kPi);
         const Point p = is.tower + Point{0.20 * std::cos(a), 0.20 * std::sin(a)};
         trees.push_back(p);
@@ -740,7 +914,7 @@ void buildLife(const Island& is, Rng& rng, IslandParts& parts) {
             const double r = rng.range(0.10, 0.13) * R;
             const uint32_t s = is.seed + 100 + uint32_t(k);
             icosphere(parts.life, c, {r, r * 0.85, r}, 1, [&](const Vec3& d) { return 0.85 + 0.3 * noise3(d * 2.5, s); },
-                      [&](const Vec3& d, const Vec3&) { return scale(mix(Colour{0.86, 0.62, 0.20}, Colour{0.97, 0.80, 0.30}, smoothstep(-0.2, 0.7, d.y)), 0.92 + 0.16 * noise3(d * 4, s + 1)); });
+                      [&](const Vec3& d, const Vec3&) { return scale(mix(st.landmarkLow, st.landmarkHigh, smoothstep(-0.2, 0.7, d.y)), 0.92 + 0.16 * noise3(d * 4, s + 1)); });
             parts.shade.spheres.push_back({c, r * 0.9});
         }
         parts.contacts.push_back({p, 0.03});
@@ -757,11 +931,16 @@ void buildLife(const Island& is, Rng& rng, IslandParts& parts) {
         const Vec3 base = is.world(p.x, is.top(p.x, p.y) - 0.02, p.y);
         const Colour green = greens[size_t(rng.index(int(greens.size())))];
         parts.contacts.push_back({p, 0.02 * size});
-        if (rng.next() < 0.3) { // a slim conifer
+        const bool conifer = rng.next() < 0.3 || st.trees == Stage::Trees::conifers;
+        if (st.trees == Stage::Trees::palms) { // a palm, leaning a little
+            palm(parts.life, base, 0.30 * R * size, rng.range(0.02, 0.07) * R, rng.range(0, 2 * kPi), bark, green, rng, parts.shade);
+        } else if (conifer) { // a slim conifer (under snow on the snow stage)
             trunk(parts.life, base, 0.014 * R * size, 0.08 * R * size, bark);
             for (int k = 0; k < 3; ++k) {
                 const double y0 = base.y + (0.05 + 0.08 * k) * R * size, y1 = y0 + (0.16 - 0.025 * k) * R * size, r0 = (0.085 - 0.02 * k) * R * size;
-                cone(parts.life, base.x, base.z, y0, y1, r0, 0, 7, scale(green, 0.85 + 0.06 * k), rng.range(0, 1));
+                const double phase = rng.range(0, 1);
+                cone(parts.life, base.x, base.z, y0, y1, r0, 0, 7, scale(green, 0.85 + 0.06 * k), phase);
+                if (st.snowCaps) cone(parts.life, base.x, base.z, y0 + 0.45 * (y1 - y0), y1 + 0.03 * (y1 - y0), r0 * 0.60, 0, 7, st.snow, phase);
                 parts.shade.spheres.push_back({{base.x, (y0 + y1) / 2, base.z}, r0 * 0.75});
             }
         } else { // a round broadleaf
@@ -779,7 +958,7 @@ void buildLife(const Island& is, Rng& rng, IslandParts& parts) {
         }
     }
     // A few boulders near the rim.
-    const Colour stone{0.66, 0.64, 0.60};
+    const Colour stone = st.boulder;
     for (int k = 0, placed = 0; k < 400 && placed < 6; ++k) {
         const double a = rng.range(0, 2 * kPi);
         const Point p = is.rim(a, rng.range(0.72, 0.9));
@@ -792,14 +971,14 @@ void buildLife(const Island& is, Rng& rng, IslandParts& parts) {
         const Vec3 c = is.world(p.x, is.top(p.x, p.y), p.y);
         const uint32_t s = is.seed + 300 + uint32_t(k);
         icosphere(parts.life, c, {r, r * 0.7, r * 1.2}, 0, [&](const Vec3& d) { return 0.8 + 0.4 * noise3(d * 2, s); },
-                  [&](const Vec3& d, const Vec3&) { return d.y > 0.5 ? Colour{0.50, 0.62, 0.34} : stone; });
+                  [&](const Vec3& d, const Vec3&) { return d.y > 0.5 ? st.boulderTop : stone; });
         parts.contacts.push_back({p, 0.03});
     }
 }
 
-void buildRuins(const Island& is, Rng& rng, IslandParts& parts) {
+void buildRuins(const Island& is, const Stage& st, Rng& rng, IslandParts& parts) {
     const double R = is.R;
-    const Colour pale{0.88, 0.84, 0.74}, worn{0.80, 0.76, 0.67}, mossy{0.62, 0.70, 0.50};
+    const Colour pale = st.pale, worn = st.worn, mossy = st.mossy;
     const double ground = is.top(is.ruins.x, is.ruins.y);
     // The round floor: twelve slabs a little above the flattened ground.
     const double y0 = is.centre.y + (ground - 0.02) * R, y1 = is.centre.y + (ground + 0.012) * R;
@@ -864,9 +1043,9 @@ void buildRuins(const Island& is, Rng& rng, IslandParts& parts) {
     }
 }
 
-void buildTower(const Island& is, IslandParts& parts) {
+void buildTower(const Island& is, const Stage& st, IslandParts& parts) {
     const double R = is.R;
-    const Colour wall{0.90, 0.86, 0.76}, band{0.74, 0.70, 0.62}, copper{0.36, 0.66, 0.60}, dark{0.20, 0.22, 0.26}, gold{0.95, 0.80, 0.38};
+    const Colour wall = st.towerWall, band = st.towerBand, copper = st.dome, dark = st.windows, gold = st.finial;
     const Point p = is.tower;
     const double g = is.top(p.x, p.y);
     const Vec3 base = is.world(p.x, g - 0.03, p.y);
@@ -889,13 +1068,16 @@ void buildTower(const Island& is, IslandParts& parts) {
         const Vec3 out{std::cos(a), 0, std::sin(a)}, side{-out.z, 0, out.x};
         const Vec3 c = base + out * (r * 1.02) + Vec3{0, k == 0 ? 0.075 * R : 0.17 * R, 0};
         const double w = (k == 0 ? 0.022 : 0.014) * R, hh = (k == 0 ? 0.045 : 0.022) * R;
-        slab(parts.tower, c - side * w - Vec3{0, hh, 0}, c + side * w - Vec3{0, hh, 0}, c + side * w + Vec3{0, hh, 0}, c - side * w + Vec3{0, hh, 0}, 0.006 * R, dark);
+        // With lanterns the windows are lit (the door stays dark).
+        const bool lit = st.lanterns && k > 0;
+        slab(lit ? parts.lights : parts.tower, c - side * w - Vec3{0, hh, 0}, c + side * w - Vec3{0, hh, 0}, c + side * w + Vec3{0, hh, 0}, c - side * w + Vec3{0, hh, 0},
+             0.006 * R, lit ? st.lamp : dark);
     }
     parts.shade.boxes.push_back({base - Vec3{r, 0, r}, base + Vec3{r, h + r, r}});
     parts.contacts.push_back({p, 0.09});
 }
 
-void buildWater(const Island& is, Rng& rng, IslandParts& parts) {
+void buildWater(const Island& is, const Stage& st, Rng& rng, IslandParts& parts) {
     const double R = is.R;
     // The stream reaches the rim at thetaFall; the water falls from there, free of the rock (the
     // underside draws back under the rim), widening and fading into mist.
@@ -909,7 +1091,7 @@ void buildWater(const Island& is, Rng& rng, IslandParts& parts) {
     auto centreAt = [&](double s) { return start + out * (R * (0.015 + 0.07 * std::sqrt(s))) - Vec3{0, fall * s, 0}; };
     auto widthAt = [&](double s) { return R * (0.055 + 0.05 * s); };
     auto thickAt = [&](double s) { return R * (0.014 + 0.01 * s); };
-    const Colour white{0.92, 0.96, 1.0}, blue{0.62, 0.80, 0.94};
+    const Colour white = st.fallWhite, blue = st.fallBlue;
     for (int i = 0; i < segments; ++i) {
         const double s0 = double(i) / segments, s1 = double(i + 1) / segments;
         const Vec3 c0 = centreAt(s0), c1 = centreAt(s1);
@@ -944,7 +1126,46 @@ void buildWater(const Island& is, Rng& rng, IslandParts& parts) {
         const double r = rng.range(0.06, 0.09) * R;
         const uint32_t s = is.seed + 400 + uint32_t(k);
         icosphere(parts.water, c, {r, r * 0.8, r}, 1, [&](const Vec3& d) { return 0.85 + 0.3 * noise3(d * 2.2, s); },
-                  [&](const Vec3& d, const Vec3&) { return scale(Colour{0.93, 0.95, 0.98}, 0.94 + 0.06 * d.y); });
+                  [&](const Vec3& d, const Vec3&) { return scale(st.mist, 0.94 + 0.06 * d.y); });
+    }
+}
+
+// Lanterns along the paths and at the gate and the tower door (stages with lanterns), fireflies over the
+// grass (night). Placed from their own random numbers, after everything else, so the rest of the island
+// is the same with or without them.
+void buildLights(const Island& is, const Stage& st, uint32_t seed, IslandParts& parts) {
+    if (!st.lanterns && !st.fireflies) return;
+    const double R = is.R;
+    const Colour post{0.24, 0.20, 0.18};
+    auto lantern = [&](const Point& p) {
+        const Vec3 base = is.world(p.x, is.top(p.x, p.y) - 0.01, p.y);
+        const double h = 0.10 * R, w = 0.006 * R, head = 0.014 * R;
+        box(parts.ruins, base - Vec3{w, 0, w}, base + Vec3{w, h, w}, post);
+        box(parts.lights, base + Vec3{-head, h, -head}, base + Vec3{head, h + 2 * head, head}, st.lamp);
+        parts.contacts.push_back({p, 0.012});
+    };
+    if (st.lanterns) {
+        for (const auto& line : is.paths)
+            for (size_t i = 0; i + 1 < line.size(); ++i) {
+                const Point a = line[i], b = line[i + 1], d = b - a;
+                const double len = std::hypot(d.x, d.y);
+                const Point side{-d.y / len * 0.05, d.x / len * 0.05};
+                for (double t = 0.07; t < len - 0.03; t += 0.15) {
+                    const Point p = a + d * (t / len) + side * ((int(t / 0.15) % 2) ? 1.0 : -1.0);
+                    if (is.water(p.x, p.y) < 0.05 && is.rho(p.x, p.y) < 0.9) lantern(p);
+                }
+            }
+    }
+    if (st.fireflies) {
+        Rng rng(seed * 7477ull + 31);
+        for (int k = 0, placed = 0; k < 400 && placed < 26; ++k) {
+            const double a = rng.range(0, 2 * kPi), q = std::sqrt(rng.range(0.0, 0.8));
+            const Point p = is.rim(a, q);
+            const Vec3 c = is.world(p.x, is.top(p.x, p.y) + rng.range(0.05, 0.28), p.y);
+            const double r = rng.range(0.005, 0.009) * R;
+            icosphere(parts.lights, c, {r, r, r}, 0, nullptr, [&](const Vec3&, const Vec3&) { return Colour{0.85, 1.0, 0.55}; });
+            ++placed;
+        }
     }
 }
 
@@ -957,7 +1178,7 @@ struct FigureFrame {
 
 // A rock covering exactly `cell` seen from the frame's eye: the front face on the rays through the
 // cell's outline (bumpy along the rays), the body narrowing behind it to a blunt point.
-BakedMesh pieceRock(const FigureFrame& f, const Poly& cell, double zFront, Rng& rng) {
+BakedMesh pieceRock(const FigureFrame& f, const Poly& cell, double zFront, const Colour& stone, Rng& rng) {
     BakedMesh m;
     const Point c = centroid(cell);
     const double size = std::sqrt(area(cell)) * f.tanHalf * zFront, tau = size * rng.range(0.75, 1.0);
@@ -973,7 +1194,6 @@ BakedMesh pieceRock(const FigureFrame& f, const Poly& cell, double zFront, Rng& 
         back.push_back(f.at(c + (p - c) * rng.range(0.55, 0.78), zFront + tau * rng.range(0.72, 1.0)));
     }
     const Vec3 bulge = f.at(c, zFront - tau * 0.22), apex = f.at(c, zFront + tau * rng.range(1.15, 1.35)), inside = f.at(c, zFront + tau * 0.45);
-    const Colour stone{0.74, 0.70, 0.63};
     for (size_t i = 0; i < ring.size(); ++i) {
         const size_t j = (i + 1) % ring.size();
         m.lit(bulge, front[i], front[j], scale(stone, rng.range(0.92, 1.06)), inside);
@@ -984,14 +1204,14 @@ BakedMesh pieceRock(const FigureFrame& f, const Poly& cell, double zFront, Rng& 
 }
 
 // A small floating islet: a rough rock with a grassy top.
-BakedMesh decoyRock(const Vec3& c, double r, uint32_t seed) {
+BakedMesh decoyRock(const Vec3& c, double r, uint32_t seed, const Stage& st) {
     BakedMesh m;
     icosphere(m, c, {r, r * 0.8, r}, 1,
               [&](const Vec3& d) {
                   const double k = 0.8 + 0.4 * noise3(d * 1.8, seed);
                   return d.y > 0.35 ? std::min(k, 0.45 / std::max(0.36, d.y)) : k * (1 + 0.5 * std::max(0.0, -d.y - 0.4)); // flat top, pointed bottom
               },
-              [&](const Vec3& d, const Vec3&) { return d.y > 0.32 ? Colour{0.46, 0.64, 0.30} : scale(Colour{0.70, 0.62, 0.50}, 0.9 + 0.1 * noise3(d * 4, seed + 1)); });
+              [&](const Vec3& d, const Vec3&) { return d.y > 0.32 ? st.decoyTop : scale(st.decoyRock, 0.9 + 0.1 * noise3(d * 4, seed + 1)); });
     return m;
 }
 
@@ -1036,15 +1256,16 @@ bool coneClear(const Vec3& eye, const Vec3& axis, double halfAngle, const std::v
 }
 
 struct Options {
-    std::string screensPath, output, library, report, id = "stereo_island", title;
+    std::string screensPath, output, library, report, id, title; // id, title: the stage's when not given
+    std::string stage = "sky";
     uint64_t seed = 1;
-    std::vector<std::string> figures{"drop", "star", "key"};
+    std::vector<std::string> figures; // the stage's when not given
     double toleranceDeg = 4;
 };
 
 // Finds a viewpoint and builds the rocks of one figure seen through `face`, clear of the island and of
 // the figures already placed; checks it as SPEC 6.10 does. Throws when no placement passes.
-PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size_t faceIndex, const ShapeDef& shape, const Options& o, Rng& rng,
+PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size_t faceIndex, const ShapeDef& shape, const Options& o, const Stage& st, Rng& rng,
                          const std::vector<std::pair<Vec3, double>>& islandSpheres, const std::map<std::string, const MeshData*>& meshes,
                          const std::vector<PlacedFigure>& placed, std::string& log) {
     const madoverse::SurfaceFrame& face = box.faces[faceIndex];
@@ -1193,7 +1414,7 @@ PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size
                 BakedMesh rock;
                 for (int pull = 0; pull < 12; ++pull) {
                     Rng local(o.seed * 1000003ull + faceIndex * 7919ull + i * 104729ull + uint64_t(pull));
-                    rock = pieceRock(out.frame, cells[i], depth[i], local);
+                    rock = pieceRock(out.frame, cells[i], depth[i], st.pieceStone, local);
                     bool ok = true;
                     for (const auto& t : rock.triangles())
                         for (const Vec3* p : {&t.a, &t.b, &t.c}) ok = ok && box.inside(*p, 0.006);
@@ -1270,10 +1491,12 @@ PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size
 // A 360x180 picture (SPEC 2.3: u = 0.5 straight ahead along -Z, growing to the right; v = 0 at the
 // zenith): blue above with fair-weather clouds, a sea of clouds below. And the mask of what drifts
 // (the sky above the horizon, away from the sun).
-void writeSky(const fs::path& colourPath, const fs::path& maskPath, int width, const Light& light, uint32_t seed) {
+void writeSky(const fs::path& colourPath, const fs::path& maskPath, int width, const Stage& st, uint32_t seed) {
     const int height = width / 2;
+    const Light& light = st.light;
     cv::Mat image(height, width, CV_8UC3), mask(height, width, CV_8UC1);
-    const Colour zenith{0.10, 0.27, 0.64}, horizon{0.62, 0.74, 0.88}, haze{0.74, 0.80, 0.88};
+    const Colour zenith = st.zenith, horizon = st.horizon, haze = st.haze;
+    const double sunXZ = std::hypot(light.sun.x, light.sun.z);
     for (int j = 0; j < height; ++j)
         for (int i = 0; i < width; ++i) {
             const double lon = ((i + 0.5) / width - 0.5) * 2 * kPi, lat = (0.5 - (j + 0.5) / height) * kPi;
@@ -1287,29 +1510,36 @@ void writeSky(const fs::path& colourPath, const fs::path& maskPath, int width, c
                     const double s = 1.0 / d.y, x = d.x * s, z = d.z * s;
                     const double n = fbm(x * 0.9 + 11, z * 0.9 + 3, seed + 501, 5);
                     const double far = std::exp(-std::hypot(x, z) / 9.0);
-                    const double cover = smoothstep(0.50, 0.68, n) * far * (1 - smoothstep(0.80, 0.93, mu));
+                    const double cover = smoothstep(st.cloudFrom, st.cloudTo, n) * far * (1 - smoothstep(0.80, 0.93, mu));
                     const double lit = smoothstep(0.35, 0.75, fbm(x * 0.9 + 11 + light.sun.x * 0.25, z * 0.9 + 3 + light.sun.z * 0.25, seed + 501, 5));
-                    const Colour cloud = mix(Colour{0.80, 0.84, 0.92}, Colour{1.0, 0.99, 0.96}, 1 - 0.6 * lit);
+                    const Colour cloud = mix(st.cloudShade, st.cloudLit, 1 - 0.6 * lit);
                     c = mix(c, cloud, cover);
                 }
                 c = mix(c, haze, std::exp(-d.y * 30) * 0.6);
             } else {
                 // Below: blue air down to a sea of clouds far below, with gaps to a deep sea.
                 const double down = -d.y;
-                const Colour air = mix(Colour{0.50, 0.63, 0.82}, Colour{0.14, 0.27, 0.55}, std::pow(down, 0.6));
+                const Colour air = mix(st.airHigh, st.airLow, std::pow(down, 0.6));
                 const double s = 1.0 / std::max(1e-3, down), x = d.x * s, z = d.z * s;
                 const double n = fbm(x * 0.45 + 7, z * 0.45 + 1, seed + 601, 5);
                 const double billow = 1 - std::abs(2 * fbm(x * 1.5 + 2, z * 1.5 + 8, seed + 602, 4) - 1);
                 const double cover = smoothstep(0.40, 0.58, n);
                 const double lit = smoothstep(0.25, 0.85, 0.55 * billow + 0.45 * fbm(x * 1.5 + 2 + light.sun.x * 0.3, z * 1.5 + 8 + light.sun.z * 0.3, seed + 602, 4));
-                const Colour cloud = mix(Colour{0.36, 0.45, 0.62}, Colour{0.90, 0.92, 0.96}, lit);
-                const Colour sea = mix(Colour{0.03, 0.10, 0.26}, air, 0.35);
+                const Colour cloud = mix(st.seaShade, st.seaLit, lit);
+                const Colour sea = mix(st.deepSea, air, 0.35);
                 c = mix(sea, cloud, cover);
                 c = mix(c, air, 1 - std::exp(-std::hypot(x, z) / 6.0));
             }
-            // The sun and its glow.
-            const Colour sun{1.0, 0.92, 0.75};
-            c = add(c, scale(sun, 0.25 * std::pow(std::max(0.0, mu), 6) + 4.0 * std::pow(std::max(0.0, mu), 900)));
+            // The sun (the moon at night) and its glow; along the horizon towards it, the sunset's band.
+            c = add(c, scale(st.sunDisc, st.sunGlow * std::pow(std::max(0.0, mu), st.sunGlowPower) + 4.0 * std::pow(std::max(0.0, mu), 900)));
+            if (st.horizonGlow.r + st.horizonGlow.g + st.horizonGlow.b > 0) {
+                const double toward = (d.x * light.sun.x + d.z * light.sun.z) / (std::max(1e-9, std::hypot(d.x, d.z)) * std::max(1e-9, sunXZ));
+                c = add(c, scale(st.horizonGlow, std::exp(-std::abs(d.y) * 6) * std::pow(std::max(0.0, toward), 3)));
+            }
+            if (st.stars && d.y > 0.02) {
+                const double h = hash2(i, j, seed + 77);
+                if (h > 0.9975) c = add(c, scale(Colour{0.80, 0.85, 1.0}, (h - 0.9975) / 0.0025 * 1.6 * smoothstep(0.02, 0.25, d.y)));
+            }
             image.at<cv::Vec3b>(j, i) = {uint8_t(std::lround(255 * std::clamp(linearToSrgb(c.b), 0.0, 1.0))), uint8_t(std::lround(255 * std::clamp(linearToSrgb(c.g), 0.0, 1.0))),
                                          uint8_t(std::lround(255 * std::clamp(linearToSrgb(c.r), 0.0, 1.0)))};
             mask.at<uint8_t>(j, i) = uint8_t(std::lround(255 * smoothstep(0.01, 0.05, d.y) * (1 - smoothstep(0.78, 0.90, mu))));
@@ -1341,6 +1571,13 @@ void publish(const fs::path& staging, const fs::path& out) {
 }
 
 int run(Options o) {
+    const std::vector<Stage> stages = stageTable();
+    const auto chosen = std::find_if(stages.begin(), stages.end(), [&](const Stage& s) { return s.name == o.stage; });
+    if (chosen == stages.end()) throw std::runtime_error("unknown stage " + o.stage + " (" + stageNames() + ")");
+    const Stage& stage = *chosen;
+    if (o.figures.empty()) o.figures = stage.figures;
+    if (o.id.empty()) o.id = stage.id;
+    if (o.title.empty()) o.title = stage.title;
     const madoverse::Screens screens = madoverse::loadScreens(o.screensPath);
     if (!screens.hasObservationVolume) throw std::runtime_error("the screens need observation_volume_m (where the phone can be held)");
     const Box box = boxOf(screens);
@@ -1351,7 +1588,7 @@ int run(Options o) {
         if (found == table.end()) throw std::runtime_error("unknown figure " + name + " (" + shapeNames() + ")");
         shapes.push_back(*found);
     }
-    const Light light;
+    const Light light = stage.light;
 
     // The island and its figures, one per required surface in turn. A figure placed first can take the
     // only room a later one had: when one cannot be placed, all of them are placed again in another
@@ -1372,19 +1609,25 @@ int run(Options o) {
         if (attempt) log += "  (attempt " + std::to_string(attempt) + ": the island laid out again)\n";
         auto island = std::make_unique<Island>(planIsland(box, rng, seed32));
         auto parts = std::make_unique<IslandParts>();
-        buildRock(*island, parts->rock);
-        buildLife(*island, rng, *parts);
-        buildRuins(*island, rng, *parts);
-        buildTower(*island, *parts);
-        buildWater(*island, rng, *parts);
+        buildRock(*island, stage, parts->rock);
+        buildLife(*island, stage, rng, *parts);
+        buildRuins(*island, stage, rng, *parts);
+        buildTower(*island, stage, *parts);
+        buildWater(*island, stage, rng, *parts);
+        buildLights(*island, stage, seed32, *parts);
         std::map<std::string, MeshData> islandGeometry;
         std::map<std::string, const MeshData*> islandNodes;
-        for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{
-                 {"island_rock", &parts->rock}, {"island_trees", &parts->life}, {"island_ruins", &parts->ruins}, {"island_tower", &parts->tower}, {"island_waterfall", &parts->water}}) {
+        for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{{"island_rock", &parts->rock},
+                                                                                             {"island_trees", &parts->life},
+                                                                                             {"island_ruins", &parts->ruins},
+                                                                                             {"island_tower", &parts->tower},
+                                                                                             {"island_waterfall", &parts->water},
+                                                                                             {"island_lights", &parts->lights}}) {
+            if (mesh->empty()) continue;
             islandGeometry[name] = mesh->geometry();
             islandNodes[name] = &islandGeometry[name];
         }
-        islandSpheres = obstacleSpheres({&parts->rock, &parts->life, &parts->ruins, &parts->tower, &parts->water}, 0.012);
+        islandSpheres = obstacleSpheres({&parts->rock, &parts->life, &parts->ruins, &parts->tower, &parts->water, &parts->lights}, 0.012);
         std::vector<size_t> order(shapes.size());
         for (size_t k = 0; k < order.size(); ++k) order[k] = k;
         do {
@@ -1400,7 +1643,7 @@ int run(Options o) {
                     size_t e = 0;
                     for (const auto& p : placed)
                         for (const auto& id : p.trick.pieces) seen[id] = &earlier[e++];
-                    placed.push_back(placeFigure(screens, box, k % box.faces.size(), shapes[k], o, figureRng, islandSpheres, seen, placed, log));
+                    placed.push_back(placeFigure(screens, box, k % box.faces.size(), shapes[k], o, stage, figureRng, islandSpheres, seen, placed, log));
                     index.push_back(k);
                 }
             } catch (const std::exception& e) {
@@ -1423,8 +1666,13 @@ int run(Options o) {
     IslandParts& parts = *partsPtr;
     std::map<std::string, MeshData> geometry;
     std::map<std::string, const MeshData*> nodes;
-    for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{
-             {"island_rock", &parts.rock}, {"island_trees", &parts.life}, {"island_ruins", &parts.ruins}, {"island_tower", &parts.tower}, {"island_waterfall", &parts.water}}) {
+    for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{{"island_rock", &parts.rock},
+                                                                                         {"island_trees", &parts.life},
+                                                                                         {"island_ruins", &parts.ruins},
+                                                                                         {"island_tower", &parts.tower},
+                                                                                         {"island_waterfall", &parts.water},
+                                                                                         {"island_lights", &parts.lights}}) {
+        if (mesh->empty()) continue;
         geometry[name] = mesh->geometry();
         nodes[name] = &geometry[name];
     }
@@ -1447,7 +1695,7 @@ int run(Options o) {
             for (const auto& [s, sr] : taken) clear = clear && length(c - s) > sr + r * 1.5 + 0.01;
             for (const auto& f : figures) clear = clear && coneClear(f.frame.eye, f.frame.axis, radians(f.halfAngleDeg) * 1.15, {{c, r * 1.4}}, radians(1.5));
             if (!clear) continue;
-            decoys.append(decoyRock(c, r, seed32 + 700 + uint32_t(attempt)));
+            decoys.append(decoyRock(c, r, seed32 + 700 + uint32_t(attempt), stage));
             taken.push_back({c, r * 1.4});
             ++placed;
         }
@@ -1493,8 +1741,8 @@ int run(Options o) {
     const Shader rockShader = [&](const Triangle& t) {
         const Vec3 c = t.centre(), &n = t.normal;
         Colour a = t.albedo;
-        if (n.y > 0.86 && noise3(c * 260.0, seed32 + 900) > 0.5) a = multiply(Colour{0.62, 0.80, 0.45}, scale(t.albedo, 1.0 / 0.74));
-        return lightUp(light, n, a, 1.0, 1.0);
+        if (n.y > stage.pieceTopFrom && noise3(c * 260.0, seed32 + 900) > stage.pieceTopNoise) a = multiply(stage.pieceTop, scale(t.albedo, 1.0 / stage.pieceStone.r));
+        return add(lightUp(light, n, a, 1.0, 1.0), stage.rockGlow);
     };
 
     std::vector<std::pair<std::string, MeshData>> baked;
@@ -1503,6 +1751,7 @@ int run(Options o) {
     baked.push_back({"island_ruins", parts.ruins.bake(ruinShader)});
     baked.push_back({"island_tower", parts.tower.bake(objectShader)});
     baked.push_back({"island_waterfall", parts.water.bake(waterShader)});
+    if (!parts.lights.empty()) baked.push_back({"island_lights", parts.lights.bake([](const Triangle& t) { return t.albedo; })}); // they shine
     if (!decoys.empty()) baked.push_back({"floating_rocks", decoys.bake(rockShader)});
     for (const auto& f : figures)
         for (size_t i = 0; i < f.rocks.size(); ++i) baked.push_back({f.trick.pieces[i], f.rocks[i].bake(rockShader)});
@@ -1521,13 +1770,13 @@ int run(Options o) {
     fs::create_directories(staging / "meshes");
     fs::create_directories(staging / "media");
     for (const auto& [name, mesh] : baked) madoverse::writeGlb((staging / "meshes" / (name + ".glb")).string(), mesh, {0, 0, 0});
-    writeSky(staging / "media" / "sky.png", staging / "media" / "sky_mask.png", 2048, light, seed32);
+    writeSky(staging / "media" / "sky.png", staging / "media" / "sky_mask.png", 2048, stage, seed32);
     std::ofstream(staging / "motion.json") << "{\"schema_version\":1,\"wind\":{\"direction_deg\":60,\"speed\":0.25,\"gust_strength\":0.15,\"seed\":" << (o.seed % 1000000000000000ull)
                                            << "},\n\"effects\":[{\"id\":\"clouds\",\"type\":\"sky_drift\",\"node\":\"sky\",\"mask\":\"media/sky_mask.png\",\"speed_deg_per_min\":1.0}]}\n";
     std::ostringstream figuresList;
     for (size_t k = 0; k < figures.size(); ++k) figuresList << (k ? "," : "") << madoverse::jsonQuote(figures[k].shape);
-    std::ofstream(staging / "provenance.json") << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\",\"tool\":\"madoverse-make-island\",\"seed\":"
-                                               << o.seed << ",\"figures\":[" << figuresList.str() << "],\"tolerance_deg\":" << o.toleranceDeg
+    std::ofstream(staging / "provenance.json") << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\",\"tool\":\"madoverse-make-island\",\"stage\":"
+                                               << madoverse::jsonQuote(stage.name) << ",\"seed\":" << o.seed << ",\"figures\":[" << figuresList.str() << "],\"tolerance_deg\":" << o.toleranceDeg
                                                << ",\"attempt\":" << attempt << ",\"license\":\"CC0-1.0\",\"note\":\"procedural; no game assets, images or sounds\"}]}\n";
     const std::string trickText = madoverse::trickJson(game);
     madoverse::parseTrickJson(trickText); // refuse to publish what the parser would refuse
@@ -1545,7 +1794,7 @@ int run(Options o) {
     // The report: where the figures are and how they did.
     std::ostringstream r;
     r << std::boolalpha << std::setprecision(6) << "{\"pack\":" << madoverse::jsonQuote(out.string())
-      << ",\"seed\":" << o.seed << ",\"attempt\":" << attempt << ",\"triangles\":" << triangles << ",\"mesh_nodes\":" << meshNodes.size() << ",\"island_centre\":" << vec(island.centre)
+      << ",\"stage\":" << madoverse::jsonQuote(stage.name) << ",\"seed\":" << o.seed << ",\"attempt\":" << attempt << ",\"triangles\":" << triangles << ",\"mesh_nodes\":" << meshNodes.size() << ",\"island_centre\":" << vec(island.centre)
       << ",\"island_radius_m\":" << island.R << ",\"sun_direction\":" << vec(light.sun) << ",\"box\":{\"min_m\":" << vec(box.lo) << ",\"max_m\":" << vec(box.hi) << "}"
       << ",\"overview_eye\":" << vec(screens.observationVolume.min + (screens.observationVolume.max - screens.observationVolume.min) * 0.72) << ",\"figures\":[";
     for (size_t k = 0; k < figures.size(); ++k) {
@@ -1574,7 +1823,9 @@ int run(Options o) {
 
 const char* kUsage =
     "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
-    "                             [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
+    "                             [--stage sky|sunset|snow|desert|night] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
+    "  stages: sky (the first island; figures drop, star, key), sunset (house, cat, flower), snow (fish, crown, arrow),\n"
+    "          desert (sun, bolt, crown), night (fish, cat, flower); --figures replaces the stage's\n"
     "  figures: drop, star, key, heart, crescent, fish, cat, crown, bolt, arrow, house, flower, sun\n"
     "           (figure k through required surface k mod n)\n"
     "  exit 0: written and every figure passes SPEC 6.10 (a)-(e); 3: written but a check failed; 1: error\n";
@@ -1596,6 +1847,7 @@ int main(int argc, char** argv) {
             else if (key == "--output") o.output = value;
             else if (key == "--library") o.library = value;
             else if (key == "--report") o.report = value;
+            else if (key == "--stage") o.stage = value;
             else if (key == "--seed") {
                 size_t used = 0;
                 o.seed = std::stoull(value, &used);
@@ -1611,9 +1863,8 @@ int main(int argc, char** argv) {
             else throw std::runtime_error("unknown option " + key);
         }
         if (o.screensPath.empty() || o.output.empty() == o.library.empty()) throw std::runtime_error(kUsage);
-        if (o.figures.empty() || o.figures.size() > 6) throw std::runtime_error("--figures takes 1 to 6 names");
+        if (o.figures.size() > 6) throw std::runtime_error("--figures takes 1 to 6 names");
         if (!(o.toleranceDeg >= 2 && o.toleranceDeg <= 10)) throw std::runtime_error("--tolerance-deg must be 2..10");
-        if (o.title.empty()) o.title = "立体視：空の浮島";
         return run(o);
     } catch (const std::exception& e) {
         std::cerr << "madoverse-make-island: " << e.what() << "\n";

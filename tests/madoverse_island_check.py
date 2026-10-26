@@ -290,8 +290,44 @@ class Island(unittest.TestCase):
             self.assertTrue(report["pass"], [f["problems"] for f in report["figures"]])
             self.assertEqual(sorted(f["surface"] for f in report["figures"]), ["A", "B", "C"])
 
+    def test_stages(self):
+        # The stages of 2026-10-26 (the user: "新しいステージを作って欲しい", "何個か作って"): each its own
+        # pack id, title and figures, its stage in the provenance; lamps (their own node) where it has lanterns.
+        expected = {"sunset": ("stereo_island_sunset", "立体視：夕焼けの浮島", ["house", "cat", "flower"], True),
+                    "snow": ("stereo_island_snow", "立体視：雪の浮島", ["fish", "crown", "arrow"], False),
+                    "desert": ("stereo_island_desert", "立体視：砂漠の空中遺跡", ["sun", "bolt", "crown"], False),
+                    "night": ("stereo_island_night", "立体視：夜の浮島", ["fish", "cat", "flower"], True)}
+        skies = {}
+        for stage, (pack_id, title, figures, lamps) in expected.items():
+            out, report = self.make(f"stage-{stage}", "--stage", stage)
+            manifest = json.loads((out / "manifest.json").read_text())
+            trick = json.loads((out / "trick.json").read_text())
+            provenance = json.loads((out / "provenance.json").read_text())
+            self.assertEqual((manifest["id"], manifest["title"]), (pack_id, title))
+            self.assertEqual([f["id"] for f in trick["figures"]], figures)
+            self.assertEqual((provenance["sources"][0]["stage"], report["stage"]), (stage, stage))
+            self.assertTrue(report["pass"], [f["problems"] for f in report["figures"]])
+            self.assertEqual("island_lights" in {n["id"] for n in manifest["nodes"]}, lamps)
+            self.assertLessEqual(report["triangles"], 150000)
+            skies[stage] = hashlib.sha256((out / "media" / "sky.png").read_bytes()).hexdigest()
+        skies["sky"] = hashlib.sha256((self.pack / "media" / "sky.png").read_bytes()).hexdigest()
+        self.assertEqual(len(set(skies.values())), 5, "every stage has its own sky")
+        # The first island is the stage "sky" and has no lamps.
+        self.assertEqual(json.loads((self.pack / "provenance.json").read_text())["sources"][0]["stage"], "sky")
+        self.assertNotIn("island_lights", {n["id"] for n in json.loads((self.pack / "manifest.json").read_text())["nodes"]})
+        # The Window reads the one with the most new parts (lamps, fireflies, glowing rocks) as a stereo pack.
+        run = subprocess.run([str(WINDOW), "--validate-pack", str(self.directory / "stage-night"), "--screens", str(SCREENS)], capture_output=True, text=True,
+                             env=self.env, timeout=600)
+        report = json.loads(run.stdout)
+        self.assertEqual(report["issues"], [])
+        self.assertEqual(report["coverage_totals"], {"holes_px": 0, "layer_edge_px": 0, "back_face_px": 0})
+        self.assertEqual(report["experience"]["mode"], "stereo")
+        # --figures still replaces a stage's figures.
+        out, report = self.make("stage-desert-figures", "--stage", "desert", "--figures", "drop,star,key")
+        self.assertEqual([f["id"] for f in json.loads((out / "trick.json").read_text())["figures"]], ["drop", "star", "key"])
+
     def test_refuses_bad_options(self):
-        for extra in (["--figures", "teapot"], ["--tolerance-deg", "50"], ["--seed", "x"], ["--nonsense", "1"]):
+        for extra in (["--figures", "teapot"], ["--tolerance-deg", "50"], ["--seed", "x"], ["--nonsense", "1"], ["--stage", "volcano"]):
             run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "bad"), *extra], capture_output=True, text=True,
                                  env=self.env, timeout=60)
             self.assertEqual(run.returncode, 1, extra)

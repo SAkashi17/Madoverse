@@ -32,7 +32,7 @@ M13のマージ後に片付けた（7節）：`trick.json` の形式と検査は
 ```bash
 make build/madoverse-make-island
 ./build/madoverse-make-island --screens config/sample/madoverse/screens-stereo.json --output build/stereo-island/pack \
-    --report build/stereo-island/report.json [--seed 1] [--figures drop,star,key] [--tolerance-deg 4]
+    --report build/stereo-island/report.json [--seed 1] [--stage sky] [--figures drop,star,key] [--tolerance-deg 4]
 ```
 
 - 出力（`--output`、または `--library DIR` で `DIR/stereo_island/1`）：manifest **v4**（`experience: {"mode":"stereo","game_file":"trick.json"}`、
@@ -90,6 +90,25 @@ make build/madoverse-make-island
 `aim_tolerance_ratio` 0.08、`framing` は `margin_ratio` 0.03 と、図形の外接球が最も遠い距離で短辺に占める割合の0.9倍（最大0.2）を `min_size_ratio`、
 `hold_s` 0.5。`effect` は書いていない（クリアの演出の動き・音は未定、6節）。
 
+### 2.4 ステージ（`--stage`、2026-10-26）
+
+利用者「新しいステージを作って欲しい」「何個か作って」。ステージは島の世界で、空の絵・光・島の色と物・浮き岩の色・パックのidと題名・
+既定の図形をまとめたもの（`island_main.cpp` の `Stage`・`stageTable`）。図形は利用者の選びで、足した図形の表から題材に合う3つずつ。
+`--figures` を書けばステージの図形の代わりになる。
+
+| `--stage` | パックのid・題名 | 既定の図形 | 中身 |
+|---|---|---|---|
+| `sky`（既定） | `stereo_island`・立体視：空の浮島 | 雫・星・鍵 | 最初の島。来歴に `"stage":"sky"` が増えたほかは、変更前と同じファイル（種1・2で確認） |
+| `sunset` | `stereo_island_sunset`・立体視：夕焼けの浮島 | 家・猫・花 | 箱の左奥の低い夕日、橙と桃色の空と雲海、地平線の夕焼けの帯。赤いもみじ、小道の灯籠と灯った塔の窓。図形は夕空を背に黒い影で見える |
+| `snow` | `stereo_island_snow`・立体視：雪の浮島 | 魚・王冠・矢印 | 雪原、雪をかぶった針葉樹、霜の木、凍った池と滝、灰青の縞の岩。浮き岩は暗い粘板岩で上だけ雪（白い雲を背に見えるように） |
+| `desert` | `stereo_island_desert`・立体視：砂漠の空中遺跡 | 太陽・稲妻・王冠 | 高い日差し、砂の上、ヤシの立つオアシス、金色のドーム、砂岩の遺跡、縁から落ちる砂、赤い砂岩の縞 |
+| `night` | `stereo_island_night`・立体視：夜の浮島 | 魚・猫・花 | 星空と月、月明かり、灯籠と灯った窓と蛍。浮き岩は淡く光る月長石（夜空を背に見えるように） |
+
+- 灯籠・灯った窓・蛍は自分の色のまま（光を焼かない）の `island_lights` ノード。灯籠と蛍は自分の乱数で最後に置くので、ほかの物の配置は変えない。
+- 種1〜3で、どのステージも1回目の試行で図形を置け（半画角6.5〜9.5°）、`--validate-pack --screens screens-stereo.json` に合格した（問題0、
+  穴・層の端・裏面0、雲の描画費用はこのMacのGPUで約1.2 ms）。三角形は3.2〜3.6万。
+- 確認の画：`python3 scripts/stereo-island-preview.py --stage sunset --out build/stereo-stages/sunset` など（合成、not_run）。
+
 ## 3. `trick.json` の形式と検査（SPEC 6.10節）
 
 形式（キーと省略時の値、拒否するもの）と幾何の検査 `checkTrickGeometry` の (a)〜(e) と追加の条件は [pack-format.md](pack-format.md) の11章、
@@ -99,7 +118,7 @@ make build/madoverse-make-island
 
 ```bash
 make build/madoverse-make-island build/madoverse-phone-view build/madoverse-window
-python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く
+python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く（--stage でステージを選ぶ）
 ```
 
 - 図形ごとに、視点（形になる）と、15°ずれた2つの視点（観察範囲に深く入る方位）、島の全景の視点から、`madoverse-window --render-preview` で
@@ -113,7 +132,7 @@ python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く
 |---|---|
 | `tests/madoverse_miniature_check.py`（同） | `MADOVERSE_MINIATURE_REFERENCE` に別のビルド（共通の部品を変える前のコミットなど）を渡すと、ミニチュアと扉の全種類と傾き・種・奥行きを替えた10通りで、全ファイルのSHA-256がそのビルドと一致する（このホストで） |
 | `build/madoverse-trick-test`（`make madoverse-test`） | `trick.json` の往復と拒否（16の誤り）、補助（傾け・重なり・線分と三角形・カメラ）、手で作った3×3の格子の図形（このツールと独立の作り方）が (a)〜(e) に合格し、部品の欠け・Bを通る部品（継ぎ目）・前をふさぐノード・縁の余裕・観察範囲の外・平らな図形（どこからでも形になる）・範囲の重なる2図形をそれぞれ不合格にする（T63のパックの検査の部分、生成側） |
-| `tests/madoverse_island_check.py`（同） | 同じ種で全ファイル一致・別の種で別の島と空、v4のパックが `--validate-pack --screens screens-stereo.json` に合格（穴・層の端・裏面0、問題0、`experience` stereo・`source` pack・`turn_with_lid` false）、manifestが `schemas/manifest-v4.schema.json` に合う（立体視で禁じる `turn_with_lid: true`・`eye_z_mode`・窓モードの `game_file`・試作のモード・`overrides` は不合格になる）、来歴、三角形15万以下、`trick.json` がスキーマに合う、全図形が (a)〜(e) に合格し (d) の重なりが0.5未満、(a)(b)(c) をGLBから独立にもう一度確かめる、図形がA・B・Cを1つずつ通る、ほかの題材（ハート・三日月・雫と、2026-10-26に足した8つを3つずつ。どれも合格し、A・B・Cを1つずつ通る）、誤った引数の拒否 |
+| `tests/madoverse_island_check.py`（同） | 同じ種で全ファイル一致・別の種で別の島と空、v4のパックが `--validate-pack --screens screens-stereo.json` に合格（穴・層の端・裏面0、問題0、`experience` stereo・`source` pack・`turn_with_lid` false）、manifestが `schemas/manifest-v4.schema.json` に合う（立体視で禁じる `turn_with_lid: true`・`eye_z_mode`・窓モードの `game_file`・試作のモード・`overrides` は不合格になる）、来歴、三角形15万以下、`trick.json` がスキーマに合う、全図形が (a)〜(e) に合格し (d) の重なりが0.5未満、(a)(b)(c) をGLBから独立にもう一度確かめる、図形がA・B・Cを1つずつ通る、ほかの題材（ハート・三日月・雫と、2026-10-26に足した8つを3つずつ。どれも合格し、A・B・Cを1つずつ通る）、ステージ（夕焼け・雪・砂漠・夜それぞれのidと題名と図形、来歴の `stage`、灯りのノードの有無、5つの空がどれも違う、夜のパックが `--validate-pack` に合格、`--figures` がステージの図形に代わる）、誤った引数の拒否（知らないステージも） |
 
 試験は専用の一時ディレクトリと `XDG_STATE_HOME` を使い、利用者のライブラリ・設定に触れず、窓・カメラ・ブラウザを開かない。
 `--validate-pack` は雲の流れの描画費用をこのホストのGPUで測る（4 ms）。混んでいると超えることがあるので、試験はその時間だけでは落とさない（メモを出す）。

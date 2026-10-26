@@ -9,7 +9,7 @@ Everything goes to build/stereo-island/ (or --out): synthetic pictures to look a
 real-phone result (SPEC 0.5). No window, camera or browser opens; nothing is downloaded.
 
     python3 scripts/stereo-island-preview.py [--screens config/sample/madoverse/screens-stereo.json]
-        [--out build/stereo-island] [--seed N] [--figures drop,star,key]
+        [--out build/stereo-island] [--seed N] [--stage sky|sunset|snow|desert|night] [--figures drop,star,key]
 """
 import argparse
 import json
@@ -59,7 +59,8 @@ def main():
     parser.add_argument("--screens", default=str(ROOT / "config" / "sample" / "madoverse" / "screens-stereo.json"))
     parser.add_argument("--out", default=str(BUILD / "stereo-island"))
     parser.add_argument("--seed", default="1")
-    parser.add_argument("--figures", default="drop,star,key")
+    parser.add_argument("--stage", default="sky", help="sky, sunset, snow, desert or night (madoverse-make-island --stage)")
+    parser.add_argument("--figures", default="", help="the stage's figures when empty")
     args = parser.parse_args()
     out = Path(args.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,7 @@ def main():
 
     report_path = out / "report.json"
     run([BUILD / "madoverse-make-island", "--screens", args.screens, "--output", out / "pack",
-         "--report", report_path, "--seed", args.seed, "--figures", args.figures], env)
+         "--report", report_path, "--seed", args.seed, "--stage", args.stage, *(["--figures", args.figures] if args.figures else [])], env)
     report = json.loads(report_path.read_text())
     screens = json.loads(Path(args.screens).read_text())
     volume = screens["observation_volume_m"]
