@@ -5,6 +5,8 @@
   every figure passes (a)-(e) with screens-stereo.json, and the pack fails (exit 2) with a piece that is
   not a node, a viewpoint the phone cannot reach, two figures whose ranges overlap, or an effect a clear
   cannot start (a glow without a cue, an unknown sound).
+  The island's own game (2026-10-26: a glow and a chime for every figure, the island changes and a hidden
+  fourth figure) passes as it is.
 - A glow of motion.json with a cue on a figure's pieces (trick.json effect.motion_ids): --render-preview
   --cue ID@TIME_NS lights the pieces from the cue's motion time on, gives the same picture for the same
   time and cues, and the picture without the cue before the cue and after the glow.
@@ -71,18 +73,19 @@ class Trick(unittest.TestCase):
         return json.loads(run.stdout)
 
     def with_glow(self, trick, motion, manifest):
+        # The test's own glow in place of the island's (a steady one), and the drop's effect that glow only.
         drop = trick["figures"][0]
-        motion["effects"].append(dict(GLOW, nodes=drop["pieces"]))
+        motion["effects"] = [e for e in motion["effects"] if e["id"] != "drop_glow"] + [dict(GLOW, nodes=drop["pieces"])]
         drop["effect"] = {"motion_ids": ["drop_glow"], "sound_ids": []}
 
     def test_validate_pack_checks_the_game(self):
         report = self.validate_pack(self.island, 0)
         game = report["game"]
         self.assertTrue(game["has_game"] and game["pass"] and game["geometry"] == "checked", game)
-        self.assertEqual([f["id"] for f in game["figures"]], ["drop", "star", "key"])
+        self.assertEqual([f["id"] for f in game["figures"]], ["drop", "star", "key", "heart"])
         for f in game["figures"]:
             self.assertTrue(f["pass"] and f["off_overlap_max"] < 0.5, f)
-        self.assertEqual(sorted(f["surface"] for f in game["figures"]), ["A", "B", "C"])
+        self.assertEqual(sorted(f["surface"] for f in game["figures"]), ["A", "A", "B", "C"], "the hidden heart through the next screen in turn")
         without = subprocess.run([str(WINDOW), "--validate-pack", str(self.island)], capture_output=True, text=True, env=self.env, timeout=600)
         self.assertEqual(without.returncode, 0, without.stdout[-2000:])
         self.assertEqual(json.loads(without.stdout)["game"]["geometry"], "not_run", "without --screens the geometry is not_run")
@@ -96,7 +99,8 @@ class Trick(unittest.TestCase):
             trick["figures"][1]["distance_m"] = [0.02, 0.04]
 
         def twin(trick, motion, manifest):
-            copy = dict(trick["figures"][2], id="key_twin")
+            # Without the key's island changes (one figure only may open or close a node).
+            copy = dict(trick["figures"][2], id="key_twin", effect={"motion_ids": ["key_glow"], "sound_ids": ["chime"]})
             trick["figures"].append(copy)
 
         def uncued(trick, motion, manifest):
@@ -105,7 +109,7 @@ class Trick(unittest.TestCase):
 
         def no_sound(trick, motion, manifest):
             self.with_glow(trick, motion, manifest)
-            trick["figures"][0]["effect"]["sound_ids"] = ["chime"]
+            trick["figures"][0]["effect"]["sound_ids"] = ["no_such_cue"]
 
         for name, change, text in [("missing", missing, "(a) piece no_such_rock"), ("unreachable", unreachable, "(c)"), ("twin", twin, "(e)"),
                                    ("uncued", uncued, "must be a glow with a cue"), ("no_sound", no_sound, "is not a cue of sound.json")]:
