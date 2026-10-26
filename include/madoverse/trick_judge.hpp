@@ -94,7 +94,7 @@ public:
 private:
     TrickGame game_;
     std::map<std::string, double> radii_;
-    std::map<std::string, int64_t> since_;
+    std::map<std::string, int64_t> since_, lastHeld_; // when each hold began; its last cycle with every condition
     std::set<std::string> cleared_;
 };
 
@@ -107,6 +107,8 @@ TrickCues trickClearCues(const TrickFigure& figure, const TrickClear& clear);
 // The hint's light on the figure's pieces (the game's NodeGlow, ViewFamily::glows): a pale gold, up to
 // kTrickHintGlow (linear) at full strength. Nothing below a strength of 0.01.
 constexpr double kTrickHintGlow = 0.12;
+// A hold goes on through cycles out of the conditions for up to this long (SPEC 6.10).
+constexpr int64_t kTrickHoldGraceNs = 300'000'000;
 std::vector<NodeGlow> trickHintGlows(const TrickFigure& figure, double strength);
 
 // experience.game of /api/v1/status and the phone's "game" message (SPEC 6.9, 13.6): the order, the

@@ -79,12 +79,15 @@ TrickConditions evaluateTrickConditions(const TrickFigure& f, double radius, con
     const cv::Point2d aim(shown.x + shown.width / 2, shown.y + shown.height / 2);
     c.aimRatio = std::hypot(centrePx.x - aim.x, centrePx.y - aim.y) / shortSide;
     c.aim = c.aimRatio <= f.aimToleranceRatio;
-    // (2) Roll: the figure's up as drawn at its centre against the top of the phone's screen.
+    // (2) Roll: the figure's up as drawn at its centre against the nearest edge of the phone's screen. The app
+    // shows the camera like a window, so it may be held upright, sideways or upside down (2026-10-26: the real
+    // player held it sideways and the figures looked upright, 90 degrees off the app's top).
     cv::Point2d tipPx;
     if (toPixel(k, inCamera(camera, f.centre + f.up * (0.01 * std::max(c.distanceM, 0.05))), tipPx)) {
         const cv::Point2d a = tipPx - centrePx, b = screenUp(view.displayRotationDeg);
         if (std::hypot(a.x, a.y) > 1e-9) {
-            c.rollDeg = degrees(std::atan2(b.x * a.y - b.y * a.x, b.x * a.x + b.y * a.y)); // y down: + is clockwise
+            const double againstTop = degrees(std::atan2(b.x * a.y - b.y * a.x, b.x * a.x + b.y * a.y)); // y down: + is clockwise
+            c.rollDeg = againstTop - 90 * std::round(againstTop / 90);
             c.roll = std::abs(c.rollDeg) <= f.rollToleranceDeg;
         }
     }
@@ -156,6 +159,7 @@ bool TrickJudge::inPlay(const std::string& id) const {
 
 void TrickJudge::reset() {
     since_.clear();
+    lastHeld_.clear();
     cleared_.clear();
 }
 
@@ -169,11 +173,21 @@ TrickCycle TrickJudge::update(const TrickView& view) {
         const TrickConditions c = evaluateTrickConditions(f, boundingRadius(f.id), view);
         out.conditions[f.id] = c;
         if (!c.all()) {
-            since_.erase(f.id);
+            // A hold survives a moment out (kTrickHoldGraceNs): the phone's pose stops for about 0.1 s every half
+            // second over this Mac's Wi-Fi (phone-markers.md 10.5), and a held phone's pose wavers at the edges.
+            const auto last = lastHeld_.find(f.id);
+            if (last == lastHeld_.end() || view.timeNs < last->second || view.timeNs - last->second > kTrickHoldGraceNs) {
+                since_.erase(f.id);
+                lastHeld_.erase(f.id);
+            } else if (out.holding.empty()) {
+                out.holding = f.id;
+                out.heldS = double(view.timeNs - since_.at(f.id)) * 1e-9;
+            }
             continue;
         }
         auto [held, fresh] = since_.emplace(f.id, view.timeNs);
         if (!fresh && view.timeNs < held->second) held->second = view.timeNs; // time went back (a seek in a replay): start again
+        lastHeld_[f.id] = view.timeNs;
         const int64_t elapsed = view.timeNs - held->second;
         if (elapsed >= holdNs(f)) out.cleared.push_back({f.id, view.timeNs, view.motionTimeNs});
         else if (out.holding.empty()) {
@@ -184,6 +198,7 @@ TrickCycle TrickJudge::update(const TrickView& view) {
     for (const auto& c : out.cleared) {
         cleared_.insert(c.figureId);
         since_.erase(c.figureId);
+        lastHeld_.erase(c.figureId);
     }
     // The hint among the figures still in play after this cycle's clears.
     if (game_.hint == "soft")

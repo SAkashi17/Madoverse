@@ -283,10 +283,25 @@ void screenRotationAndShownPart(const Rig& rig) {
     const Vec3 right = -f.up, down = portal::cross(forward, right);
     TrickView v = viewAt(eye, f.centre, f.up, 0);
     v.worldFromCamera.r = {right.x, down.x, forward.x, right.y, down.y, forward.y, right.z, down.z, forward.z};
+    // The phone may be held upright, sideways or upside down (it shows the camera like a window): the roll is
+    // against the nearest edge of its screen, so the figure upright in the image holds with every turn of it.
     for (int rotation : {0, 90, 180, 270}) {
         v.displayRotationDeg = rotation;
         const TrickConditions c = evaluateTrickConditions(f, rig.radius, v);
-        expect(c.roll == (rotation == 90), "portrait: the roll holds only with the screen turned 90 degrees (" + std::to_string(rotation) + "): " + conditionsText(c));
+        expect(c.roll && std::abs(c.rollDeg) < 1e-6, "the roll holds held any way round (" + std::to_string(rotation) + "): " + conditionsText(c));
+    }
+    {
+        // Turned 45 degrees: no edge of the screen near the figure's up. Turned 115: 25 off the nearest edge.
+        TrickView turned = viewAt(eye, f.centre, f.up, 0);
+        const auto rollBy = [&](double deg) {
+            const double a = deg * kPi / 180;
+            const Vec3 r2 = right * std::cos(a) + down * std::sin(a), d2 = portal::cross(forward, r2);
+            turned.worldFromCamera.r = {r2.x, d2.x, forward.x, r2.y, d2.y, forward.y, r2.z, d2.z, forward.z};
+            turned.displayRotationDeg = 90;
+            return evaluateTrickConditions(f, rig.radius, turned);
+        };
+        expect(!rollBy(45).roll, "turned 45 degrees: the roll is off: " + conditionsText(rollBy(45)));
+        nearly(std::abs(rollBy(115).rollDeg), 25, 1e-6, "turned 115 degrees: 25 off the nearest edge");
     }
     v.displayRotationDeg = 90;
     // Aspect fill on a 9:19.5 screen: 886 of the sensor's 1440 rows, about its middle.
@@ -325,17 +340,30 @@ void hold(const Rig& rig) {
         expect(r.clears[0].motionTimeNs == views[50].motionTimeNs, "the clear carries its cycle's motion time");
         expect(judge.complete() && !judge.inPlay("grid") && judge.holdingSince().empty(), "a cleared figure leaves play");
     }
-    // Held for 0.4 s only, then away: never cleared; again for 0.5 s: cleared.
+    // Held for 0.4 s only, then away for longer than the grace: never cleared; again for 0.5 s: cleared.
+    {
+        TrickJudge judge(game, {{"grid", rig.radius}});
+        int64_t t = 0;
+        std::vector<TrickView> views = holdAt(rig, t, 24);
+        auto away = holdAt(rig, t, 25, 6); // 0.42 s
+        views.insert(views.end(), away.begin(), away.end());
+        expect(play(judge, views).clears.empty(), "0.4 s is not enough");
+        const int64_t again = t;
+        const Run r = play(judge, holdAt(rig, t, 40));
+        expect(r.clears.size() == 1 && r.clears[0].timeNs == again + 30 * kFrameNs, "the hold starts again on return");
+    }
+    // Away for a moment (0.17 s, within the grace): the hold goes on and clears at the first cycle back after 0.5 s.
     {
         TrickJudge judge(game, {{"grid", rig.radius}});
         int64_t t = 0;
         std::vector<TrickView> views = holdAt(rig, t, 24);
         auto away = holdAt(rig, t, 10, 6);
         views.insert(views.end(), away.begin(), away.end());
-        expect(play(judge, views).clears.empty(), "0.4 s is not enough");
-        const int64_t again = t;
-        const Run r = play(judge, holdAt(rig, t, 40));
-        expect(r.clears.size() == 1 && r.clears[0].timeNs == again + 30 * kFrameNs, "the hold starts again on return");
+        const int64_t back = t;
+        auto more = holdAt(rig, t, 10);
+        views.insert(views.end(), more.begin(), more.end());
+        const Run r = play(judge, views);
+        expect(r.clears.size() == 1 && r.clears[0].timeNs == back, "a moment away does not start the hold again");
     }
     // Any one condition off for a whole second never clears.
     {
@@ -367,20 +395,25 @@ void hold(const Rig& rig) {
             expect(play(judge, views).clears.empty(), c.name + " off for 1 s: not cleared");
         }
     }
-    // One cycle without tracking in the middle of a hold starts it again.
-    {
+    // The phone's pose stopping for 0.1 s (the Wi-Fi's stops) in the middle of a hold: it goes on; for 0.35 s:
+    // the hold starts again.
+    for (const int gapFrames : {6, 21}) {
         TrickJudge judge(game, {{"grid", rig.radius}});
         int64_t t = 0;
         std::vector<TrickView> views = holdAt(rig, t, 20);
-        TrickView gap = rig.at(t);
-        gap.tracking = false;
-        views.push_back(gap);
-        t += kFrameNs;
+        for (int i = 0; i < gapFrames; ++i, t += kFrameNs) {
+            TrickView gap = rig.at(t);
+            gap.tracking = false;
+            views.push_back(gap);
+        }
         const int64_t restart = t;
         auto more = holdAt(rig, t, 40);
         views.insert(views.end(), more.begin(), more.end());
         const Run r = play(judge, views);
-        expect(r.clears.size() == 1 && r.clears[0].timeNs == restart + 30 * kFrameNs, "a tracking gap restarts the hold");
+        if (gapFrames == 6)
+            expect(r.clears.size() == 1 && r.clears[0].timeNs == 30 * kFrameNs, "a 0.1 s tracking gap does not restart the hold (cleared 0.5 s after it began)");
+        else
+            expect(r.clears.size() == 1 && r.clears[0].timeNs == restart + 30 * kFrameNs, "a 0.35 s tracking gap restarts the hold");
     }
     // Time going back (a seek in a replay) starts the hold from the earlier time.
     {

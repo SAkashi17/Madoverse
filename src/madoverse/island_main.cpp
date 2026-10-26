@@ -947,6 +947,10 @@ struct Options {
     uint64_t seed = 1;
     std::vector<std::string> figures{"drop", "star", "key"};
     double toleranceDeg = 4;
+    // The nearest viewpoint at least this far in front of the screen it looks through: closer, the phone sees too
+    // few of the screens' own markers to keep its pose (2026-10-26: lost about 21 cm from the MacBook Pro's
+    // screen, and the drop's viewpoint was 13 cm from it; 0.30 placed no star through the Air's screen).
+    double minScreenDistanceM = 0.25;
 };
 
 // Finds a viewpoint and builds the rocks of one figure seen through `face`, clear of the island and of
@@ -976,7 +980,7 @@ PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size
                                    volume.min.z + (volume.max.z - volume.min.z) * (0.06 + 0.88 * iz / (ne - 1))};
                     // Outside the box, in front of this surface (SPEC 6.10 (c)); the other surfaces may face away.
                     if (madoverse::insideBox(screens, eye, 0.05)) continue;
-                    if (dot(eye - face.origin, face.normal) < 0.12) continue; // the phone 12 cm or more from its screen
+                    if (dot(eye - face.origin, face.normal) < o.minScreenDistanceM) continue; // the phone that far from its screen
                     ++counts[0];
                     for (int iu = 0; iu < nq; ++iu)
                         for (int iv = 0; iv < nq; ++iv) {
@@ -1127,6 +1131,10 @@ PlacedFigure placeFigure(const madoverse::Screens& screens, const Box& box, size
             t.distanceMax = dc * 1.14;
             t.toleranceDeg = o.toleranceDeg;
             t.up = out.frame.up;
+            if (dot(t.centre + t.viewDirection * t.distanceMin - face.origin, face.normal) < o.minScreenDistanceM) {
+                log += "  " + shape.name + ": candidate rejected: the nearest viewpoint is closer to the screen than --min-screen-distance;\n";
+                continue;
+            }
             // The framing of the judge (SPEC 6.10 condition 4): the bounding sphere about the centre must reach
             // min_size_ratio of the short side of the phone's image at the farthest distance; 0.2 when the figure
             // is large enough, less for a small one (with 10 % to spare).
@@ -1481,7 +1489,7 @@ int run(Options o) {
 
 const char* kUsage =
     "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
-    "                             [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
+    "                             [--figures drop,star,key] [--tolerance-deg 4] [--min-screen-distance 0.25] [--id ID] [--title TITLE]\n"
     "  figures: drop, star, key, heart, crescent (one per required surface in turn)\n"
     "  exit 0: written and every figure passes SPEC 6.10 (a)-(e); 3: written but a check failed; 1: error\n";
 
@@ -1512,6 +1520,7 @@ int main(int argc, char** argv) {
                 for (std::string name; std::getline(list, name, ',');)
                     if (!name.empty()) o.figures.push_back(name);
             } else if (key == "--tolerance-deg") o.toleranceDeg = std::stod(value);
+            else if (key == "--min-screen-distance") o.minScreenDistanceM = std::stod(value);
             else if (key == "--id") o.id = value;
             else if (key == "--title") o.title = value;
             else throw std::runtime_error("unknown option " + key);
@@ -1519,6 +1528,7 @@ int main(int argc, char** argv) {
         if (o.screensPath.empty() || o.output.empty() == o.library.empty()) throw std::runtime_error(kUsage);
         if (o.figures.empty() || o.figures.size() > 6) throw std::runtime_error("--figures takes 1 to 6 names");
         if (!(o.toleranceDeg >= 2 && o.toleranceDeg <= 10)) throw std::runtime_error("--tolerance-deg must be 2..10");
+        if (!(o.minScreenDistanceM >= 0.12 && o.minScreenDistanceM <= 0.8)) throw std::runtime_error("--min-screen-distance must be 0.12..0.8 (m)");
         if (o.title.empty()) o.title = "立体視：空の浮島";
         return run(o);
     } catch (const std::exception& e) {

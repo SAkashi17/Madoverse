@@ -32,7 +32,7 @@ M13のマージ後に片付けた（7節）：`trick.json` の形式と検査は
 ```bash
 make build/madoverse-make-island
 ./build/madoverse-make-island --screens config/sample/madoverse/screens-stereo.json --output build/stereo-island/pack \
-    --report build/stereo-island/report.json [--seed 1] [--figures drop,star,key] [--tolerance-deg 4]
+    --report build/stereo-island/report.json [--seed 1] [--figures drop,star,key] [--tolerance-deg 4] [--min-screen-distance 0.25]
 ```
 
 - 出力（`--output`、または `--library DIR` で `DIR/stereo_island/1`）：manifest **v4**（`experience: {"mode":"stereo","game_file":"trick.json"}`、
@@ -69,7 +69,7 @@ make build/madoverse-make-island
 
 1. 図形の輪郭を凸のセルに分ける（`--figures` の表）：**雫**（凸包をボロノイで9つ）、**星**（中央の五角形3つ＋5本の先を根元と先に分けて10）、
    **鍵**（輪8・軸3・歯2）、**ハート**（左右を5つずつ）、**三日月**（7本の帯）。セルの間に細い割れ目（図形の大きさの約2%）を残す。
-2. 図形 k は必須面 k（A・B・C の順）を通して見る。視点と向きを探す：観察範囲の中で箱の外（5 cm以上）、その面から12 cm以上前の眼
+2. 図形 k は必須面 k（A・B・C の順）を通して見る。視点と向きを探す：観察範囲の中で箱の外（5 cm以上）、その面から `--min-screen-distance`（既定25 cm、2026-10-26までは12 cm）以上前の眼。いちばん近い視点（`distance_m` の近い端）もその距離以上（近いとスマホに画面の印が写らず位置を見失う。trick-game.md 9節）
    （9×9×9の格子）と、その面の上の点（11×11）の組ごとに、半画角（9.5°から4.0°まで、大きいものから）の円錐が
    - その面をいちばん正面から見ていて（3面のうち法線がいちばん眼を向く）、面の縁から1.5 cm以上内側を通り、
    - 全部の面の奥（箱の中、開いた側は箱の外へ箱の0.5倍まで）に十分な奥行き（12 cm以上）があり、
