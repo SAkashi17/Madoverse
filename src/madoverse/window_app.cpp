@@ -1289,9 +1289,14 @@ struct WindowApp::Impl {
             phoneLog = std::make_unique<PhoneLog>((std::filesystem::path(options.recordDir) / "phone.jsonl").string());
         if (phoneEye)
             for (const auto& e : events) {
+                // A calibration that failed starts again when the phone connects (it may have been away or
+                // pointed elsewhere); one measuring keeps going.
+                if (e.kind == PhoneEvent::Kind::connected && placementState == "failed") startPlacementCalibration();
                 if (placementCalibrator && placementState != "solving" && e.kind == PhoneEvent::Kind::markers) {
                     placementCalibrator->add(e.frame.markers, e.frame.intrinsics);
-                    if (!placementFirstFrameNs) {
+                    // max_s counts from the first frame with markers to use, not from the first frame (the phone
+                    // sends empty ones while it points elsewhere: on 2026-10-26 the first 32 s were empty).
+                    if (!placementFirstFrameNs && placementCalibrator->frames() > 0) {
                         placementFirstFrameNs = now;
                         placementState = "measuring";
                     }

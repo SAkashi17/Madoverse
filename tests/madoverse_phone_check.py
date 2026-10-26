@@ -297,7 +297,7 @@ class Phone(unittest.TestCase):
         screens file (turned 2 and 1.5 degrees, moved a few mm) and whose marker 37 (B's top left, at the seam) is
         half hidden. The Window guides the phone, finds both placements, leaves 37 out, keeps the result privately
         and starts from it next time; a request measures again; another screens file does not take it."""
-        runtime = self.runtime(markers="", screen_markers={"enabled": True}, calibration={"min_samples": 60, "max_s": 20})
+        runtime = self.runtime(markers="", screen_markers={"enabled": True}, calibration={"min_samples": 60, "max_s": 5})
         screens_file = self.directory / "screens-stereo.json"
         nominal = json.loads(screens_file.read_text())
         keys = ("bottom_left_m", "bottom_right_m", "top_left_m")
@@ -321,11 +321,11 @@ class Phone(unittest.TestCase):
                     surface[k] = moves[surface["id"]](surface[k])
         true_file = self.directory / "true-screens.json"
         true_file.write_text(json.dumps(truth))
-        # Around the box's corner (along its diagonal, so that all three screens are in view), for 9 s.
+        # Around the box's corner (along its diagonal, so that all three screens are in view).
         path = self.directory / "path.csv"
         eyes = [(0.45, 0.45, 0.30), (0.38, 0.50, 0.34), (0.52, 0.40, 0.28), (0.42, 0.42, 0.38), (0.50, 0.50, 0.26), (0.40, 0.46, 0.30),
                 (0.48, 0.38, 0.34), (0.44, 0.52, 0.32), (0.54, 0.44, 0.30), (0.40, 0.40, 0.34)]
-        path.write_text("".join(f"{i},{e[0]},{e[1]},{e[2]},{0.02 * math.sin(i)},{0.02 * math.cos(i)},-0.15\n" for i, e in enumerate(eyes)))
+        path.write_text("".join(f"{6 + i},{e[0]},{e[1]},{e[2]},{0.02 * math.sin(i)},{0.02 * math.cos(i)},-0.15\n" for i, e in enumerate(eyes)))
 
         server = self.server(runtime)
         try:
@@ -340,9 +340,14 @@ class Phone(unittest.TestCase):
             self.assertEqual(code, 200, body)
             qr = json.loads(json.loads(body)["qr_text"])
             token_file = self.directory / "token"
-            run = self.mock("--cert-sha256", qr["cert_sha256"], "--pair", qr["code"], "--seconds", "9", "--path", str(path), "--screen-markers",
-                            str(true_file), "--bad-markers", "37", "--noise-px", "0.5", "--token-out", str(token_file), background=True)
-            done = server.wait_for(lambda: (lambda c: c if c["state"] in ("done", "failed") else None)(self.phone(server)["calibration"]), 25)
+            # The first 6 s show no markers (the phone pointed elsewhere, as on the real iPhone): max_s (5 s) counts
+            # from the first frame with markers, so the calibration still finishes.
+            run = self.mock("--cert-sha256", qr["cert_sha256"], "--pair", qr["code"], "--seconds", "14", "--path", str(path), "--screen-markers",
+                            str(true_file), "--bad-markers", "37", "--noise-px", "0.5", "--markers-from", "6", "--token-out", str(token_file),
+                            background=True)
+            time.sleep(5)
+            self.assertEqual(self.phone(server)["calibration"]["state"], "waiting", "empty frames: still waiting for markers")
+            done = server.wait_for(lambda: (lambda c: c if c["state"] in ("done", "failed") else None)(self.phone(server)["calibration"]), 20)
             self.assertIsNotNone(done, self.phone(server)["calibration"])
             self.assertEqual((done["state"], done["source"], done["error"]), ("done", "calibrated", ""), done)
             self.assertEqual([s["id"] for s in done["surfaces"]], ["B", "C"], done)

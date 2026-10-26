@@ -8,7 +8,7 @@
 // remote renderer (remote_surface.hpp) and kept beside the screens file, so the next start begins from it.
 //
 // The start: per frame, the camera's pose from the anchor's markers alone and from each other surface's markers
-// alone (two or more, not ambiguous) give that surface's correction C = T_anchor T_s^-1 (W of the file's
+// alone (markers on its left and right and on its bottom and top, not ambiguous) give that surface's correction C = T_anchor T_s^-1 (W of the file's
 // placement to the true W), averaged robustly (medians, then the mean within 3 MAD). Then every frame's camera
 // and every correction are solved together (bundle adjustment, the frames eliminated by the Schur complement),
 // each marker weighted by Geman-McClure at a scale narrowing from 16 to 2 px, so that markers that disagree stop
@@ -71,6 +71,7 @@ public:
     double progress() const;
     bool ready() const { return progress() >= 1; }
     std::map<std::string, int> samples() const;
+    size_t frames() const { return frames_.size(); } // frames kept (two markers or more)
     const std::string& anchor() const { return anchor_; }
     PlacementResult solve() const;
 
@@ -89,6 +90,7 @@ private:
     MarkerLayout layout_;
     std::map<int, std::string> surfaceOf_;               // marker id -> surface id
     std::map<std::string, MarkerLayout> surfaceLayouts_; // each surface's own markers
+    std::map<int, int> sidesOf_;                         // marker id -> 1 left | 2 right, 4 bottom | 8 top of its surface
     std::string anchor_;
     PlacementCalibrationConfig config_;
     std::vector<Frame> frames_;

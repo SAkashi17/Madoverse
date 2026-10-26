@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iomanip>
@@ -163,6 +164,8 @@ void twoMacs() {
     expect(surfaceOf.at(30) == "A" && surfaceOf.at(37) == "B", "marker ids to surfaces");
     PlacementCalibrator cal(nominal, file, sm);
     expect(cal.anchor() == "A" && cal.progress() == 0, "the anchor is A; nothing yet");
+    cal.add({}, phone()); // the phone pointed elsewhere: an empty frame is not kept
+    expect(cal.frames() == 0, "empty frames are not kept");
     const int frames = run(cal, truth, {0.16, -0.05, -0.01}, {0.06, -0.02, -0.08}, true, 7);
     expect(cal.ready(), "ready after " + std::to_string(frames) + " frames");
     const PlacementResult r = cal.solve();
@@ -180,6 +183,20 @@ void twoMacs() {
     expect(worst < 2, "every marker within 2 mm of the truth on the corrected screens (" + fixed(worst, 2) + " mm)");
     std::cout << "  MacBook Pro + Air: B found after " << frames << " frames (" << fixed(r.surfaces[0].rotationDeg, 2) << " deg, "
               << fixed(r.surfaces[0].translationMm, 1) << " mm; true 3.00 deg), markers 32 and 37 left out\n";
+
+    // Only the markers along the seam (A's right edge, B's left edge: what a phone close to the seam sees) leave
+    // the turn about the seam open: such frames are no samples (2026-10-26, the real calibration turned B about the
+    // seam from them and left out A's far markers instead).
+    {
+        PlacementCalibrator seam(nominal, file, sm);
+        std::mt19937 rng(5);
+        for (int i = 0; i < 400; ++i) {
+            auto d = film(truth, phone(), lookAt({0.45, 0.25, 0.35}, {0.15, -0.01, -0.02}), rng, false);
+            d.erase(std::remove_if(d.begin(), d.end(), [](const MarkerDetection& x) { return x.id != 31 && x.id != 32 && x.id != 34 && x.id != 37; }), d.end());
+            seam.add(d, phone());
+        }
+        expect(seam.frames() > 300 && seam.progress() == 0 && seam.samples().at("B") == 0, "markers along the seam alone: kept, but no samples");
+    }
 
     // Without a seam's hidden marker nothing is left out; too few frames: not ok.
     PlacementCalibrator clean(nominal, file, sm);

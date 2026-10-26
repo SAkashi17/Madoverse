@@ -132,7 +132,7 @@ struct RuntimeConfig : ViewpointSettings {
         struct Calibration {
             bool enabled = true;
             int minSamples = 150;      // frames with the anchor's and each other surface's pose (5 s at 30 fps)
-            double maxS = 20;          // from the first frame: not ready by then, the last placement stays
+            double maxS = 20;          // from the first frame with two markers or more: not ready by then, the last placement stays
         } calibration;
         bool configured() const { return enabled && !interface.empty(); }
     } phone;

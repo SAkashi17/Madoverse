@@ -238,6 +238,10 @@ public final class PhoneLink: @unchecked Sendable {
         let parameters = NWParameters(tls: tls, tcp: tcp)
         parameters.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
         parameters.includePeerToPeer = false
+        // Wi-Fi's voice access category (WMM AC_VO): small messages that must arrive now. It did not change the
+        // stops measured on 2026-10-26 (about 95 ms every 520 ms): those were the Mac's Wi-Fi leaving its channel
+        // for AWDL (docs/madoverse/phone-markers.md 10.5), which no setting here can change.
+        parameters.serviceClass = .interactiveVoice
 
         var host = target.host.replacingOccurrences(of: "%", with: "%25")
         if host.contains(":") { host = "[\(host)]" }

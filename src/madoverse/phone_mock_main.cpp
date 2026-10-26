@@ -28,13 +28,14 @@ namespace {
 int usage() {
     std::cerr << "usage: madoverse-phone-mock --port N --cert-sha256 HEX (--pair CODE | --token-file FILE) [--host 127.0.0.1]\n"
                  "         [--markers markers-stereo.json | --screen-markers SCREENS_JSON] [--seconds 3] [--hz 60] [--eye X,Y,Z] [--target X,Y,Z] [--speed X,Y,Z]\n"
-                 "         [--clock-offset-ms MS] [--latency-ms MS] [--noise-px PX] [--no-markers-after S] [--silent-after S]\n"
+                 "         [--clock-offset-ms MS] [--latency-ms MS] [--noise-px PX] [--markers-from S] [--no-markers-after S] [--silent-after S]\n"
                  "         [--up X,Y,Z] [--orientation-deg 0|90|180|270] [--path FILE] [--token-out FILE] [--received-out FILE] [--seed N]\n"
                  "         [--bad-markers ID,ID...]\n"
                  "  --screen-markers: the markers the Window draws on these screens (screen_markers.hpp, the default settings)\n"
                  "  --path: lines \"t,ex,ey,ez,tx,ty,tz\" (seconds, eye, target in W), followed piecewise linearly (the game's tests, M15);\n"
                  "  --up: the top of the phone's screen in W; --orientation-deg: how the phone turns the sensor image on its screen;\n"
-                 "  --bad-markers: these markers' corners 7 px off in 70% of their frames (as if half hidden behind the other lid)\n";
+                 "  --bad-markers: these markers' corners 7 px off in 70% of their frames (as if half hidden behind the other lid);\n"
+                 "  --markers-from: empty frames before this (the phone pointed elsewhere)\n";
     return 2;
 }
 
@@ -111,6 +112,7 @@ int main(int argc, char** argv) {
                                          {"--clock-offset-ms", "0"},
                                          {"--latency-ms", "0"},
                                          {"--noise-px", "0.3"},
+                                         {"--markers-from", "0"},
                                          {"--no-markers-after", "1e9"},
                                          {"--silent-after", "1e9"},
                                          {"--seed", "1"}};
@@ -153,7 +155,7 @@ int main(int argc, char** argv) {
         const int orientation = o.count("--orientation-deg") ? std::stoi(o["--orientation-deg"]) : 90;
         if (orientation % 90 != 0 || orientation < 0 || orientation >= 360) throw std::runtime_error("--orientation-deg is 0, 90, 180 or 270");
         const std::vector<PathPoint> path = o.count("--path") ? readPath(o["--path"]) : std::vector<PathPoint>{};
-        const double seconds = std::stod(o["--seconds"]), hz = std::stod(o["--hz"]), noBefore = std::stod(o["--no-markers-after"]),
+        const double seconds = std::stod(o["--seconds"]), hz = std::stod(o["--hz"]), noBefore = std::stod(o["--no-markers-after"]), from = std::stod(o["--markers-from"]),
                      silentAfter = std::stod(o["--silent-after"]);
         const int64_t latency = int64_t(std::stod(o["--latency-ms"]) * 1e6);
         MarkerProjection projection;
@@ -185,7 +187,7 @@ int main(int argc, char** argv) {
             f.intrinsics = iphoneLikeIntrinsics();
             f.orientationDeg = orientation;
             const RigidTransform camera = turned ? phoneCamera(here.eye, here.target, up, orientation) : lookAtCamera(here.eye, here.target);
-            if (t < noBefore) f.markers = projectMarkers(layout, f.intrinsics, camera, projection, &rng);
+            if (t >= from && t < noBefore) f.markers = projectMarkers(layout, f.intrinsics, camera, projection, &rng);
             for (auto& m : f.markers)
                 if (bad.count(m.id) && unit(rng) < 0.7)
                     for (auto& c : m.corners) c.x += 7;

@@ -292,15 +292,26 @@ PlacementCalibrator::PlacementCalibrator(const Screens& screens, const MarkerLay
         if (const auto it = surfaceOf_.find(m.id); it != surfaceOf_.end()) {
             surfaceLayouts_[it->second].dictionary = layout_.dictionary;
             surfaceLayouts_[it->second].markers.push_back(m);
+            // Which side of its surface the marker is on: left or right, bottom or top of the surface's centre.
+            const Surface* s = findSurface(screens, it->second);
+            const Vec3 right = s->b - s->a, up = s->c - s->a, centre = s->a + (right + up) * 0.5, d = m.centre() - centre;
+            sidesOf_[m.id] = (portal::dot(d, right) < 0 ? 1 : 2) | (portal::dot(d, up) < 0 ? 4 : 8);
         }
 }
 
 std::optional<RigidTransform> PlacementCalibrator::surfacePose(const std::vector<MarkerDetection>& d, const CameraIntrinsics& k,
                                                                const std::string& surface) const {
     std::vector<MarkerDetection> own;
+    int sides = 0;
     for (const auto& x : d)
-        if (const auto it = surfaceOf_.find(x.id); it != surfaceOf_.end() && it->second == surface) own.push_back(x);
-    if (own.size() < 2) return std::nullopt; // one small square alone is too often ambiguous
+        if (const auto it = surfaceOf_.find(x.id); it != surfaceOf_.end() && it->second == surface) {
+            own.push_back(x);
+            sides |= sidesOf_.at(x.id);
+        }
+    // Markers on its left and right and on its bottom and top: markers along one edge alone (the seam's, which
+    // a phone near the seam sees most) leave the turn about that edge open (2026-10-26: the real calibration
+    // turned B about the seam and dropped A's far markers instead).
+    if (own.size() < 2 || sides != 15) return std::nullopt;
     const MarkerPose p = estimateMarkerPose(surfaceLayouts_.at(surface), own, k);
     if (!p.ok || p.ambiguous || p.rmsPx > config_.anchorMaxRmsPx || p.usedIds.size() < 2) return std::nullopt;
     return p.worldFromCamera;
