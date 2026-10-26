@@ -240,6 +240,10 @@ final class MockWindow: @unchecked Sendable {
             let t = (object["t_phone_ns"] as? NSNumber)?.int64Value ?? 0
             let tw = HostClock.nowNs()
             Self.sendText("{\"v\":1,\"type\":\"pong\",\"seq\":\(seq),\"t_phone_ns\":\(t),\"t_window_ns\":\(tw),\"t_window_rx_ns\":\(Int64(now * 1e9)),\"t_window_tx_ns\":\(tw)}", on: conn)
+        case "shoot":
+            // Every shot misses here; the real Window judges it against the figures.
+            let seq = object["seq"] as? Int ?? -1
+            Self.sendText("{\"v\":1,\"type\":\"shot\",\"seq\":\(seq),\"hit\":false}", on: conn)
         default:
             break
         }
@@ -342,6 +346,9 @@ final class MockWindow: @unchecked Sendable {
                     if !isInt(l["seq"]) || !isInt(l["t_phone_rx_ns"]) { problems.append("last_pong fields") }
                 } else { problems.append("last_pong") }
             }
+        case "shoot":
+            keys(o, ["v", "type", "seq", "t_phone_ns"], "shoot")
+            if !isInt(o["seq"]) || !isInt(o["t_phone_ns"]) { problems.append("shoot fields") }
         default:
             problems.append("unknown type")
         }

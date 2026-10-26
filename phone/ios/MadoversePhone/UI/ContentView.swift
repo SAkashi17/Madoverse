@@ -7,6 +7,7 @@ struct ContentView: View {
     @Bindable var model: AppModel
     @State private var showSettings = false
     @State private var showCleared = false
+    @State private var arrows: [Int] = []
 
     var body: some View {
         ZStack {
@@ -16,7 +17,11 @@ struct ContentView: View {
             if model.scanning {
                 ScanFrame()
             } else {
-                Sight(hold: model.game?.hold ?? 0, hint: model.game?.hint ?? 0, tracking: model.poseStatus?.ok == true)
+                Sight(hold: model.game?.hold ?? 0, hint: model.game?.hint ?? 0, tracking: model.poseStatus?.ok == true,
+                      ready: model.canShoot && model.game?.ready == true)
+            }
+            ForEach(arrows, id: \.self) { _ in
+                ArrowFlight().allowsHitTesting(false)
             }
 
             VStack(spacing: 10) {
@@ -38,6 +43,14 @@ struct ContentView: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .sheet(isPresented: $showSettings) { SettingsView(model: model) }
+        .onChange(of: model.shotCount) {
+            let id = model.shotCount
+            arrows.append(id)
+            Task {
+                try? await Task.sleep(for: .seconds(0.6))
+                arrows.removeAll { $0 == id }
+            }
+        }
         .onChange(of: model.clearedCount) {
             withAnimation(.spring(duration: 0.5)) { showCleared = true }
             Task {
@@ -123,6 +136,10 @@ struct ContentView: View {
                 .font(.footnote.weight(.medium))
             }
             Spacer()
+            if model.canShoot {
+                ShootButton(ready: model.game?.ready == true) { model.shoot() }
+                Spacer()
+            }
             if model.scanning, model.pairing != nil {
                 Button("やめる") { model.cancelScanning() }
                     .buttonStyle(.bordered)
@@ -180,10 +197,12 @@ struct Banner: View {
 }
 
 /// The sight: a thin ring with ticks. The arc fills while the Window counts the hold; the ring glows with the hint.
+/// With the light arrow (`clear: shoot`) the ring turns gold while the figure forms in it.
 struct Sight: View {
     var hold: Double
     var hint: Double
     var tracking: Bool
+    var ready = false
     @State private var pulse = false
 
     var body: some View {
@@ -193,7 +212,8 @@ struct Sight: View {
                 .blur(radius: 6)
                 .scaleEffect(pulse && hint > 0.01 ? 1.12 : 1.0)
             Circle()
-                .stroke(Color.white.opacity(tracking ? 0.95 : 0.55), lineWidth: 1.5)
+                .stroke(ready ? Color(red: 1.0, green: 0.83, blue: 0.42) : Color.white.opacity(tracking ? 0.95 : 0.55), lineWidth: ready ? 3 : 1.5)
+                .animation(.easeOut(duration: 0.15), value: ready)
             Circle()
                 .trim(from: 0, to: max(0, min(1, hold)))
                 .stroke(Color(red: 1.0, green: 0.83, blue: 0.42), style: StrokeStyle(lineWidth: 4, lineCap: .round))
@@ -214,6 +234,51 @@ struct Sight: View {
         .accessibilityHidden(true)
         .onAppear {
             withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
+        }
+    }
+}
+
+/// The button that shoots the light arrow through the sight (only while the Window's game says `clear: shoot`).
+struct ShootButton: View {
+    var ready: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 26, weight: .bold))
+                Text("射る").font(.caption.weight(.semibold))
+            }
+            .frame(width: 76, height: 76)
+            .background(ready ? AnyShapeStyle(Color(red: 1.0, green: 0.83, blue: 0.42).opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+            .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 1.5))
+            .foregroundStyle(ready ? Color.black : Color.white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("光の矢を射る")
+    }
+}
+
+/// The phone's own picture of a shot: a streak of light rising from the bottom of the screen into the sight. The
+/// Window draws the arrow on the three screens, where it is seen from the phone.
+struct ArrowFlight: View {
+    @State private var flown = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let centre = CGPoint(x: geometry.size.width / 2, y: geometry.size.height / 2)
+            Capsule()
+                .fill(LinearGradient(colors: [Color(red: 1.0, green: 0.95, blue: 0.75), Color(red: 1.0, green: 0.83, blue: 0.42).opacity(0)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: 5, height: flown ? 30 : 110)
+                .shadow(color: Color(red: 1.0, green: 0.83, blue: 0.42), radius: 6)
+                .position(x: centre.x, y: flown ? centre.y + 15 : geometry.size.height + 60)
+                .opacity(flown ? 0 : 1)
+        }
+        .ignoresSafeArea()
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.3)) { flown = true }
         }
     }
 }

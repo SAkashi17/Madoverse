@@ -116,6 +116,7 @@ public final class PhoneLink: @unchecked Sendable {
     private var knownIDs = Set<Int>()
     private var frameSeq: UInt64 = 0
     private var pingSeq: UInt64 = 0
+    private var shotSeq: UInt64 = 0
     private var pendingSends = 0
     private var lastReceive = 0.0
     private var connectedAt = 0.0
@@ -123,6 +124,7 @@ public final class PhoneLink: @unchecked Sendable {
     private var markerLimiter = SlidingWindowLimiter(limit: PhoneProtocol.maxMarkersMessagesPerSecond)
     private var sendLimiter = SlidingWindowLimiter(limit: PhoneProtocol.maxSentMessagesPerSecond)
     private var receiveLimiter = SlidingWindowLimiter(limit: PhoneProtocol.windowMessagesPerSecond)
+    private var shotLimiter = SlidingWindowLimiter(limit: PhoneProtocol.maxShotsPerSecond)
     private var stats = LinkStats()
     private var markersThisSecond = 0
 
@@ -191,6 +193,15 @@ public final class PhoneLink: @unchecked Sendable {
     /// Offers one camera frame. Dropped (but counted in `seq`) unless connected and within the limits.
     public func send(_ frame: MarkerFrame) {
         queue.async { [self] in sendFrame(frame) }
+    }
+
+    /// Shoots the light arrow through the sight (the trick-art game's `clear: shoot`): sent only while connected and
+    /// at most `maxShotsPerSecond`, otherwise dropped. The Window answers with `shot` (and `cleared` on a hit).
+    public func shoot() {
+        queue.async { [self] in
+            guard welcomed, lossPending != generation, shotLimiter.allow(now: HostClock.seconds()) else { return }
+            if transmit(.shoot(seq: shotSeq, phoneTimeNs: HostClock.nowNs()), isMarkers: false) { shotSeq += 1 }
+        }
     }
 
     // MARK: Connection
@@ -385,10 +396,12 @@ public final class PhoneLink: @unchecked Sendable {
         backoff.reset()
         frameSeq = 0
         pingSeq = 0
+        shotSeq = 0
         lastPong = nil
         dictionary = welcome.dictionary
         knownIDs = Set(welcome.markerIDs)
         markerLimiter.reset()
+        shotLimiter.reset()
         receiveLimiter.reset()
         startPing()
         setState(.connected)

@@ -779,6 +779,10 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
         if (!motion) motion.emplace(); // a pack without motion.json still shows the game's light
         motion->glows.insert(motion->glows.end(), family.glows.begin(), family.glows.end());
     }
+    if (p.scene && !family.particles.empty() && !family.motionOff) {
+        if (!motion) motion.emplace(); // the light arrow without motion.json
+        motion->particles.insert(motion->particles.end(), family.particles.begin(), family.particles.end());
+    }
     for (const auto& view : family.targets) {
         auto found = p.targets.find(view.id);
         require(found != p.targets.end(), "no render target for surface " + view.id);

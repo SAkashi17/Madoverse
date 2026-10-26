@@ -292,6 +292,34 @@ final class LinkTests: XCTestCase {
         link.stop()
     }
 
+    func testShotsAreSentWithinTheirLimitAndAnswered() async throws {
+        let window = try await startWindow()
+        defer { window.stop() }
+        let (link, _, recorder) = try await pairedLink(window)
+        for _ in 0..<10 { link.shoot() } // at once: only maxShotsPerSecond leave
+        let ok = await waitUntil { recorder.messages.filter { $0.type == "shot" }.count >= PhoneProtocol.maxShotsPerSecond }
+        XCTAssertTrue(ok)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let shots = window.allReceived.filter { $0.type == "shoot" }
+        XCTAssertEqual(shots.count, PhoneProtocol.maxShotsPerSecond)
+        XCTAssertEqual(shots.map { $0.object["seq"] as? Int }, Array(0..<PhoneProtocol.maxShotsPerSecond))
+        XCTAssertEqual(window.allViolations, [])
+        let answers = recorder.messages.compactMap { if case .shot(let s) = $0 { return s } else { return nil } }
+        XCTAssertEqual(answers.map(\.seq), (0..<UInt64(PhoneProtocol.maxShotsPerSecond)).map { $0 })
+        XCTAssertTrue(answers.allSatisfy { !$0.hit })
+        link.stop()
+    }
+
+    func testNoShotBeforeTheConnection() async throws {
+        let window = try await startWindow()
+        defer { window.stop() }
+        let link = makeLink(MemoryPairingStore(), Recorder())
+        link.shoot()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertTrue(window.allReceived.isEmpty)
+        link.stop()
+    }
+
     func testWindowBreakingTheProtocolIsCutAndThenGivenUp() async throws {
         let window = try await startWindow()
         defer { window.stop() }

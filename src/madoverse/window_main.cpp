@@ -9,6 +9,7 @@
 #include "madoverse/display_map.hpp"
 #include "madoverse/display_presenter.hpp"
 #include "madoverse/preview.hpp"
+#include "madoverse/trick_judge.hpp"
 #include "madoverse/window_app.hpp"
 
 #include <opencv2/core/utility.hpp>
@@ -108,9 +109,12 @@ void usage(std::ostream& out) {
            "                       --pack shows a scene pack (manifest v2), --scene a pack of the library; without\n"
            "                       either, runtime startup_scene (default: the last one used). /control switches scenes.\n"
            "  --render-preview --screens PATH (--pack DIR | --scene ID[@VERSION] [--library DIR]) --output DIR\n"
-           "        [--eye X,Y,Z | --points p7|p15|sweep] [--time-ms T | --time-ns T] [--cue ID@TIME_NS ...] [--runtime PATH]\n"
+           "        [--eye X,Y,Z | --points p7|p15|sweep] [--time-ms T | --time-ns T] [--cue ID@TIME_NS ...] [--cleared FIGURE[@TIME_NS] ...]\n"
+           "        [--shot X,Y,Z@TIME_NS ...] [--runtime PATH]\n"
            "                       render the pack offline with the Window's renderer: DIR/<point>/<surface>.png;\n"
            "                       --cue starts a cued effect of motion.json at that motion time (a cleared figure)\n"
+           "                       --cleared FIGURE[@TIME_NS] takes a trick-art figure as cleared (the island changes)\n"
+           "                       --shot X,Y,Z@TIME_NS draws the light arrow shot from the eye at that point (a figure's centre: a hit)\n"
            "  --validate-pack DIR [--screens PATH] [--runtime PATH] [--output DIR]\n"
            "                       check a pack (files, timing, colour, geometry, provenance; with --screens also\n"
            "                       holes, layer edges and back faces from P15, and the trick-art figures' geometry).\n"
@@ -566,6 +570,27 @@ int main(int argc, char** argv) {
                         cue.startNs = std::stoll(v.substr(at + 1), &used);
                         valid = used == v.size() - at - 1 && cue.startNs >= 0;
                         o.cues.push_back(cue);
+                    }
+                } else if (preview && key == "--cleared") {
+                    // FIGURE[@TIME_NS]: a trick-art figure taken as cleared (no time: found before), for the island changes.
+                    const auto at = v.rfind('@');
+                    if (at == std::string::npos) o.cleared[v] = madoverse::kTrickFoundBefore;
+                    else {
+                        size_t used = 0;
+                        const int64_t t = std::stoll(v.substr(at + 1), &used);
+                        valid = at > 0 && used == v.size() - at - 1 && t >= 0;
+                        o.cleared[v.substr(0, at)] = t;
+                    }
+                } else if (preview && key == "--shot") {
+                    // X,Y,Z@TIME_NS: the light arrow from the eye at this point, shot at this motion time.
+                    const auto at = v.rfind('@');
+                    madoverse::Vec3 point;
+                    valid = at != std::string::npos && at > 0 && parseEye(v.substr(0, at), point);
+                    if (valid) {
+                        size_t used = 0;
+                        const int64_t t = std::stoll(v.substr(at + 1), &used);
+                        valid = used == v.size() - at - 1 && t >= 0;
+                        o.shots.push_back({point, t});
                     }
                 } else if (preview && key == "--eye") {
                     madoverse::Vec3 eye;

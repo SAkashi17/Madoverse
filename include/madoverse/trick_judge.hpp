@@ -14,6 +14,7 @@
 #include "madoverse/trick.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -71,17 +72,36 @@ struct TrickCycle {
     std::vector<TrickClear> cleared;  // figures cleared in this cycle (game order)
     std::string hintFigure;           // the figure in play with the strongest hint (empty: none)
     double hint = 0;                  // its strength (always 0 with hint none)
-    std::string holding;              // a figure whose conditions hold now and is not yet cleared (empty: none)
+    std::string holding;              // a figure whose conditions hold now and is not yet cleared (empty: none); with
+                                      // clear shoot: the figure a shot now would hit
     double heldS = 0;                 // how long they have held
     std::map<std::string, TrickConditions> conditions; // every figure judged this cycle (those in play)
+};
+
+// The light arrow (clear: shoot; the user's "射抜く", 2026-10-26). A shot hits the figure in play whose
+// conditions (1)-(5) hold in the cycle it is judged on (the one nearest the aim when two would); the arrow
+// flies kTrickArrowS, the figure clears when it arrives (its effects start then) and a burst of light
+// lasts kTrickBurstS where the arrow stops.
+constexpr double kTrickArrowS = 0.3, kTrickBurstS = 0.5;
+struct TrickShotResult {
+    bool judged = false;             // the game clears by shooting (with clear hold a shot is ignored)
+    std::string figureId;            // the figure hit (empty: a miss)
+    TrickClear clear;                // a hit's clear: the shot's times plus kTrickArrowS
 };
 
 class TrickJudge {
 public:
     // boundingRadii by figure id; cleared: figures already found (the progress file, or a replay's start).
     TrickJudge(TrickGame game, std::map<std::string, double> boundingRadii, std::set<std::string> cleared = {});
+    // With clear hold a figure clears once its conditions have held for hold_s; with clear shoot never here
+    // (its holding is the figure a shot would hit).
     TrickCycle update(const TrickView& view);
-    // Not cleared and, with order sequential, the first figure not yet cleared.
+    // A shot judged on a cycle's view (the cycle the shot message arrived in): the hit figure is cleared at once
+    // (it cannot be hit twice); its clear carries the arrow's arrival times.
+    TrickShotResult shoot(const TrickView& view);
+    // Every figure it waits for (after) cleared: a hidden figure has come out.
+    bool available(const std::string& figureId) const;
+    // Not cleared, available and, with order sequential, the first figure not yet cleared.
     bool inPlay(const std::string& figureId) const;
     bool complete() const { return cleared_.size() == game_.figures.size(); }
     void reset();                     // play again from the start (the progress file is the caller's)
@@ -98,6 +118,27 @@ private:
     std::set<std::string> cleared_;
 };
 
+// One shot of the light arrow as the Window draws it (W): it is first seen just behind the screen its aim
+// enters, a little below the aim in the phone's picture so the phone sees it fly into the sight, and ends
+// in front of the hit figure's nearest piece, on whatever else it meets, or fades out beyond.
+struct TrickShot {
+    uint64_t seq = 0;                // the phone's shot number
+    std::string figureId;            // the figure it hits (empty: a miss)
+    int64_t timeNs = 0, motionTimeNs = 0; // the cycle it was shot in
+    Vec3 eyeW;                       // the phone's optical centre then: the light faces it
+    Vec3 fromW, toW;
+    bool stops = false;              // it ends on something and bursts there; else it fades out at toW
+    bool visible = false;            // the aim enters a screen (else nothing is drawn)
+};
+// The arrow's light at a motion time: a streak of small glowing quads facing the phone while it flies
+// (an ease-out over kTrickArrowS), then a burst where it stops (kTrickBurstS); nothing before the shot
+// or after it is over. A function of the shot and the time alone (every surface, a replay alike).
+std::vector<Particle> trickArrowParticles(const TrickShot& shot, int64_t motionTimeNs);
+// The aim of a view (W): through the centre of the shown part of the image, as the judge's aim point;
+// and the top of the phone's screen in W.
+void trickViewAim(const TrickView& view, Vec3& aimW, Vec3& upW);
+bool trickShotOver(const TrickShot& shot, int64_t motionTimeNs);
+
 // The cues a clear gives (SPEC 6.10 effect): its motion_ids and sound_ids at the clear's motion time.
 struct TrickCues {
     std::vector<EffectCue> motion, sound;
@@ -110,6 +151,17 @@ constexpr double kTrickHintGlow = 0.12;
 // A hold goes on through cycles out of the conditions for up to this long (SPEC 6.10).
 constexpr int64_t kTrickHoldGraceNs = 300'000'000;
 std::vector<NodeGlow> trickHintGlows(const TrickFigure& figure, double strength);
+
+// The island changes (the user, 2026-10-26): the scale of every node a figure reveals or conceals and of
+// every hidden figure's pieces at a motion time, from the motion times the figures were cleared at (a
+// figure found earlier, from the progress file, at the minimum time: its changes are complete). A
+// revealed node is 0 until its clear, then grows to 1 over kTrickRevealS with a small overshoot; a
+// concealed node shrinks from 1 to 0 over kTrickConcealS; a hidden figure's pieces grow in at the last
+// clear they wait for. Nodes no figure names are not in the map. The Window scales each node about its
+// centre (ViewFamily::nodeTransforms), the same on every surface, in a replay and in a preview.
+constexpr double kTrickRevealS = 1.5, kTrickConcealS = 1.0;
+constexpr int64_t kTrickFoundBefore = std::numeric_limits<int64_t>::min() / 4; // the clear time of a figure found before this play
+std::map<std::string, double> trickNodeScales(const TrickGame& game, const std::map<std::string, int64_t>& clearMotionNs, int64_t motionTimeNs);
 
 // experience.game of /api/v1/status and the phone's "game" message (SPEC 6.9, 13.6): the order, the
 // hint mode, every figure (id, title, found, in play), the hint and the hold in progress.

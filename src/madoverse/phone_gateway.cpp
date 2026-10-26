@@ -375,7 +375,24 @@ PhoneMessage parsePhoneMessage(const std::string& raw) {
         }
         return m;
     }
+    if (t == "shoot") {
+        m.type = PhoneMessage::Type::shoot;
+        onlyKeys(j, "shoot", {"v", "type", "seq", "t_phone_ns"});
+        m.shoot.seq = uint64_t(integer(need(j, "shoot", "seq"), "shoot.seq", 0, kMaxNs));
+        m.shoot.phoneNs = integer(need(j, "shoot", "t_phone_ns"), "shoot.t_phone_ns", 0, kMaxNs);
+        return m;
+    }
     throw PhoneProtocolError("unknown_type", "unknown type " + t.substr(0, 32));
+}
+
+std::string phoneShootJson(const PhoneShoot& s) {
+    return "{\"v\":1,\"type\":\"shoot\",\"seq\":" + std::to_string(s.seq) + ",\"t_phone_ns\":" + std::to_string(s.phoneNs) + "}";
+}
+
+std::string phoneShotJson(uint64_t seq, const std::string& figureId) {
+    std::string out = "{\"v\":1,\"type\":\"shot\",\"seq\":" + std::to_string(seq) + ",\"hit\":" + (figureId.empty() ? "false" : "true");
+    if (!figureId.empty()) out += ",\"figure_id\":" + quote(figureId);
+    return out + "}";
 }
 
 std::string phoneHelloJson(const PhoneHello& h) {
@@ -909,6 +926,7 @@ struct Connection {
     PhoneClock clock;
     std::map<uint64_t, std::array<int64_t, 3>> pings; // seq -> t1, t2, t3 (the last 16)
     std::deque<int64_t> recent;                       // receipt times of the last second's messages
+    std::deque<int64_t> shots;                        // receipt times of the last second's shoot messages
     int64_t lastPoseStatusNs = 0, connectedNs = 0;
     bool send(const std::string& text) {
         std::lock_guard<std::mutex> lock(writeMutex);
@@ -1190,6 +1208,24 @@ struct PhoneGateway::Impl {
                 e.frame = std::move(m.markers);
                 e.captureNs = t.ns;
                 e.timeSource = t.source;
+                sink(std::move(e));
+            } else if (m.type == PhoneMessage::Type::shoot) {
+                // The light arrow: passed on with when it was shot in the Window's clock; more than
+                // kPhoneMaxShotsPerSecond in a second are ignored (a stuck button, not a broken phone).
+                c->shots.push_back(now);
+                while (!c->shots.empty() && now - c->shots.front() >= 1'000'000'000) c->shots.pop_front();
+                const bool ignored = c->shots.size() > size_t(kPhoneMaxShotsPerSecond);
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    ++counters.messages;
+                    ++(ignored ? counters.shotsIgnored : counters.shots);
+                }
+                if (ignored) continue;
+                PhoneEvent e;
+                e.kind = PhoneEvent::Kind::shoot;
+                e.ns = now;
+                e.captureNs = windowCaptureTime(c->clock, m.shoot.phoneNs, now).ns;
+                e.seq = m.shoot.seq;
                 sink(std::move(e));
             } else {
                 // ping: the previous exchange is complete with its t4; answer this one.

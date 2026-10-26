@@ -594,7 +594,7 @@ void SceneGpu::drawParticles(const SurfaceDraw& target, float fade) {
     std::vector<uint32_t> idx;
     auto toLinear = [](float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); };
     for (const Particle& p : target.motion->particles) {
-        const Vec3 toOrigin = portal::normalized(scene_->motionOrigin - p.positionW);
+        const Vec3 toOrigin = portal::normalized((p.faceW ? *p.faceW : scene_->motionOrigin) - p.positionW);
         Vec3 r = portal::cross(Vec3{0, 1, 0}, toOrigin);
         if (portal::length(r) < 1e-6) r = {1, 0, 0};
         r = portal::normalized(r);

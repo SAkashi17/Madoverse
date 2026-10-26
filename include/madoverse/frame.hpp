@@ -92,6 +92,7 @@ struct ViewFamily {
     // Light the game adds this cycle (the hint, SPEC 6.10). Both the same for every surface of the cycle.
     std::vector<EffectCue> cues;
     std::vector<NodeGlow> glows;
+    std::vector<Particle> particles;  // the game's light arrows (trick_judge.hpp trickArrowParticles), the same for every surface
     // The user's rain (SPEC 2.4; runtime glass_drops): the drops on the glass on or off, and the scale of
     // the scene's rain (0 none .. 2; the drops and the linked rain particles follow it).
     bool glassDropsOn = true;

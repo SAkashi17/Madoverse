@@ -111,6 +111,7 @@ struct Particle {
     float size = 0.1f;                // metres
     std::array<float, 4> colour{0, 0, 0, 1}; // sRGB-coded, straight alpha
     float stretch = 1;                // rain: streak length factor along -Y
+    std::optional<Vec3> faceW;        // the point the quad faces (the game's light arrow: the phone); else the scene's origin
 };
 
 // Everything time-dependent for one cycle (enabled effects only).

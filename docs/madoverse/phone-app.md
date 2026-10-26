@@ -33,8 +33,12 @@ SPEC 13.6節の項目に、フィールド名を決めたもの。Window側の�
     印がないフレームも `[]` で送る。24個を超えたら、`welcome` の配置のidを先に、次に大きい順に残す。
   - `ping`：`seq`、`t_phone_ns`（`t_capture_ns` と同じ時計）、任意の `last_pong`（`seq`・`t_phone_rx_ns`：前に受けた `pong` とそれを受けた時刻。
     Windowが往復時間と時計のずれを求める t4。接続の最初とまだ `pong` がない間は省く）。1秒ごと。
+  - `shoot`（2026-10-26、光の矢）：`seq`（接続ごとに0から）、`t_phone_ns`（射た時刻、同じ時計）。Windowの `game` が `"clear":"shoot"` のときだけ、
+    利用者が「射る」を押すと送る。1秒に4件まで（Windowは5件を超えた分を数えて無視し、切らない）。
 - Window→スマホ（既知の種類の余分なキーは無視する）：`welcome`（`dictionary`・`marker_ids`・`mode`・`state`、ペアリングコードで来たときだけ `device_token`）、
-  `pose_status`（`ok`・`reason`・`markers_used`・`rms_px`（任意）・`state`）、`game`（`figures_total`・`figures_cleared`・`figure_id`（任意）・`hold` 0〜1・`hint` 0〜1）、
+  `pose_status`（`ok`・`reason`・`markers_used`・`rms_px`（任意）・`state`）、`game`（`figures_total`・`figures_cleared`・`figure_id`（任意）・`hold` 0〜1・`hint` 0〜1、2026-10-26から任意の `clear`
+  （`hold`・`shoot`、ない・ほかの値は `hold` とみなす）と `ready`（`shoot` で、図形が照準の中でできている））、
+  `shot`（`shoot` への答え：`seq`・`hit`・当たったときだけ `figure_id`。`shoot` を送ったスマホにだけ来る）、
   `cleared`（`figure_id`・`label`・`figures_cleared`・`figures_total`）、`notice`（`code`、`text`（任意）。`"code":"none"` で消す）、
   `pong`（`seq`・`t_phone_ns`・`t_window_ns`。`t_window_rx_ns`・`t_window_tx_ns` は無視）。
   スマホは、未知の種類・必須のない・型の違う・4096バイト超・1秒に120件超を受けたら4000で閉じる。
@@ -105,6 +109,8 @@ SPEC 13.6節の項目に、フィールド名を決めたもの。Window側の�
 6. 見失いと再接続の案内：印を隠す（`phone_lost` の案内と振動）、Wi-Fiを切る・Windowを再起動する（「つなぎ直しています…」から自動で戻る）、
    Macで登録を取り消す（「登録が取り消されました」）、期限の切れたQRを読む（「ペアリングできませんでした」）。
 7. クリアの演出：M15のゲームで、`hold` の弧、ヒントの光と音、クリアの輪・文字・振動・チャイム。
+8. 光の矢（2026-10-26）：`clear: shoot` の島で、図形ができると照準の輪が金色になり振動する。「射る」で画面に光の筋が照準へ上り、3画面にも
+   光の矢が飛んで図形に当たると弾け、クリアになる。外れると軽い振動。
 
 ## 6. 残ること・決めてもらうこと
 
@@ -119,3 +125,14 @@ SPEC 13.6節の項目に、フィールド名を決めたもの。Window側の�
   通信の形（SPEC 13.6節）を変えるので、利用者が決める（決まればアプリは `CameraPreview` の切り取りから求めて送る）。
 - 印が画角にない間のつなぎ（保持のまま。ARKitを足すかは実機の測定の後に利用者が決める、phone-markers.md 4章）。
 - レンズの歪み：今はWindowが歪みなしで解く。実機の再投影誤差が大きければ、印の角から Mac で `calibrateCamera`（phone-markers.md 8章）。
+
+## 7. 光の矢（2026-10-26、利用者「2（射抜く）を足してほしい」）
+
+- 送受信の部品（`MadoversePhoneKit`）：`OutgoingMessage.shoot`、`PhoneLink.shoot()`（つながっている間だけ、1秒に4件まで）、`GameState` の
+  `clear`・`ready`、受け取る `IncomingMessage.shot`。古い Window（`clear` を送らない）では `hold` のままで、射ない。
+- アプリ（`MadoversePhone`）：`game` が `clear: shoot` の間、下の真ん中に「射る」のボタン（図形ができている間は金色）。押すと
+  `PhoneLink.shoot()`、強い振動と短い上がる音、画面の下から照準へ上る光の筋（0.3秒、`ArrowFlight`）。照準の輪は `ready` の間は金色で太くなる。
+  `shot` が外れなら軽い振動、当たりは続く `cleared` で今までのクリアの演出。
+- 試験：`swift test` 24件（`shoot` の形・`game` の `clear`・`ready`・`shot` の読み取りと拒否、模擬Windowへ1秒に4件だけ送られ答えが届く、
+  つながる前は送らない）、`phone/ios/InteropTests/run-window-game.py`（本物の Window と本物の `PhoneLink`。`hold` と `shoot` の島で1つずつ、24/24）、
+  未署名の Release ビルド（`xcodebuild … generic/platform=iOS`）が通る。iPhone の実機での確認は not_run。

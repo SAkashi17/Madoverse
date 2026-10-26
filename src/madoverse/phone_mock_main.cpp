@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <fstream>
@@ -30,12 +31,13 @@ int usage() {
                  "         [--markers markers-stereo.json | --screen-markers SCREENS_JSON] [--seconds 3] [--hz 60] [--eye X,Y,Z] [--target X,Y,Z] [--speed X,Y,Z]\n"
                  "         [--clock-offset-ms MS] [--latency-ms MS] [--noise-px PX] [--markers-from S] [--no-markers-after S] [--silent-after S]\n"
                  "         [--up X,Y,Z] [--orientation-deg 0|90|180|270] [--path FILE] [--token-out FILE] [--received-out FILE] [--seed N]\n"
-                 "         [--bad-markers ID,ID...]\n"
+                 "         [--bad-markers ID,ID...] [--shoot-at S,S,...]\n"
                  "  --screen-markers: the markers the Window draws on these screens (screen_markers.hpp, the default settings)\n"
                  "  --path: lines \"t,ex,ey,ez,tx,ty,tz\" (seconds, eye, target in W), followed piecewise linearly (the game's tests, M15);\n"
                  "  --up: the top of the phone's screen in W; --orientation-deg: how the phone turns the sensor image on its screen;\n"
                  "  --bad-markers: these markers' corners 7 px off in 70% of their frames (as if half hidden behind the other lid);\n"
-                 "  --markers-from: empty frames before this (the phone pointed elsewhere)\n";
+                 "  --markers-from: empty frames before this (the phone pointed elsewhere);\n"
+                 "  --shoot-at: shoot the light arrow at these seconds after the start (the game's clear: shoot)\n";
     return 2;
 }
 
@@ -167,9 +169,16 @@ int main(int argc, char** argv) {
         }
         std::uniform_real_distribution<double> unit(0, 1);
         std::mt19937 rng(unsigned(std::stoul(o["--seed"])));
+        std::vector<double> shootAt;
+        if (o.count("--shoot-at")) {
+            std::stringstream list(o["--shoot-at"]);
+            for (std::string t; std::getline(list, t, ',');)
+                if (!t.empty()) shootAt.push_back(std::stod(t));
+            std::sort(shootAt.begin(), shootAt.end());
+        }
         const int64_t start = phoneNowNs(), period = int64_t(1e9 / hz);
         int64_t nextPing = start;
-        uint64_t seq = 0, sent = 0;
+        uint64_t seq = 0, sent = 0, shots = 0;
         phone.ping();
         for (int64_t next = start; phoneNowNs() - start < int64_t(seconds * 1e9) && !phone.closed(); next += period) {
             std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::nanoseconds(next)));
@@ -192,6 +201,12 @@ int main(int argc, char** argv) {
                 if (bad.count(m.id) && unit(rng) < 0.7)
                     for (auto& c : m.corners) c.x += 7;
             if (phone.send(phoneMarkersJson(f))) ++sent;
+            while (shots < shootAt.size() && t >= shootAt[shots]) {
+                PhoneShoot shot;
+                shot.seq = shots++;
+                shot.phoneNs = phoneNowNs() + phone.clockOffsetNs;
+                phone.send(phoneShootJson(shot));
+            }
             if (phoneNowNs() >= nextPing) {
                 phone.ping();
                 nextPing += 1'000'000'000;
@@ -212,7 +227,7 @@ int main(int argc, char** argv) {
             if (type == "notice") notices += (notices.empty() ? "" : ",") + jsonQuote(j.find("code")->string());
         }
         out << "{\"connected\":true,\"welcome\":true,\"device_id\":" << jsonQuote(w.find("device_id")->string()) << ",\"paired\":"
-            << (w.find("device_token") ? "true" : "false") << ",\"sent\":" << sent << ",\"types\":{";
+            << (w.find("device_token") ? "true" : "false") << ",\"sent\":" << sent << ",\"shots\":" << shots << ",\"types\":{";
         bool first = true;
         for (const auto& [k, v] : types) {
             out << (first ? "" : ",") << jsonQuote(k) << ':' << v;

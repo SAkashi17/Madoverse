@@ -23,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -864,6 +865,170 @@ void packCheck(const fs::path& dir) {
 
 } // namespace
 
+// The island changes (2026-10-26): a hidden figure waits for the others; what clears reveal and
+// conceal, and the hidden figure's pieces, scale as functions of the clear times only.
+void islandChanges() {
+    TrickGame game;
+    auto figure = [](const std::string& id, std::vector<std::string> pieces) {
+        TrickFigure f;
+        f.id = id;
+        f.pieces = std::move(pieces);
+        f.centre = {0, 0, -0.1};
+        f.viewDirection = {0, 0, 1};
+        f.distanceMin = 0.3, f.distanceMax = 0.5;
+        return f;
+    };
+    game.figures = {figure("a", {"a_1"}), figure("b", {"b_1"}), figure("h", {"h_1", "h_2"})};
+    game.figures[0].effectReveal = {"water"};
+    game.figures[1].effectReveal = {"flowers"};
+    game.figures[1].effectConceal = {"rubble"};
+    game.figures[2].after = {"a", "b"};
+    const std::map<std::string, double> radii{{"a", 0.05}, {"b", 0.05}, {"h", 0.05}};
+    {
+        const TrickJudge start(game, radii);
+        expect(start.inPlay("a") && start.inPlay("b"), "the open figures are in play from the start");
+        expect(!start.available("h") && !start.inPlay("h"), "the hidden figure waits");
+        expect(trickGameJson(start, {}).find("\"id\":\"h\",\"title\":\"\",\"found\":false,\"in_play\":false,\"hidden\":true") != std::string::npos,
+               "the game says the figure is hidden");
+        const TrickJudge half(game, radii, {"a"});
+        expect(!half.inPlay("h"), "one of two found: still hidden");
+        const TrickJudge both(game, radii, {"a", "b"});
+        expect(both.available("h") && both.inPlay("h"), "both found: the hidden figure comes out");
+        expect(!both.complete(), "not complete before the hidden figure");
+    }
+    const int64_t s = 1'000'000'000;
+    auto at = [&](const std::map<std::string, int64_t>& cleared, int64_t t) { return trickNodeScales(game, cleared, t); };
+    {
+        const auto none = at({}, 50 * s);
+        expect(none.at("water") == 0 && none.at("flowers") == 0, "revealed nodes are hidden before their clear");
+        expect(none.at("rubble") == 1, "a concealed node is there before its clear");
+        expect(none.at("h_1") == 0 && none.at("h_2") == 0, "the hidden figure's pieces are hidden");
+        expect(!none.count("a_1"), "an open figure's pieces are left alone");
+    }
+    {
+        const std::map<std::string, int64_t> cleared{{"a", 10 * s}};
+        expect(at(cleared, 10 * s).at("water") == 0, "the reveal starts at the clear");
+        const double middle = at(cleared, 10 * s + int64_t(0.5 * kTrickRevealS * 1e9)).at("water");
+        expect(middle > 0.3 && middle < 1.05, "half way it has grown");
+        double top = 0;
+        for (int k = 0; k <= 100; ++k) top = std::max(top, at(cleared, 10 * s + int64_t(k * 0.01 * kTrickRevealS * 1e9)).at("water"));
+        expect(top > 1.0 && top < 1.15, "a small overshoot (a pop)");
+        expect(at(cleared, 10 * s + int64_t(kTrickRevealS * 1e9) + 1).at("water") == 1, "grown after kTrickRevealS");
+        expect(at(cleared, 20 * s).at("h_1") == 0, "the hidden figure still waits for b");
+    }
+    {
+        const std::map<std::string, int64_t> cleared{{"a", 10 * s}, {"b", 12 * s}};
+        const double mid = at(cleared, 12 * s + int64_t(0.5 * kTrickConcealS * 1e9)).at("rubble");
+        expect(mid > 0 && mid < 1, "the concealed node shrinks");
+        expect(at(cleared, 12 * s + int64_t(kTrickConcealS * 1e9) + 1).at("rubble") == 0, "and is gone after kTrickConcealS");
+        expect(at(cleared, 12 * s).at("h_1") == 0 && at(cleared, 12 * s + int64_t(kTrickRevealS * 1e9) + 1).at("h_1") == 1,
+               "the hidden figure grows in from the last clear it waits for");
+        expect(at(cleared, 11 * s).at("h_2") == 0, "not at the first");
+    }
+    {
+        const std::map<std::string, int64_t> before{{"a", kTrickFoundBefore}, {"b", kTrickFoundBefore}};
+        const auto now = at(before, 3 * s);
+        expect(now.at("water") == 1 && now.at("flowers") == 1 && now.at("rubble") == 0 && now.at("h_1") == 1,
+               "figures found before this play: their changes are complete at once");
+    }
+    expect(at({{"a", 10 * s}}, 10 * s + 700'000'000) == at({{"a", 10 * s}}, 10 * s + 700'000'000), "a pure function of the clear times");
+}
+
+// The light arrow (clear: shoot; the user's "射抜く", 2026-10-26): holding does not clear, a shot while the
+// figure forms hits it and clears it when the arrow arrives, a shot off it misses; the arrow's light.
+void shooting(const Rig& rig) {
+    TrickGame game{1, "free", "soft", {rig.hand.figure}};
+    game.clear = "shoot";
+    const std::map<std::string, double> radii{{"grid", rig.radius}};
+    const int64_t flight = int64_t(std::llround(kTrickArrowS * 1e9));
+    {
+        TrickJudge judge(game, radii);
+        int64_t t = 2'000'000'000;
+        expect(play(judge, holdAt(rig, t, 90)).clears.empty(), "with clear shoot, 1.5 s in the sight does not clear");
+        const TrickView v = rig.at(t);
+        const TrickCycle c = judge.update(v);
+        expect(c.holding == "grid" && c.cleared.empty(), "the figure a shot would hit is reported as holding");
+        const TrickShotResult off = judge.shoot(rig.at(t, 12));
+        expect(off.judged && off.figureId.empty() && judge.cleared().empty(), "a shot 12 degrees off misses");
+        const TrickShotResult hit = judge.shoot(v);
+        expect(hit.judged && hit.figureId == "grid", "a shot while the figure forms hits it");
+        expect(hit.clear.figureId == "grid" && hit.clear.timeNs == v.timeNs + flight && hit.clear.motionTimeNs == v.motionTimeNs + flight,
+               "it clears when the arrow arrives (kTrickArrowS later, render and motion time)");
+        expect(judge.complete() && judge.holdingSince().empty(), "the figure is found at once");
+        expect(judge.shoot(v).figureId.empty(), "a found figure is not hit twice");
+        expect(trickGameJson(judge, {}).find("\"clear\":\"shoot\"") != std::string::npos, "the game says how it clears");
+    }
+    {
+        TrickJudge judge(game, radii);
+        TrickView v = rig.at(0);
+        v.tracking = false;
+        expect(judge.shoot(v).figureId.empty(), "without tracking a shot misses");
+        TrickJudge holding(TrickGame{1, "free", "soft", {rig.hand.figure}}, radii);
+        expect(!holding.shoot(rig.at(0)).judged && holding.cleared().empty(), "with clear hold a shot is not judged");
+    }
+    {
+        // A hidden figure (after) cannot be hit before the figures it waits for.
+        TrickGame two = game;
+        TrickFigure late = rig.hand.figure;
+        late.id = "late";
+        late.after = {"grid"};
+        two.figures.push_back(late);
+        TrickJudge judge(two, {{"grid", rig.radius}, {"late", rig.radius}});
+        expect(judge.shoot(rig.at(0)).figureId == "grid", "the open figure first");
+        expect(judge.shoot(rig.at(kFrameNs)).figureId == "late", "then the hidden one, now out");
+    }
+    // The arrow's light: from where it is first seen to where it stops, then a burst, then nothing.
+    {
+        const int64_t s0 = 10'000'000'000;
+        TrickShot s;
+        s.figureId = "grid";
+        s.motionTimeNs = s0;
+        s.eyeW = {0.1, 0.1, 0.5};
+        s.fromW = {0.0, -0.02, -0.01};
+        s.toW = {0.0, 0.0, -0.12};
+        s.stops = s.visible = true;
+        auto head = [&](int64_t t) { return trickArrowParticles(s, t).front().positionW; };
+        expect(trickArrowParticles(s, s0 - 1).empty(), "nothing before the shot");
+        expect(portal::length(head(s0) - s.fromW) < 1e-9, "the head starts where the arrow is first seen");
+        const Vec3 mid = head(s0 + flight / 2);
+        const double along = portal::dot(mid - s.fromW, s.toW - s.fromW) / portal::dot(s.toW - s.fromW, s.toW - s.fromW);
+        expect(along > 0.6 && along < 1, "fast at first: past half way at half the flight");
+        expect(portal::length(head(s0 + flight) - s.toW) < 1e-9, "at the target when it arrives");
+        const auto burst = trickArrowParticles(s, s0 + flight + 100'000'000);
+        expect(burst.size() > 10, "a hit bursts");
+        bool near = true, facing = true;
+        for (const auto& q : burst) {
+            near = near && portal::length(q.positionW - s.toW) < 0.035;
+            facing = facing && q.faceW && portal::length(*q.faceW - s.eyeW) < 1e-12;
+            expect(q.colour[0] >= 0.2f && q.colour[3] > 0 && q.colour[3] <= 1, "a light, not a bird");
+        }
+        expect(near && facing, "around where it stopped, facing the phone");
+        const int64_t over = s0 + flight + int64_t(kTrickBurstS * 1e9) + 1'000'000;
+        expect(trickArrowParticles(s, over).empty() && trickShotOver(s, over), "over after the burst");
+        expect(!trickShotOver(s, s0 + flight), "not over while it bursts");
+        TrickShot missed = s;
+        missed.figureId.clear();
+        missed.stops = false;
+        expect(trickArrowParticles(missed, s0 + flight + 1).empty(), "a miss into the air fades out without a burst");
+        TrickShot unseen = s;
+        unseen.visible = false;
+        expect(trickArrowParticles(unseen, s0 + flight / 2).empty(), "an arrow through no screen is not drawn");
+        const auto a = trickArrowParticles(s, s0 + 123'456'789), b = trickArrowParticles(s, s0 + 123'456'789);
+        bool same = a.size() == b.size();
+        for (size_t i = 0; same && i < a.size(); ++i) same = portal::length(a[i].positionW - b[i].positionW) == 0 && a[i].colour == b[i].colour;
+        expect(same, "a function of the shot and the time alone");
+    }
+    // The aim of a view goes through the centre of the shown image: at the figure's centre from its viewpoint.
+    {
+        Vec3 aim, up;
+        const TrickView v = rig.at(0);
+        trickViewAim(v, aim, up);
+        const Vec3 toCentre = portal::normalized(rig.hand.figure.centre - v.worldFromCamera.t);
+        expect(portal::dot(aim, toCentre) > std::cos(0.5 * kPi / 180), "the aim points at the figure from its viewpoint");
+        expect(std::abs(portal::dot(up, aim)) < 1e-9 && portal::dot(up, rig.hand.figure.up) > 0.9, "the screen's top is the figure's up");
+    }
+}
+
 int main() {
     const fs::path dir = fs::temp_directory_path() / ("madoverse-trick-judge-" + std::to_string(::getpid()));
     int status = 0;
@@ -879,6 +1044,8 @@ int main() {
         motionCues();
         soundCues();
         packCheck(dir / "packs");
+        islandChanges();
+        shooting(rig);
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         status = 1;
@@ -886,6 +1053,6 @@ int main() {
     std::error_code ignored;
     fs::remove_all(dir, ignored);
     if (status == 0)
-        std::cout << "madoverse trick judge: " << checks << " checks passed (T63 judge, replay, hint, order, progress; glow and sound cues; pack check)\n";
+        std::cout << "madoverse trick judge: " << checks << " checks passed (T63 judge, replay, hint, order, progress; glow and sound cues; pack check; island changes; the light arrow)\n";
     return status;
 }

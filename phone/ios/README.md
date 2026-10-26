@@ -9,7 +9,7 @@ idと画像上の角・カメラの内部・取得時刻だけを、同じ Wi-Fi
 | 場所 | 内容 |
 |---|---|
 | `MadoversePhoneKit/` | 送受信の部品（Swift のパッケージ、OSの部品だけ）：メッセージ、QRコード、TLSの指紋の固定、再接続、上限、キーチェーン。試験と模擬Window |
-| `MadoversePhone/` | アプリ本体（SwiftUI）：カメラ、照準、案内、クリアの演出、設定。`Detection/` が印の検出（OpenCV があるときだけ中身が入る） |
+| `MadoversePhone/` | アプリ本体（SwiftUI）：カメラ、照準、案内、クリアの演出、光の矢の「射る」（2026-10-26）、設定。`Detection/` が印の検出（OpenCV があるときだけ中身が入る） |
 | `MadoversePhone.xcodeproj` | Xcode のプロジェクト（フォルダの同期。ファイルを足すとそのまま入る） |
 | `Config/` | ビルドの設定（`MadoversePhone.xcconfig`）、`Info.plist`、署名の見本（`Local.xcconfig.example`） |
 | `DetectorTests/`・`scripts/test-detector-macos.sh` | 印の検出の合成の画像の試験（Mac の OpenCV で同じコードを組む） |
@@ -43,7 +43,7 @@ cd phone/ios/MadoversePhoneKit && swift test
 phone/ios/scripts/test-detector-macos.sh
 ```
 
-前者は送受信の試験（21件。模擬Windowは 127.0.0.1 だけに結び、証明書は試験ごとに作って消す）、後者は印の検出の試験
+前者は送受信の試験（24件。光の矢の `shoot`・`shot` を含む。模擬Windowは 127.0.0.1 だけに結び、証明書は試験ごとに作って消す）、後者は印の検出の試験
 （Homebrew の OpenCV と `madoverse-make-markers` の印。一時ディレクトリで行い、終われば消す）。どちらもカメラ・画面・LANを使わない。
 
 Window の実際の待受とつなぐ試験（21項目。`build/madoverse-window` を OpenSSL 入りでビルドしたチェックアウトを指す。Window は `lo0` だけに待ち受け、
@@ -53,7 +53,7 @@ Window の実際の待受とつなぐ試験（21項目。`build/madoverse-window
 phone/ios/InteropTests/run-window-interop.py --window-repo .
 ```
 
-島のゲームの `game`・`cleared` を本物の `PhoneLink` で受ける試験（10項目。`build/madoverse-make-island` も要る）：
+島のゲームの `game`・`cleared`・`shot` を本物の `PhoneLink` で受ける試験（24項目：保つ島と光の矢の島で1つずつ。`build/madoverse-make-island` も要る）：
 
 ```bash
 phone/ios/InteropTests/run-window-game.py --window-repo .
