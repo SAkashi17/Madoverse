@@ -123,6 +123,7 @@ const char* toString(PhoneEvent::Kind k) {
     case PhoneEvent::Kind::connected: return "connected";
     case PhoneEvent::Kind::disconnected: return "disconnected";
     case PhoneEvent::Kind::markers: return "markers";
+    case PhoneEvent::Kind::shoot: return "shoot";
     }
     return "?";
 }
@@ -187,6 +188,7 @@ void PhoneEye::apply(const PhoneEvent& e) {
         havePose_ = haveKalman_ = havePrevious_ = false;
         return;
     case PhoneEvent::Kind::markers: markers(e); return;
+    case PhoneEvent::Kind::shoot: return; // the game's (window_app.cpp)
     }
 }
 

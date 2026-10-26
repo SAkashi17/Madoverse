@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <iomanip>
 #include <map>
 #include <regex>
@@ -158,7 +159,9 @@ std::vector<Vec3> rangeSamples(const TrickFigure& f) {
 std::string trickJson(const TrickGame& game) {
     std::ostringstream o;
     o << std::setprecision(10) << "{\n  \"schema_version\": " << game.schemaVersion << ",\n  \"order\": " << jsonQuote(game.order)
-      << ",\n  \"hint\": " << jsonQuote(game.hint) << ",\n  \"figures\": [";
+      << ",\n  \"hint\": " << jsonQuote(game.hint);
+    if (game.clear != "hold") o << ",\n  \"clear\": " << jsonQuote(game.clear);
+    o << ",\n  \"figures\": [";
     for (size_t i = 0; i < game.figures.size(); ++i) {
         const TrickFigure& f = game.figures[i];
         o << (i ? "," : "") << "\n    {\n      \"id\": " << jsonQuote(f.id) << ",\n";
@@ -187,7 +190,7 @@ TrickGame parseTrickJson(const std::string& text) {
     } catch (const JsonError& e) {
         fail("", e.what());
     }
-    onlyKeys(root, "$", {"schema_version", "order", "hint", "figures"});
+    onlyKeys(root, "$", {"schema_version", "order", "hint", "clear", "figures"});
     TrickGame game;
     const Json& version = need(root, "$", "schema_version");
     if (!version.isNumber() || version.numberText() != "1") fail("$.schema_version", "must be 1");
@@ -198,6 +201,10 @@ TrickGame parseTrickJson(const std::string& text) {
     if (const Json* v = root.find("hint")) {
         if (!v->isString() || (v->string() != "none" && v->string() != "soft")) fail("$.hint", "must be none or soft");
         game.hint = v->string();
+    }
+    if (const Json* v = root.find("clear")) {
+        if (!v->isString() || (v->string() != "hold" && v->string() != "shoot")) fail("$.clear", "must be hold or shoot");
+        game.clear = v->string();
     }
     const Json& figures = need(root, "$", "figures");
     if (!figures.isArray() || figures.items().empty() || figures.items().size() > 16) fail("$.figures", "must be an array of 1 to 16 figures");
@@ -359,6 +366,32 @@ bool segmentHitsMesh(const Vec3& from, const Vec3& to, const MeshData& m, double
         if (t > endGap && t < length - endGap) return true;
     }
     return false;
+}
+
+double segmentMeshDistance(const Vec3& from, const Vec3& to, const MeshData& m) {
+    double best = std::numeric_limits<double>::infinity();
+    const Vec3 d = to - from;
+    const double length = portal::length(d);
+    if (length <= 0) return best;
+    const Vec3 dir = d / length;
+    for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+        const size_t i0 = m.indices[i], i1 = m.indices[i + 1], i2 = m.indices[i + 2];
+        const Vec3 a{m.positions[3 * i0], m.positions[3 * i0 + 1], m.positions[3 * i0 + 2]};
+        const Vec3 e1 = Vec3{m.positions[3 * i1], m.positions[3 * i1 + 1], m.positions[3 * i1 + 2]} - a;
+        const Vec3 e2 = Vec3{m.positions[3 * i2], m.positions[3 * i2 + 1], m.positions[3 * i2 + 2]} - a;
+        const Vec3 p = portal::cross(dir, e2);
+        const double det = portal::dot(e1, p);
+        if (std::abs(det) < 1e-14) continue;
+        const Vec3 s = from - a;
+        const double u = portal::dot(s, p) / det;
+        if (u < 0 || u > 1) continue;
+        const Vec3 q = portal::cross(s, e1);
+        const double v = portal::dot(dir, q) / det;
+        if (v < 0 || u + v > 1) continue;
+        const double t = portal::dot(e2, q) / det;
+        if (t >= 0 && t <= length) best = std::min(best, t);
+    }
+    return best;
 }
 
 Vec3 tiltedDirection(const Vec3& v, const Vec3& up, double angleDeg, double azimuthDeg) {

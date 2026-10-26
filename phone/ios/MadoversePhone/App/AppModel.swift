@@ -69,6 +69,9 @@ final class AppModel {
     private(set) var notice: Notice?
     private(set) var cleared: Cleared?
     private(set) var clearedCount = 0
+    /// Shots of the light arrow (the game's `clear: shoot`, 2026-10-26): every shot animates, the Window answers each.
+    private(set) var shotCount = 0
+    private(set) var lastShot: Shot?
     private(set) var camera: CameraStatus = .starting
     private(set) var diagnostics = Diagnostics()
     var scanning = false
@@ -179,6 +182,19 @@ final class AppModel {
 
     func reconnect() { link.start() }
 
+    // MARK: The light arrow
+
+    /// The Window's game is cleared by shooting (its `game` says `clear: shoot`) and the phone is connected.
+    var canShoot: Bool { linkState == .connected && !scanning && game?.clear == "shoot" }
+
+    /// Shoots through the sight. The Window judges the shot on the pose it draws for (a hit clears the figure).
+    func shoot() {
+        guard canShoot else { return }
+        link.shoot()
+        shotCount += 1
+        feedback.shoot()
+    }
+
     private func scanned(_ text: String) {
         guard scanning else { return }
         do {
@@ -230,6 +246,7 @@ final class AppModel {
             let step = Int(g.hold * 4)
             if step > lastHoldStep { feedback.holdStep() }
             lastHoldStep = step
+            if g.ready && game?.ready != true { feedback.ready() }
             game = g
             feedback.hint(g.hint)
         case .cleared(let c):
@@ -244,6 +261,9 @@ final class AppModel {
                 if n.code == "phone_lost" && notice?.code != "phone_lost" { feedback.warning() }
                 notice = n
             }
+        case .shot(let s):
+            lastShot = s
+            if !s.hit { feedback.miss() }
         case .pong:
             break
         }

@@ -164,13 +164,15 @@ struct Incoming {
 
 // The game's log (game.jsonl beside the render-eye log, SPEC 6.10, 17.3): the found figures when a game
 // starts, what the judge saw every cycle (the phone camera at the render eye, its intrinsics and screen
-// rotation, the tracking state, the cycle's motion time), clears and resets. A replay feeds the logged
-// views to a new judge, so it clears the same figures at the same times (17 significant digits).
+// rotation, the tracking state, the cycle's motion time), shots of the light arrow, clears and resets. A
+// replay feeds the logged views and shots to a new judge, so it clears the same figures at the same times
+// (17 significant digits).
 struct GameLogLine {
-    enum class Kind { start, view, clear, reset };
+    enum class Kind { start, view, clear, reset, shoot };
     Kind kind = Kind::view;
-    TrickView view;                                    // view; clear and reset: timeNs and motionTimeNs
-    std::string packId, figureId;                      // start; clear
+    TrickView view;                                    // view; clear, reset and shoot: timeNs and motionTimeNs
+    std::string packId, figureId;                      // start; clear and shoot (the figure hit, empty: a miss)
+    uint64_t seq = 0;                                  // shoot: the phone's shot number
     uint64_t version = 0;                              // start
     std::set<std::string> found;                       // start
 };
@@ -178,7 +180,7 @@ struct GameLogLine {
 std::string gameLogText(const GameLogLine& l) {
     std::ostringstream o;
     o.precision(17);
-    const char* kinds[] = {"start", "view", "clear", "reset"};
+    const char* kinds[] = {"start", "view", "clear", "reset", "shoot"};
     o << "{\"v\":1,\"type\":\"" << kinds[int(l.kind)] << "\",\"render_ns\":" << l.view.timeNs << ",\"motion_ns\":" << l.view.motionTimeNs;
     if (l.kind == GameLogLine::Kind::start) {
         o << ",\"pack_id\":" << jsonQuote(l.packId) << ",\"version\":" << l.version << ",\"found\":[";
@@ -189,6 +191,7 @@ std::string gameLogText(const GameLogLine& l) {
         }
         o << ']';
     } else if (l.kind == GameLogLine::Kind::clear) o << ",\"figure\":" << jsonQuote(l.figureId);
+    else if (l.kind == GameLogLine::Kind::shoot) o << ",\"seq\":" << l.seq << ",\"figure\":" << jsonQuote(l.figureId);
     else if (l.kind == GameLogLine::Kind::view) {
         const TrickView& v = l.view;
         o << ",\"tracking\":" << (v.tracking ? "true" : "false") << ",\"r\":[";
@@ -241,6 +244,11 @@ std::vector<GameLogLine> readGameLog(const std::string& path) {
                 l.kind = GameLogLine::Kind::clear;
                 l.figureId = j.find("figure")->string();
             } else if (type == "reset") l.kind = GameLogLine::Kind::reset;
+            else if (type == "shoot") {
+                l.kind = GameLogLine::Kind::shoot;
+                l.seq = uint64_t(integer(j.find("seq")));
+                l.figureId = j.find("figure")->string();
+            }
             else continue;
             out.push_back(std::move(l));
         } catch (const std::exception& e) {
@@ -429,6 +437,17 @@ struct WindowApp::Impl {
     int64_t lastGameSentNs = 0;
     uint64_t gameClears = 0;
     std::atomic<bool> gameResetRequested{false};
+    // The light arrow (clear: shoot, 2026-10-26): shots since the last cycle (the phone's, or the API's), the
+    // arrows still flying or bursting, and the last view judged (a replayed shot is judged on it).
+    struct PendingShot {
+        uint64_t seq = 0;
+        bool phone = false;                            // answered with "shot"
+    };
+    std::vector<PendingShot> pendingShots;
+    std::atomic<int> gameShotsRequested{0};             // POST /api/v1/experience/game {"action": "shoot"}
+    std::vector<TrickShot> gameShots;
+    TrickView lastGameView;
+    uint64_t gameShotCount = 0, gameHits = 0, gameShotsIgnored = 0;
     mutable std::mutex gameMutex;
     std::string gameStatus = "null";
     std::shared_ptr<PlaybackSession> playback;         // the active scene's clock, videos and audio
@@ -862,6 +881,10 @@ struct WindowApp::Impl {
             phoneLog = std::make_unique<PhoneLog>((std::filesystem::path(options.recordDir) / "phone.jsonl").string());
         if (phoneEye)
             for (const auto& e : events) {
+                if (e.kind == PhoneEvent::Kind::shoot) { // the game's light arrow, judged on this cycle's view
+                    pendingShots.push_back({e.seq, true});
+                    continue;
+                }
                 phoneEye->apply(e);
                 if (phoneLog) phoneLog->event(e, phoneEye->status());
             }
@@ -896,6 +919,9 @@ struct WindowApp::Impl {
         gameMotionCues.clear();
         gameSoundCues.clear();
         gameClearTimes.clear();
+        gameShots.clear();
+        pendingShots.clear();
+        gameShotCount = gameHits = gameShotsIgnored = 0;
         lastGameCycle = {};
         gameSound = in.sound;
         gamePack = in.game;
@@ -951,18 +977,19 @@ struct WindowApp::Impl {
     // hint light (SPEC 6.10, 7.3).
     void updateGame(const RenderEye& eye, ViewFamily& family) {
         if (gameResetRequested.exchange(false)) resetGame(eye.renderNs, family.motionTimeNs);
-        if (!judge) return;
-        std::vector<TrickView> views;
+        for (int n = gameShotsRequested.exchange(0); n > 0; --n) pendingShots.push_back({0, false});
+        if (!judge) {
+            pendingShots.clear();
+            return;
+        }
         if (options.mode == "replay") {
+            pendingShots.clear(); // a replay shoots what the recording shot
             while (gameReplayNext < gameReplay.size() && gameReplay[gameReplayNext].kind != GameLogLine::Kind::start &&
                    gameReplay[gameReplayNext].view.timeNs <= eye.renderNs) {
                 const GameLogLine& l = gameReplay[gameReplayNext++];
-                if (l.kind == GameLogLine::Kind::view) views.push_back(l.view);
-                else if (l.kind == GameLogLine::Kind::reset) {
-                    for (const auto& v : views) judgeView(v);
-                    views.clear();
-                    resetGame(l.view.timeNs, l.view.motionTimeNs);
-                }
+                if (l.kind == GameLogLine::Kind::view) judgeView(l.view);
+                else if (l.kind == GameLogLine::Kind::shoot) shootOn(lastGameView, l.seq, false);
+                else if (l.kind == GameLogLine::Kind::reset) resetGame(l.view.timeNs, l.view.motionTimeNs);
             }
         } else {
             TrickView v;
@@ -976,9 +1003,10 @@ struct WindowApp::Impl {
                 v.intrinsics = pv.intrinsics;
                 v.displayRotationDeg = pv.orientationDeg;
             }
-            views.push_back(v);
+            judgeView(v);
+            for (const auto& s : pendingShots) shootOn(v, s.seq, s.phone);
+            pendingShots.clear();
         }
-        for (const auto& v : views) judgeView(v);
         family.cues = gameMotionCues;
         // The island changes (the user, 2026-10-26): nodes revealed, concealed and hidden figures' pieces,
         // scaled about their centres on every surface alike.
@@ -992,11 +1020,56 @@ struct WindowApp::Impl {
                 family.nodeTransforms.emplace_back(node, m);
             }
         if (const TrickFigure* f = judge->figure(lastGameCycle.hintFigure)) family.glows = trickHintGlows(*f, lastGameCycle.hint);
+        // The light arrows: drawn while they fly and burst (a function of the motion time, every surface alike).
+        gameShots.erase(std::remove_if(gameShots.begin(), gameShots.end(), [&](const TrickShot& s) { return trickShotOver(s, family.motionTimeNs); }),
+                        gameShots.end());
+        if (gameShots.size() > 16) gameShots.erase(gameShots.begin(), gameShots.end() - 16);
+        for (const auto& s : gameShots) {
+            const std::vector<Particle> lights = trickArrowParticles(s, family.motionTimeNs);
+            family.particles.insert(family.particles.end(), lights.begin(), lights.end());
+        }
         publishGame();
         sendGame(eye.renderNs, false);
     }
 
+    // A shot of the light arrow (clear: shoot; the user's "射抜く", 2026-10-26), judged on a cycle's view:
+    // its arrow is drawn from that cycle on, a hit clears the figure when the arrow arrives, the record
+    // keeps the shot (a replay shoots it again on the same view) and the phone hears whether it hit. With
+    // clear hold a shot is only counted.
+    void shootOn(const TrickView& v, uint64_t seq, bool phone) {
+        const TrickShotResult r = judge->shoot(v);
+        if (!r.judged) {
+            ++gameShotsIgnored;
+            return;
+        }
+        ++gameShotCount;
+        if (gamePack) {
+            Vec3 aim, up;
+            trickViewAim(v, aim, up);
+            TrickShot s = planTrickShot(*gamePack, screens, v.worldFromCamera.t, aim, up, r.figureId,
+                                        trickNodeScales(judge->game(), gameClearTimes, v.motionTimeNs));
+            s.seq = seq;
+            s.timeNs = v.timeNs;
+            s.motionTimeNs = v.motionTimeNs;
+            gameShots.push_back(s);
+        }
+        GameLogLine line;
+        line.kind = GameLogLine::Kind::shoot;
+        line.view.timeNs = v.timeNs;
+        line.view.motionTimeNs = v.motionTimeNs;
+        line.seq = seq;
+        line.figureId = r.figureId;
+        writeGameLog(line);
+        if (!r.figureId.empty()) {
+            ++gameHits;
+            clearFigure(r.clear);
+        }
+        if (phone)
+            if (std::shared_ptr<PhoneGateway> g = connectedGateway()) g->sendJson(phoneShotJson(seq, r.figureId));
+    }
+
     void judgeView(const TrickView& v) {
+        lastGameView = v;
         lastGameCycle = judge->update(v);
         GameLogLine line;
         line.view = v;
@@ -1039,7 +1112,7 @@ struct WindowApp::Impl {
               << ",\"figures_total\":" << total << '}';
             g->sendJson(o.str());
         }
-        sendGame(k.timeNs, true);
+        sendGame(std::min(k.timeNs, lastGameView.timeNs), true); // a shot's clear is timed at the arrow's arrival, ahead of the cycle
     }
 
     // Play again (POST /api/v1/experience/game {"action": "reset"}): every figure hidden again, the
@@ -1048,6 +1121,7 @@ struct WindowApp::Impl {
         if (!judge) return;
         judge->reset();
         lastGameCycle = {};
+        gameShots.clear();
         gameMotionCues.clear();
         gameSoundCues.clear();
         gameClearTimes.clear();
@@ -1087,12 +1161,15 @@ struct WindowApp::Impl {
         const TrickCycle& c = lastGameCycle;
         const std::string figure = !c.holding.empty() ? c.holding : c.hintFigure;
         double hold = 0;
-        if (const TrickFigure* f = judge->figure(c.holding)) hold = f->holdS > 0 ? std::min(1.0, c.heldS / f->holdS) : 1.0;
+        const bool shoot = judge->game().clear == "shoot";
+        if (const TrickFigure* f = judge->figure(c.holding); f && !shoot) hold = f->holdS > 0 ? std::min(1.0, c.heldS / f->holdS) : 1.0;
         std::ostringstream o;
         o << std::setprecision(4) << "{\"v\":1,\"type\":\"game\",\"figures_total\":" << judge->game().figures.size()
           << ",\"figures_cleared\":" << judge->cleared().size();
         if (!figure.empty()) o << ",\"figure_id\":" << jsonQuote(figure);
-        o << ",\"hold\":" << hold << ",\"hint\":" << c.hint << '}';
+        // clear and ready (2026-10-26): with shoot the phone offers the light arrow, ready while the figure forms.
+        o << ",\"hold\":" << hold << ",\"hint\":" << c.hint << ",\"clear\":" << jsonQuote(judge->game().clear)
+          << ",\"ready\":" << (shoot && !c.holding.empty() ? "true" : "false") << '}';
         g->sendJson(o.str());
     }
 
@@ -1112,6 +1189,8 @@ struct WindowApp::Impl {
             text += ",\"cues\":{\"motion\":" + cues(gameMotionCues) + ",\"sound\":" + cues(gameSoundCues) + "}";
             text += ",\"state\":" + jsonQuote(judge->complete() ? "complete" : "playing") + ",\"pack_id\":" + jsonQuote(gamePackId) +
                     ",\"version\":" + std::to_string(gamePackVersion) + ",\"clears\":" + std::to_string(gameClears) +
+                    ",\"shots\":{\"count\":" + std::to_string(gameShotCount) + ",\"hits\":" + std::to_string(gameHits) +
+                    ",\"ignored\":" + std::to_string(gameShotsIgnored) + ",\"flying\":" + std::to_string(gameShots.size()) + "}" +
                     ",\"replay\":" + (options.mode == "replay" ? "true" : "false") + ",\"progress_file\":" +
                     jsonQuote(progress ? progress->path() : "") + ",\"error\":" + jsonQuote(gameError) + "}";
         } else if (experienceMode == "stereo")
@@ -2664,7 +2743,7 @@ struct WindowApp::Impl {
           << ",\"age_ms\":" << es.poseAgeMs << ",\"time_source\":" << jsonQuote(es.timeSource) << "},\"counts\":{\"messages\":" << es.messages
           << ",\"poses\":" << es.poses << ",\"failures\":" << es.failures << ",\"gated\":" << es.gated << ",\"out_of_order\":" << es.outOfOrder
           << ",\"too_old\":" << es.tooOld << ",\"dropped\":" << dropped << ",\"connections\":" << gs.connections << ",\"pings\":" << gs.pings
-          << "},\"rejected\":{";
+          << ",\"shots\":" << gs.shots << ",\"shots_ignored\":" << gs.shotsIgnored << "},\"rejected\":{";
         bool first = true;
         for (const auto& [reason, count] : gs.rejected) {
             o << (first ? "" : ",") << jsonQuote(reason) << ':' << count;
@@ -3204,19 +3283,25 @@ struct WindowApp::Impl {
     }
 
     // POST /api/v1/experience/game {"action": "reset"} (SPEC 6.10): play the stereo pack's game again from
-    // the start (the found figures of this pack's version are forgotten). 409 without a game or in a replay.
+    // the start (the found figures of this pack's version are forgotten). {"action": "shoot"} (2026-10-26):
+    // shoot the light arrow as the phone would, judged on the next cycle's view (without the phone tracked
+    // it misses). 409 without a game or in a replay.
     HttpResponse handleGame(const HttpRequest& r) {
         if (options.mode == "replay") return error(409, "the game follows the recording during a replay");
+        std::string action;
         try {
             const Json body = Json::parse(r.body);
             const Json* a = body.isObject() ? body.find("action") : nullptr;
-            if (!a || !a->isString() || body.members().size() != 1 || a->string() != "reset") return error(400, "{\"action\": \"reset\"} required");
+            if (!a || !a->isString() || body.members().size() != 1 || (a->string() != "reset" && a->string() != "shoot"))
+                return error(400, "{\"action\": \"reset\"} or {\"action\": \"shoot\"} required");
+            action = a->string();
         } catch (const std::exception& e) {
             return error(400, e.what());
         }
         if (gameJson().find("\"figures\"") == std::string::npos) return error(409, "the current scene has no trick-art game");
-        gameResetRequested.store(true);
-        return json(202, "{\"action\":\"reset\"}");
+        if (action == "shoot") gameShotsRequested.fetch_add(1);
+        else gameResetRequested.store(true);
+        return json(202, "{\"action\":" + jsonQuote(action) + "}");
     }
 
     // GET /api/v1/scenes/thumbnail?pack_id=ID&version=N: a small JPEG of a library pack (the app's

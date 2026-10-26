@@ -185,7 +185,7 @@ TrickCycle TrickJudge::update(const TrickView& view) {
         auto [held, fresh] = since_.emplace(f.id, view.timeNs);
         if (!fresh && view.timeNs < held->second) held->second = view.timeNs; // time went back (a seek in a replay): start again
         const int64_t elapsed = view.timeNs - held->second;
-        if (elapsed >= holdNs(f)) out.cleared.push_back({f.id, view.timeNs, view.motionTimeNs});
+        if (game_.clear == "hold" && elapsed >= holdNs(f)) out.cleared.push_back({f.id, view.timeNs, view.motionTimeNs});
         else if (out.holding.empty()) {
             out.holding = f.id;
             out.heldS = double(elapsed) * 1e-9;
@@ -205,6 +205,94 @@ TrickCycle TrickJudge::update(const TrickView& view) {
                 out.hintFigure = f.id;
             }
         }
+    return out;
+}
+
+TrickShotResult TrickJudge::shoot(const TrickView& view) {
+    TrickShotResult out;
+    if (game_.clear != "shoot") return out;
+    out.judged = true;
+    double best = std::numeric_limits<double>::infinity();
+    for (const auto& f : game_.figures) {
+        if (!inPlay(f.id)) continue;
+        const TrickConditions c = evaluateTrickConditions(f, boundingRadius(f.id), view);
+        if (c.all() && c.aimRatio < best) {
+            best = c.aimRatio;
+            out.figureId = f.id;
+        }
+    }
+    if (out.figureId.empty()) return out;
+    const auto flight = int64_t(std::llround(kTrickArrowS * 1e9));
+    out.clear = {out.figureId, view.timeNs + flight, view.motionTimeNs + flight};
+    cleared_.insert(out.figureId);
+    since_.erase(out.figureId);
+    return out;
+}
+
+namespace {
+// The arrow's progress along its path: fast at first, slowing into the target.
+double arrowCurve(double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    return 1 - (1 - t) * (1 - t) * (1 - t);
+}
+Particle arrowLight(const TrickShot& s, const Vec3& p, double sizeM, double r, double g, double b, double alpha) {
+    Particle q;
+    q.positionW = p;
+    q.size = float(sizeM);
+    q.colour = {float(r), float(g), float(b), float(std::clamp(alpha, 0.0, 1.0))};
+    q.faceW = s.eyeW;
+    return q;
+}
+} // namespace
+
+void trickViewAim(const TrickView& view, Vec3& aimW, Vec3& upW) {
+    const cv::Rect2d shown = shownPart(view);
+    const CameraIntrinsics& k = view.intrinsics;
+    const double* r = view.worldFromCamera.r.data();
+    auto toWorld = [&](const Vec3& c) { return Vec3{r[0] * c.x + r[1] * c.y + r[2] * c.z, r[3] * c.x + r[4] * c.y + r[5] * c.z, r[6] * c.x + r[7] * c.y + r[8] * c.z}; };
+    const double u = shown.x + shown.width / 2, v = shown.y + shown.height / 2;
+    aimW = portal::normalized(toWorld({k.fx > 0 ? (u - k.cx) / k.fx : 0, k.fy > 0 ? (v - k.cy) / k.fy : 0, 1}));
+    const cv::Point2d up = screenUp(view.displayRotationDeg);
+    upW = portal::normalized(toWorld({up.x, up.y, 0}));
+}
+
+bool trickShotOver(const TrickShot& s, int64_t motionTimeNs) {
+    return double(motionTimeNs - s.motionTimeNs) * 1e-9 > kTrickArrowS + kTrickBurstS;
+}
+
+std::vector<Particle> trickArrowParticles(const TrickShot& s, int64_t motionTimeNs) {
+    std::vector<Particle> out;
+    const double t = double(motionTimeNs - s.motionTimeNs) * 1e-9;
+    if (!s.visible || t < 0 || trickShotOver(s, motionTimeNs)) return out;
+    const Vec3 path = s.toW - s.fromW;
+    // The streak: the head and a tail of lights behind it, each a little later on the same curve.
+    if (t <= kTrickArrowS) {
+        const double fade = s.stops ? 1.0 : 1.0 - 0.7 * arrowCurve(t / kTrickArrowS); // a miss into the air fades as it goes
+        for (int k = 0; k < 12; ++k) {
+            const double u = arrowCurve((t - 0.012 * k) / kTrickArrowS);
+            if (t - 0.012 * k < 0) break;
+            const double w = 1.0 - k / 12.0;
+            out.push_back(arrowLight(s, s.fromW + path * u, 0.002 + 0.005 * w, 1.0, 0.96, 0.78, 0.95 * w * fade));
+        }
+        out.push_back(arrowLight(s, s.fromW + path * arrowCurve(t / kTrickArrowS), 0.016, 1.0, 0.85, 0.45, 0.30 * fade)); // the head's halo
+        return out;
+    }
+    if (!s.stops) return out;
+    // The burst: a flash and a ring of sparks spreading in the plane across the arrow (bigger on a hit).
+    const double b = (t - kTrickArrowS) / kTrickBurstS, fade = 1 - b;
+    const double radius = (s.figureId.empty() ? 0.012 : 0.03) * (1 - (1 - b) * (1 - b));
+    out.push_back(arrowLight(s, s.toW, (s.figureId.empty() ? 0.012 : 0.03) * (0.6 + 0.4 * fade), 1.0, 0.92, 0.65, 0.8 * fade * fade));
+    Vec3 along = portal::normalized(path);
+    Vec3 side = portal::cross(along, Vec3{0, 1, 0});
+    if (portal::length(side) < 1e-6) side = portal::cross(along, Vec3{1, 0, 0});
+    side = portal::normalized(side);
+    const Vec3 up = portal::cross(side, along);
+    const int sparks = s.figureId.empty() ? 6 : 14;
+    for (int k = 0; k < sparks; ++k) {
+        const double a = 2 * kPi * (k + 0.5) / sparks;
+        const Vec3 p = s.toW + side * (radius * std::cos(a)) + up * (radius * std::sin(a));
+        out.push_back(arrowLight(s, p, 0.004, 1.0, 0.88, 0.5, 0.9 * fade));
+    }
     return out;
 }
 
@@ -233,7 +321,8 @@ std::vector<NodeGlow> trickHintGlows(const TrickFigure& f, double strength) {
 std::string trickGameJson(const TrickJudge& judge, const TrickCycle& cycle) {
     const TrickGame& game = judge.game();
     std::ostringstream o;
-    o << "{\"order\":" << jsonQuote(game.order) << ",\"hint_mode\":" << jsonQuote(game.hint) << ",\"found\":" << judge.cleared().size()
+    o << "{\"order\":" << jsonQuote(game.order) << ",\"hint_mode\":" << jsonQuote(game.hint) << ",\"clear\":" << jsonQuote(game.clear)
+      << ",\"found\":" << judge.cleared().size()
       << ",\"total\":" << game.figures.size() << ",\"complete\":" << (judge.complete() ? "true" : "false") << ",\"figures\":[";
     for (size_t i = 0; i < game.figures.size(); ++i) {
         const TrickFigure& f = game.figures[i];

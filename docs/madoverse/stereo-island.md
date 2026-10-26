@@ -33,7 +33,7 @@ M13のマージ後に片付けた（7節）：`trick.json` の形式と検査は
 make build/madoverse-make-island
 ./build/madoverse-make-island --screens config/sample/madoverse/screens-stereo.json --output build/stereo-island/pack \
     --report build/stereo-island/report.json [--seed 1] [--stage sky] [--figures drop,star,key] [--tolerance-deg 4] \
-    [--hidden heart|none] [--sounds 音の文庫]
+    [--hidden heart|none] [--sounds 音の文庫] [--clear shoot|hold]
 ```
 
 - 出力（`--output`、または `--library DIR` で `DIR/stereo_island/1`）：manifest **v4**（`experience: {"mode":"stereo","game_file":"trick.json"}`、
@@ -160,6 +160,19 @@ make build/madoverse-make-island
 - 音は合成の音の文庫（`madoverse-make-sounds`、CC0）から写す。`--sounds 文庫` で既にある文庫を使い（`library.json` で足した録音なら、来歴に
   `recorded` と出所）、なければ一時的に合成して消す。ネットから取らない。
 - 音の再生は窓モードと同じWindowの音の経路（M10）。立体視モードで実際にどの機器から鳴るかは確かめていない（not_run）。
+
+### 2.7 射抜く（光の矢、2026-10-26）
+
+利用者「1（島が変わる）から始めて、次に2（射抜く）を足してほしい」。図形を照準に保つ代わりに、図形ができている間にスマートフォンの
+「射る」で光の矢を放ち、図形の中心を射抜くとクリアになる（SPEC 6.10節の `clear: shoot`、13.6節の `shoot`・`shot`。判定と矢は
+[trick-game.md](trick-game.md) 10章、スマホのアプリは [phone-app.md](phone-app.md) 7章）。
+
+- 生成ツールは既定で `trick.json` に `"clear": "shoot"` を書く。`--clear hold` で前のとおり保つとクリア（光の矢の前のスマホのアプリで遊ぶとき）。
+- 矢は3画面に描く：照準が入る画面のすぐ奥、スマートフォンの画像で照準の少し下から、金色の光の筋が図形へ0.3秒で飛び、図形の手前で弾ける。
+  当たるとクリア（部品の光・鐘・島の変化）。外れると、当たった物の上で小さく弾けるか、奥で消える。
+- 確認の画：`madoverse-window --render-preview … --eye 視点 --time-ns T+100000000 --shot 図形の中心@T`（合成、見た目は not_run）。
+- **光の矢のパックで遊ぶには、スマホのアプリを入れ直す**（`phone/ios/README.md` の手順で Xcode から iPhone へ）。古いアプリは「射る」を出さないので、
+  `clear: shoot` の島ではクリアできない。`local/stereo2/library` に入れた4つのステージは前の版（保つとクリア）のまま。
 
 ## 3. `trick.json` の形式と検査（SPEC 6.10節）
 

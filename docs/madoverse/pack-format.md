@@ -332,7 +332,7 @@ JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、�
 座標は素材座標S（m）、向きは単位ベクトル。未知のキーは拒否する。
 
 ```json
-{"schema_version": 1, "order": "free", "hint": "soft",
+{"schema_version": 1, "order": "free", "hint": "soft", "clear": "shoot",
  "figures": [
   {"id": "drop", "title": "雫", "pieces": ["drop_01", "drop_02", "drop_03"],
    "center_m": [0.02, 0.06, -0.14], "view_direction": [-0.55, 0.30, 0.78], "distance_m": [0.35, 0.45], "tolerance_deg": 4,
@@ -345,6 +345,7 @@ JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、�
 | キー | 内容 |
 |---|---|
 | `order` | `free`（どれからでも、既定）か `sequential`（並んだ順） |
+| `clear` | `hold`（既定。条件を `hold_s` 保つとクリア）か `shoot`（2026-10-26、光の矢：条件を満たしている間にスマートフォンで射るとクリア。保つだけではクリアにならない）。`hold` は書かない |
 | `hint` | `soft`（既定。向きの差が許容の4倍以内に入ると、近いほど部品がわずかに光り、スマートフォンの音が高くなる。動く向きは示さない）か `none` |
 | `figures[]` | 1〜16件。`id`（識別子、重複不可）、`title`（利用者に見せる名前、200文字まで） |
 | `pieces` | 図形を作る、manifestのメッシュのノードのid（1〜64件、重複不可） |

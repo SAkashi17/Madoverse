@@ -76,13 +76,14 @@ CaptureTime windowCaptureTime(const PhoneClock& clock, int64_t capturePhoneNs, i
 
 // ---- What reaches the eye, in order.
 struct PhoneEvent {
-    enum class Kind { connected, disconnected, markers };
+    enum class Kind { connected, disconnected, markers, shoot }; // shoot: the light arrow (the game's, not the eye's)
     Kind kind = Kind::markers;
     int64_t ns = 0;                 // when it happened (markers: the arrival), Window clock
     std::string device;             // connected: the device id
     PhoneMarkersFrame frame;        // markers
     int64_t captureNs = 0;          // markers: the capture time in the Window's clock
     std::string timeSource;         // markers: clock | arrival
+    uint64_t seq = 0;               // shoot: the phone's shot number (captureNs: when it was shot, Window clock)
 };
 const char* toString(PhoneEvent::Kind);
 // Messages delivered together are applied in the order of their capture times (SPEC 10.7: the

@@ -7,9 +7,11 @@
 #include "madoverse/trick_judge.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -53,6 +55,66 @@ TrickGame trickGameToWorld(const TrickGame& game, const PackManifest& pack) {
         f.distanceMax *= pack.scale;
     }
     return w;
+}
+
+TrickShot planTrickShot(const TrickPack& pack, const Screens& screens, const Vec3& eyeW, const Vec3& aimW, const Vec3& upW,
+                        const std::string& figureId, const std::map<std::string, double>& nodeScales) {
+    TrickShot s;
+    s.figureId = figureId;
+    s.eyeW = eyeW;
+    const Vec3 aim = portal::normalized(aimW);
+    // The screen the aim enters from its front, nearest first.
+    double enter = std::numeric_limits<double>::infinity();
+    Vec3 normal{}, corner{};
+    for (const auto& id : screens.requiredSurfaceIds) {
+        const Surface* f = findSurface(screens, id);
+        if (!f) continue;
+        const Vec3 r = f->b - f->a, u = f->c - f->a, n = portal::normalized(portal::cross(r, u));
+        const double facing = portal::dot(aim, n);
+        if (facing >= -1e-9) continue;
+        const double t = portal::dot(f->a - eyeW, n) / facing;
+        if (!(t > 0) || t >= enter) continue;
+        const Vec3 p = eyeW + aim * t - f->a;
+        const double x = portal::dot(p, r) / portal::dot(r, r), y = portal::dot(p, u) / portal::dot(u, u);
+        if (x < 0 || x > 1 || y < 0 || y > 1) continue;
+        enter = t;
+        normal = n;
+        corner = f->a;
+    }
+    if (!std::isfinite(enter)) return s;
+    s.visible = true;
+    Vec3 down = upW - aim * portal::dot(upW, aim);
+    down = portal::length(down) > 1e-9 ? portal::normalized(down) * -1.0 : Vec3{0, 0, 0};
+    Vec3 start = portal::normalized(aim + down * 0.18);
+    if (portal::dot(start, normal) >= -1e-9) start = aim;
+    s.fromW = eyeW + start * (portal::dot(corner - eyeW, normal) / portal::dot(start, normal)) - normal * 0.01;
+    // Where it ends: the first mesh it meets (nodes shrunk away by the island changes are not there).
+    auto firstHit = [&](const Vec3& from, const Vec3& to) {
+        double best = std::numeric_limits<double>::infinity();
+        for (const auto& [id, mesh] : pack.meshes) {
+            const auto scale = nodeScales.find(id);
+            if (scale != nodeScales.end() && scale->second < 0.5) continue;
+            best = std::min(best, segmentMeshDistance(from, to, mesh));
+        }
+        return best;
+    };
+    const TrickFigure* hit = nullptr;
+    for (const auto& f : pack.game.figures)
+        if (f.id == figureId) hit = &f;
+    if (hit) {
+        const Vec3 dir = portal::normalized(hit->centre - eyeW);
+        const double facing = portal::dot(dir, normal);
+        const Vec3 from = facing < -1e-9 ? eyeW + dir * (portal::dot(corner - eyeW, normal) / facing) : eyeW;
+        const double t = firstHit(from, hit->centre);
+        s.toW = std::isfinite(t) ? from + dir * std::max(0.0, t - 0.004) : hit->centre;
+        s.stops = true;
+        return s;
+    }
+    const Vec3 from = eyeW + aim * enter, far = eyeW + aim * (enter + 0.8);
+    const double t = firstHit(from, far);
+    s.stops = std::isfinite(t);
+    s.toW = s.stops ? from + aim * std::max(0.0, t - 0.004) : far;
+    return s;
 }
 
 TrickPack loadTrickPack(const PackManifest& p) {

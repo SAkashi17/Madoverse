@@ -27,6 +27,9 @@ struct OfflineOptions {
     // Trick-art figures taken as cleared at these motion times (--cleared FIGURE[@TIME_NS]; no time: found
     // before): the island changes they reveal and conceal and the hidden figures they open (SPEC 6.10).
     std::map<std::string, int64_t> cleared;
+    // Shots of the light arrow (--shot X,Y,Z@TIME_NS, 2026-10-26): from each picture's eye at this point (W),
+    // shot at this motion time; a hit when the point is a figure's centre (within 1 cm), else a miss.
+    std::vector<std::pair<Vec3, int64_t>> shots;
 };
 
 // Writes <output>/<point>/<surface>.png (top row first, sRGB as published before JPEG) and

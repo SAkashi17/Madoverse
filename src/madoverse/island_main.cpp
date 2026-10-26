@@ -1396,6 +1396,7 @@ struct Options {
     std::string screensPath, output, library, report, id, title; // id, title: the stage's when not given
     std::string stage = "sky";
     std::string hidden;  // the hidden figure: the stage's when empty, none for no hidden figure
+    std::string clear = "shoot"; // how a figure is found: shoot the light arrow (2026-10-26) or hold it in the sight
     std::string sounds;  // a sound library (madoverse-make-sounds DIR); empty: synthesized for this pack
     uint64_t seed = 1;
     std::vector<std::string> figures; // the stage's when not given
@@ -1852,6 +1853,7 @@ int run(Options o) {
 
     // All the figures again, together (SPEC 6.10 (a)-(e)).
     madoverse::TrickGame game;
+    game.clear = o.clear;
     for (const auto& f : figures) game.figures.push_back(f.trick);
     // What each clear does (2026-10-26, "島が変わる"): its rocks glow and a chime rings; the first figure
     // fills the pond and starts the fall, the second makes flowers bloom (and lights the lanterns), the
@@ -2079,7 +2081,9 @@ int run(Options o) {
 const char* kUsage =
     "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
     "                             [--stage sky|sunset|snow|desert|night] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
-    "                             [--hidden FIGURE|none] [--sounds LIBRARY]\n"
+    "                             [--hidden FIGURE|none] [--sounds LIBRARY] [--clear shoot|hold]\n"
+    "  --clear: shoot (default, 2026-10-26): a figure is found by shooting the light arrow from the phone while it\n"
+    "           forms in the sight; hold: by keeping it there for hold_s (phone apps before the light arrow)\n"
     "  --hidden: the figure that comes out once every other one is found (the stage's: sky heart, sunset sun,\n"
     "            snow star, desert key, night crescent; none when --figures has it)\n"
     "  --sounds: the sound library to copy the stage's sounds from (synthesized by madoverse-make-sounds when absent)\n"
@@ -2109,6 +2113,10 @@ int main(int argc, char** argv) {
             else if (key == "--stage") o.stage = value;
             else if (key == "--hidden") o.hidden = value;
             else if (key == "--sounds") o.sounds = value;
+            else if (key == "--clear") {
+                if (value != "shoot" && value != "hold") throw std::runtime_error("--clear takes shoot or hold");
+                o.clear = value;
+            }
             else if (key == "--seed") {
                 size_t used = 0;
                 o.seed = std::stoull(value, &used);

@@ -204,6 +204,17 @@ void trickJsonRoundTrip() {
     expectThrows(pair(R"(,"effect":{"reveal":["w"]})", R"(,"effect":{"reveal":["w"]})"), "a node revealed by two figures");
     expectThrows(pair(R"(,"effect":{"reveal":["w"],"conceal":["w"]})", ""), "a node revealed and concealed");
     expectThrows(pair(R"(,"effect":{"show":["w"]})", ""), "an unknown key in the effect (show)");
+    // How a figure clears (2026-10-26, the light arrow): hold by default and not written, shoot round trips.
+    {
+        TrickGame g;
+        g.figures = {hand.figure};
+        expect(trickJson(g).find("\"clear\"") == std::string::npos && parseTrickJson(trickJson(g)).clear == "hold", "clear hold is the default");
+        g.clear = "shoot";
+        expect(parseTrickJson(trickJson(g)).clear == "shoot", "clear shoot round trips");
+        std::string bad = trickJson(g);
+        bad.replace(bad.find("\"shoot\""), 7, "\"aim\"");
+        expectThrows(bad, "clear is hold or shoot");
+    }
 }
 
 void helpers() {

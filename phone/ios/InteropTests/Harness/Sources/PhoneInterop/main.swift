@@ -33,6 +33,9 @@ final class Log: @unchecked Sendable {
     var heldFigures: Set<String> = []
     var lastGame: [String: Any] = [:]
     var cleared: [[String: Any]] = []
+    var clears: Set<String> = []                // the "clear" of every game (hold, shoot)
+    var readyFigures: Set<String> = []          // figures a game said were ready to be shot
+    var shots: [[String: Any]] = []             // the Window's answers to shoot
     var lastState = "unpaired"
     var mark = 0 // waits look at the states after this index
 }
@@ -77,6 +80,8 @@ let link = PhoneLink(store: MemoryPairingStore(), app: AppInfo(appVersion: "inte
             log.maxHint = max(log.maxHint, g.hint)
             log.maxHold = max(log.maxHold, g.hold)
             if g.hold > 0, let id = g.figureID { log.heldFigures.insert(id) }
+            log.clears.insert(g.clear)
+            if g.ready, let id = g.figureID { log.readyFigures.insert(id) }
             log.lastGame = ["figures_total": g.figuresTotal, "figures_cleared": g.figuresCleared, "figure_id": g.figureID ?? "",
                             "hold": g.hold, "hint": g.hint]
         case .cleared(let c):
@@ -84,6 +89,10 @@ let link = PhoneLink(store: MemoryPairingStore(), app: AppInfo(appVersion: "inte
                                         "figures_total": c.figuresTotal ?? -1]
             log.cleared.append(entry)
             out(["event": "cleared"].merging(entry) { a, _ in a })
+        case .shot(let shot):
+            let entry: [String: Any] = ["seq": shot.seq, "hit": shot.hit, "figure_id": shot.figureID ?? ""]
+            log.shots.append(entry)
+            out(["event": "shot"].merging(entry) { a, _ in a })
         default: break
         }
     case .paired: log.paired += 1; out(["event": "paired"])
@@ -93,9 +102,12 @@ let link = PhoneLink(store: MemoryPairingStore(), app: AppInfo(appVersion: "inte
 }
 link.setCamera(width: width, height: height)
 
-@MainActor func sendFrames(seconds: Double, empty: Bool) -> Int {
+/// The next frame of the current file for "send-on", which goes on along the path where the last one stopped.
+var nextFrame = 0
+
+@MainActor func sendFrames(seconds: Double, empty: Bool, from first: Int = 0) -> Int {
     let start = Date()
-    var i = 0
+    var i = first
     while Date().timeIntervalSince(start) < seconds {
         let markers = empty ? [] : frames[i % frames.count]
         link.send(MarkerFrame(captureTimeNs: HostClock.nowNs(), image: ImageGeometry(width: width, height: height, orientationDegrees: 90),
@@ -103,7 +115,8 @@ link.setCamera(width: width, height: height)
         i += 1
         Thread.sleep(forTimeInterval: 1.0 / 60)
     }
-    return i
+    nextFrame = i
+    return i - first
 }
 
 func waitState(_ prefix: String, _ timeout: Double) -> Bool {
@@ -138,11 +151,14 @@ while let line = readLine() {
     case "start": link.start(); out(["done": "start"])
     case "frames":
         (width, height, intrinsics, frames) = loadFrames(parts[1])
+        nextFrame = 0
         out(["done": "frames", "frames": frames.count])
     case "wait":
         let a = parts[1].split(separator: " ").map(String.init)
         out(["done": "wait", "state": a[0], "ok": waitState(a[0], Double(a[1])!)])
     case "send": out(["done": "send", "frames": sendFrames(seconds: Double(parts[1])!, empty: false)])
+    case "send-on": out(["done": "send-on", "frames": sendFrames(seconds: Double(parts[1])!, empty: false, from: nextFrame)])
+    case "shoot": link.shoot(); out(["done": "shoot"])
     case "empty": out(["done": "empty", "frames": sendFrames(seconds: Double(parts[1])!, empty: true)])
     case "quiet":
         Thread.sleep(forTimeInterval: Double(parts[1])!)
@@ -152,7 +168,8 @@ while let line = readLine() {
         out(["done": "summary", "states": log.states, "types": log.types, "last_pose": log.lastPose, "notices": log.notices, "paired": log.paired,
              "forgotten": log.forgotten, "connected": log.connected, "rtt_ms": log.rttMs, "welcome_had_token": log.welcomeHadToken,
              "last_state": log.lastState, "games": log.games, "max_hint": log.maxHint, "max_hold": log.maxHold,
-             "held_figures": Array(log.heldFigures).sorted(), "last_game": log.lastGame, "cleared": log.cleared])
+             "held_figures": Array(log.heldFigures).sorted(), "last_game": log.lastGame, "cleared": log.cleared,
+             "clears": Array(log.clears).sorted(), "ready_figures": Array(log.readyFigures).sorted(), "shots": log.shots])
         log.lock.unlock()
     case "stop":
         link.stop()

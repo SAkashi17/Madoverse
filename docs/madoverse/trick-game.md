@@ -171,3 +171,29 @@ SPEC 6.10節の「島の変化」。形式は [pack-format.md](pack-format.md) 1
   知らない図形・輪を含むこと、2つの図形が同じノードを出し入れすること、隠し図形の部品をほかの図形と分けることを拒否する。
 - 試験：`build/madoverse-trick-test`（往復と拒否）、`build/madoverse-trick-judge-test` の `islandChanges`、`tests/madoverse_island_check.py` の
   `test_the_island_changes_with_the_clears`（生成したパックで、描画が変わること）。すべて合成で、実機の合格ではない（SPEC 0.5節）。
+
+## 10. 光の矢（2026-10-26、利用者「2（射抜く）を足してほしい」）
+
+SPEC 6.10節の `clear: shoot` と13.6節の `shoot`・`shot`。島の側は [stereo-island.md](stereo-island.md) 2.7節、スマホのアプリは
+[phone-app.md](phone-app.md) 7章。
+
+- 判定：`TrickJudge::update` は `clear: shoot` では保ってもクリアにせず、条件を満たす図形を `holding`（射れば当たる図形）として返す。
+  `TrickJudge::shoot(view)` は、遊べる図形（`available` を含む）のうち条件 (1)〜(5) をすべて満たすものを、照準にいちばん近いものから1つ当てる。
+  当たった図形はすぐ見つけたことにし（二度は当たらない）、クリアの時刻は巡回の時刻と動きの時刻に `kTrickArrowS`（0.3秒）を足したもの。
+  `clear: hold` では射撃を判定しない（`judged` が偽、Windowは数えるだけ）。
+- 矢：`trickViewAim(view)` が照準（見せている部分の中心）を通る向きと画面の上をWで返し、`planTrickShot` が道を決める（照準が表から入る必須面の
+  1 cm奥で、照準より約10°下から。当たりは目から図形の中心への線で最初に当たるメッシュの4 mm手前、外れは照準の先0.8 mまでの最初のメッシュか、
+  そこで消える。島の変化で大きさが半分未満のノードは無視）。`trickArrowParticles(shot, 動きの時刻)` は、飛ぶ間（初め速く、終わりはゆっくり）の
+  12個の光と頭の淡い光、止まった所での閃光と火花の輪（当たりは半径3 cm・14個、外れは1.2 cm・6個、`kTrickBurstS` 0.5秒）。粒子はスマートフォンの
+  位置へ向く（`Particle::faceW`）。時刻の関数なので全面・再生で同じ。
+- Window：スマホの `shoot` は `phoneFrame` で眼の出来事から外し、その巡回の判定の姿勢（`updateGame` の live の view、再生では直前の view）で
+  `shootOn`。`game.jsonl` の `shoot` 行（`seq`・`figure`・`render_ns`・`motion_ns`）、当たりは `clearFigure`（効果・進み具合・知らせ・`cleared`）、
+  スマホへ `shot`。飛んでいる矢は16本まで覚え、終わったものから捨てる。`POST /api/v1/experience/game {"action":"shoot"}` も同じ経路（スマホへの
+  `shot` はない）。`game` メッセージの `clear`・`ready`（`shoot` で `holding` があるとき）、`shoot` では `hold` は0。
+- 状態：`experience.game.clear`、`experience.game.shots`（`count`・`hits`・`ignored`・`flying`）、`experience.phone.counts.shots`・`shots_ignored`。
+- 試験（すべて合成・模擬で、実機の合格ではない、SPEC 0.5節）：`build/madoverse-trick-judge-test` の `shooting`（保ってもクリアしない、12°外れ、
+  当たりと到着の時刻、二度当たらない、追跡なし、`clear: hold`、隠し図形の順、矢の光の始まり・途中・到着・弾け・終わり・向き・決定性、照準の向き）、
+  `build/madoverse-trick-test`（`clear` の往復と拒否）、`build/madoverse-phone-test`（`shoot` の形・往復・拒否、`shot` の形、1秒に5件を超える分の無視）、
+  `tests/madoverse_game_check.py` の `test_a_figure_shot_through_the_phone_and_replayed`（模擬スマホが15°外れで1回・視点で1回射る：外れと当たりの
+  `shot`、`cleared` 1回、クリアは射撃の0.3秒後、`ready`、API の射撃、記録の再生で同じ射撃とクリア）、`phone/ios/InteropTests/run-window-game.py`
+  （本物の `PhoneLink`、24/24）。

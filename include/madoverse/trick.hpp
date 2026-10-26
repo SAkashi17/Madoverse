@@ -45,6 +45,9 @@ struct TrickGame {
     std::string order = "free"; // free | sequential
     std::string hint = "soft";  // none | soft
     std::vector<TrickFigure> figures;
+    // hold: a figure clears once its conditions have held for hold_s; shoot: once the light arrow is shot
+    // while they hold (the phone's shoot message, the user's "射抜く", 2026-10-26). Written only when shoot.
+    std::string clear = "hold";
 };
 
 // trick.json (schemas/trick.schema.json). The parser is strict (unknown keys, wrong types and
@@ -69,6 +72,8 @@ cv::Mat silhouetteMask(const std::vector<const MeshData*>& meshes, const TrickCa
 double overlapRatio(const cv::Mat& a, const cv::Mat& b);
 // Whether the segment from -> to crosses a triangle of the mesh (ends excluded by `endGap` m).
 bool segmentHitsMesh(const Vec3& from, const Vec3& to, const MeshData& mesh, double endGap = 1e-4);
+// How far from `from` the segment first meets a triangle of the mesh (m); infinity when it does not.
+double segmentMeshDistance(const Vec3& from, const Vec3& to, const MeshData& mesh);
 // v turned by `angleDeg` away from itself, towards the direction at `azimuthDeg` around it (0: towards up).
 Vec3 tiltedDirection(const Vec3& v, const Vec3& up, double angleDeg, double azimuthDeg);
 

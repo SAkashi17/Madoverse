@@ -67,9 +67,10 @@ struct Offline {
     std::vector<EffectCue> cues;
 
     std::map<std::string, int64_t> cleared;
+    std::vector<std::pair<Vec3, int64_t>> shots;
     std::shared_ptr<const TrickPack> game; // the island changes of the cleared figures (with a game)
 
-    explicit Offline(const OfflineOptions& o) : timeNs(o.timeNs), cues(o.cues), cleared(o.cleared) {
+    explicit Offline(const OfflineOptions& o) : timeNs(o.timeNs), cues(o.cues), cleared(o.cleared), shots(o.shots) {
         runtime = loadRuntimeConfig(o.runtimePath);
         screens = loadScreens(o.screensPath);
         pack = loadPackManifest(packDirectory(o));
@@ -81,6 +82,7 @@ struct Offline {
             if (!game || !std::any_of(game->game.figures.begin(), game->game.figures.end(), [&](const TrickFigure& f) { return f.id == id; }))
                 throw std::runtime_error("--cleared " + id + ": no such figure in the pack's game");
         }
+        if (!shots.empty() && !game) throw std::runtime_error("--shot: the pack has no game");
         PlaybackOptions po;
         po.audioBackend = "none";
         po.startPlaying = false;
@@ -120,6 +122,16 @@ struct Offline {
                 m.m[0] = m.m[5] = m.m[10] = scale;
                 m.m[12] = c->second.x * (1 - scale), m.m[13] = c->second.y * (1 - scale), m.m[14] = c->second.z * (1 - scale);
                 f.nodeTransforms.emplace_back(node, m);
+            }
+        if (game && mode == RenderMode::colour)
+            for (const auto& [point, at] : shots) {
+                std::string hit;
+                for (const auto& fig : game->game.figures)
+                    if (portal::length(fig.centre - point) < 0.01) hit = fig.id;
+                TrickShot s = planTrickShot(*game, screens, eye, point - eye, {0, 1, 0}, hit, trickNodeScales(game->game, cleared, at));
+                s.motionTimeNs = at;
+                const std::vector<Particle> lights = trickArrowParticles(s, timeNs);
+                f.particles.insert(f.particles.end(), lights.begin(), lights.end());
             }
         f.glassDropsOn = runtime.glassDropsEnabled; // the user's rain, as the Window shows it (SPEC 2.4)
         f.rainScale = runtime.rainScale;

@@ -9,7 +9,10 @@ walks a synthetic camera from 15 degrees off to the middle of a figure's viewpoi
 there, sending the marker corners it sees. Checked: the phone hears "game" (the hint rising, the hold)
 and "cleared"; experience.game counts the figure found; its glow's cue starts at the clear's motion time;
 the progress file remembers it; a reset forgets it; the record's game.jsonl replays (--game-replay) to the
-same clears at the same render and motion times without touching the progress file.
+same clears at the same render and motion times without touching the progress file. The light arrow
+(clear: shoot, 2026-10-26): holding does not clear; the mock phone shoots once from 15 degrees off (a
+miss) and once from the viewpoint (a hit); the phone hears "shot" for both and "cleared" for the hit,
+which clears when the arrow arrives; the record's shots replay to the same hit and clear.
 
 No camera, display, browser or LAN listener. A mock phone's results are never a real phone's pass
 (SPEC 0.5): the real iPhone with three screens stays not_run.
@@ -60,8 +63,8 @@ class Game(unittest.TestCase):
         small_screens("screens-stereo.json", self.directory, "screens-stereo.json")
         shutil.copy(SAMPLES / "markers-stereo.json", self.directory / "markers-stereo.json")
         self.library = self.directory / "library"
-        run = subprocess.run([str(ISLAND), "--screens", str(SAMPLES / "screens-stereo.json"), "--library", str(self.library)], capture_output=True, text=True,
-                             env=self.env, timeout=300)
+        run = subprocess.run([str(ISLAND), "--screens", str(SAMPLES / "screens-stereo.json"), "--library", str(self.library), "--clear", "hold"],
+                             capture_output=True, text=True, env=self.env, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         self.pack = self.library / "stereo_island" / "1"
         # A glow with a cue on every figure's pieces, started by its clear (SPEC 6.7, 6.10): the generator's.
@@ -146,7 +149,8 @@ class Game(unittest.TestCase):
             self.assertGreater(len(games), 5, "the phone hears the game")
             self.assertLessEqual(len(games), 10 * 3.4 + 5, "at most 10 Hz (and once on the clear)")
             for m in games:
-                self.assertTrue(set(m) <= {"v", "type", "figures_total", "figures_cleared", "figure_id", "hold", "hint"}, m)
+                self.assertTrue(set(m) <= {"v", "type", "figures_total", "figures_cleared", "figure_id", "hold", "hint", "clear", "ready"}, m)
+                self.assertEqual((m["clear"], m["ready"]), ("hold", False), m)
                 self.assertTrue(0 <= m["hint"] <= 1 and 0 <= m["hold"] <= 1, m)
             hints = [m["hint"] for m in games if m["figures_cleared"] == 0]
             self.assertTrue(any(0 < h < 1 for h in hints) and max(hints) == 1, hints)
@@ -196,6 +200,83 @@ class Game(unittest.TestCase):
         hold = [l for l in log if l["type"] == "view" and l["tracking"]]
         print(f"\n  cleared {figure['id']} (tried {[f['id'] for f in self.figures].index(figure['id']) + 1} figure(s)); clear at render {clears[0][1]} ns, "
               f"motion {clears[0][2]} ns; replayed alike from {len(views)} logged views ({len(hold)} tracked)", file=sys.stderr)
+        self.assertEqual(server.process.returncode, 0)
+
+    def test_a_figure_shot_through_the_phone_and_replayed(self):
+        # The same island, cleared by the light arrow (the generator's default since 2026-10-26).
+        trick = json.loads((self.pack / "trick.json").read_text())
+        trick["clear"] = "shoot"
+        (self.pack / "trick.json").write_text(json.dumps(trick, ensure_ascii=False))
+        record = self.directory / "record"
+        server = Server(self.window_screens, "--mode", "mouse", "--runtime", str(self.runtime), "--library", str(self.library), "--scene", "stereo_island",
+                        "--audio-backend", "none", "--phone-dir", str(self.phone_dir), "--record", str(record), env=self.env)
+        try:
+            def experience():
+                return server.json("/api/v1/status")["experience"]
+
+            ready = server.wait_for(lambda: (lambda e: e if e["phone"]["listening"] and e["game"] and e["game"].get("figures") else None)(experience()), 30)
+            self.assertIsNotNone(ready, experience())
+            if "tls_unavailable" in ready["phone"]["error"]:
+                self.skipTest("built without OpenSSL: " + ready["phone"]["tls"])  # not_run
+            self.assertEqual((ready["game"]["clear"], ready["game"]["shots"]["count"]), ("shoot", 0))
+            code, _, body = server.request("/api/v1/phone/pairing", "POST")
+            self.assertEqual(code, 200, body)
+            qr = json.loads(json.loads(body)["qr_text"])
+            # 15 degrees off until 0.3 s, at the viewpoint from 1.3 s: a shot at 0.15 s misses, one at 2.6 s
+            # (held 1.3 s, more than hold_s: holding alone does not clear) hits.
+            token, hit, figure = self.directory / "token", None, None
+            for i, f in enumerate(self.open_figures):
+                received = self.directory / f"shot-{f['id']}.jsonl"
+                auth = ["--pair", qr["code"], "--token-out", str(token)] if i == 0 else ["--token-file", str(token)]
+                run = self.mock("--cert-sha256", qr["cert_sha256"], *auth, "--seconds", "3.4", "--path", str(self.path_to(f, f"shot-{f['id']}.csv")),
+                                "--up", ",".join(map(str, f["up"])), "--orientation-deg", "90", "--noise-px", "0.2", "--shoot-at", "0.15,2.6",
+                                "--received-out", str(received))
+                out, err = run.communicate(timeout=60)
+                self.assertEqual(run.returncode, 0, out + err)
+                summary = json.loads(out.strip().splitlines()[-1])
+                self.assertEqual(summary["shots"], 2)
+                if summary["types"].get("cleared"):
+                    hit, figure = summary, f
+                    break
+                time.sleep(0.3)
+            self.assertIsNotNone(hit, "no figure was shot from its viewpoint")
+            messages = [json.loads(line) for line in received.read_text().splitlines()]
+            shots = [m for m in messages if m["type"] == "shot"]
+            self.assertEqual([(m["seq"], m["hit"], m.get("figure_id")) for m in shots], [(0, False, None), (1, True, figure["id"])])
+            done = [m for m in messages if m["type"] == "cleared"]
+            self.assertEqual([m["figure_id"] for m in done], [figure["id"]], "cleared once, by the arrow")
+            games = [m for m in messages if m["type"] == "game"]
+            self.assertTrue(all(m["clear"] == "shoot" and m["hold"] == 0 for m in games), "no hold with the arrow")
+            self.assertTrue(any(m["ready"] for m in games if m["figures_cleared"] == 0), "the phone hears when the figure forms")
+            game = server.wait_for(lambda: (lambda g: g if g["found"] == 1 else None)(experience()["game"]), 5)
+            self.assertIsNotNone(game)
+            self.assertEqual((game["shots"]["count"], game["shots"]["hits"], game["clears"]), (2, 1, 1))
+            self.assertEqual(server.request("/api/v1/experience/game", "POST", body={"action": "shoot"})[0], 202, "the API shoots too")
+            self.assertIsNotNone(server.wait_for(lambda: (lambda g: g if g["shots"]["count"] == 3 else None)(experience()["game"]), 5))
+            self.assertEqual(experience()["game"]["shots"]["hits"], 1, "without the phone tracked it misses")
+            self.assertEqual(server.json("/api/v1/status")["experience"]["phone"]["counts"]["shots"], 2)
+        finally:
+            server.stop(10)
+        log = [json.loads(line) for line in (record / "game.jsonl").read_text().splitlines()]
+        shots = [(l["seq"], l["figure"], l["render_ns"], l["motion_ns"]) for l in log if l["type"] == "shoot"]
+        clears = [(l["figure"], l["render_ns"], l["motion_ns"]) for l in log if l["type"] == "clear"]
+        self.assertEqual([(s[0], s[1]) for s in shots[:2]], [(0, ""), (1, figure["id"])])
+        self.assertEqual(clears, [(figure["id"], shots[1][2] + 300_000_000, shots[1][3] + 300_000_000)], "the clear when the arrow arrives")
+        replay_state = self.directory / "replay-state"
+        again = self.directory / "again"
+        frames = len((record / "render-eye.csv").read_text().splitlines()) - 1
+        run = subprocess.run([str(BINARY), "--run", "--screens", str(self.window_screens), "--runtime", str(self.runtime), "--experience", "stereo",
+                              "--mode", "replay", "--replay", str(record / "render-eye.csv"), "--media-replay", str(record / "media.csv"),
+                              "--game-replay", str(record / "game.jsonl"), "--scene", "stereo_island", "--frames", str(frames + 30),
+                              "--library", str(self.library), "--audio-backend", "none", "--phone-dir", str(self.phone_dir), "--record", str(again)],
+                             env=dict(self.env, XDG_STATE_HOME=str(replay_state)), capture_output=True, text=True, timeout=600)
+        self.assertEqual(run.returncode, 0, run.stderr[-3000:])
+        replayed = [json.loads(line) for line in (again / "game.jsonl").read_text().splitlines()]
+        self.assertEqual([(l["seq"], l["figure"], l["render_ns"], l["motion_ns"]) for l in replayed if l["type"] == "shoot"], shots,
+                         "the replay shoots the same arrows on the same views")
+        self.assertEqual([(l["figure"], l["render_ns"], l["motion_ns"]) for l in replayed if l["type"] == "clear"], clears)
+        print(f"\n  shot {figure['id']}: a miss from 15 degrees off, a hit from the viewpoint, cleared {clears[0][1] - shots[1][2]} ns after the shot; "
+              f"replayed alike", file=sys.stderr)
         self.assertEqual(server.process.returncode, 0)
 
     def test_no_game_without_the_phone_and_found_figures_kept(self):

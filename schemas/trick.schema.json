@@ -27,6 +27,13 @@
       ],
       "description": "soft (default): nearer than four times the tolerance, the pieces glow a little and the phone's sound rises; never which way to move"
     },
+    "clear": {
+      "enum": [
+        "hold",
+        "shoot"
+      ],
+      "description": "hold (default): a figure clears once its conditions have held for hold_s; shoot: once the phone shoots the light arrow while they hold (2026-10-26)"
+    },
     "figures": {
       "type": "array",
       "minItems": 1,

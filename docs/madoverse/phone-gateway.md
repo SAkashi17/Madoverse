@@ -82,13 +82,16 @@ Kalmanの既定値は合成（雑音0.5 px、箱から0.65 m、60 Hz）で選ん
     - `markers`：`seq`、`t_capture_ns`（スマートフォンの時計、整数）、`image{width,height,orientation_deg}`、`intrinsics{fx,fy,cx,cy}`、`distortion`（任意、OpenCVの順の0・4・5・8個）、
       `markers[{id, corners[[x,y]×4]}]`（0〜24個。印がないフレームも空で送る）。
     - `ping`：`seq`、`t_phone_ns`、任意の `last_pong{seq, t_phone_rx_ns}`。
+    - `shoot`（2026-10-26、光の矢）：`seq`、`t_phone_ns`。時刻は `markers` と同じくWindowの時計に直して `PhoneEvent::Kind::shoot` で渡す。
+      1秒に5件を超えた分は数えて（`shots_ignored`）無視し、切らない。
   - Window→スマートフォン：
     - `welcome`：`device_id`、ペアリングのときだけ `device_token`、`dictionary`、`marker_ids`、`mode`、`state`、`limits`。
     - `pose_status`（10 Hzまで）：`seq`、`state`（tracking・phone_stale・phone_lost）、`ok`、`reason`（姿勢の理由か `out_of_range`）、`hold_reason`、`markers_seen`、
       `markers_used`、姿勢があるときだけ `rms_px`・`max_px`。
     - `notice`：`code`（`phone_lost`・`out_of_range`・`none`（消す）と、閉じる前の理由）、`text`。
     - `pong`：`seq`、`t_phone_ns`、`t_window_ns`、`t_window_rx_ns`、`t_window_tx_ns`。
-    - `game`・`cleared` は M15（`PhoneGateway::sendJson`）。
+    - `game`・`cleared` は M15（`PhoneGateway::sendJson`）。`game` は2026-10-26から `clear`・`ready` も持つ。`shot`（`phoneShotJson`：`seq`・`hit`・
+      当たりの `figure_id`）は `shoot` への答えだけ（射ないスマホには来ない）。
 - SHA-1・SHA-256・base64 は既存の FFmpeg の libavutil、乱数は OS（`arc4random_buf`・`getrandom`）。
 
 ## 6. Windowへの組み込み（`window_app.cpp`：眼の経路と状態だけ）

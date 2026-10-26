@@ -16,6 +16,17 @@ final class Feedback {
     func success() { notification.notificationOccurred(.success) }
     func warning() { notification.notificationOccurred(.warning) }
     func holdStep() { rigid.impactOccurred(intensity: 0.6) }
+    /// The figure forms in the sight: a shot now would hit it.
+    func ready() { light.impactOccurred(intensity: 0.8) }
+
+    /// The light arrow leaves: a firm tap and a short rising sweep.
+    func shoot() {
+        rigid.impactOccurred(intensity: 1.0)
+        tone.sweep(from: 420, to: 1500, seconds: 0.16, volume: 0.22)
+    }
+
+    /// The arrow hit nothing (its clear, on a hit, comes with `cleared`).
+    func miss() { light.impactOccurred(intensity: 0.4) }
 
     func cleared() {
         notification.notificationOccurred(.success)
@@ -84,6 +95,21 @@ private final class Tone {
 
     func chime() {
         guard ensureStarted(), let buffer = makeBuffer(notes: [(783.99, 0.16), (1046.5, 0.16), (1567.98, 0.5)], volume: 0.35) else { return }
+        player.scheduleBuffer(buffer)
+    }
+
+    func sweep(from start: Double, to end: Double, seconds: Double, volume: Double) {
+        let rate = format.sampleRate
+        let n = Int(seconds * rate)
+        guard ensureStarted(), let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n)),
+              let samples = buffer.floatChannelData?[0] else { return }
+        var phase = 0.0
+        for j in 0..<n {
+            let t = Double(j) / rate, u = t / seconds
+            phase += 2 * .pi * (start + (end - start) * u * u) / rate
+            samples[j] = Float(volume * min(1, t / 0.004) * (1 - u) * sin(phase))
+        }
+        buffer.frameLength = AVAudioFrameCount(n)
         player.scheduleBuffer(buffer)
     }
 

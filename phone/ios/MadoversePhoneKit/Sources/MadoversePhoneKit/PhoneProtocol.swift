@@ -12,6 +12,9 @@ public enum PhoneProtocol {
     public static let windowMessagesPerSecond = 120
     public static let maxMarkersMessagesPerSecond = 60
     public static let maxSentMessagesPerSecond = 110
+    /// Shots of the light arrow (the trick-art game's `clear: shoot`, 2026-10-26): the phone sends at most this many a
+    /// second; the Window ignores more than 5.
+    public static let maxShotsPerSecond = 4
     public static let dictionaries: Set<String> = ["aruco_4x4_50", "aruco_4x4_100", "aruco_5x5_100", "aruco_6x6_250", "apriltag_36h11"]
     public static let defaultDictionary = "aruco_4x4_50"
 }
@@ -66,6 +69,8 @@ public enum OutgoingMessage: Equatable, Sendable {
     case hello(Hello)
     case markers(seq: UInt64, frame: MarkerFrame)
     case ping(seq: UInt64, phoneTimeNs: Int64, lastPong: LastPong?)
+    /// The user shot the light arrow through the sight (only while the Window's `game` says `clear: shoot`).
+    case shoot(seq: UInt64, phoneTimeNs: Int64)
 }
 
 public enum EncodeError: Error, Equatable {
@@ -128,6 +133,11 @@ extension OutgoingMessage {
             if let lastPong {
                 w.key("last_pong"); w.raw("{\"seq\":\(lastPong.seq),\"t_phone_rx_ns\":\(lastPong.phoneReceiveNs)}")
             }
+            w.end()
+        case .shoot(let seq, let phoneTimeNs):
+            w.begin(type: "shoot")
+            w.key("seq"); w.raw(String(seq))
+            w.key("t_phone_ns"); w.raw(String(phoneTimeNs))
             w.end()
         }
         let data = Data(w.text.utf8)
@@ -211,6 +221,28 @@ public struct GameState: Equatable, Sendable {
     public var hold: Double
     /// Hint strength (0...1).
     public var hint: Double
+    /// How a figure is cleared: "hold" (keep it in the sight for hold_s) or "shoot" (shoot the light arrow while it
+    /// forms; 2026-10-26). Absent from older Windows: "hold".
+    public var clear: String = "hold"
+    /// With "shoot": the figure forms in the sight now, a shot would hit it.
+    public var ready: Bool = false
+
+    public init(figuresTotal: Int, figuresCleared: Int, figureID: String?, hold: Double, hint: Double, clear: String = "hold", ready: Bool = false) {
+        self.figuresTotal = figuresTotal
+        self.figuresCleared = figuresCleared
+        self.figureID = figureID
+        self.hold = hold
+        self.hint = hint
+        self.clear = clear
+        self.ready = ready
+    }
+}
+
+/// The Window's answer to one `shoot`: whether the arrow hits a figure (its clear follows as `cleared`).
+public struct Shot: Equatable, Sendable {
+    public var seq: UInt64
+    public var hit: Bool
+    public var figureID: String?
 }
 
 public struct Cleared: Equatable, Sendable {
@@ -239,6 +271,7 @@ public enum IncomingMessage: Equatable, Sendable {
     case cleared(Cleared)
     case notice(Notice)
     case pong(Pong)
+    case shot(Shot)
 
     public var type: String {
         switch self {
@@ -248,6 +281,7 @@ public enum IncomingMessage: Equatable, Sendable {
         case .cleared: return "cleared"
         case .notice: return "notice"
         case .pong: return "pong"
+        case .shot: return "shot"
         }
     }
 }
@@ -305,8 +339,10 @@ extension IncomingMessage {
             let hold = try r.optionalDouble("hold") ?? 0, hint = try r.optionalDouble("hint") ?? 0
             guard (0...1).contains(hold) else { throw DecodeError.badValue("hold") }
             guard (0...1).contains(hint) else { throw DecodeError.badValue("hint") }
+            // An unknown way to clear (a newer Window) is shown as holding: the phone never shoots then.
+            let clear = try r.optionalString("clear") ?? "hold"
             return .game(GameState(figuresTotal: total, figuresCleared: cleared, figureID: try r.optionalString("figure_id"),
-                                   hold: hold, hint: hint))
+                                   hold: hold, hint: hint, clear: clear == "shoot" ? "shoot" : "hold", ready: try r.optionalBool("ready") ?? false))
         case "cleared":
             return .cleared(Cleared(figureID: try r.string("figure_id"), label: try r.optionalString("label"),
                                     figuresCleared: try r.optionalInt("figures_cleared"),
@@ -317,6 +353,10 @@ extension IncomingMessage {
             let seq = try r.int("seq")
             guard seq >= 0 else { throw DecodeError.badValue("seq") }
             return .pong(Pong(seq: UInt64(seq), phoneTimeNs: try r.int64("t_phone_ns"), windowTimeNs: try r.int64("t_window_ns")))
+        case "shot":
+            let seq = try r.int("seq")
+            guard seq >= 0 else { throw DecodeError.badValue("seq") }
+            return .shot(Shot(seq: UInt64(seq), hit: try r.bool("hit"), figureID: try r.optionalString("figure_id")))
         default:
             throw DecodeError.unknownType(type)
         }
@@ -364,6 +404,11 @@ private struct FieldReader {
         guard let value = object[key] else { throw DecodeError.missing(key) }
         guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { throw DecodeError.badValue(key) }
         return n.boolValue
+    }
+
+    func optionalBool(_ key: String) throws -> Bool? {
+        guard object[key] != nil else { return nil }
+        return try bool(key)
     }
 
     func string(_ key: String) throws -> String {

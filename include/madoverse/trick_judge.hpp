@@ -72,16 +72,33 @@ struct TrickCycle {
     std::vector<TrickClear> cleared;  // figures cleared in this cycle (game order)
     std::string hintFigure;           // the figure in play with the strongest hint (empty: none)
     double hint = 0;                  // its strength (always 0 with hint none)
-    std::string holding;              // a figure whose conditions hold now and is not yet cleared (empty: none)
+    std::string holding;              // a figure whose conditions hold now and is not yet cleared (empty: none); with
+                                      // clear shoot: the figure a shot now would hit
     double heldS = 0;                 // how long they have held
     std::map<std::string, TrickConditions> conditions; // every figure judged this cycle (those in play)
+};
+
+// The light arrow (clear: shoot; the user's "射抜く", 2026-10-26). A shot hits the figure in play whose
+// conditions (1)-(5) hold in the cycle it is judged on (the one nearest the aim when two would); the arrow
+// flies kTrickArrowS, the figure clears when it arrives (its effects start then) and a burst of light
+// lasts kTrickBurstS where the arrow stops.
+constexpr double kTrickArrowS = 0.3, kTrickBurstS = 0.5;
+struct TrickShotResult {
+    bool judged = false;             // the game clears by shooting (with clear hold a shot is ignored)
+    std::string figureId;            // the figure hit (empty: a miss)
+    TrickClear clear;                // a hit's clear: the shot's times plus kTrickArrowS
 };
 
 class TrickJudge {
 public:
     // boundingRadii by figure id; cleared: figures already found (the progress file, or a replay's start).
     TrickJudge(TrickGame game, std::map<std::string, double> boundingRadii, std::set<std::string> cleared = {});
+    // With clear hold a figure clears once its conditions have held for hold_s; with clear shoot never here
+    // (its holding is the figure a shot would hit).
     TrickCycle update(const TrickView& view);
+    // A shot judged on a cycle's view (the cycle the shot message arrived in): the hit figure is cleared at once
+    // (it cannot be hit twice); its clear carries the arrow's arrival times.
+    TrickShotResult shoot(const TrickView& view);
     // Every figure it waits for (after) cleared: a hidden figure has come out.
     bool available(const std::string& figureId) const;
     // Not cleared, available and, with order sequential, the first figure not yet cleared.
@@ -100,6 +117,27 @@ private:
     std::map<std::string, int64_t> since_;
     std::set<std::string> cleared_;
 };
+
+// One shot of the light arrow as the Window draws it (W): it is first seen just behind the screen its aim
+// enters, a little below the aim in the phone's picture so the phone sees it fly into the sight, and ends
+// in front of the hit figure's nearest piece, on whatever else it meets, or fades out beyond.
+struct TrickShot {
+    uint64_t seq = 0;                // the phone's shot number
+    std::string figureId;            // the figure it hits (empty: a miss)
+    int64_t timeNs = 0, motionTimeNs = 0; // the cycle it was shot in
+    Vec3 eyeW;                       // the phone's optical centre then: the light faces it
+    Vec3 fromW, toW;
+    bool stops = false;              // it ends on something and bursts there; else it fades out at toW
+    bool visible = false;            // the aim enters a screen (else nothing is drawn)
+};
+// The arrow's light at a motion time: a streak of small glowing quads facing the phone while it flies
+// (an ease-out over kTrickArrowS), then a burst where it stops (kTrickBurstS); nothing before the shot
+// or after it is over. A function of the shot and the time alone (every surface, a replay alike).
+std::vector<Particle> trickArrowParticles(const TrickShot& shot, int64_t motionTimeNs);
+// The aim of a view (W): through the centre of the shown part of the image, as the judge's aim point;
+// and the top of the phone's screen in W.
+void trickViewAim(const TrickView& view, Vec3& aimW, Vec3& upW);
+bool trickShotOver(const TrickShot& shot, int64_t motionTimeNs);
 
 // The cues a clear gives (SPEC 6.10 effect): its motion_ids and sound_ids at the clear's motion time.
 struct TrickCues {

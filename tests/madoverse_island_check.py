@@ -232,6 +232,7 @@ class Island(unittest.TestCase):
         self.assertEqual(validate(trick, schema, schema), [])
         self.assertGreaterEqual(len(trick["figures"]), 3, "three figures or more (SPEC 16.4 stereo_3_phone)")
         self.assertEqual([f["id"] for f in trick["figures"]], ["drop", "star", "key", "heart"])
+        self.assertEqual(trick["clear"], "shoot", "found with the light arrow (2026-10-26)")
         self.assertEqual(validate({"schema_version": 1, "figures": [{"id": "x"}]}, schema, schema) != [], True, "the validator sees a missing key")
         bad = json.loads(json.dumps(trick))
         bad["figures"][0]["effect"]["reveal"] = ["island water"]
@@ -411,14 +412,16 @@ class Island(unittest.TestCase):
         run = subprocess.run([str(WINDOW), "--render-preview", "--screens", str(SCREENS), "--pack", str(self.pack), "--eye", "0.2,0.2,0.4",
                               "--output", str(self.directory / "render" / "bad"), "--cleared", "teapot"], capture_output=True, text=True, env=self.env, timeout=600)
         self.assertNotEqual(run.returncode, 0, "no such figure")
-        # --hidden none: three figures and no hidden one.
-        out, report = self.make("no-hidden", "--hidden", "none")
-        self.assertEqual([f["id"] for f in json.loads((out / "trick.json").read_text())["figures"]], ["drop", "star", "key"])
+        # --hidden none: three figures and no hidden one; --clear hold: found by holding (no "clear" written).
+        out, report = self.make("no-hidden", "--hidden", "none", "--clear", "hold")
+        trick = json.loads((out / "trick.json").read_text())
+        self.assertEqual([f["id"] for f in trick["figures"]], ["drop", "star", "key"])
+        self.assertNotIn("clear", trick)
         self.assertTrue(report["pass"])
 
     def test_refuses_bad_options(self):
         for extra in (["--figures", "teapot"], ["--tolerance-deg", "50"], ["--seed", "x"], ["--nonsense", "1"], ["--stage", "volcano"],
-                      ["--hidden", "teapot"], ["--hidden", "drop"], ["--sounds", str(self.directory / "no-such-library")]):
+                      ["--hidden", "teapot"], ["--hidden", "drop"], ["--sounds", str(self.directory / "no-such-library")], ["--clear", "aim"]):
             run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "bad"), *extra], capture_output=True, text=True,
                                  env=self.env, timeout=60)
             self.assertEqual(run.returncode, 1, extra)

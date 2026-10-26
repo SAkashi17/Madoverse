@@ -124,6 +124,15 @@ void messages() {
     expect(protocolCode(std::string(5000, ' ')) == "too_large", "over 4 KiB");
     expect(protocolCode(R"({"v":1,"type":"ping","seq":-1,"t_phone_ns":5})") == "bad_message", "a negative seq");
     expect(protocolCode(R"({"v":1,"type":"ping","seq":1.5,"t_phone_ns":5})") == "bad_message", "seq is an integer");
+    // shoot (the light arrow, 2026-10-26): exactly seq and t_phone_ns; the Window's answer, shot.
+    const PhoneMessage sh = parsePhoneMessage(R"({"v":1,"type":"shoot","seq":3,"t_phone_ns":123456789012345678})");
+    expect(sh.type == PhoneMessage::Type::shoot && sh.shoot.seq == 3 && sh.shoot.phoneNs == 123456789012345678, "shoot: its number and time");
+    expect(parsePhoneMessage(phoneShootJson(sh.shoot)).shoot.phoneNs == sh.shoot.phoneNs, "shoot round trips");
+    expect(protocolCode(R"({"v":1,"type":"shoot","seq":3})") == "bad_message", "shoot without its time");
+    expect(protocolCode(R"({"v":1,"type":"shoot","seq":3,"t_phone_ns":5,"figure":"drop"})") == "bad_message", "shoot names no figure");
+    expect(phoneShotJson(3, "drop") == R"({"v":1,"type":"shot","seq":3,"hit":true,"figure_id":"drop"})" &&
+               phoneShotJson(4, "") == R"({"v":1,"type":"shot","seq":4,"hit":false})",
+           "shot: hit with the figure, or a miss");
     const PhoneMessage p = parsePhoneMessage(R"({"v":1,"type":"ping","seq":7,"t_phone_ns":123456789012345678,"last_pong":{"seq":6,"t_phone_rx_ns":5}})");
     expect(p.ping.phoneNs == 123456789012345678 && p.ping.haveLast && p.ping.lastSeq == 6, "ping: 64-bit times exactly, last_pong");
     // markers: the iPhone app's form (docs/madoverse/phone-gateway.md).
@@ -718,6 +727,24 @@ void gateway(const fs::path& dir) {
     const PhoneEvent got = sink.take().front();
     expect(got.timeSource == "clock" && std::abs(got.captureNs - captured) < 3 * kMs && got.frame.markers.size() > 3,
            "T61: the capture time in the Window's clock (" + std::to_string(double(got.captureNs - captured) / kMs) + " ms)");
+    // Shots reach the game with when they were shot (the Window's clock); more than 5 in a second are ignored
+    // without closing the connection.
+    {
+        const int64_t shot = phoneNowNs() - 10 * kMs;
+        for (uint64_t k = 0; k < 7; ++k) expect(a->send(phoneShootJson({k, shot + a->clockOffsetNs})), "send a shot");
+        expect(sink.waitFor(PhoneEvent::Kind::shoot, 5, 1000), "shots reach the game");
+        a->receive(100);
+        const auto events = sink.take();
+        std::vector<uint64_t> seqs;
+        for (const auto& e : events)
+            if (e.kind == PhoneEvent::Kind::shoot) {
+                seqs.push_back(e.seq);
+                expect(std::abs(e.captureNs - shot) < 3 * kMs, "a shot's time in the Window's clock");
+            }
+        const PhoneGatewayStatus s = g.status();
+        expect(seqs == std::vector<uint64_t>{0, 1, 2, 3, 4} && s.shots == 5 && s.shotsIgnored == 2 && !a->closed(),
+               "at most 5 shots a second, the rest counted and ignored, the phone stays connected");
+    }
     // pose_status reaches the phone, at most 10 Hz.
     PhoneEyeStatus es;
     es.state = "tracking";

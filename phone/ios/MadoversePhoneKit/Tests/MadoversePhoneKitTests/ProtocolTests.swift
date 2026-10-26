@@ -81,6 +81,12 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(MockWindow.check(try object(first), bytes: first.count), [])
     }
 
+    func testShoot() throws {
+        let data = try OutgoingMessage.shoot(seq: 4, phoneTimeNs: 123456789).encoded()
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), "{\"v\":1,\"type\":\"shoot\",\"seq\":4,\"t_phone_ns\":123456789}")
+        XCTAssertEqual(MockWindow.check(try object(data), bytes: data.count), [])
+    }
+
     func testSelectionKeepsKnownIDsThenLargest() {
         var markers = (0..<30).map { square(id: $0, x: Double($0) * 10, y: 0, size: 10 + Double($0)) }
         markers.append(DetectedMarker(id: 99, corners: []))
@@ -104,6 +110,12 @@ final class ProtocolTests: XCTestCase {
              .poseStatus(PoseStatus(ok: false, reason: "no_markers", markersUsed: 0, rmsPx: nil, state: "phone_stale"))),
             ("{\"v\":1,\"type\":\"game\",\"figures_total\":3,\"figures_cleared\":1,\"figure_id\":\"drop\",\"hold\":0.4,\"hint\":0}",
              .game(GameState(figuresTotal: 3, figuresCleared: 1, figureID: "drop", hold: 0.4, hint: 0))),
+            ("{\"v\":1,\"type\":\"game\",\"figures_total\":4,\"figures_cleared\":0,\"figure_id\":\"star\",\"hold\":0,\"hint\":1,\"clear\":\"shoot\",\"ready\":true}",
+             .game(GameState(figuresTotal: 4, figuresCleared: 0, figureID: "star", hold: 0, hint: 1, clear: "shoot", ready: true))),
+            ("{\"v\":1,\"type\":\"game\",\"figures_total\":4,\"figures_cleared\":0,\"clear\":\"juggle\"}",
+             .game(GameState(figuresTotal: 4, figuresCleared: 0, figureID: nil, hold: 0, hint: 0, clear: "hold", ready: false))),
+            ("{\"v\":1,\"type\":\"shot\",\"seq\":2,\"hit\":true,\"figure_id\":\"drop\"}", .shot(Shot(seq: 2, hit: true, figureID: "drop"))),
+            ("{\"v\":1,\"type\":\"shot\",\"seq\":3,\"hit\":false}", .shot(Shot(seq: 3, hit: false, figureID: nil))),
             ("{\"v\":1,\"type\":\"cleared\",\"figure_id\":\"drop\",\"label\":\"雫\",\"figures_cleared\":2,\"figures_total\":3}",
              .cleared(Cleared(figureID: "drop", label: "雫", figuresCleared: 2, figuresTotal: 3))),
             ("{\"v\":1,\"type\":\"notice\",\"code\":\"phone_lost\",\"text\":\"箱のまわりの印をスマートフォンで映してください\"}",
@@ -130,6 +142,9 @@ final class ProtocolTests: XCTestCase {
             "{\"v\":1,\"type\":\"welcome\",\"dictionary\":\"aruco_4x4_50\",\"marker_ids\":[1.5],\"mode\":\"stereo\",\"state\":\"running\"}",
             "{\"v\":1,\"type\":\"welcome\",\"dictionary\":\"aruco_4x4_50\",\"marker_ids\":[],\"mode\":\"stereo\",\"state\":\"running\",\"device_token\":\"short\"}",
             "{\"v\":1,\"type\":\"cleared\"}",
+            "{\"v\":1,\"type\":\"game\",\"figures_total\":3,\"figures_cleared\":1,\"clear\":\"shoot\",\"ready\":1}",
+            "{\"v\":1,\"type\":\"shot\",\"seq\":1}",
+            "{\"v\":1,\"type\":\"shot\",\"seq\":-1,\"hit\":false}",
             "{\"v\":1,\"type\":\"pong\",\"seq\":1,\"t_phone_ns\":1.5,\"t_window_ns\":2}",
             "{\"v\":1,\"type\":\"notice\",\"code\":\"x\",\"text\":\"" + String(repeating: "a", count: 600) + "\"}",
             "{\"v\":1,\"type\":\"notice\",\"code\":\"x\",\"pad\":\"" + String(repeating: "a", count: 4100) + "\"}",

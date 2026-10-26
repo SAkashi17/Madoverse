@@ -27,6 +27,7 @@ namespace madoverse {
 constexpr size_t kPhoneMaxMessageBytes = 4096;
 constexpr int kPhoneMaxMessagesPerSecond = 120;
 constexpr size_t kPhoneMaxMarkers = 24;
+constexpr int kPhoneMaxShotsPerSecond = 5;     // more shots in a second are ignored (counted), not a protocol error
 constexpr int kPhoneProtocolVersion = 1;
 constexpr const char* kPhonePath = "/phone";
 // WebSocket close codes the phone acts on (docs/madoverse/phone-gateway.md).
@@ -53,12 +54,18 @@ struct PhonePing {
     uint64_t lastSeq = 0;
     int64_t lastPhoneRxNs = 0;
 };
+// The light arrow shot through the phone's sight (the trick-art game's clear: shoot, 2026-10-26).
+struct PhoneShoot {
+    uint64_t seq = 0;
+    int64_t phoneNs = 0;            // when the user shot (the phone's clock, as t_capture_ns)
+};
 struct PhoneMessage {
-    enum class Type { hello, markers, ping };
+    enum class Type { hello, markers, ping, shoot };
     Type type = Type::markers;
     PhoneHello hello;
     PhoneMarkersFrame markers;
     PhonePing ping;
+    PhoneShoot shoot;
 };
 // Strict: unknown keys, wrong types, out-of-range values, more than 24 markers and texts over 4 KiB
 // throw PhoneProtocolError.
@@ -67,6 +74,10 @@ PhoneMessage parsePhoneMessage(const std::string& text);
 std::string phoneHelloJson(const PhoneHello& hello);
 std::string phoneMarkersJson(const PhoneMarkersFrame& frame);
 std::string phonePingJson(const PhonePing& ping);
+std::string phoneShootJson(const PhoneShoot& shoot);
+// The Window's answer to a shot: {"v":1,"type":"shot","seq":N,"hit":true,"figure_id":ID} (no figure_id on a miss).
+// Sent only in answer to a shoot, so a phone that never shoots never sees the type.
+std::string phoneShotJson(uint64_t seq, const std::string& figureId);
 // What the Window sends.
 struct PhonePoseStatus {
     uint64_t seq = 0;               // of the last markers message
@@ -209,6 +220,7 @@ struct PhoneGatewayStatus {
     double clockOffsetMs = 0, clockRttMs = 0;
     uint64_t clockExchanges = 0;
     uint64_t connections = 0, messages = 0, markers = 0, pings = 0, clamped = 0;
+    uint64_t shots = 0, shotsIgnored = 0;       // shoot messages passed on, and those over kPhoneMaxShotsPerSecond
     std::map<std::string, uint64_t> rejected;   // reason -> count (never a token or code)
     bool pairingActive = false;
     double pairingExpiresInS = 0;
