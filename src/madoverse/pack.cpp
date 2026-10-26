@@ -1166,7 +1166,26 @@ struct LibraryMeta {
     bool trashed = false, favourite = false;
     std::vector<std::string> tags;
     int order = 0;
+    bool placeSet = false; // library.json says where (or, with null, that there is no place)
+    std::optional<ScenePlace> place;
 };
+
+// The provenance's "place" of a pack version (the default when library.json says nothing).
+std::optional<ScenePlace> provenancePlace(const fs::path& versionDir, const std::string& provenanceFile) {
+    if (provenanceFile.empty()) return std::nullopt;
+    std::ifstream in(versionDir / provenanceFile, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::string text(1u << 20, '\0'); // a provenance is small; more is not read
+    in.read(text.data(), std::streamsize(text.size()));
+    text.resize(size_t(in.gcount()));
+    try {
+        const Json j = Json::parse(text);
+        if (const Json* v = j.isObject() ? j.find("place") : nullptr) return parseScenePlace(*v, "authored");
+    } catch (const std::exception&) {
+        // An unreadable provenance gives no place (the content check reports it).
+    }
+    return std::nullopt;
+}
 
 LibraryMeta readMeta(const fs::path& packDir) {
     LibraryMeta m;
@@ -1182,6 +1201,10 @@ LibraryMeta readMeta(const fs::path& packDir) {
         if (const Json* v = j.find("tags"); v && v->isArray())
             for (const auto& t : v->items())
                 if (t.isString()) m.tags.push_back(t.string());
+        if (const Json* v = j.find("place")) { // null: removed; a bad place is as if not there
+            if (v->isNull()) m.placeSet = true;
+            else if ((m.place = parseScenePlace(*v, "manual"))) m.placeSet = true;
+        }
     } catch (const std::exception&) {
         // Unreadable metadata hides nothing: the pack stays listed without tags.
     }
@@ -1189,6 +1212,26 @@ LibraryMeta readMeta(const fs::path& packDir) {
 }
 
 } // namespace
+
+std::optional<ScenePlace> parseScenePlace(const Json& value, const std::string& source, std::string* problem) {
+    auto fail = [&](const std::string& why) -> std::optional<ScenePlace> {
+        if (problem) *problem = why;
+        return std::nullopt;
+    };
+    if (!value.isObject()) return fail("a place must be an object");
+    for (const auto& [key, v] : value.members()) {
+        (void)v;
+        if (key != "lat" && key != "lon" && key != "source") return fail("unknown key in a place: " + key);
+    }
+    const Json* lat = value.find("lat");
+    const Json* lon = value.find("lon");
+    const Json* from = value.find("source");
+    if (!lat || !lon || !lat->isNumber() || !lon->isNumber()) return fail("a place needs the numbers lat and lon");
+    if (!(lat->number() >= -90 && lat->number() <= 90) || !(lon->number() >= -180 && lon->number() <= 180))
+        return fail("a place's lat must be within -90..90 and its lon within -180..180");
+    if (!from || !from->isString() || from->string() != source) return fail("a place's source must be \"" + source + "\"");
+    return ScenePlace{lat->number(), lon->number(), source};
+}
 
 std::map<std::string, bool> readPackSwitches(const std::string& packDirectory) {
     std::map<std::string, bool> out;
@@ -1242,9 +1285,11 @@ std::vector<LibraryEntry> scanLibrary(const std::string& root) {
             e.depthLevel = m.depthLevel;
             e.origin = m.origin;
             e.experience = m.experience.mode;
+            if (!meta.placeSet) e.place = provenancePlace(bestDir, m.provenanceFile);
         } catch (const std::exception& ex) {
             e.problem = ex.what();
         }
+        if (meta.placeSet) e.place = meta.place;
         out.push_back(std::move(e));
     }
     std::sort(out.begin(), out.end(), [](const LibraryEntry& a, const LibraryEntry& b) {

@@ -309,30 +309,55 @@ void contentChecks() {
 
 void library() {
     const fs::path lib = work / "library";
-    auto put = [&](const std::string& id, int version, const std::string& title, const std::string& order = "") {
+    auto put = [&](const std::string& id, int version, const std::string& title, const std::string& order = "", const std::string& provenance = "") {
         const fs::path dir = lib / id / std::to_string(version);
         fs::create_directories(dir);
         std::string text = manifest({{"timeline", ""}, {"assets", R"([{"id":"img","kind":"image","path":"a.png"}])"},
                                      {"nodes", R"([{"id":"a","geometry":"plane","asset_id":"img","corners_m":{"bottom_left":[0,0,-1],"bottom_right":[1,0,-1],"top_left":[0,1,-1]}},)"
                                                R"({"id":"b","geometry":"plane","asset_id":"img","corners_m":{"bottom_left":[0,0,-2],"bottom_right":[1,0,-2],"top_left":[0,1,-2]}}])"}});
         text.replace(text.find("\"id\":\"lab\""), 10, "\"id\":\"" + id + "\"");
-        text.replace(text.find("\"version\":1"), 11, "\"version\":" + std::to_string(version) + ",\"title\":\"" + title + "\"");
+        text.replace(text.find("\"version\":1"), 11,
+                     "\"version\":" + std::to_string(version) + ",\"title\":\"" + title + "\"" + (provenance.empty() ? "" : ",\"provenance_file\":\"provenance.json\""));
         std::ofstream(dir / "manifest.json") << text;
+        if (!provenance.empty()) std::ofstream(dir / "provenance.json") << provenance;
         if (!order.empty()) std::ofstream(lib / id / "library.json") << order;
     };
+    const std::string fujiProvenance = R"({"schema_version":1,"origin":"authored","sources":[],"place":{"lat":35.51,"lon":138.76,"source":"authored"}})";
     put("sea", 1, "Sea");
-    put("sea", 2, "Sea v2", R"({"favorite":true,"tags":["water"],"order":2})");
+    put("sea", 2, "Sea v2", R"({"favorite":true,"tags":["water"],"order":2,"place":{"lat":36.39,"lon":25.46,"source":"manual"}})");
     put("snow", 1, "Snow", R"({"trashed_at":"2026-10-01T00:00:00Z"})");
-    put("dawn", 1, "Dawn", R"({"order":1})");
+    put("dawn", 1, "Dawn", R"({"order":1,"place":null})", fujiProvenance);
+    put("fuji", 1, "Fuji", R"({"order":3})", fujiProvenance);
+    put("odd", 1, "Odd place", R"({"order":4,"place":{"lat":95,"lon":0,"source":"manual"}})", fujiProvenance);
+    put("isle", 1, "Isle", R"({"order":5,"place":{"lat":10,"lon":20,"source":"authored"}})");
     fs::create_directories(lib / ".staging" / "job1");
     std::ofstream(lib / ".staging" / "job1" / "manifest.json") << "{}";
     fs::create_directories(lib / "broken" / "1");
     std::ofstream(lib / "broken" / "1" / "manifest.json") << "{\"schema_version\":2}";
     const auto entries = scanLibrary(lib.string());
-    expect(entries.size() == 3, "T48 trashed and staging packs are not listed (" + std::to_string(entries.size()) + ")");
+    expect(entries.size() == 6, "T48 trashed and staging packs are not listed (" + std::to_string(entries.size()) + ")");
     expect(entries[0].packId == "broken" && !entries[0].problem.empty(), "a broken manifest is listed with its reason");
     expect(entries[1].packId == "dawn" && entries[2].packId == "sea" && entries[2].version == 2 && entries[2].favourite && entries[2].tags[0] == "water",
            "newest version per pack, ordered, with Studio's metadata");
+    // The place on the library's globe (ui-design-brief.md 6 C).
+    expect(entries[2].place && entries[2].place->lat == 36.39 && entries[2].place->lon == 25.46 && entries[2].place->source == "manual",
+           "library.json's place, set by the user");
+    expect(entries[3].packId == "fuji" && entries[3].place && entries[3].place->lat == 35.51 && entries[3].place->source == "authored",
+           "without a place in library.json, the provenance's place is the default");
+    expect(!entries[1].place, "library.json's null removes the default place");
+    expect(entries[4].packId == "odd" && entries[4].place && entries[4].place->source == "authored", "a bad place in library.json is as if not there");
+    expect(entries[5].packId == "isle" && !entries[5].place, "library.json's places are the user's (source manual), never authored");
+    expect(!entries[0].place, "a broken pack has no place");
+    {
+        std::string why;
+        expect(parseScenePlace(Json::parse(R"({"lat":-33.87,"lon":151.21,"source":"manual"})"), "manual", &why).has_value(), "a place");
+        for (const char* bad : {R"({"lat":91,"lon":0,"source":"manual"})", R"({"lat":0,"lon":-180.5,"source":"manual"})", R"({"lat":"1","lon":0,"source":"manual"})",
+                                R"({"lat":0,"source":"manual"})", R"({"lat":0,"lon":0})", R"({"lat":0,"lon":0,"source":"exif"})",
+                                R"({"lat":0,"lon":0,"source":"manual","name":"home"})", R"([0,0])"}) {
+            why.clear();
+            expect(!parseScenePlace(Json::parse(bad), "manual", &why) && !why.empty(), std::string("a bad place is refused with a reason: ") + bad);
+        }
+    }
     const auto old = findLibraryPack(lib.string(), "sea", 1);
     expect(old && old->version == 1 && old->directory.find("/sea/1") != std::string::npos, "an older version is activatable");
     expect(!findLibraryPack(lib.string(), "snow") && !findLibraryPack(lib.string(), "nothing"), "trashed or unknown packs are not found");

@@ -20,6 +20,7 @@
 #include <cmath>
 
 #include "madoverse/app_strip.hpp"
+#include "madoverse/globe.hpp"
 
 #pragma mark - controls
 
@@ -531,8 +532,11 @@ static void WriteAppUI(NSString* key, id value) {
 @property(nonatomic, strong) NSCollectionView* collection;
 @property(nonatomic, strong) NSScrollView* tilesScroll;
 @property(nonatomic, strong) MVDepthLibraryView* depthView;
+@property(nonatomic, strong) MVGlobeLibraryView* globeView;
 @property(nonatomic, strong) NSArray<MVPillButton*>* viewButtons;
-@property(nonatomic, copy) NSString* libraryView; // grid | depth (app-ui.json)
+@property(nonatomic, copy) NSString* libraryView; // grid | depth | globe (app-ui.json)
+@property(nonatomic, strong) MVGlobePicker* placePicker; // the scene panel's globe
+@property(nonatomic, strong) NSTextField* placeUnder;     // the place under its cross
 @property(nonatomic, strong) NSStackView* sceneDetail;
 @property(nonatomic, strong) NSArray* scenes;     // the Window's /api/v1/scenes
 @property(nonatomic, strong) NSArray* shown;      // those the filter lets through
@@ -584,7 +588,8 @@ static void WriteAppUI(NSString* key, id value) {
         _scenes = @[];
         _shown = @[];
         _jobs = @[];
-        _libraryView = [Str(ReadAppUI()[@"library_view"]) isEqualToString:@"depth"] ? @"depth" : @"grid";
+        NSString* view = Str(ReadAppUI()[@"library_view"]);
+        _libraryView = [view isEqualToString:@"depth"] || [view isEqualToString:@"globe"] ? view : @"grid";
         w.title = @"ライブラリと取込";
         w.titleVisibility = NSWindowTitleHidden;
         w.titlebarAppearsTransparent = YES;
@@ -688,7 +693,7 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
         [filters addObject:b];
     }
     self.filterButtons = filters;
-    // The two views (LibraryDepth.dc.html): the grid and the depth.
+    // The three views: the grid, the depth (LibraryDepth.dc.html) and the globe (IdeaGlobe.dc.html).
     NSStackView* views = Row(@[]);
     views.spacing = 3;
     views.edgeInsets = NSEdgeInsetsMake(3, 3, 3, 3);
@@ -696,8 +701,8 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
     views.layer.backgroundColor = theme::hover().CGColor;
     views.layer.cornerRadius = (theme::kTabHeight + 6) / 2;
     NSMutableArray* viewButtons = [NSMutableArray array];
-    for (NSString* v in @[ @"grid", @"depth" ]) {
-        MVPillButton* b = Pill([v isEqualToString:@"grid"] ? @"グリッド" : @"奥行き", MVPillTab, ^{
+    for (NSString* v in @[ @"grid", @"depth", @"globe" ]) {
+        MVPillButton* b = Pill(@{@"grid" : @"グリッド", @"depth" : @"奥行き", @"globe" : @"地球儀"}[v], MVPillTab, ^{
             [weakSelf setLibraryView:v remember:YES];
         });
         [viewButtons addObject:b];
@@ -751,14 +756,29 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
         [weakSelf restoreSelection];
         [weakSelf renderSceneDetail:YES];
     };
-    for (NSView* v in @[ header, filterRow, tiles, self.depthView, panel ]) {
+    // The globe in the grid's place too: a pin, a row or a scene without a place shows in the panel.
+    self.globeView = [[MVGlobeLibraryView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    self.globeView.wantsLayer = YES;
+    self.globeView.layer.cornerRadius = theme::kDetailPreviewRadius;
+    self.globeView.layer.masksToBounds = YES;
+    self.globeView.onPick = ^(NSString* key) {
+        weakSelf.selectedKey = key;
+        [weakSelf restoreSelection];
+        [weakSelf renderSceneDetail:YES];
+    };
+    self.globeView.onOpen = ^(NSString* key) {
+        for (NSDictionary* scene in weakSelf.scenes)
+            if ([SceneKey(scene) isEqualToString:key]) [weakSelf activate:scene];
+    };
+    for (NSView* v in @[ header, filterRow, tiles, self.depthView, self.globeView, panel ]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
         [pane addSubview:v];
     }
-    [NSLayoutConstraint activateConstraints:@[
-        [self.depthView.leadingAnchor constraintEqualToAnchor:tiles.leadingAnchor], [self.depthView.trailingAnchor constraintEqualToAnchor:tiles.trailingAnchor],
-        [self.depthView.topAnchor constraintEqualToAnchor:tiles.topAnchor], [self.depthView.bottomAnchor constraintEqualToAnchor:tiles.bottomAnchor],
-    ]];
+    for (NSView* v in @[ self.depthView, self.globeView ])
+        [NSLayoutConstraint activateConstraints:@[
+            [v.leadingAnchor constraintEqualToAnchor:tiles.leadingAnchor], [v.trailingAnchor constraintEqualToAnchor:tiles.trailingAnchor],
+            [v.topAnchor constraintEqualToAnchor:tiles.topAnchor], [v.bottomAnchor constraintEqualToAnchor:tiles.bottomAnchor],
+        ]];
     [NSLayoutConstraint activateConstraints:@[
         [header.leadingAnchor constraintEqualToAnchor:pane.leadingAnchor], [header.topAnchor constraintEqualToAnchor:pane.topAnchor],
         [filterRow.trailingAnchor constraintEqualToAnchor:pane.trailingAnchor], [filterRow.bottomAnchor constraintEqualToAnchor:header.bottomAnchor],
@@ -882,6 +902,7 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
 - (void)windowWillClose:(NSNotification*)note {
     (void)note;
     [self.depthView stop];
+    [self.globeView stop];
     [self.timer invalidate];
     self.timer = nil;
     if (self.onClose) self.onClose();
@@ -933,7 +954,7 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
     for (NSUInteger i = 0; same && i < scenes.count; ++i)
         same = [SceneKey(scenes[i]) isEqualToString:SceneKey(self.scenes[i])] && Bool(scenes[i][@"active"]) == Bool(self.scenes[i][@"active"]) &&
                [Str(scenes[i][@"title"]) isEqualToString:Str(self.scenes[i][@"title"])] &&
-               Bool(scenes[i][@"favorite"]) == Bool(self.scenes[i][@"favorite"]);
+               Bool(scenes[i][@"favorite"]) == Bool(self.scenes[i][@"favorite"]) && [scenes[i][@"place"] ?: NSNull.null isEqual:self.scenes[i][@"place"] ?: NSNull.null];
     self.scenes = scenes;
     int readable = 0;
     for (NSDictionary* s in scenes)
@@ -984,21 +1005,48 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
     [self restoreSelection];
     [self renderSceneDetail:NO];
     [self feedDepth];
+    [self feedGlobe];
 }
-// The grid or the depth (remembered in app-ui.json when the user chooses).
+// The grid, the depth or the globe (remembered in app-ui.json when the user chooses).
 - (void)setLibraryView:(NSString*)view remember:(BOOL)remember {
-    self.libraryView = [view isEqualToString:@"depth"] ? @"depth" : @"grid";
-    const BOOL depth = [self.libraryView isEqualToString:@"depth"];
-    self.viewButtons.firstObject.chosen = !depth;
-    self.viewButtons.lastObject.chosen = depth;
-    self.tilesScroll.hidden = depth;
+    self.libraryView = [view isEqualToString:@"depth"] || [view isEqualToString:@"globe"] ? view : @"grid";
+    const BOOL depth = [self.libraryView isEqualToString:@"depth"], globe = [self.libraryView isEqualToString:@"globe"];
+    for (NSUInteger i = 0; i < self.viewButtons.count; ++i) self.viewButtons[i].chosen = i == (depth ? 1 : globe ? 2 : 0);
+    self.tilesScroll.hidden = depth || globe;
     self.depthView.hidden = !depth;
-    if (depth && self.tab == 0 && self.window.isVisible) {
+    self.globeView.hidden = !globe;
+    const BOOL showing = self.tab == 0 && self.window.isVisible;
+    if (depth && showing) {
         [self feedDepth];
         [self.depthView start];
     } else
         [self.depthView stop];
+    if (globe && showing) {
+        [self feedGlobe];
+        [self.globeView start];
+    } else
+        [self.globeView stop];
     if (remember) WriteAppUI(@"library_view", self.libraryView);
+}
+// The scenes the filter lets through at their places (the Window's /api/v1/scenes "place").
+- (void)feedGlobe {
+    if (!self.globeView || self.globeView.hidden) return;
+    NSMutableArray* places = [NSMutableArray array];
+    for (NSDictionary* s in self.shown) {
+        if (!Dict(s) || Str(s[@"problem"]).length || Bool(s[@"builtin"])) continue;
+        NSString* key = SceneKey(s);
+        NSMutableDictionary* p = [@{@"key" : key, @"title" : SceneTitle(s), @"active" : @(Bool(s[@"active"]))} mutableCopy];
+        NSDictionary* place = Dict(s[@"place"]);
+        if ([place[@"lat"] isKindOfClass:NSNumber.class] && [place[@"lon"] isKindOfClass:NSNumber.class]) {
+            p[@"lat"] = place[@"lat"];
+            p[@"lon"] = place[@"lon"];
+            p[@"source"] = Str(place[@"source"]);
+        }
+        if (self.thumbnails[key]) p[@"image"] = self.thumbnails[key];
+        else [self fetchThumbnail:s];
+        [places addObject:p];
+    }
+    [self.globeView setPlaces:places chosen:self.selectedKey];
 }
 // Every scene as a print; those the filter leaves out sink to the back.
 - (void)feedDepth {
@@ -1099,6 +1147,7 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
     if (!p || NSUInteger(p.item) >= self.shown.count) return;
     self.selectedKey = SceneKey(self.shown[NSUInteger(p.item)]);
     [self.depthView choose:self.selectedKey];
+    [self.globeView choose:self.selectedKey];
     [self renderSceneDetail:YES];
 }
 - (void)restoreSelection {
@@ -1129,6 +1178,7 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
                      [s.collection reloadData];
                      [s restoreSelection];
                      [s feedDepth];
+                     [s feedGlobe];
                      s.detailKey = nil;
                      [s renderSceneDetail:NO];
                      [s renderNow];
@@ -1180,9 +1230,10 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
 - (void)renderSceneDetail:(BOOL)selectionChanged {
     NSDictionary* scene = [self selectedScene];
     NSDictionary* pack = scene ? Dict(self.studioPacks[Str(scene[@"pack_id"])]) : nil;
-    NSString* signature = scene ? [NSString stringWithFormat:@"%@|%d|%d|%d|%@|%ld|%d", SceneKey(scene), Bool(scene[@"active"]), Bool(pack[@"favorite"]),
+    NSString* signature = scene ? [NSString stringWithFormat:@"%@|%d|%d|%d|%@|%ld|%d|%@", SceneKey(scene), Bool(scene[@"active"]), Bool(pack[@"favorite"]),
                                                              pack[@"trashed_at"] != nil && pack[@"trashed_at"] != NSNull.null, @(self.studioUp),
-                                                             self.detailItems ? (long)self.detailItems.count : -1L, self.thumbnails[SceneKey(scene)] != nil]
+                                                             self.detailItems ? (long)self.detailItems.count : -1L, self.thumbnails[SceneKey(scene)] != nil,
+                                                             Dict(scene[@"place"]) ?: @""]
                                 : @"";
     if (!selectionChanged && [signature isEqualToString:self.detailKey ?: @""]) return;
     if (selectionChanged) self.detailItems = nil;
@@ -1233,6 +1284,7 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
         for (NSView* v in list.arrangedSubviews) [v.widthAnchor constraintLessThanOrEqualToConstant:width].active = YES;
         [d addArrangedSubview:list];
     }
+    if (!Bool(scene[@"builtin"]) && !problem.length) [d addArrangedSubview:[self placeSection:scene pack:pack width:width]];
     // Show it, favourite, the trash.
     __weak MVLibraryController* weakSelf = self;
     MVPillButton* show = Pill(Bool(scene[@"active"]) ? @"窓に表示中" : @"窓に表示", MVPillPrimary, ^{
@@ -1266,6 +1318,63 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
         note.textColor = theme::textMuted();
         [d addArrangedSubview:note];
     }
+}
+// The place on the globe (ui-design-brief.md 6 C): where it is and why, and with the Studio, the small
+// globe to move it (「ここにする」) or 「場所を消す」. Set by hand only, never from a photo.
+- (NSView*)placeSection:(NSDictionary*)scene pack:(NSDictionary*)pack width:(CGFloat)width {
+    NSDictionary* place = Dict(scene[@"place"]);
+    const BOOL placed = [place[@"lat"] isKindOfClass:NSNumber.class] && [place[@"lon"] isKindOfClass:NSNumber.class];
+    NSString* now = placed ? [NSString stringWithFormat:@"%@ · %@", NS(madoverse::placeText({Num(place[@"lat"], 0), Num(place[@"lon"], 0)})),
+                                                       [Str(place[@"source"]) isEqualToString:@"manual"] ? @"手で指定" : @"作った風景の既定"]
+                           : @"場所はありません（地球儀では「場所のない風景」）";
+    NSStackView* box = [NSStackView stackViewWithViews:@[ Mono(@"場所 — 地球儀", nil), Rule(theme::hairline()), Body(now, theme::kMenuTextSize, 400, nil) ]];
+    box.orientation = NSUserInterfaceLayoutOrientationVertical;
+    box.alignment = NSLayoutAttributeLeading;
+    box.spacing = 8;
+    [box setCustomSpacing:6 afterView:box.arrangedSubviews[0]];
+    const BOOL trashed = pack[@"trashed_at"] && pack[@"trashed_at"] != NSNull.null;
+    if (!self.studioUp || !pack || trashed) {
+        if (!trashed) [box addArrangedSubview:Body(@"場所を置くにはStudioが必要です", theme::kTabTextSize, 400, theme::textMuted())];
+        return box;
+    }
+    MVGlobePicker* picker = [[MVGlobePicker alloc] initWithFrame:NSMakeRect(0, 0, width, theme::kPlacePicker)];
+    [picker.widthAnchor constraintEqualToConstant:width].active = YES;
+    [picker.heightAnchor constraintEqualToConstant:theme::kPlacePicker].active = YES;
+    [picker showPlace:placed ? place : nil];
+    self.placePicker = picker;
+    self.placeUnder = Mono(@"", nil);
+    __weak MVLibraryController* weakSelf = self;
+    __weak MVGlobePicker* weakPicker = picker;
+    picker.onTurn = ^{
+        NSDictionary* c = [weakPicker centre];
+        weakSelf.placeUnder.stringValue = [@"十字の下 · " stringByAppendingString:NS(madoverse::placeText({Num(c[@"lat"], 0), Num(c[@"lon"], 0)}))];
+    };
+    picker.onTurn();
+    MVPillButton* here = Pill(@"ここにする", MVPillOutline, ^{
+        [weakSelf setPlace:[weakPicker centre] scene:scene];
+    });
+    MVPillButton* clear = Pill(@"場所を消す", MVPillOutline, ^{
+        [weakSelf setPlace:nil scene:scene];
+    });
+    clear.enabled = placed;
+    NSStackView* buttons = Row(@[ here, clear ]);
+    buttons.spacing = theme::kButtonGap;
+    [box addArrangedSubview:picker];
+    [box addArrangedSubview:self.placeUnder];
+    [box addArrangedSubview:buttons];
+    return box;
+}
+// Through the Studio, like the favourite (library.json "place"; null removes it). Not logged.
+- (void)setPlace:(NSDictionary*)place scene:(NSDictionary*)scene {
+    NSString* path = [NSString stringWithFormat:@"/studio/api/v1/library/%@/meta", Query(Str(scene[@"pack_id"]))];
+    __weak MVLibraryController* weakSelf = self;
+    [self.api post:path
+              body:@{@"place" : place ?: NSNull.null}
+              done:^(NSInteger status, id json, NSData* data) {
+                  (void)data;
+                  [weakSelf say:status == 200 ? (place ? @"場所を置きました" : @"場所を消しました") : [@"できませんでした：" stringByAppendingString:Failure(status, json)]];
+                  [weakSelf refresh];
+              }];
 }
 - (NSView*)elementRow:(NSDictionary*)item scene:(NSDictionary*)scene width:(CGFloat)width {
     const BOOL moves = Arr(item[@"motion"]).count > 0, sounds = Arr(item[@"sound"]).count > 0;

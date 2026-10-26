@@ -120,6 +120,11 @@ Claude Designで作ったデザイン案を、今のmacOSアプリ（`src/madove
     状態の `alignment.enabled` は `"on_request"` の時も真、`alignment.active` は始めるまで偽。`docs/madoverse/defaults.md`・`runtime.cpp` の検査・試験（`tests/madoverse_scene_app_check.py`）を一緒に直す。
     アプリの `app.json`（`scripts/install-app.sh`）が使う実行設定は `on_request` にする。SPEC 10.5.1の「起動すると」をこの流れに書き換える案を出す。
 - メニューバーとアプリのメニューに「メインメニュー」の項目を足す（⌘Hはシステムの「隠す」なので別のキー、例えば ⌘0）。
+- **背景の決定と実装（利用者の決定、2026-10-26「ホーム画面の背景は実際の背景じゃなくてUI案の図形みたいなのでいい」）**：上の「背景は本物の窓」を改め、
+  Homeはデザインの図形を自分の地として描く（不透明。後ろの窓は見せない）。地 `#EEF0F5`、ぼかしたaccentの光、遠景・中景・近景の多角形（`Home.dc.html` の値）、
+  遠景と近景には赤と青の色収差の写し（ずれはロゴの色収差の量から）。層のずれはデザインの深さ（光 −6、遠景 −14、中景 −32、近景 −64）で、
+  追跡がOnで顔がある時は本物の眼（状態の `eye`、x 120 mm・y 80 mm で端）、Offか顔がない時だけ作り物のゆらぎ、「視差効果を減らす」では止める。
+  CALayer／CAShapeLayerで描き、Windowの眼と描画には触らない。下の文字はデザインどおり近景の上の明るい色。記録は `app-ui.md` の「Homeの背景と地球儀」。
 
 ### 4.5 モード選択と共通UI（`Modes.dc.html`・`ModeShell.dc.html`）
 
@@ -196,6 +201,13 @@ Claude Designで作ったデザイン案を、今のmacOSアプリ（`src/madove
 | D 一日のリズム | `IdeaRoutine.dc.html` | 予定は `~/Library/Application Support/Madoverse/routine.json`、アプリが時刻で既存のAPIを呼ぶ。暗くする・音だけはWindowに新しいAPI（明るさ、表示を止めて音を続ける） | アプリが起動している間だけ。Macのスリープ解除はしない（v1） |
 | E 近づいて見つける | `IdeaLean.dc.html` | Windowが要素の目印（`motion.json` の領域の中心、`sound.json` の点音源）を、その周期の眼で基準の面に投影して状態に出す。眼が近く、目印が視線の近くにあれば表示・「見つけた」。`modes.md` 4章の `hidden_object` と同じ枠組み | **絵を拡大しない**（窓の見え方が崩れる）。近づいた時の見え方は本物の透視のまま |
 | F 分解して見る | `IdeaLayers.dc.html` | パックの層の小さな画像と奥行きを返すAPI（`GET /api/v1/scenes/layers`）。アプリが `CATransform3D` で層を広げる。奥行きマップ（近いほど白）、使ったモデル（provenance） | 窓の描画とは別の「点検用」の表示。窓の眼は変えない |
+
+> **C の決定と実装（利用者の決定、2026-10-26）**：ライブラリの窓の3つ目の表示「地球儀」として作った（グリッド／奥行き／地球儀、記録は `app-ui.md` の「Homeの背景と地球儀」）。
+> - 場所は**手で決める**：写真の取込を使わない方針なので、位置情報（EXIF）は読まない（`source` は `manual` だけ。上の表の `exif` は使わない）。詳細パネルの小さな地球儀を回して十字の下を「ここにする」、「場所を消す」で消す。
+> - 保存はライブラリの編集と同じ道筋：Studioの `POST /studio/api/v1/library/{pack_id}/meta {"place": {"lat", "lon"} | null}` が `library.json` の `place` に書き（0.01°に丸める）、Windowが `/api/v1/scenes` の各パックの `place` に出す。アプリは状態を持たない。契約は `schemas/library.schema.json`。
+> - 作ったCGの風景（door_fuji・door_sea・door_rain）は、`madoverse-make-miniature` がパックの `provenance.json` に既定の場所（`source: authored`）を書く。`library.json` の `place` が上書きし、`null` で消せる。浮島やミニチュアなど場所のないものは「場所のない風景」に並ぶ。
+> - 陸地も描く（経緯線だけの案を変えた）：Natural Earth 1:110m の陸地（パブリックドメイン）を、版5.1.2とSHA-256を固定した `scripts/fetch-natural-earth-land.sh` で一度だけ取り、`python3 -I` で小さな形にして `third_party/natural-earth/` に同梱（`docs/dependencies.md`）。起動時には何も取得しない。
+> - 地球儀はCore Graphicsの正射図法（`madoverse/globe.hpp`：投影と裏側、輪と線、点の当たり判定、向きの補間、場所の検査、陸地の読み込み。窓なしで試験）。ドラッグで回り、何もしない時はゆっくり自転し（視差効果を減らす設定では止める）、点を選ぶとその場所へ回ってカードが出る。位置はログに出さない。
 
 ## 7. 利用者に決めてもらうこと（始める前か、その段の前に）
 

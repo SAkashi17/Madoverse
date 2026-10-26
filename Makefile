@@ -135,8 +135,12 @@ build/app_ui_macos.o: src/madoverse/app_ui_macos.mm include/madoverse/app_ui_mac
 build/library_depth_macos.o: src/madoverse/library_depth_macos.mm include/madoverse/app_ui_shared_macos.h include/madoverse/app_theme_macos.h include/madoverse/app_strip.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/library_depth_macos.mm -o $@
 
+# The globe (ui-design-brief.md 6 C), the library window's third view, and the scene panel's place picker.
+build/library_globe_macos.o: src/madoverse/library_globe_macos.mm include/madoverse/app_ui_shared_macos.h include/madoverse/app_theme_macos.h include/madoverse/globe.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/library_globe_macos.mm -o $@
+
 # The library and import window (ui-design-brief.md 4.6, 4.8).
-build/library_window_macos.o: src/madoverse/library_window_macos.mm include/madoverse/app_ui_shared_macos.h include/madoverse/app_theme_macos.h include/madoverse/app_strip.hpp | build
+build/library_window_macos.o: src/madoverse/library_window_macos.mm include/madoverse/app_ui_shared_macos.h include/madoverse/app_theme_macos.h include/madoverse/app_strip.hpp include/madoverse/globe.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -fobjc-arc $(NATIVE_FLAGS) -c src/madoverse/library_window_macos.mm -o $@
 
 build/camera_avfoundation.o: src/tracking/camera_avfoundation.mm src/tracking/camera_avfoundation.hpp include/portal/tracking.hpp | build check-native
@@ -168,7 +172,8 @@ MADOVERSE_WINDOW_SRC = src/madoverse/window_main.cpp src/madoverse/lid_angle.cpp
 	$(MADOVERSE_SCENE_SRC) src/madoverse/preview.cpp src/madoverse/studio_relay.cpp src/madoverse/thumbnails.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) \
 	$(MADOVERSE_PHONE_SRC) src/madoverse/remote_surface.cpp
 ifeq ($(UNAME_S),Darwin)
-MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o build/library_window_macos.o build/library_depth_macos.o src/madoverse/app_strip.cpp
+MADOVERSE_WINDOW_SRC += build/display_presenter_macos.o build/app_ui_macos.o build/library_window_macos.o build/library_depth_macos.o build/library_globe_macos.o \
+	src/madoverse/app_strip.cpp src/madoverse/globe.cpp
 # What madoverse-test builds only on macOS (the app's icon tool).
 MADOVERSE_MAC_TEST_BIN = build/madoverse-make-icon build/madoverse-remote-renderer
 endif
@@ -181,6 +186,10 @@ build/madoverse-window: $(MADOVERSE_WINDOW_SRC) $(MADOVERSE_HEADERS) $(TRACKING_
 # The pure parts of the app's control strip (app_strip.hpp): plain C++, tested on Linux and macOS alike.
 build/madoverse-app-strip-test: tests/madoverse_app_strip_test.cpp src/madoverse/app_strip.cpp include/madoverse/app_strip.hpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/madoverse_app_strip_test.cpp src/madoverse/app_strip.cpp -o $@
+
+# The pure parts of the library's globe (globe.hpp): the projection, the land file, the places.
+build/madoverse-globe-test: tests/madoverse_globe_test.cpp src/madoverse/globe.cpp src/madoverse/json.cpp include/madoverse/globe.hpp include/madoverse/json.hpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) tests/madoverse_globe_test.cpp src/madoverse/globe.cpp src/madoverse/json.cpp -o $@
 
 build/madoverse-geometry-test: tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_geometry_test.cpp $(MADOVERSE_GEOMETRY_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -352,7 +361,7 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-screen-markers-test build/madoverse-remote-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test build/madoverse-globe-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-screen-markers-test build/madoverse-remote-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
 	build/madoverse-display-test build/madoverse-display-timing
 	./build/madoverse-geometry-test
 	./build/madoverse-display-test
@@ -369,6 +378,7 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	./build/madoverse-trick-test
 	./build/madoverse-trick-judge-test
 	./build/madoverse-app-strip-test
+	./build/madoverse-globe-test third_party/natural-earth/ne_110m_land.json
 	$(GL_TEST_ENV) ./build/madoverse-render-test
 	$(GL_TEST_ENV) ./build/madoverse-scene-test
 	$(NODE) tests/madoverse_view_client_test.js
@@ -477,11 +487,12 @@ model-test: build/model-check
 # its arguments from ~/Library/Application Support/Madoverse/app.json (scripts/install-app.sh writes it).
 # Signed ad hoc, so the camera permission is asked for the app itself (again after each rebuild).
 APP := build/Madoverse.app
-app: build/madoverse-window config/macos/Madoverse-Info.plist build/AppIcon.icns
+app: build/madoverse-window config/macos/Madoverse-Info.plist build/AppIcon.icns third_party/natural-earth/ne_110m_land.json
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp config/macos/Madoverse-Info.plist $(APP)/Contents/Info.plist
 	cp build/AppIcon.icns $(APP)/Contents/Resources/AppIcon.icns
+	cp third_party/natural-earth/ne_110m_land.json $(APP)/Contents/Resources/ne_110m_land.json
 	cp build/madoverse-window $(APP)/Contents/MacOS/Madoverse
 	codesign --force --sign - --identifier local.madoverse.window $(APP)
 	codesign --verify $(APP)

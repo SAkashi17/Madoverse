@@ -3574,7 +3574,7 @@ struct WindowApp::Impl {
             << ",\"version\":" << big(activeVersion)
             << "},\"scenes\":[{\"pack_id\":\"foundation_lab\",\"version\":\"1\",\"title\":\"foundation_lab\",\"representation\":\"foundation\","
                "\"depth_level\":\"\",\"depth_window\":false,\"origin\":\"authored\",\"experience\":\"\",\"builtin\":true,\"favorite\":false,\"tags\":[],"
-               "\"problem\":\"\",\"active\":"
+               "\"place\":null,\"problem\":\"\",\"active\":"
             << (activeId == "foundation_lab" ? "true" : "false") << '}';
         for (const auto& e : entries) {
             if (!all && e.problem.empty() && e.experience != mode) continue;
@@ -3584,7 +3584,10 @@ struct WindowApp::Impl {
                 << ",\"depth_window\":" << (e.depthLevel == "D2" || e.depthLevel == "D3" ? "true" : "false") << ",\"origin\":" << jsonQuote(e.origin)
                 << ",\"builtin\":false,\"favorite\":" << (e.favourite ? "true" : "false") << ",\"tags\":[";
             for (size_t i = 0; i < e.tags.size(); ++i) out << (i ? "," : "") << jsonQuote(e.tags[i]);
-            out << "],\"problem\":" << jsonQuote(e.problem) << ",\"active\":" << (e.packId == activeId && e.version == activeVersion ? "true" : "false")
+            out << "],\"place\":"; // the library's globe (ui-design-brief.md 6 C); never logged
+            if (e.place) out << "{\"lat\":" << e.place->lat << ",\"lon\":" << e.place->lon << ",\"source\":" << jsonQuote(e.place->source) << '}';
+            else out << "null";
+            out << ",\"problem\":" << jsonQuote(e.problem) << ",\"active\":" << (e.packId == activeId && e.version == activeVersion ? "true" : "false")
                 << '}';
         }
         out << "]}";

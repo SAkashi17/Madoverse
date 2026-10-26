@@ -21,6 +21,10 @@
 // a wet veranda rail with hydrangeas, and motion.json / sound.json with rain falling, raindrops on the
 // glass (glass_drops) and the rain's sound, linked by rain_link; the sound is the synthesized starter
 // library's rain (madoverse-make-sounds; --sounds DIR uses that library instead, recordings first).
+// --place LAT,LON (or none): the landscape's place on the app's library globe, written into provenance.json as
+// the default (ui-design-brief.md 6 C; the user can move or remove it, library.json). The landscapes are made
+// up, so the defaults are places like them: door-fuji by Lake Kawaguchi, door-sea a white cliff town on
+// Santorini, door-rain the terraced paddies of Asuka.
 //
 // --output writes the pack into DIR (shown with madoverse-window --pack DIR); --library writes
 // DIR/ID/1 (ID miniature_island by default). Surface A (the anchor) must be axis-aligned in the
@@ -166,6 +170,7 @@ struct DoorExtras {
     std::vector<std::pair<fs::path, std::string>> files; // source -> path in the pack
     double pitchDeg = 0;
     std::string provenance; // further sources (JSON objects, comma separated)
+    std::string place;      // the default place on the library's globe (a JSON object), or empty
     std::string manifestKeys; // further manifest keys (motion_file, sound_file), each followed by a comma
 };
 
@@ -222,7 +227,8 @@ size_t writePack(const madoverse::Screens& screens, const fs::path& out, const s
     std::ofstream(staging / "provenance.json")
         << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\",\"tool\":\"madoverse-make-miniature\",\"kind\":\"" << kind
         << "\",\"seed\":" << seed << ",\"tilt_deg\":" << tiltDeg << ",\"license\":\"same as the repository\"}"
-        << (door && !door->provenance.empty() ? "," + door->provenance : "") << "]}\n";
+        << (door && !door->provenance.empty() ? "," + door->provenance : "") << ']'
+        << (door && !door->place.empty() ? ",\"place\":" + door->place : "") << "}\n";
     madoverse::loadPackManifest(staging.string()); // refuse to publish a manifest this code cannot read
     fs::remove_all(out);
     fs::create_directories(out.parent_path());
@@ -877,8 +883,25 @@ struct DoorOptions {
     fs::path far, sky;          // the perspective landscape and the 360x180 sky (PNG)
     double farHfov = 100, farAz = 0, farEl = 0, horizonDrop = 4;
     std::string landscape;      // scenes/landscapes/<name>, for the provenance
+    std::string place = "default"; // --place: LAT,LON, none, or the kind's default
     fs::path sounds;            // door-rain: a sound library (library.json); empty: the synthesized one
 };
+
+// The default place of a door landscape on the library's globe (provenance "place", source authored):
+// --place LAT,LON, none, or the kind's place (the header). Within range, kept to 0.01 degree.
+std::string doorPlace(const std::string& kind, const std::string& option) {
+    if (option == "none") return "";
+    double lat = 0, lon = 0;
+    if (option == "default") {
+        if (kind == "door-fuji") lat = 35.51, lon = 138.76;
+        else if (kind == "door-sea") lat = 36.46, lon = 25.38;
+        else lat = 34.47, lon = 135.82;
+    } else if (std::sscanf(option.c_str(), "%lf,%lf", &lat, &lon) != 2 || !(lat >= -90 && lat <= 90) || !(lon >= -180 && lon <= 180))
+        throw std::runtime_error("--place takes LAT,LON (-90..90, -180..180) or none");
+    std::ostringstream o;
+    o << std::fixed << std::setprecision(2) << "{\"lat\":" << lat << ",\"lon\":" << lon << ",\"source\":\"authored\"}";
+    return o.str();
+}
 
 // A closed box between lo and hi.
 void boxMesh(BakedMesh& m, const Vec3& lo, const Vec3& hi, const Colour& c, double contact = 1.0) {
@@ -1157,6 +1180,7 @@ void buildDoor(const madoverse::Screens& screens, const fs::path& out, uint64_t 
     prov << "{\"origin\":\"authored\",\"tool\":\"madoverse-render-landscape\",\"scene\":\"" << o.landscape
          << "\",\"license\":\"CC0-1.0\",\"far_hfov_deg\":" << o.farHfov << ",\"far_turn_deg\":[" << o.farAz << ',' << o.farEl << "]}";
     door.provenance = prov.str();
+    door.place = doorPlace(kind, o.place);
     fs::path work;
     if (kind == "door-rain") {
         // The rain (SPEC 6.7, 6.8, 12.8): falling streaks, drops on the glass and the rain's sound share
@@ -1210,7 +1234,7 @@ int main(int argc, char** argv) {
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i];
             if (key == "--help" || key == "-h") {
-                std::cout << "usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea|door-rain] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME] [--sounds DIR]\n";
+                std::cout << "usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea|door-rain] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME --place LAT,LON|none] [--sounds DIR]\n";
                 return 0;
             }
             if (i + 1 >= argc) throw std::runtime_error("missing value for " + key);
@@ -1230,13 +1254,14 @@ int main(int argc, char** argv) {
                 if (std::sscanf(value.c_str(), "%lf,%lf", &door.farAz, &door.farEl) != 2) throw std::runtime_error("--far-turn takes AZIMUTH,ELEVATION");
             } else if (key == "--horizon-drop") door.horizonDrop = std::stod(value);
             else if (key == "--landscape") door.landscape = value;
+            else if (key == "--place") door.place = value;
             else if (key == "--sounds") door.sounds = value;
             else if (key == "--id") id = value;
             else if (key == "--title") title = value;
             else throw std::runtime_error("unknown option " + key);
         }
         if (screensPath.empty() || output.empty() == library.empty())
-            throw std::runtime_error("usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea|door-rain] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME] [--sounds DIR]");
+            throw std::runtime_error("usage: madoverse-make-miniature --screens SCREENS (--output DIR | --library DIR) [--kind island|space|aquarium|door-fuji|door-sea|door-rain] [--tilt-deg T] [--seed N] [--depth-m D] [--island-z Z] [--id ID] [--title T] [--far PNG --sky PNG --far-hfov DEG --far-turn AZ,EL --horizon-drop DEG --landscape NAME --place LAT,LON|none] [--sounds DIR]");
         if (!(depth >= 0.15 && depth <= 1.0)) throw std::runtime_error("--depth-m must be 0.15..1.0");
         if (!(tilt >= -10 && tilt <= 45)) throw std::runtime_error("--tilt-deg must be -10..45");
         const bool doorKind = kind == "door-fuji" || kind == "door-sea" || kind == "door-rain";

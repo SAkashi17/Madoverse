@@ -978,6 +978,123 @@ static NSImage* QRImage(NSString* text, CGFloat side) {
 }
 @end
 
+// Home's own ground (Home.dc.html; the user, 2026-10-26: the design's shapes, not the real window): the
+// paper colour, a soft accent light, and the far, middle and near hills, the far and near ones with a
+// red and a blue copy beside them. Opaque: the window behind does not show. The layers move apart by
+// the eye (stepToward:), the near ones most; nothing here touches the Window's eye or drawing.
+@interface MVHomeBackdrop : NSView
+- (void)stepTowardX:(double)tx y:(double)ty aberration:(double)points;
+- (void)holdStill;
+@end
+@implementation MVHomeBackdrop {
+    CAGradientLayer* _glow;
+    CAShapeLayer *_farR, *_farC, *_far, *_mid, *_nearR, *_nearC, *_near;
+    double _cx, _cy, _ca;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.wantsLayer = YES;
+        self.layer.backgroundColor = theme::paperBlue().CGColor;
+        self.layer.masksToBounds = YES;
+        NSDictionary* still = @{@"transform" : NSNull.null, @"path" : NSNull.null, @"position" : NSNull.null, @"bounds" : NSNull.null};
+        _glow = [CAGradientLayer layer];
+        _glow.type = kCAGradientLayerRadial;
+        _glow.colors = @[ (id)theme::accent(0.5).CGColor, (id)theme::accent(0.38).CGColor, (id)theme::accent(0).CGColor ];
+        _glow.locations = @[ @0, @0.45, @1 ];
+        _glow.startPoint = CGPointMake(0.5, 0.5);
+        _glow.endPoint = CGPointMake(1, 1);
+        _glow.actions = still;
+        [self.layer addSublayer:_glow];
+        auto shape = [&](NSColor* colour, float opacity) {
+            CAShapeLayer* s = [CAShapeLayer layer];
+            s.fillColor = colour.CGColor;
+            s.opacity = opacity;
+            s.actions = still;
+            [self.layer addSublayer:s];
+            return s;
+        };
+        _farR = shape(theme::rgb(0xFF2D6F), 0.45);
+        _farC = shape(theme::rgb(0x00B4FF), 0.45);
+        _far = shape(theme::rgb(0xC3C8E6), 1);
+        _mid = shape(theme::rgb(0x6A73DA), 1);
+        _nearR = shape(theme::rgb(0xFF2D6F), 0.7);
+        _nearC = shape(theme::rgb(0x00B4FF), 0.7);
+        _near = shape(theme::rgb(0x121A8F), 1);
+        _ca = 1.2;
+    }
+    return self;
+}
+- (BOOL)isFlipped {
+    return YES; // the design's percentages run from the top
+}
+- (NSView*)hitTest:(NSPoint)point {
+    (void)point;
+    return nil; // the ground takes no clicks
+}
+// The design's polygons, in percent of a box 80 points larger than the view on every side.
+static CGPathRef HillPath(NSRect box, std::initializer_list<CGFloat> percent) {
+    CGMutablePathRef path = CGPathCreateMutable();
+    bool first = true;
+    for (auto it = percent.begin(); it + 1 < percent.end(); it += 2) {
+        const CGPoint p = CGPointMake(NSMinX(box) + NSWidth(box) * it[0] / 100, NSMinY(box) + NSHeight(box) * it[1] / 100);
+        if (first) CGPathMoveToPoint(path, nullptr, p.x, p.y);
+        else CGPathAddLineToPoint(path, nullptr, p.x, p.y);
+        first = false;
+    }
+    CGPathCloseSubpath(path);
+    return path;
+}
+- (void)layout {
+    [super layout];
+    const NSRect b = self.bounds, box = NSInsetRect(b, -80, -80);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    // The light: 720 x 600 at the middle, a tenth down, softened by 80 points.
+    _glow.frame = CGRectMake(NSMidX(b) - 300 - 80, NSHeight(b) * 0.1 - 80, 720 + 160, 600 + 160);
+    CGPathRef far = HillPath(box, {0, 76, 16, 66, 32, 58, 50, 30, 68, 58, 84, 64, 100, 70, 100, 100, 0, 100});
+    CGPathRef mid = HillPath(box, {0, 80, 22, 72, 45, 79, 70, 70, 100, 77, 100, 100, 0, 100});
+    CGPathRef near = HillPath(box, {0, 91, 30, 85, 62, 89, 100, 83, 100, 100, 0, 100});
+    for (CAShapeLayer* s in @[ _farR, _farC, _far ]) s.path = far;
+    _mid.path = mid;
+    for (CAShapeLayer* s in @[ _nearR, _nearC, _near ]) s.path = near;
+    for (CAShapeLayer* s in @[ _farR, _farC, _far, _mid, _nearR, _nearC, _near ]) s.frame = b;
+    CGPathRelease(far);
+    CGPathRelease(mid);
+    CGPathRelease(near);
+    [CATransaction commit];
+    [self place];
+}
+// The design's offsets: each layer x (cx, cy / 2) times its depth (-6 the light ... -64 the near hills),
+// the copies a further ca (near) or 0.8 ca (far) to the side.
+- (void)place {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    auto at = [&](CALayer* l, double m, double off) {
+        l.affineTransform = CGAffineTransformMakeTranslation(_cx * m + off, _cy * m * 0.5);
+    };
+    at(_glow, -6, 0);
+    at(_farR, -14, _ca * 0.8);
+    at(_farC, -14, -_ca * 0.8);
+    at(_far, -14, 0);
+    at(_mid, -32, 0);
+    at(_nearR, -64, _ca);
+    at(_nearC, -64, -_ca);
+    at(_near, -64, 0);
+    [CATransaction commit];
+}
+- (void)stepTowardX:(double)tx y:(double)ty aberration:(double)points {
+    _cx += (tx - _cx) * theme::kModePreviewEase;
+    _cy += (ty - _cy) * theme::kModePreviewEase;
+    _ca = points;
+    [self place];
+}
+- (void)holdStill {
+    _cx = _cy = 0;
+    _ca = 1.2;
+    [self place];
+}
+@end
+
 @interface MVAppUI () <NSMenuDelegate>
 @property(nonatomic, strong) MVApi* api;
 @property(nonatomic, weak) NSWindow* display;
@@ -1043,6 +1160,8 @@ static NSImage* QRImage(NSString* text, CGFloat side) {
 @property(nonatomic, strong) NSTextField* homeSceneHead;
 @property(nonatomic, strong) NSTextField* homeScene;
 @property(nonatomic, strong) NSTextField* homeStates;
+@property(nonatomic, strong) MVHomeBackdrop* homeBackdrop;
+@property(nonatomic) double homeSwayT;
 @property(nonatomic, strong) NSArray<MVHomeRowView*>* homeRows;
 @property(nonatomic) NSInteger homeChosen;
 @property(nonatomic) BOOL homeStarted;     // Home was shown at start (or deferred)
@@ -1965,17 +2084,15 @@ static NSTextField* SceneLabel(void) {
 - (void)buildHome {
     MVKeyView* root = [[MVKeyView alloc] init];
     root.wantsLayer = YES;
-    root.layer.backgroundColor = NSColor.clearColor.CGColor;
-    // A whisper of a veil: it takes the pointer over the scene (a clear window lets it through), and
-    // keeps the big word legible over a bright sky.
-    CAGradientLayer* veil = [CAGradientLayer layer];
-    veil.colors = @[ (id)theme::paperBlue().CGColor, (id)[theme::paperBlue() colorWithAlphaComponent:0.02].CGColor ];
-    veil.startPoint = CGPointMake(0, 0.5);
-    veil.endPoint = CGPointMake(0.7, 0.5);
-    veil.opacity = theme::kHomeVeil;
-    veil.frame = CGRectMake(0, 0, 4000, 4000);
-    veil.actions = @{@"opacity" : NSNull.null};
-    [root.layer addSublayer:veil];
+    root.layer.backgroundColor = theme::paperBlue().CGColor;
+    // Its own ground, opaque (the user, 2026-10-26): the design's shapes, not the window behind.
+    self.homeBackdrop = [[MVHomeBackdrop alloc] initWithFrame:NSZeroRect];
+    self.homeBackdrop.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addSubview:self.homeBackdrop];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.homeBackdrop.leadingAnchor constraintEqualToAnchor:root.leadingAnchor], [self.homeBackdrop.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
+        [self.homeBackdrop.topAnchor constraintEqualToAnchor:root.topAnchor], [self.homeBackdrop.bottomAnchor constraintEqualToAnchor:root.bottomAnchor]
+    ]];
     __weak MVAppUI* weakSelf = self;
     root.onKey = ^BOOL(NSEvent* e) {
         return [weakSelf homeKey:e];
@@ -2088,7 +2205,7 @@ static NSTextField* SceneLabel(void) {
 - (void)renderHome {
     if (!self.homePanel) return;
     NSDictionary* s = self.status;
-    const BOOL dark = self.sceneDark;
+    const BOOL dark = NO; // Home's own light ground, whatever the scene
     self.homeLogo.dark = dark;
     self.homeTagline.textColor = theme::sceneInk(dark);
     NSArray* eye = Arr(Dict(s[@"eye"])[@"render_eye_world_m"]);
@@ -2102,12 +2219,14 @@ static NSTextField* SceneLabel(void) {
     SetSceneText(self.homeMado, @"/mado · universe/", theme::sceneMuted(dark), dark);
     NSDictionary* scene = Dict(s[@"scene"]);
     const madoverse::StripPosition pos = [self position];
-    SetSceneText(self.homeSceneHead, @"いまの風景", theme::sceneMuted(dark), dark);
-    self.homeScene.textColor = theme::sceneInk(dark);
+    // The foot lies on the near hills: light words (Home.dc.html).
+    self.homeSceneHead.stringValue = @"いまの風景";
+    self.homeSceneHead.textColor = theme::rgb(0xDADCF2);
+    self.homeScene.textColor = NSColor.whiteColor;
     self.homeScene.stringValue = scene ? [NSString stringWithFormat:@"%@%@", pos.index ? [NSString stringWithFormat:@"#%02d ", pos.index] : @"", SceneTitle(scene)] : @"";
     const BOOL studio = Bool(Dict(s[@"studio"])[@"available"]);
-    SetSceneText(self.homeStates, [NSString stringWithFormat:@"Window %@    Studio %@    esc 閉じる", s ? @"●" : @"○", studio ? @"●" : @"○"],
-                 theme::sceneMuted(dark), dark);
+    self.homeStates.stringValue = [NSString stringWithFormat:@"Window %@    Studio %@    esc 閉じる", s ? @"●" : @"○", studio ? @"●" : @"○"];
+    self.homeStates.textColor = theme::rgb(0xDADCF2);
 }
 - (BOOL)homeKey:(NSEvent*)e {
     const BOOL plain = !(e.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption));
@@ -3026,8 +3145,30 @@ static NSTextField* SceneLabel(void) {
     [self.logo setAberration:amount];
     if (self.homePanel.shown) {
         [self.homeLogo setAberration:amount * theme::kHomeAberrationScale];
+        [self stepHomeBackdrop:amount];
         [self renderHome];
     }
+}
+// Home's ground moves with the real eye while the face is followed, else by a slow sway of its own
+// (Home.dc.html, D4), and keeps still with reduced motion. The Window's eye is never touched.
+- (void)stepHomeBackdrop:(double)aberration {
+    if (self.reduceMotion) {
+        [self.homeBackdrop holdStill];
+        return;
+    }
+    self.homeSwayT += theme::kAberrationStepS;
+    double tx = 0, ty = 0;
+    const BOOL following = Bool(Dict(self.status[@"tracking"])[@"enabled"]) && [Str(Dict(self.status[@"eye"])[@"state"]) isEqualToString:@"tracking"];
+    NSArray* eye = Arr(Dict(self.status[@"eye"])[@"render_eye_world_m"]);
+    if (following && eye.count == 3) { // the design's readout: x 120 mm and y 80 mm to the edge
+        tx = std::max(-1.5, std::min(1.5, 1000 * Num(eye[0], 0) / 120));
+        ty = std::max(-1.5, std::min(1.5, -1000 * Num(eye[1], 0) / 80));
+    } else {
+        const double t = self.homeSwayT;
+        tx = 0.55 * (0.32 * std::sin(t * 0.63) + 0.18 * std::sin(t * 1.71 + 1.3) + 0.07 * std::sin(t * 4.1 + 0.4));
+        ty = 0.55 * (0.22 * std::sin(t * 0.47 + 2.0) + 0.12 * std::sin(t * 1.33 + 0.7) + 0.05 * std::sin(t * 3.3));
+    }
+    [self.homeBackdrop stepTowardX:tx y:ty aberration:std::max(1.2, aberration * 1.4)];
 }
 
 #pragma mark placing the panels

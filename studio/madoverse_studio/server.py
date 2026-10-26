@@ -233,9 +233,9 @@ class Handler(BaseHTTPRequestHandler):
                 elif action == "restore":
                     meta = s.library.restore(pack_id)
                 else:
-                    changes = {k: body[k] for k in ("favorite", "tags", "order") if k in body}
+                    changes = {k: body[k] for k in ("favorite", "tags", "order", "place") if k in body}
                     if set(body) - set(changes):
-                        return self._error(400, "only favorite, tags and order")
+                        return self._error(400, "only favorite, tags, order and place")
                     meta = s.library.set_meta(pack_id, **changes)
                 return self._send(200, {"pack_id": pack_id, **meta})
             return self._error(404, "not found")

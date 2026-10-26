@@ -154,6 +154,7 @@ constexpr CGFloat kDropDash = 1.5;      // the drop tile's dashed border (ink 28
 inline NSColor* dropBorder() { return rgb(0x141414, 0.28); }
 // The detail panel on the right.
 constexpr CGFloat kDetailWidth = 380, kDetailPadding = 20, kDetailGap = 20, kDetailPreview = 220, kDetailPreviewRadius = 10;
+constexpr CGFloat kPlacePicker = 200; // the panel's small globe that sets a place (6 C)
 constexpr CGFloat kDetailTitleSize = 22, kElementRowHeight = 48, kElementKindWidth = 36, kButtonGap = 8;
 constexpr CGFloat kButtonHeight = 44, kButtonPadding = 24; // the black pill and the outlined ones
 inline NSColor* softHairline() { return rgb(0x141414, 0.06); }
@@ -183,7 +184,6 @@ constexpr CGFloat kPhoneWidth = 520, kPhoneQR = 220; // the stereo mode's phone 
 constexpr CGFloat kNoticeHeight = 40;
 constexpr double kNoticeS = 2.5;
 constexpr CGFloat kHomeMenuWidth = 400, kHomeMenuTop = 128, kHomeRowHeight = 64;
-constexpr CGFloat kHomeVeil = 0.55;          // Home's light veil from the left (the word stays legible over a bright sky)
 constexpr double kHomeAberrationScale = 2;   // the big word's fringes, relative to the strip's logo
 inline NSColor* refusal() { return rgb(0xB3261E); } // the rights confirmation missing
 

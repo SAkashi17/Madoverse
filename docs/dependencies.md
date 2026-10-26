@@ -86,6 +86,12 @@ Airには何も入れない。このMacで x86_64・macOS 14 向けに組んだ�
 | OpenCV | **4.12.0**、`https://github.com/opencv/opencv/archive/refs/tags/4.12.0.tar.gz`、**95254890バイト**、**SHA-256 `44c106d5bb47efec04e531fd93008b3fcd1d27138985c5baf4eafac0e1ec9e9d`**（2026-10-26に取得した実物の値を固定した。GitHubの公開値との照合はしていない） | Apache-2.0。同梱して組む zlib（zlibライセンス）、libpng（PNG Reference Library License）、libjpeg-turbo（IJG・BSD-3-Clause・zlib） | core・imgproc・imgcodecs・calib3d（features2d・flann）だけを静的に組む（`scripts/build-air-deps.sh`：新しい空のディレクトリへ取り、大きさとSHA-256、中のパスを確かめてから展開して組む。IPP・OpenCL・FFmpeg・構成時のダウンロードなし）。置き場所は git に入れない `local/air-build/`（約410 MB）。通常のビルドや起動では取らない。組むのに Homebrew の CMake 4.4.4 を使う（利用者の了承、2026-10-26） |
 | OpenSSL | **3.5.9**（長期サポートの3.5系）、`https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz`、**53279637バイト**、**SHA-256 `603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`**（GitHubのリリースに付いた `.sha256` と一致を確かめた、2026-10-26） | Apache-2.0 | 描く側の TLS 1.3（ホストの証明書の指紋で固定）。libssl・libcrypto だけを静的に組む（`no-shared no-tests no-apps no-docs no-legacy no-engine`、`scripts/build-air-deps.sh`、同じ取得の確かめ方）。置き場所は `local/air-build/openssl-x86_64` |
 
+## アプリの地球儀の陸地（ライブラリの窓、ui-design-brief.md 6章のC）
+
+| 依存 | 版 | ライセンス | 用途 |
+|---|---|---|---|
+| Natural Earth 1:110m の陸地 `ne_110m_land` | 5.1.2（natural-earth-vector のタグ `v5.1.2` の `geojson/ne_110m_land.geojson`、SHA-256 `9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9`、138160バイト）。`scripts/fetch-natural-earth-land.sh` で明示的に一度だけ取得・検査し、`python3 -I` で小さな形（経度・緯度の輪、0.01°に丸め、128の輪・5001点）にして `third_party/natural-earth/ne_110m_land.json`（SHA-256 `4c67238f606229f140f538d5cea77e427e753c8af22c7c04fb4f91d28c62d922`、64746バイト）として同梱。起動時には何も取得しない | パブリックドメイン（Natural Earth、https://www.naturalearthdata.com/about/terms-of-use/ 。出典の表示は任意） | アプリのライブラリの窓の地球儀の陸地（ui-design-brief.md 6章のC、利用者の決定 2026-10-26）。読むのはアプリだけ（`src/madoverse/globe.cpp` の `parseLand` が形と範囲を検査）。取得は2026-10-26、利用者の決定を受けて |
+
 ## スマホのアプリ（立体視モード、`phone/ios/`、M14）
 
 | 依存 | 版 | ライセンス | 用途 |
