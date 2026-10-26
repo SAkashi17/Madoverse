@@ -170,6 +170,120 @@ DepthPose depthPose(const DepthCard& card, const DepthView& v, bool inFilter, bo
     return p;
 }
 
+ModeWay modeWayOut(const std::string& code) {
+    if (code == "too_few_surfaces" || code == "no_screens" || code == "screens_unreadable") return ModeWay::screens;
+    if (code == "displays_missing") return ModeWay::displays;
+    // no_phone_settings: the runtime's phone settings, which the app cannot write; the reason says how.
+    return ModeWay::none;
+}
+
+const char* modeWayLabel(ModeWay way) {
+    switch (way) {
+    case ModeWay::screens: return "画面の設定を見る";
+    case ModeWay::displays: return "ディスプレイをつなぐ";
+    case ModeWay::phonePairing: return "スマートフォンをつなぐ";
+    case ModeWay::none: return "";
+    }
+    return "";
+}
+
+std::vector<ModeRow> modeRows(const std::vector<ModeInfo>& modes, const ModeMachine& m) {
+    std::vector<ModeRow> rows;
+    for (size_t i = 0; i < modes.size(); ++i) {
+        const ModeInfo& mode = modes[i];
+        ModeRow r;
+        r.id = mode.id;
+        char n[16];
+        std::snprintf(n, sizeof n, "%02zu", i + 1);
+        r.number = n;
+        r.title = mode.title;
+        r.titleEn = mode.titleEn;
+        r.description = mode.description;
+        r.current = mode.current;
+        const int need = std::max(1, mode.surfacesRequired);
+        ModeNeed screens;
+        screens.key = "screens";
+        screens.label = need > 1 ? "画面 " + std::to_string(need) + "面以上" : "画面 1面";
+        screens.shortLabel = need > 1 ? "画面" + std::to_string(need) + "+" : "";
+        screens.state = mode.surfaces > 0 ? "設定は" + std::to_string(mode.surfaces) + "面" : "設定を読めません";
+        screens.ok = mode.surfaces >= need;
+        r.needs.push_back(screens);
+        ModeNeed eye;
+        eye.key = "eye";
+        if (mode.eyeSource == "phone") {
+            eye.label = "スマートフォン";
+            eye.shortLabel = "スマホ";
+            if (mode.reasonCode == "no_phone_settings" || (m.phoneKnown && !m.phoneConfigured)) {
+                eye.state = "接続の設定がありません";
+                eye.ok = false;
+            } else if (!m.phoneKnown) eye.state = "立体視モードで確かめます";
+            else if (m.phoneConnected) eye.state = "接続中";
+            else if (m.phoneDevices == 0) eye.state = "まだ登録していません";
+            else eye.state = m.phoneListening ? "接続を待っています" : "接続していません";
+        } else {
+            eye.label = "顔の追跡";
+            eye.shortLabel = "顔";
+            eye.state = !m.tracking ? "Off（基準の眼）" : !m.camera ? "カメラなし" : m.faceFound ? "追跡中" : "顔を探しています";
+        }
+        r.needs.push_back(eye);
+        for (const auto& nd : r.needs)
+            if (!nd.shortLabel.empty() && r.marks.size() < 3) r.marks.push_back(nd);
+        r.ready = mode.available;
+        if (!r.ready) {
+            r.reason = mode.reason.empty() ? "このモードは今は選べません。" : mode.reason;
+            r.way = modeWayOut(mode.reasonCode);
+        }
+        rows.push_back(std::move(r));
+    }
+    return rows;
+}
+
+StartStep startStep(const std::string& eyeSource, bool alignmentUsable, bool alignedThisRun) {
+    if (eyeSource == "phone") return StartStep::phone;
+    return alignmentUsable && !alignedThisRun ? StartStep::align : StartStep::window;
+}
+
+PhoneWords phoneWords(const ModeMachine& m) {
+    PhoneWords w;
+    if (!m.phoneKnown) {
+        w.state = "確かめています";
+        w.line = "立体視モードに切り替わると、スマートフォンの接続の状態が出ます。";
+    } else if (!m.phoneConfigured) {
+        w.state = "接続の設定がありません";
+        w.line = "実行設定に phone.enabled と phone.interface を書くと、スマートフォンとつなげます。";
+    } else if (m.phoneConnected) {
+        w.state = "接続中";
+        w.line = "スマートフォンで箱の印（貼った印か、画面の隅の印）を映すと、島が現れます。";
+        w.ready = true;
+    } else if (m.phoneDevices == 0) {
+        w.state = "まだ登録していません";
+        w.line = "スマートフォンのMadoverseのアプリで、このQRコードを読んでください（初回だけ）。";
+        w.offerPairing = true;
+    } else {
+        w.state = m.phoneListening ? "接続を待っています" : "接続していません";
+        w.line = "登録したスマートフォンでアプリを開くと、自動でつながります。別の端末なら、もう一度ペアリングします。";
+        w.offerPairing = true;
+    }
+    return w;
+}
+
+std::vector<ModeSetting> modeSettings(const std::string& mode, bool sceneHasDrops, bool sceneHasGame) {
+    std::vector<ModeSetting> out;
+    if (mode == "window") {
+        out.push_back({"tracking", "頭の追跡", SettingKind::toggle, 0, 0, 0, ""});
+        out.push_back({"motion_gain", "動きの大きさ", SettingKind::range, 0.5, 2, 0.05, "×"});
+        if (sceneHasDrops) {
+            out.push_back({"glass_drops", "ガラスの雨粒", SettingKind::toggle, 0, 0, 0, ""});
+            out.push_back({"rain", "雨の強さ", SettingKind::range, 0, 200, 5, "%"});
+        }
+    } else if (mode == "stereo") {
+        // The phone camera is the eye: no gain and no z mode (docs/madoverse/modes.md 1).
+        if (sceneHasGame) out.push_back({"game_reset", "ゲームをやり直す", SettingKind::action, 0, 0, 0, ""});
+        out.push_back({"phone_pairing", "スマートフォンをつなぐ", SettingKind::action, 0, 0, 0, ""});
+    }
+    return out;
+}
+
 AlignmentWords alignmentWords(bool face, bool aligned, double progress, double dxMm, double dyMm, double dzMm) {
     constexpr double kSide = 20, kDistance = 40; // mm
     AlignmentWords w;

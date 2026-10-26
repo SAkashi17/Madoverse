@@ -179,6 +179,7 @@ constexpr CGFloat kModePreviewPtPerM = 300;  // with the real eye: points per me
 constexpr CGFloat kModePreviewEase = 0.08;   // per 30 Hz step towards where it should be
 constexpr CGFloat kModeButtonHeight = 40;    // the mode button beside the logo
 constexpr CGFloat kSettingsWidth = 360, kSettingsHeight = 420, kSettingsRight = 40, kSettingsTop = 120;
+constexpr CGFloat kPhoneWidth = 520, kPhoneQR = 220; // the stereo mode's phone card at the middle; the pairing's QR code
 constexpr CGFloat kNoticeHeight = 40;
 constexpr double kNoticeS = 2.5;
 constexpr CGFloat kHomeMenuWidth = 400, kHomeMenuTop = 128, kHomeRowHeight = 64;

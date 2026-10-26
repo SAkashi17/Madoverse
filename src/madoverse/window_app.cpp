@@ -14,6 +14,7 @@
 #include "madoverse/trick_pack.hpp"
 #include "madoverse/playback.hpp"
 #include "madoverse/raster.hpp"
+#include "madoverse/remote_surface.hpp"
 #include "madoverse/runtime.hpp"
 #include "madoverse/scene.hpp"
 #include "madoverse/screen_markers.hpp"
@@ -442,6 +443,13 @@ struct WindowApp::Impl {
     uint64_t phoneEventsDropped = 0;
     std::unique_ptr<PhoneLog> phoneLog;
     std::string phoneNotice;                            // the notice the phone and the screens were last given
+    // ---- the stereo mode's surfaces another Mac draws (remote_surface.hpp, 2026-10-26) -------------------
+    // The listener (opened by the render thread, used by the HTTP threads under remoteMutex) and the present
+    // time of this cycle when a remote surface takes part (render thread).
+    mutable std::mutex remoteMutex;
+    std::shared_ptr<RemoteSurfaceGateway> remoteGateway;
+    std::string remoteError;                            // why the listener is not open (remoteMutex)
+    int64_t remotePresentAtNs = 0;
 
     // ---- the trick-art game (SPEC 6.10, F61; M15) ------------------------------------------------
     // The judge runs on the render thread with the phone camera each cycle was drawn for; the status
@@ -531,6 +539,7 @@ struct WindowApp::Impl {
         if (http) http->stop();
         stopDebugComposer();
         stopPhone();
+        stopRemote();
         stopBackground();
         releaseStall();
         playback.reset();
@@ -778,7 +787,9 @@ struct WindowApp::Impl {
             return keys != runtime.viewpointProfileKeys.end() && std::find(keys->second.begin(), keys->second.end(), key) != keys->second.end();
         };
         c.predictionCapNs = std::min<int64_t>(100'000'000, int64_t(std::llround(vp.renderTimeExtrapolationMs * 1e6)));
-        c.displayLatencyNs = std::clamp<int64_t>(int64_t(std::llround(vp.displayLatencyMs * 1e6)), 0, 100'000'000);
+        // With another Mac drawing a surface, every display shows the cycle T_N later (remote_surfaces.budget_ms).
+        const double budgetMs = runtime.remoteSurfaces.configured() ? runtime.remoteSurfaces.budgetMs : 0;
+        c.displayLatencyNs = std::clamp<int64_t>(int64_t(std::llround((vp.displayLatencyMs + budgetMs) * 1e6)), 0, 100'000'000);
         c.restMps = vp.predictionRestMps;
         c.fullMps = vp.predictionFullMps;
         if (sets("kalman_accel")) c.accel = vp.kalmanAccel;
@@ -871,6 +882,134 @@ struct WindowApp::Impl {
         std::lock_guard<std::mutex> lock(phoneMutex);
         phoneGateway = g;
         phoneError = error;
+    }
+
+    // Opens the listener for the surfaces another Mac draws while the stereo mode runs with remote_surfaces
+    // configured (the cable's interface); closes it otherwise; keeps the pack and screens it requires current.
+    // Render thread (start-up, mode switches, scene changes, reloads).
+    void updateRemote() {
+        std::shared_ptr<RemoteSurfaceGateway> running;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            running = remoteGateway;
+        }
+        if (experienceMode != "stereo" || !runtime.remoteSurfaces.configured()) {
+            if (running) running->stop();
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            remoteGateway.reset();
+            remoteError.clear();
+            return;
+        }
+        std::string error;
+        RemoteExpected expected;
+        try {
+            expected = remoteExpected();
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        if (running) {
+            running->setExpected(expected);
+            return;
+        }
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        try {
+            if (!phoneTlsAvailable()) throw std::runtime_error("tls_unavailable: " + phoneTlsLibrary());
+            if (!phoneTls) {
+                phoneIdentity = loadOrCreatePhoneIdentity(phoneDirectory());
+                phoneTls = std::make_unique<PhoneTlsServer>(*phoneIdentity);
+            }
+            RemoteSurfaceConfig c;
+            c.interface = runtime.remoteSurfaces.interface;
+            c.port = runtime.remoteSurfaces.port;
+            c.pairingTtlNs = int64_t(std::llround(runtime.remoteSurfaces.pairingCodeTtlS * 1e9));
+            c.devicesPath = (std::filesystem::path(phoneDirectory()) / "remote-devices.json").string();
+            c.transport = "tls";
+            c.fingerprint = phoneIdentity->fingerprint;
+            c.surfaces = runtime.remoteSurfaces.surfaces;
+            c.budgetMs = runtime.remoteSurfaces.budgetMs;
+            g = std::make_shared<RemoteSurfaceGateway>(c, phoneTls->factory(5000));
+            g->setExpected(expected);
+            g->start(); // where it listens is in the status (experience.remote_surfaces)
+        } catch (const std::exception& e) {
+            error = e.what();
+            g.reset();
+        }
+        std::lock_guard<std::mutex> lock(remoteMutex);
+        remoteGateway = g;
+        remoteError = error;
+    }
+
+    // The pack and the screens a remote must have: the active pack's files and the screens file (SHA-256).
+    RemoteExpected remoteExpected() const {
+        RemoteExpected e;
+        if (!activePack) return e;
+        e.packId = activePack->id;
+        e.packVersion = activePack->version;
+        e.packSha256 = remotePackSha256(activePack->directory);
+        e.screensSha256 = sha256File(screensPathNow);
+        return e;
+    }
+
+    void stopRemote() {
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g.swap(remoteGateway);
+        }
+        if (g) g->stop();
+    }
+
+    // This cycle's view to each remote surface whose Mac is connected and matches; they and the local
+    // displays show it at T_N = the cycle's start + budget. Render thread, after the family is complete.
+    void sendRemoteViews(const ViewFamily& family) {
+        remotePresentAtNs = 0;
+        if (experienceMode != "stereo") return;
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g = remoteGateway;
+        }
+        if (!g) return;
+        const int64_t at = family.startedNs + int64_t(std::llround(runtime.remoteSurfaces.budgetMs * 1e6));
+        for (const auto& id : runtime.remoteSurfaces.surfaces)
+            if (g->ready(id)) {
+                g->sendView(remoteViewSample(family, id, at));
+                remotePresentAtNs = at;
+            }
+    }
+
+    // SPEC 6.9 and remote-surface.md: the listener, the remote Mac, what it showed and how late. Never a
+    // token or a code. Render thread.
+    std::string remoteJson() {
+        if (!runtime.remoteSurfaces.configured()) return "null";
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        std::string error;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g = remoteGateway;
+            error = remoteError;
+        }
+        const RemoteSurfaceStatus s = g ? g->status() : RemoteSurfaceStatus{};
+        std::ostringstream o;
+        o << "{\"listening\":" << (s.listening ? "true" : "false") << ",\"interface\":" << jsonQuote(runtime.remoteSurfaces.interface)
+          << ",\"address\":" << jsonQuote(s.address) << ",\"port\":" << (s.listening ? s.port : runtime.remoteSurfaces.port)
+          << ",\"transport\":" << jsonQuote(s.listening ? s.transport : "") << ",\"error\":" << jsonQuote(error) << ",\"surfaces\":[";
+        for (size_t i = 0; i < runtime.remoteSurfaces.surfaces.size(); ++i) o << (i ? "," : "") << jsonQuote(runtime.remoteSurfaces.surfaces[i]);
+        o << "],\"budget_ms\":" << runtime.remoteSurfaces.budgetMs << ",\"connected\":" << (s.connected ? "true" : "false") << ",\"device\":"
+          << (s.connected ? "{\"id\":" + jsonQuote(s.deviceId) + ",\"name\":" + jsonQuote(s.deviceName) + ",\"surface\":" + jsonQuote(s.surface) + "}"
+                          : std::string("null"))
+          << ",\"last_close\":" << jsonQuote(s.lastClose) << ",\"devices\":" << s.devices << ",\"pairing\":{\"active\":" << (s.pairingActive ? "true" : "false")
+          << ",\"expires_in_s\":" << s.pairingExpiresInS << "},\"counts\":{\"connections\":" << s.connections << ",\"sent\":" << s.sent
+          << ",\"superseded\":" << s.superseded << ",\"presented\":" << s.presented << ",\"missed\":" << s.missed << ",\"late\":" << s.late
+          << ",\"pings\":" << s.pings << "},\"late_ms\":{\"p50\":" << s.lateP50Ms << ",\"p95\":" << s.lateP95Ms << "},\"render_p95_ms\":" << s.renderP95Ms
+          << ",\"rejected\":{";
+        bool first = true;
+        for (const auto& [reason, count] : s.rejected) {
+            o << (first ? "" : ",") << jsonQuote(reason) << ":" << count;
+            first = false;
+        }
+        o << "}}";
+        return o.str();
     }
 
     void stopPhone() {
@@ -1696,6 +1835,7 @@ struct WindowApp::Impl {
         sceneZ = incoming->zChoice;
         if (profileChanged || modeChanged) makeProvider(); // another mode's viewpoint settings and surfaces (filters start again)
         if (modeChanged) updatePhone(); // the phone's listener is open only in the stereo mode (SPEC 13.6)
+        updateRemote();                 // another Mac's surfaces: open in the stereo mode, with this pack
         startGame(*incoming);           // the trick-art game of a stereo pack (SPEC 6.10)
         provider->setZMode(effectiveZMode(), now, fadeNs() > 0);
         if (playback) playback->setAudioTransition(0, 0);
@@ -2886,6 +3026,7 @@ struct WindowApp::Impl {
         if (presenting) family.drawSetCode = false; // it would flicker on the display every publishEvery cycles
         if (options.timecode) family.timecode = int64_t(cycles & 0xffffu);
         if (screenMarkersShown()) family.screenMarkers = runtime.phone.screenMarkers;
+        sendRemoteViews(family);
         if (publish && !publisher->begin(headerOf(family))) {
             ++beginRejected;
             if (!presenting) {
@@ -2913,6 +3054,9 @@ struct WindowApp::Impl {
         c.surfaceSetGeneration = family.surfaceSetGeneration;
         c.timecode = family.timecode;
         for (const auto& v : family.targets) c.drawn.push_back(v.id);
+        // With another Mac drawing a surface of this cycle, every display shows it at T_N (remote_surface.hpp).
+        if (remotePresentAtNs > 0)
+            if (const int64_t wait = remotePresentAtNs - nowNs(); wait > 0) std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
         const PresentTiming t = options.presenter->present(*renderer, c);
         if (t.primaryDoneNs) {
             presentFlushMs = t.primaryFlushMs;
@@ -3001,6 +3145,7 @@ struct WindowApp::Impl {
                 sceneZ = chooseZMode(activePack.get(), activeScene.get(), screens, modeZDefault(activePack.get(), experienceMode));
             makeProvider();
             updatePhone();
+            updateRemote();
             {
                 std::lock_guard<std::mutex> lock(modeCheckMutex);
                 modeChecks.clear(); // the screens files may have changed
@@ -3148,8 +3293,8 @@ struct WindowApp::Impl {
             << ",\"switching\":" << (switching ? "true" : "false") << ",\"pending\":" << jsonQuote(pending) << ",\"switches\":" << switches
             << ",\"last_error\":" << jsonQuote(error);
         // The phone (SPEC 6.9, 13.6) and the game (6.10, M15).
-        if (mode == "stereo") out << ",\"phone\":" << phoneJson() << ",\"game\":" << gameJson();
-        else out << ",\"phone\":null,\"game\":null";
+        if (mode == "stereo") out << ",\"phone\":" << phoneJson() << ",\"game\":" << gameJson() << ",\"remote_surfaces\":" << remoteJson();
+        else out << ",\"phone\":null,\"game\":null,\"remote_surfaces\":null";
         out << ",\"modes\":[";
         bool first = true;
         for (const auto& m : builtinExperienceModes()) {
@@ -3710,6 +3855,61 @@ struct WindowApp::Impl {
         return error(404, "unknown phone request");
     }
 
+    // Another Mac's pairing and devices (remote_surface.hpp), on the loopback API only (its listener has none):
+    //   POST /api/v1/remote/pairing           a new one-time code: the pairing text the other Mac reads (expires in pairing_code_ttl_s)
+    //   GET  /api/v1/remote/devices           the registered Macs (no tokens: only their hashes are kept)
+    //   POST /api/v1/remote/devices/revoke    {"id": "..."}: the Mac is disconnected and refused from now on
+    HttpResponse handleRemote(const HttpRequest& r) {
+        std::shared_ptr<RemoteSurfaceGateway> g;
+        std::string why;
+        {
+            std::lock_guard<std::mutex> lock(remoteMutex);
+            g = remoteGateway;
+            why = remoteError;
+        }
+        if (!g)
+            return error(409, "the listener for another Mac is not open (the stereo mode with remote_surfaces.enabled, .interface and .surfaces)" +
+                                  (why.empty() ? "" : ": " + why));
+        if (r.path == "/api/v1/remote/pairing" && r.method == "POST") {
+            try {
+                const RemotePairingInfo info = g->issuePairing();
+                return json(200, "{\"pairing_text\":" + jsonQuote(info.text) + ",\"expires_in_s\":" + std::to_string(double(info.expiresNs - nowNs()) * 1e-9) + "}");
+            } catch (const std::exception& e) {
+                return error(409, e.what());
+            }
+        }
+        if (r.path == "/api/v1/remote/devices" && r.method == "GET") {
+            std::ostringstream o;
+            o << "{\"devices\":[";
+            bool first = true;
+            for (const PhoneDevice& d : g->devices()) {
+                o << (first ? "" : ",") << "{\"id\":" << jsonQuote(d.id) << ",\"name\":" << jsonQuote(d.name) << ",\"registered_unix_s\":" << d.registeredUnixS
+                  << ",\"last_connected_unix_s\":" << d.lastConnectedUnixS << ",\"revoked\":" << (d.revoked ? "true" : "false") << '}';
+                first = false;
+            }
+            o << "]}";
+            return json(200, o.str());
+        }
+        if (r.path == "/api/v1/remote/devices/revoke" && r.method == "POST") {
+            std::string id;
+            try {
+                const Json body = Json::parse(r.body);
+                const Json* v = body.isObject() ? body.find("id") : nullptr;
+                if (!v || !v->isString() || body.members().size() != 1) return error(400, "{\"id\": \"...\"} required");
+                id = v->string();
+            } catch (const std::exception&) {
+                return error(400, "{\"id\": \"...\"} required");
+            }
+            try {
+                if (!g->revoke(id)) return error(404, "no such Mac (or revoked already)");
+            } catch (const std::exception& e) {
+                return error(500, e.what());
+            }
+            return {204, "application/json", "", {}};
+        }
+        return error(404, "unknown remote request");
+    }
+
     // POST /api/v1/experience {"mode": "window"|"stereo"} (SPEC 2.4, 6.9, 14.1): switches the mode in the
     // black, showing that mode's last scene (else its first pack, else the lab). 409 with the reason when
     // the mode cannot be chosen; 200 when it is the current mode already.
@@ -3931,6 +4131,7 @@ struct WindowApp::Impl {
         if (path == "/api/v1/experience" && r.method == "POST") return handleExperience(r);
         if (path == "/api/v1/experience/game" && r.method == "POST") return handleGame(r);
         if (path.rfind("/api/v1/phone/", 0) == 0) return handlePhone(r);
+        if (path.rfind("/api/v1/remote/", 0) == 0) return handleRemote(r);
         if (path == "/api/v1/eye" && r.method == "POST") {
             if (options.mode != "mouse") return error(409, "mouse input is only accepted in mouse mode");
             try {
@@ -4075,6 +4276,7 @@ struct WindowApp::Impl {
         if (options.mode == "camera") startCamera();
         lastEye = provider->last();
         updatePhone(); // the stereo mode's listener, when its eye is the phone (SPEC 13.6)
+        updateRemote(); // and the one for another Mac's surfaces (remote_surface.hpp)
         startBackground();
         if (options.serve) {
             http = std::make_unique<HttpServer>([this](const HttpRequest& r) { return handle(r); }, runtime.maxHttpConnections,
@@ -4142,6 +4344,7 @@ struct WindowApp::Impl {
         recordPublished(nowNs());
         writeOutput();
         stopPhone();
+        stopRemote();
         if (http) http->stop();
         stopDebugComposer();
         stopCameraSupervisor = true;

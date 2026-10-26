@@ -106,8 +106,8 @@ struct ViewFamily {
     // surface of the cycle; -1: none.
     int64_t timecode = -1;
     // The stereo mode's markers on the screens (screen_markers.hpp, runtime phone.screen_markers): ArUco
-    // squares by the corners of every surface, off the seams, over everything (the set code is left out,
-    // it would sit by the top-right one); not enabled: none.
+    // squares by the corners of every surface, over everything (the set code is left out, it would sit by
+    // the top-right one); not enabled: none.
     RuntimeConfig::Phone::ScreenMarkers screenMarkers;
     // false: draw the targets without reading them back (a cycle only shown on the local display,
     // DisplayPresenter, not published as a FrameSet).

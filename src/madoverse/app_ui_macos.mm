@@ -827,6 +827,157 @@ static NSImage* StatusMark(void) {
 }
 @end
 
+// A short mark in a pill (what a mode needs): grey when it is there, the problem colours when not.
+static NSTextField* Chip(NSString* text, BOOL ok) {
+    NSTextField* l = ThemeLabel(theme::mono(theme::kLabelSize), ok ? theme::rgb(0x3E3E4A) : theme::problemText());
+    l.stringValue = text;
+    l.alignment = NSTextAlignmentCenter;
+    l.wantsLayer = YES;
+    l.layer.backgroundColor = (ok ? theme::hover() : theme::problemGround()).CGColor;
+    l.layer.cornerRadius = theme::kModeMarkHeight / 2;
+    [l.heightAnchor constraintEqualToConstant:theme::kModeMarkHeight].active = YES;
+    [l.widthAnchor constraintEqualToConstant:std::ceil([text sizeWithAttributes:@{NSFontAttributeName : theme::mono(theme::kLabelSize)}].width) + 16].active = YES;
+    return l;
+}
+// A need with how it stands (the mode panel; over the scene in the strip's corner, smaller).
+static NSView* NeedChip(const madoverse::ModeNeed& n, BOOL overScene) {
+    NSView* dot = [[NSView alloc] init];
+    dot.wantsLayer = YES;
+    dot.layer.cornerRadius = theme::kCornerDot / 2;
+    dot.layer.backgroundColor = (n.ok ? theme::accent() : theme::problemDot()).CGColor;
+    [dot.widthAnchor constraintEqualToConstant:theme::kCornerDot].active = YES;
+    [dot.heightAnchor constraintEqualToConstant:theme::kCornerDot].active = YES;
+    NSTextField* label = ThemeLabel(overScene ? theme::mono(theme::kLabelSize) : theme::body(theme::kTabTextSize), n.ok ? theme::ink() : theme::problemText());
+    label.stringValue = NS(overScene ? n.label + " · " + n.state : n.label);
+    NSMutableArray* views = [NSMutableArray arrayWithObjects:dot, label, nil];
+    if (!overScene) {
+        NSTextField* state = ThemeLabel(theme::mono(theme::kLabelSize), n.ok ? theme::textMuted() : theme::problemText());
+        state.stringValue = NS(n.state);
+        [views addObject:state];
+    }
+    NSStackView* row = Row(views);
+    row.spacing = theme::kButtonGap;
+    row.edgeInsets = NSEdgeInsetsMake(0, 12, 0, 12);
+    row.wantsLayer = YES;
+    const CGFloat h = overScene ? theme::kModeChipHeightSmall : theme::kModeChipHeight;
+    row.layer.cornerRadius = h / 2;
+    row.layer.backgroundColor = (overScene ? (n.ok ? theme::panel(0.92) : theme::problemGround()) : NSColor.clearColor).CGColor;
+    if (!overScene) {
+        row.layer.borderWidth = 1;
+        row.layer.borderColor = (n.ok ? theme::rgb(0x141414, 0.14) : theme::rgb(0xE9B8AE)).CGColor;
+    }
+    [row.heightAnchor constraintEqualToConstant:h].active = YES;
+    return row;
+}
+// The pairing's QR code, drawn sharp at side points (CoreImage; the text is never logged).
+static NSImage* QRImage(NSString* text, CGFloat side) {
+    CIFilter* f = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [f setValue:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    [f setValue:@"M" forKey:@"inputCorrectionLevel"];
+    CIImage* code = f.outputImage;
+    if (!code || code.extent.size.width <= 0) return nil;
+    const CGFloat k = std::floor(side * 2 / code.extent.size.width); // whole device pixels per module
+    CIImage* big = [code imageByApplyingTransform:CGAffineTransformMakeScale(k, k)];
+    NSCIImageRep* rep = [NSCIImageRep imageRepWithCIImage:big];
+    NSImage* image = [[NSImage alloc] initWithSize:NSMakeSize(big.extent.size.width / 2, big.extent.size.height / 2)];
+    [image addRepresentation:rep];
+    return image;
+}
+
+// The mode button of the strip's corner (ModeShell.dc.html): "01 窓モード ⌄" on a light pill.
+@interface MVModeButton : NSButton
+@end
+@implementation MVModeButton
+- (NSSize)intrinsicContentSize {
+    const NSSize s = self.attributedTitle.size;
+    return NSMakeSize(std::ceil(s.width) + 30, theme::kModeButtonHeight);
+}
+@end
+
+// One row of the mode list (Modes.dc.html): its number, title and English name, up to three short
+// marks of what it needs; chosen: the panel colour, a soft shadow, a little to the right.
+@interface MVModeRowView : NSView
+@property(nonatomic, copy) void (^onPick)(void);
+@property(nonatomic) BOOL chosen;
+@property(nonatomic, strong) NSTextField* number;
+@end
+@implementation MVModeRowView {
+    NSTrackingArea* _area;
+    BOOL _inside;
+}
+- (instancetype)initWithRow:(const madoverse::ModeRow&)r {
+    if ((self = [super initWithFrame:NSZeroRect])) {
+        self.wantsLayer = YES;
+        self.layer.cornerRadius = theme::kModeRowRadius;
+        self.layer.shadowColor = theme::shadow().CGColor;
+        self.layer.shadowRadius = 14;
+        self.layer.shadowOffset = CGSizeMake(0, -6);
+        _number = ThemeLabel(theme::mono(theme::kEyebrowSize), theme::textMuted());
+        _number.stringValue = NS(r.number);
+        [_number.widthAnchor constraintEqualToConstant:24].active = YES;
+        NSTextField* title = ThemeLabel(theme::body(theme::kModeRowTitleSize, 700), theme::ink());
+        title.stringValue = NS(r.title);
+        NSTextField* en = ThemeLabel([NSFont systemFontOfSize:theme::kEyebrowSize weight:NSFontWeightMedium], theme::textMuted());
+        en.stringValue = NS(r.titleEn + (r.current ? "  ·  いまのモード" : ""));
+        NSStackView* names = [NSStackView stackViewWithViews:@[ title, en ]];
+        names.orientation = NSUserInterfaceLayoutOrientationVertical;
+        names.alignment = NSLayoutAttributeLeading;
+        names.spacing = 3;
+        [names setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSMutableArray* marks = [NSMutableArray array];
+        for (const auto& m : r.marks) [marks addObject:Chip(NS(m.shortLabel), m.ok)];
+        NSStackView* markRow = Row(marks);
+        markRow.spacing = 4;
+        NSStackView* line = Row(@[ _number, names, markRow ]);
+        line.spacing = 18;
+        line.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:line];
+        [NSLayoutConstraint activateConstraints:@[
+            [line.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:20], [line.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-20],
+            [line.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [self.heightAnchor constraintGreaterThanOrEqualToConstant:theme::kModeRowHeight]
+        ]];
+        self.accessibilityLabel = NS(r.title + (r.ready ? "" : "（" + r.reason + "）"));
+        [self paint];
+    }
+    return self;
+}
+- (void)setChosen:(BOOL)chosen {
+    _chosen = chosen;
+    [self paint];
+}
+- (void)paint {
+    const BOOL lift = (self.chosen || _inside) && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    self.layer.backgroundColor = (self.chosen ? theme::panel(1) : _inside ? theme::panel(0.6) : NSColor.clearColor).CGColor;
+    self.layer.shadowOpacity = self.chosen ? float(theme::kShadowOpacity) : 0;
+    self.layer.sublayerTransform = CATransform3DMakeTranslation(lift ? theme::kHoverLift : 0, 0, 0);
+    self.number.textColor = self.chosen ? theme::accent() : theme::textMuted();
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_area) [self removeTrackingArea:_area];
+    _area = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                         options:NSTrackingMouseEnteredAndExited | NSTrackingActiveAlways | NSTrackingInVisibleRect
+                                           owner:self
+                                        userInfo:nil];
+    [self addTrackingArea:_area];
+}
+- (void)mouseEntered:(NSEvent*)event {
+    (void)event;
+    _inside = YES;
+    [self paint];
+}
+- (void)mouseExited:(NSEvent*)event {
+    (void)event;
+    _inside = NO;
+    [self paint];
+}
+- (void)mouseUp:(NSEvent*)event {
+    (void)event;
+    if (self.onPick) self.onPick();
+}
+@end
+
 @interface MVAppUI () <NSMenuDelegate>
 @property(nonatomic, strong) MVApi* api;
 @property(nonatomic, weak) NSWindow* display;
@@ -915,6 +1066,51 @@ static NSImage* StatusMark(void) {
 @property(nonatomic) BOOL pinStrip; // MADOVERSE_UI_SHOW=strip: never hidden
 @property(nonatomic) unsigned ticks;
 @property(nonatomic, strong) NSMutableArray<NSURL*>* waitingFiles; // dropped before the API listens
+// The modes (ui-design-brief.md 4.5): the mode screen, the mode's controls, the phone.
+@property(nonatomic, strong) NSArray* allScenes; // every mode's packs (/api/v1/scenes?all=1): the previews
+@property(nonatomic, strong) NSMutableDictionary<NSString*, NSImage*>* packThumbnails;
+@property(nonatomic, strong) NSMutableSet<NSString*>* packThumbnailsAsked;
+@property(nonatomic, strong) MVKeyPanel* modesPanel;
+@property(nonatomic, strong) MVKeyView* modesRoot;
+@property(nonatomic, strong) NSTextField* modeEyeLine;
+@property(nonatomic, strong) NSTextField* modeCount;
+@property(nonatomic, strong) NSStackView* modeList;
+@property(nonatomic, strong) NSView* modePreview;
+@property(nonatomic, strong) CALayer* modePreviewImage;
+@property(nonatomic, strong) NSTextField* modePreviewChip;
+@property(nonatomic, strong) NSTextField* modeTitle;
+@property(nonatomic, strong) NSTextField* modeTitleEn;
+@property(nonatomic, strong) NSTextField* modeDesc;
+@property(nonatomic, strong) NSStackView* modeActionRow;
+@property(nonatomic, strong) NSStackView* modeNeeds;
+@property(nonatomic, copy) NSString* modeChosen;
+@property(nonatomic, copy) NSString* modesSignature;
+@property(nonatomic) BOOL modesFromHome; // Esc goes back to Home
+@property(nonatomic, strong) NSTimer* modeSwayTimer;
+@property(nonatomic) double modeSwayT;
+@property(nonatomic) unsigned modeSwayTicks;
+@property(nonatomic) NSPoint modePreviewShift;
+@property(nonatomic, strong) MVModeButton* modeButton;
+@property(nonatomic, strong) NSStackView* needsRow;
+@property(nonatomic, copy) NSString* needsShown;
+@property(nonatomic, strong) MVRoundButton* settingsButton;
+@property(nonatomic, strong) MVOverlayPanel* settingsPanel;
+@property(nonatomic, strong) NSStackView* settingsRows;
+@property(nonatomic, strong) NSTextField* settingsTitle;
+@property(nonatomic, copy) NSString* settingsSignature;
+@property(nonatomic, strong) NSLayoutConstraint* settingsHeight;
+@property(nonatomic, strong) MVOverlayPanel* phonePanel;
+@property(nonatomic, strong) NSView* phoneDot;
+@property(nonatomic, strong) NSTextField* phoneState;
+@property(nonatomic, strong) NSTextField* phoneLine;
+@property(nonatomic, strong) NSImageView* phoneQR;
+@property(nonatomic, strong) NSTextField* phoneExpiry;
+@property(nonatomic, strong) NSStackView* phoneButtons;
+@property(nonatomic, copy) NSString* phoneSignature;
+@property(nonatomic) BOOL phoneThenWindow; // opened after 始める: on to the window
+@property(nonatomic) BOOL phoneClosing;
+@property(nonatomic, copy) NSString* pairingText; // the pairing's QR text: shown, never logged nor kept
+@property(nonatomic) NSTimeInterval pairingUntil;
 @end
 
 @implementation MVAppUI {
@@ -934,6 +1130,9 @@ static NSImage* StatusMark(void) {
         _api = [[MVApi alloc] init];
         _waitingFiles = [NSMutableArray array];
         _scenes = @[];
+        _allScenes = @[];
+        _packThumbnails = [NSMutableDictionary dictionary];
+        _packThumbnailsAsked = [NSMutableSet set];
         _aberration.emplace(theme::kAberration);
     }
     return self;
@@ -970,14 +1169,18 @@ static NSImage* StatusMark(void) {
     [self buildCorners];
     [self buildAlign];
     [self buildStrip]; // after the corners and the alignment: above them
+    [self buildSettings];
+    [self buildPhone];
     [self buildNotice];
-    [self buildHome];  // Home over everything
+    [self buildHome];  // Home and the mode screen over everything
+    [self buildModes];
     __weak MVAppUI* weakSelf = self;
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskScrollWheel |
                                                   NSEventMaskLeftMouseDragged
                                           handler:^NSEvent*(NSEvent* event) {
                                               MVAppUI* s = weakSelf;
-                                              if (s && s.display && (event.window == s.display || event.window == s.strip)) [s showStrip];
+                                              if (s && s.display && (event.window == s.display || event.window == s.strip || event.window == s.topLeft || event.window == s.settingsPanel))
+                                                  [s showStrip];
                                               return event;
                                           }];
     // Reduced motion (System Settings, Accessibility): the logo keeps still.
@@ -1009,6 +1212,9 @@ static NSImage* StatusMark(void) {
                 [self showStrip];
             }
             if ([show containsString:@"home"]) [self showHome];
+            if ([show containsString:@"modes"]) [self openModes:nil];
+            if ([show containsString:@"settings"]) [self toggleSettings:nil];
+            if ([show containsString:@"phone"]) [self showPhone:NO];
             if ([show containsString:@"library"]) [self showLibrary:0];
             if ([show containsString:@"import"]) [self showLibrary:1];
         });
@@ -1026,6 +1232,9 @@ static NSImage* StatusMark(void) {
                     @"home" : self.homePanel.contentView
                 } mutableCopy];
                 if (self.library.window.isVisible) all[@"library"] = self.library.window.contentView;
+                if (self.modesPanel.shown) all[@"modes"] = self.modesPanel.contentView;
+                if (self.settingsPanel.shown) all[@"settings"] = self.settingsPanel.contentView;
+                if (self.phonePanel.shown && !self.pairingText.length) all[@"phone"] = self.phonePanel.contentView; // never a pairing code
                 for (NSString* name in all) Snapshot(all[name], [dir stringByAppendingPathComponent:[name stringByAppendingString:@".png"]]);
             });
     }
@@ -1038,6 +1247,19 @@ static NSImage* StatusMark(void) {
 
 - (BOOL)handleDisplayKey:(NSEvent*)event {
     const BOOL plain = !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption));
+    // Esc closes the phone's card or the mode's settings (else the presenter quits, as before).
+    if (event.keyCode == 53) {
+        if (self.phonePanel.shown) {
+            if (self.phoneThenWindow) [self phoneToWindow];
+            else [self hidePhone];
+            return YES;
+        }
+        if (self.settingsPanel.shown) {
+            [self toggleSettings:nil];
+            return YES;
+        }
+        return NO;
+    }
     if (event.keyCode == 48 && plain) { // Tab
         if (self.stripShown) [self hideStrip];
         else [self showStrip];
@@ -1069,7 +1291,7 @@ static NSImage* StatusMark(void) {
     if (!self.aberrationTimer) [self refreshStatus]; // while the strip shows, the aberration's steps read it faster
     if (self.ticks % 10 == 1) [self refreshScenes];
     if (self.stripShown && !self.pinStrip && NSDate.timeIntervalSinceReferenceDate - self.lastActivity > theme::kStripIdleS &&
-        !NSPointInRect(NSEvent.mouseLocation, self.strip.frame))
+        !NSPointInRect(NSEvent.mouseLocation, self.strip.frame) && !NSPointInRect(NSEvent.mouseLocation, self.topLeft.frame) && !self.settingsPanel.shown)
         [self hideStrip];
 }
 - (void)refreshStatus {
@@ -1132,6 +1354,9 @@ static NSImage* StatusMark(void) {
     [self updateCorners];
     [self updateAlign];
     if (self.homePanel.shown) [self renderHome];
+    if (self.modesPanel.shown) [self renderModes];
+    if (self.settingsPanel.shown) [self renderSettings];
+    if (self.phonePanel.shown) [self renderPhone];
     // At start: Home (S8), once the Window answers; after an alignment that runs from the start.
     if (!self.homeStarted && self.display.isVisible && !NSProcessInfo.processInfo.environment[@"MADOVERSE_UI_SHOW"].length) {
         self.homeStarted = YES;
@@ -1220,9 +1445,10 @@ static NSImage* StatusMark(void) {
     self.volumeGroup.edgeInsets = NSEdgeInsetsMake(0, 0, 0, theme::kStripVolumeGap);
     self.trackButton = RoundButton(@"eye", theme::kStripIcon, @"頭の追跡を切る（⌘T）", self, @selector(toggleTracking:));
     MVRoundButton* library = RoundButton(@"square.grid.2x2", theme::kStripIcon, @"ライブラリと取込（⌘L）", self, @selector(openLibrary:));
+    self.settingsButton = RoundButton(@"slider.horizontal.3", theme::kStripIcon, @"モードの設定", self, @selector(toggleSettings:));
     NSView* divider = Divider();
     self.mediaDivider = Divider();
-    self.stripRow = Row(@[ previous, centre, next, divider, self.playButton, self.volumeGroup, self.mediaDivider, self.trackButton, library ]);
+    self.stripRow = Row(@[ previous, centre, next, divider, self.playButton, self.volumeGroup, self.mediaDivider, self.trackButton, library, self.settingsButton ]);
     self.stripRow.spacing = theme::kStripGap;
     self.stripRow.alignment = NSLayoutAttributeCenterY;
     self.stripRow.edgeInsets = NSEdgeInsetsMake(theme::kStripPadding, theme::kStripPadding, theme::kStripPadding, theme::kStripPadding);
@@ -1264,7 +1490,8 @@ static NSImage* StatusMark(void) {
         counter = @"切り替えられませんでした";
         counterColour = theme::problemText();
         counterTip = Str(transition[@"last_error"]);
-    }
+    } else if (Str(Dict(s[@"experience"])[@"title"]).length && counter.length)
+        counter = [NSString stringWithFormat:@"%@ · %@", Str(Dict(s[@"experience"])[@"title"]), counter];
     self.stripCounter.stringValue = counter;
     self.stripCounter.textColor = counterColour;
     self.stripCounter.toolTip = counterTip;
@@ -1305,7 +1532,7 @@ static NSImage* StatusMark(void) {
 
 - (void)showStrip {
     self.lastActivity = NSDate.timeIntervalSinceReferenceDate;
-    if (self.stripShown || !self.display.isVisible || self.homePanel.shown) return;
+    if (self.stripShown || !self.display.isVisible || self.homePanel.shown || self.modesPanel.shown || self.phonePanel.shown) return;
     self.stripShown = YES;
     [self refreshScenes];
     [self fetchSceneElements]; // the Studio may have come up, or the elements changed
@@ -1322,6 +1549,8 @@ static NSImage* StatusMark(void) {
     self.stripShown = NO;
     self.strip.ignoresMouseEvents = YES;
     [self.strip show:NO];
+    self.settingsPanel.ignoresMouseEvents = YES; // the mode's settings go with the strip
+    [self.settingsPanel show:NO];
     [self stopAberration];
     if (!self.library.window.isVisible && self.display.isVisible) [self setCursorVisible:NO];
     [self updateCornerVisibility];
@@ -1351,7 +1580,17 @@ static NSTextField* SceneLabel(void) {
     // Top left: the logo and the scene's number, kind and depth level.
     self.logo = [[MVLogoView alloc] initWithFrame:NSZeroRect];
     self.sceneLine = SceneLabel();
-    NSStackView* topLeft = [NSStackView stackViewWithViews:@[ self.logo, self.sceneLine ]];
+    // The mode button beside the logo (ModeShell.dc.html): the modes to switch to at once.
+    self.modeButton = [MVModeButton buttonWithTitle:@"" target:self action:@selector(modeMenu:)];
+    self.modeButton.bordered = NO;
+    self.modeButton.wantsLayer = YES;
+    self.modeButton.layer.backgroundColor = theme::panel(0.92).CGColor;
+    self.modeButton.layer.cornerRadius = theme::kModeButtonHeight / 2;
+    Relabel(self.modeButton, @"モードを切り替える");
+    self.modeButton.hidden = YES;
+    NSStackView* brand = Row(@[ self.logo, self.modeButton ]);
+    brand.spacing = 16;
+    NSStackView* topLeft = [NSStackView stackViewWithViews:@[ brand, self.sceneLine ]];
     topLeft.orientation = NSUserInterfaceLayoutOrientationVertical;
     topLeft.alignment = NSLayoutAttributeLeading;
     topLeft.spacing = theme::kLogoGap;
@@ -1363,8 +1602,11 @@ static NSTextField* SceneLabel(void) {
     [self.trackDot.widthAnchor constraintEqualToConstant:theme::kCornerDot].active = YES;
     [self.trackDot.heightAnchor constraintEqualToConstant:theme::kCornerDot].active = YES;
     self.trackLabel = SceneLabel();
-    NSStackView* topRight = Row(@[ self.trackDot, self.trackLabel ]);
+    self.needsRow = Row(@[]); // the mode's other needs (the screens), before the eye's state
+    self.needsRow.spacing = theme::kButtonGap;
+    NSStackView* topRight = Row(@[ self.needsRow, self.trackDot, self.trackLabel ]);
     topRight.spacing = theme::kCornerDotGap;
+    [topRight setCustomSpacing:14 afterView:self.needsRow];
     self.topRight = [self cornerWithContent:topRight];
     // Bottom left: the keys that work now.
     self.keysRow = Row(@[]);
@@ -1417,8 +1659,50 @@ static NSTextField* SceneLabel(void) {
               : ([state isEqualToString:@"holding"] || [state isEqualToString:@"recovering"]) ? theme::accent(0.45)
                                                                                            : theme::problemDot();
     }
+    // The stereo mode's eye is the phone (SPEC 2.4): its connection instead of the face's.
+    NSDictionary* experience = Dict(s[@"experience"]);
+    const madoverse::ModeMachine machine = [self machine];
+    if ([Str(experience[@"eye_source"]) isEqualToString:@"phone"]) {
+        const madoverse::PhoneWords w = madoverse::phoneWords(machine);
+        text = [@"スマートフォン · " stringByAppendingString:NS(w.state)];
+        dot = w.ready                                            ? theme::accent()
+              : machine.phoneKnown && !machine.phoneConfigured ? theme::problemDot()
+              : machine.phoneListening                         ? theme::accent(0.45)
+                                                               : theme::dotOff();
+    }
     SetSceneText(self.trackLabel, text, muted, dark);
     self.trackDot.layer.backgroundColor = dot.CGColor;
+    // The mode: its number and name on the button, its other needs as chips (ModeShell.dc.html).
+    const auto rows = madoverse::modeRows([self modeInfos], machine);
+    const madoverse::ModeRow* current = [self row:rows forMode:Str(experience[@"mode"])];
+    self.modeButton.hidden = current == nullptr;
+    if (current) {
+        NSMutableAttributedString* title = [[NSMutableAttributedString alloc]
+            initWithString:[NSString stringWithFormat:@"%@  ", NS(current->number)]
+                attributes:@{NSFontAttributeName : theme::mono(theme::kLabelSize), NSForegroundColorAttributeName : theme::accent()}];
+        [title appendAttributedString:[[NSAttributedString alloc] initWithString:NS(current->title)
+                                                                      attributes:@{NSFontAttributeName : theme::body(theme::kMenuTextSize, 600),
+                                                                                   NSForegroundColorAttributeName : theme::ink()}]];
+        [title appendAttributedString:[[NSAttributedString alloc]
+                                          initWithString:Bool(experience[@"switching"]) ? @"  · 切替中…" : @"  ⌄"
+                                              attributes:@{NSFontAttributeName : theme::body(theme::kMenuTextSize), NSForegroundColorAttributeName : theme::textMuted()}]];
+        if (![title isEqualToAttributedString:self.modeButton.attributedTitle]) {
+            self.modeButton.attributedTitle = title;
+            [self.modeButton invalidateIntrinsicContentSize];
+        }
+    }
+    NSMutableString* needsShown = [NSMutableString string];
+    if (current)
+        for (const auto& n : current->needs)
+            if (n.key != "eye") [needsShown appendFormat:@"%@%@%d|", NS(n.label), NS(n.state), n.ok];
+    if (![needsShown isEqualToString:self.needsShown ?: @""]) {
+        self.needsShown = needsShown;
+        ClearStack(self.needsRow);
+        if (current)
+            for (const auto& n : current->needs)
+                if (n.key != "eye") [self.needsRow addArrangedSubview:NeedChip(n, YES)];
+    }
+    self.needsRow.hidden = !self.needsRow.arrangedSubviews.count;
     // The keys that do something now (display_presenter_macos.mm and handleDisplayKey).
     NSMutableArray* keys = [NSMutableArray arrayWithObject:@"← → 風景"];
     if (Dict(s[@"playback"])) [keys addObject:@"space 再生"];
@@ -1450,13 +1734,17 @@ static NSTextField* SceneLabel(void) {
     NSString* state = Str(Dict(s[@"eye"])[@"state"]);
     const BOOL aligning = Bool(Dict(s[@"alignment"])[@"active"]);
     const BOOL camera = [Str(s[@"mode"]) isEqualToString:@"camera"];
-    const BOOL lost = camera && enabled && ![state isEqualToString:@"tracking"] && !aligning;
+    const BOOL phoneEye = [Str(Dict(s[@"experience"])[@"eye_source"]) isEqualToString:@"phone"];
+    const BOOL lost = camera && enabled && ![state isEqualToString:@"tracking"] && !aligning && !phoneEye;
+    const madoverse::ModeMachine machine = [self machine];
+    const BOOL phoneAway = phoneEye && machine.phoneConfigured && !machine.phoneConnected; // the island waits for the phone
     const BOOL visible = self.display.isVisible;
     const BOOL all = visible && self.stripShown;
+    self.topLeft.ignoresMouseEvents = !all; // the mode button
     [self.topLeft show:all];
     [self.bottomLeft show:all];
     [self.bottomRight show:all && (self.motionText.length || self.soundText.length)];
-    [self.topRight show:visible && (self.stripShown || lost)];
+    [self.topRight show:visible && (self.stripShown || lost || phoneAway)];
 }
 
 // The shown scene's brightness from its thumbnail (the Window renders it once, 202 meanwhile).
@@ -1721,7 +2009,7 @@ static NSTextField* SceneLabel(void) {
     menu.layer.borderWidth = 1;
     const struct {
         NSString *label, *line, *key;
-    } items[] = {{@"窓をひらく", @"顔を合わせて、窓へ", @"↵"},
+    } items[] = {{@"窓をひらく", @"モードを選んで始める", @"↵"},
                  {@"顔合わせ", @"目の位置を合わせてから追跡", @"R"},
                  {@"ライブラリ", @"風景を選ぶ", @"L"},
                  {@"取り込む", @"写真・動画・パノラマ", @"I"},
@@ -1768,21 +2056,7 @@ static NSTextField* SceneLabel(void) {
         [self.homeStates.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-side],
         [self.homeStates.bottomAnchor constraintEqualToAnchor:scene.bottomAnchor],
     ]];
-    self.homePanel = [[MVKeyPanel alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
-                                                   styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-                                                     backing:NSBackingStoreBuffered
-                                                       defer:NO];
-    self.homePanel.opaque = NO;
-    self.homePanel.backgroundColor = NSColor.clearColor;
-    self.homePanel.hasShadow = NO;
-    self.homePanel.alphaValue = 0;
-    self.homePanel.ignoresMouseEvents = YES;
-    self.homePanel.releasedWhenClosed = NO;
-    self.homePanel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    self.homePanel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-    self.homePanel.contentView = root;
-    self.homePanel.level = self.display.level;
-    [self.display addChildWindow:self.homePanel ordered:NSWindowAbove];
+    self.homePanel = [self keyPanelWithContent:root];
 }
 
 - (void)showHome {
@@ -1864,8 +2138,10 @@ static NSTextField* SceneLabel(void) {
 - (void)homeItem:(NSInteger)item {
     [self hideHome];
     switch (item) {
-    case 0: // 窓をひらく: the alignment (once a run), then the window
-        [self openWindow];
+    case 0: // 窓をひらく: the mode screen (4.5); 始める goes on by the mode's eye (startMode)
+        self.modesFromHome = YES;
+        self.modeChosen = nil;
+        [self showModes];
         break;
     case 1: // 顔合わせ: now, then the window
         [self alignThenWindow];
@@ -1880,14 +2156,6 @@ static NSTextField* SceneLabel(void) {
     [self showHome];
 }
 
-// 窓をひらく: the alignment when this run has not aligned yet (and the Window uses it: camera mode,
-// runtime startup_alignment), else straight to the window. The mode screen comes before it again
-// once it is made anew on M13's two modes (ui-design-brief.md 4.4, 4.5).
-- (void)openWindow {
-    NSDictionary* a = Dict(self.status[@"alignment"]);
-    if (Bool(a[@"enabled"]) && [Str(self.status[@"mode"]) isEqualToString:@"camera"] && !self.alignedThisRun) [self alignThenWindow];
-    else [self showStrip];
-}
 - (void)alignThenWindow {
     __weak MVAppUI* weakSelf = self;
     [self.api post:@"/api/v1/alignment"
@@ -1903,6 +2171,834 @@ static NSTextField* SceneLabel(void) {
                   s.windowAfterAlign = YES;
                   [s refreshStatus];
               }];
+}
+
+#pragma mark the modes (ui-design-brief.md 4.5; SPEC 2.4, 6.9, 14.1)
+
+// The modes from the status's experience.modes, whatever their number (the Window decides which can
+// be chosen and why not; nothing is decided here).
+- (std::vector<madoverse::ModeInfo>)modeInfos {
+    std::vector<madoverse::ModeInfo> out;
+    for (id raw in Arr(Dict(self.status[@"experience"])[@"modes"])) {
+        NSDictionary* m = Dict(raw);
+        if (!m) continue;
+        madoverse::ModeInfo info;
+        info.id = Utf8(Str(m[@"id"]));
+        info.title = Utf8(Str(m[@"title"]));
+        info.titleEn = Utf8(Str(m[@"title_en"]));
+        info.description = Utf8(Str(m[@"description"]));
+        info.eyeSource = Utf8(Str(m[@"eye_source"]).length ? Str(m[@"eye_source"]) : @"face");
+        info.current = Bool(m[@"current"]);
+        info.available = Bool(m[@"available"]);
+        info.reasonCode = Utf8(Str(m[@"reason_code"]));
+        info.reason = Utf8(Str(m[@"reason"]));
+        info.surfacesRequired = int(Num(m[@"surfaces_required"], 1));
+        info.surfaces = int(Num(m[@"surfaces"], 0));
+        out.push_back(info);
+    }
+    return out;
+}
+- (madoverse::ModeMachine)machine {
+    NSDictionary* s = self.status;
+    madoverse::ModeMachine m;
+    m.tracking = Bool(Dict(s[@"tracking"])[@"enabled"]);
+    m.camera = [Str(s[@"mode"]) isEqualToString:@"camera"];
+    m.faceFound = [Str(Dict(s[@"eye"])[@"state"]) isEqualToString:@"tracking"];
+    NSDictionary* phone = Dict(Dict(s[@"experience"])[@"phone"]); // null outside the stereo mode
+    m.phoneKnown = phone != nil;
+    m.phoneConfigured = Bool(phone[@"configured"]);
+    m.phoneListening = Bool(phone[@"listening"]);
+    m.phoneConnected = Bool(phone[@"connected"]);
+    m.phoneDevices = int(Num(phone[@"devices"], 0));
+    return m;
+}
+- (const madoverse::ModeRow*)row:(const std::vector<madoverse::ModeRow>&)rows forMode:(NSString*)modeId {
+    for (const auto& r : rows)
+        if ([NS(r.id) isEqualToString:modeId ?: @""]) return &r;
+    return nullptr;
+}
+- (NSString*)eyeOfMode:(NSString*)modeId {
+    for (id raw in Arr(Dict(self.status[@"experience"])[@"modes"]))
+        if ([Str(Dict(raw)[@"id"]) isEqualToString:modeId]) return Str(Dict(raw)[@"eye_source"]);
+    return @"face";
+}
+- (NSString*)titleOfMode:(NSString*)modeId {
+    for (id raw in Arr(Dict(self.status[@"experience"])[@"modes"]))
+        if ([Str(Dict(raw)[@"id"]) isEqualToString:modeId]) return Str(Dict(raw)[@"title"]);
+    return modeId;
+}
+// The first readable pack of a mode in the library order (every mode's: /api/v1/scenes?all=1).
+- (NSDictionary*)firstPackOfMode:(NSString*)modeId {
+    for (id raw in self.allScenes)
+        if ([Str(Dict(raw)[@"experience"]) isEqualToString:modeId] && !Str(Dict(raw)[@"problem"]).length && !Bool(Dict(raw)[@"builtin"])) return Dict(raw);
+    return nil;
+}
+- (void)refreshAllScenes {
+    if (!self.api.ready) return;
+    __weak MVAppUI* weakSelf = self;
+    [self.api get:@"/api/v1/scenes?all=1"
+             done:^(NSInteger status, id json, NSData* data) {
+                 (void)data;
+                 MVAppUI* s = weakSelf;
+                 if (status != 200 || !Dict(json)) return;
+                 s.allScenes = Arr(json[@"scenes"]);
+                 s.modesSignature = nil;
+                 [s renderModes];
+             }];
+}
+
+- (void)buildModes {
+    MVKeyView* root = [[MVKeyView alloc] init];
+    root.wantsLayer = YES;
+    root.layer.backgroundColor = theme::paperBlue().CGColor;
+    // The blue light behind the panel (the design's blurred blob): a radial gradient.
+    CAGradientLayer* glow = [CAGradientLayer layer];
+    glow.type = kCAGradientLayerRadial;
+    glow.colors = @[ (id)theme::accent(0.26).CGColor, (id)theme::accent(0).CGColor ];
+    glow.startPoint = CGPointMake(0.5, 0.5);
+    glow.endPoint = CGPointMake(1, 1);
+    glow.frame = CGRectMake(860, 80, 760, 640);
+    [root.layer addSublayer:glow];
+    __weak MVAppUI* weakSelf = self;
+    root.onKey = ^BOOL(NSEvent* e) {
+        return [weakSelf modesKey:e];
+    };
+    self.modesRoot = root;
+    NSTextField* logo = [NSTextField labelWithAttributedString:theme::displayText(@"Madoverse", theme::kLogoSize, theme::ink())];
+    self.modeEyeLine = ThemeLabel(theme::mono(theme::kLabelSize), theme::rgb(0x3E3E4A));
+    self.modeCount = ThemeLabel(theme::mono(theme::kEyebrowSize), theme::sceneMuted(false));
+    NSTextField* heading = [NSTextField labelWithAttributedString:theme::displayText(@"Choose\na view.", theme::kHeadingSize, theme::ink(), theme::kModesHeadingTrackingEm)];
+    heading.maximumNumberOfLines = 2;
+    NSStackView* head = [NSStackView stackViewWithViews:@[ self.modeCount, heading ]];
+    head.orientation = NSUserInterfaceLayoutOrientationVertical;
+    head.alignment = NSLayoutAttributeLeading;
+    head.spacing = 14;
+    // The list, as long as the modes are many (it scrolls).
+    NSStackView* list = nil;
+    NSScrollView* listScroll = ScrollingStack(&list);
+    list.edgeInsets = NSEdgeInsetsMake(12, 12, 12, 12);
+    list.spacing = theme::kModeRowGap;
+    self.modeList = list;
+    // The panel: the preview, the name with 始める or the reason and its way out, the words, the needs.
+    self.modePreview = [[NSView alloc] init];
+    self.modePreview.wantsLayer = YES;
+    self.modePreview.layer.cornerRadius = 16;
+    self.modePreview.layer.masksToBounds = YES;
+    self.modePreview.layer.backgroundColor = theme::paperBlue().CGColor;
+    self.modePreviewImage = [CALayer layer];
+    self.modePreviewImage.contentsGravity = kCAGravityResizeAspectFill;
+    self.modePreviewImage.actions = @{@"position" : NSNull.null, @"bounds" : NSNull.null, @"contents" : NSNull.null};
+    [self.modePreview.layer addSublayer:self.modePreviewImage];
+    self.modePreviewChip = ThemeLabel(theme::mono(theme::kLabelSize), theme::ink());
+    self.modePreviewChip.wantsLayer = YES;
+    self.modePreviewChip.layer.backgroundColor = theme::panel(0.92).CGColor;
+    self.modePreviewChip.layer.cornerRadius = 12;
+    self.modePreviewChip.alignment = NSTextAlignmentCenter;
+    self.modePreviewChip.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.modePreview addSubview:self.modePreviewChip];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.modePreviewChip.leadingAnchor constraintEqualToAnchor:self.modePreview.leadingAnchor constant:16],
+        [self.modePreviewChip.topAnchor constraintEqualToAnchor:self.modePreview.topAnchor constant:14],
+        [self.modePreviewChip.heightAnchor constraintEqualToConstant:24]
+    ]];
+    self.modeTitle = ThemeLabel(theme::body(theme::kModeTitleSize, 700), theme::ink());
+    self.modeTitleEn = ThemeLabel([NSFont systemFontOfSize:theme::kLeadSize weight:NSFontWeightMedium], theme::textMuted());
+    NSStackView* names = [NSStackView stackViewWithViews:@[ self.modeTitle, self.modeTitleEn ]];
+    names.orientation = NSUserInterfaceLayoutOrientationVertical;
+    names.alignment = NSLayoutAttributeLeading;
+    names.spacing = 6;
+    [names setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    self.modeActionRow = Row(@[]);
+    NSStackView* nameRow = Row(@[ names, self.modeActionRow ]);
+    nameRow.alignment = NSLayoutAttributeBottom;
+    self.modeDesc = Wrapping(@"", 600);
+    self.modeDesc.font = theme::body(theme::kLeadSize);
+    self.modeDesc.textColor = theme::textSecondary();
+    self.modeNeeds = Row(@[]);
+    self.modeNeeds.spacing = theme::kButtonGap;
+    NSTextField* needsHead = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    needsHead.stringValue = @"必要なもの — このMacの状態";
+    NSView* rule = [[NSView alloc] init];
+    rule.wantsLayer = YES;
+    rule.layer.backgroundColor = theme::hairline().CGColor;
+    [rule.heightAnchor constraintEqualToConstant:1].active = YES;
+    NSStackView* card = [NSStackView stackViewWithViews:@[ self.modePreview, nameRow, self.modeDesc, rule, needsHead, self.modeNeeds ]];
+    card.orientation = NSUserInterfaceLayoutOrientationVertical;
+    card.alignment = NSLayoutAttributeLeading;
+    card.spacing = 22;
+    card.edgeInsets = NSEdgeInsetsMake(20, 20, 20, 20);
+    [card setCustomSpacing:10 afterView:needsHead];
+    [card setCustomSpacing:14 afterView:self.modeDesc];
+    card.wantsLayer = YES;
+    card.layer.backgroundColor = theme::panel(1).CGColor;
+    card.layer.cornerRadius = theme::kRadiusPanelLarge;
+    card.layer.shadowColor = theme::shadow().CGColor;
+    card.layer.shadowOpacity = float(theme::kShadowOpacity);
+    card.layer.shadowRadius = 45;
+    card.layer.shadowOffset = CGSizeMake(0, -20);
+    for (NSView* v in @[ self.modePreview, nameRow, self.modeDesc, rule ]) [v.widthAnchor constraintEqualToAnchor:card.widthAnchor constant:-40].active = YES;
+    // The foot: the keys, the library, Home.
+    NSTextField* keys = ThemeLabel(theme::mono(theme::kLabelSize), theme::sceneMuted(false));
+    keys.stringValue = @"↑ ↓ 選ぶ · ↵ 始める · esc 戻る";
+    NSButton* library = [NSButton buttonWithTitle:@"ライブラリ" target:nil action:nil];
+    NSButton* home = [NSButton buttonWithTitle:@"メインメニューへ" target:nil action:nil];
+    for (NSButton* b in @[ library, home ]) {
+        b.bordered = NO;
+        b.attributedTitle = [[NSAttributedString alloc] initWithString:b.title
+                                                            attributes:@{NSFontAttributeName : theme::mono(theme::kLabelSize), NSForegroundColorAttributeName : theme::sceneMuted(false)}];
+    }
+    OnAction(library, ^{
+        [weakSelf hideModes];
+        [weakSelf showLibrary:0];
+    });
+    OnAction(home, ^{
+        [weakSelf hideModes];
+        [weakSelf showHome];
+    });
+    NSStackView* links = Row(@[ library, home ]);
+    links.spacing = 22;
+    for (NSView* v in @[ logo, self.modeEyeLine, head, listScroll, card, keys, links ]) {
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [root addSubview:v];
+    }
+    const CGFloat side = theme::kModesSide;
+    [NSLayoutConstraint activateConstraints:@[
+        [logo.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:side], [logo.topAnchor constraintEqualToAnchor:root.topAnchor constant:40],
+        [self.modeEyeLine.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-side], [self.modeEyeLine.centerYAnchor constraintEqualToAnchor:logo.centerYAnchor],
+        [head.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:side], [head.topAnchor constraintEqualToAnchor:root.topAnchor constant:116],
+        [listScroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:side - 12], [listScroll.topAnchor constraintEqualToAnchor:head.bottomAnchor constant:28],
+        [listScroll.widthAnchor constraintEqualToConstant:theme::kModeListWidth], [listScroll.bottomAnchor constraintEqualToAnchor:keys.topAnchor constant:-20],
+        [card.leadingAnchor constraintEqualToAnchor:listScroll.trailingAnchor constant:side], [card.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-side],
+        [card.topAnchor constraintEqualToAnchor:root.topAnchor constant:116], [card.bottomAnchor constraintLessThanOrEqualToAnchor:keys.topAnchor constant:-20],
+        [self.modePreview.heightAnchor constraintEqualToAnchor:card.widthAnchor multiplier:0.56],
+        [keys.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:side], [keys.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-34],
+        [links.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-side], [links.centerYAnchor constraintEqualToAnchor:keys.centerYAnchor],
+    ]];
+    self.modesPanel = [self keyPanelWithContent:root];
+}
+// A full-screen panel over the display that takes the keyboard (the mode screen).
+- (MVKeyPanel*)keyPanelWithContent:(NSView*)root {
+    MVKeyPanel* panel = [[MVKeyPanel alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                      styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = NO;
+    panel.alphaValue = 0;
+    panel.ignoresMouseEvents = YES;
+    panel.releasedWhenClosed = NO;
+    panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+    panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    panel.contentView = root;
+    panel.level = self.display.level;
+    [self.display addChildWindow:panel ordered:NSWindowAbove];
+    return panel;
+}
+
+- (void)showModes {
+    if (!self.display.isVisible) [self toggleDisplay:nil];
+    self.modesSignature = nil;
+    NSString* current = Str(Dict(self.status[@"experience"])[@"mode"]);
+    if (!self.modeChosen.length) self.modeChosen = current;
+    [self hideStrip];
+    [self hideHome];
+    [self hidePhone];
+    [self.modesPanel setFrame:self.display.frame display:NO];
+    [self renderModes];
+    self.modesPanel.ignoresMouseEvents = NO;
+    [self.modesPanel show:YES];
+    [self.modesPanel makeKeyAndOrderFront:nil];
+    [self.modesPanel makeFirstResponder:self.modesRoot];
+    [self setCursorVisible:YES];
+    if (!self.modeSwayTimer) {
+        self.modeSwayTimer = [NSTimer timerWithTimeInterval:theme::kAberrationStepS target:self selector:@selector(stepModePreview) userInfo:nil repeats:YES];
+        [NSRunLoop.mainRunLoop addTimer:self.modeSwayTimer forMode:NSRunLoopCommonModes];
+    }
+    [self refreshAllScenes];
+}
+- (void)hideModes {
+    if (!self.modesPanel.shown) return;
+    self.modesPanel.ignoresMouseEvents = YES;
+    [self.modesPanel show:NO];
+    [self.modeSwayTimer invalidate];
+    self.modeSwayTimer = nil;
+    [self.display makeKeyAndOrderFront:nil];
+    if (!self.library.window.isVisible && !self.stripShown && !self.homePanel.shown) [self setCursorVisible:NO];
+}
+
+// The list and the panel; rebuilt when the modes, the chosen one or what this Mac has change.
+- (void)renderModes {
+    if (!self.modesPanel) return;
+    const auto rows = madoverse::modeRows([self modeInfos], [self machine]);
+    if (!self.modeChosen.length && !rows.empty()) self.modeChosen = NS(rows.front().id);
+    const BOOL switching = Bool(Dict(self.status[@"experience"])[@"switching"]);
+    NSMutableString* signature = [NSMutableString stringWithFormat:@"%@|%d", self.modeChosen ?: @"", switching];
+    for (const auto& r : rows) {
+        [signature appendFormat:@"|%@%d%d%@", NS(r.id), r.ready, r.current, NS(r.reason)];
+        for (const auto& n : r.needs) [signature appendFormat:@"%d%@", n.ok, NS(n.state)];
+    }
+    NSDictionary* first = [self firstPackOfMode:self.modeChosen];
+    [signature appendFormat:@"|%@%d", first ? SceneKey(first) : @"", first && self.packThumbnails[SceneKey(first)] != nil];
+    // The eye line changes often: outside the signature.
+    NSArray* eye = Arr(Dict(self.status[@"eye"])[@"render_eye_world_m"]);
+    const BOOL following = [Str(Dict(self.status[@"eye"])[@"state"]) isEqualToString:@"tracking"];
+    self.modeEyeLine.stringValue = eye.count == 3 ? [NSString stringWithFormat:@"%@ · eye x %+.0f / y %+.0f mm", following ? @"顔を追跡中" : @"基準の眼",
+                                                                                 1000 * Num(eye[0], 0), 1000 * Num(eye[1], 0)]
+                                                  : @"";
+    if ([signature isEqualToString:self.modesSignature ?: @""]) return;
+    self.modesSignature = signature;
+    self.modeCount.stringValue = rows.empty() ? @"Modes — 読み込み中…" : [NSString stringWithFormat:@"Modes — %02lu 種類", (unsigned long)rows.size()];
+    ClearStack(self.modeList);
+    __weak MVAppUI* weakSelf = self;
+    for (const auto& r : rows) {
+        MVModeRowView* view = [[MVModeRowView alloc] initWithRow:r];
+        NSString* modeId = NS(r.id);
+        view.chosen = [modeId isEqualToString:self.modeChosen];
+        view.onPick = ^{
+            weakSelf.modeChosen = modeId;
+            [weakSelf renderModes];
+        };
+        [self.modeList addArrangedSubview:view];
+        [view.widthAnchor constraintEqualToAnchor:self.modeList.widthAnchor constant:-24].active = YES;
+    }
+    const madoverse::ModeRow* r = [self row:rows forMode:self.modeChosen];
+    if (!r) return;
+    self.modeTitle.stringValue = NS(r->title);
+    self.modeTitleEn.stringValue = NS(r->titleEn);
+    NSMutableParagraphStyle* lines = [[NSMutableParagraphStyle alloc] init];
+    lines.lineSpacing = 5;
+    self.modeDesc.attributedStringValue = [[NSAttributedString alloc]
+        initWithString:NS(r->description)
+            attributes:@{NSFontAttributeName : theme::body(theme::kLeadSize), NSForegroundColorAttributeName : theme::textSecondary(), NSParagraphStyleAttributeName : lines}];
+    self.modePreviewChip.stringValue = [NSString stringWithFormat:@"  %@ · %@  ", NS(r->number), first ? SceneTitle(first) : @"プレビュー"];
+    NSImage* image = first ? self.packThumbnails[SceneKey(first)] : nil;
+    if (first && !image) [self fetchPackThumbnail:first];
+    self.modePreviewImage.contents = LayerImage(image ?: SceneImage(nil, NSMakeSize(480, 300), 0));
+    [self layoutModePreview];
+    ClearStack(self.modeNeeds);
+    for (const auto& n : r->needs) [self.modeNeeds addArrangedSubview:NeedChip(n, NO)];
+    ClearStack(self.modeActionRow);
+    if (switching) {
+        NSTextField* busy = ThemeLabel(theme::body(theme::kTabTextSize), theme::textMuted());
+        busy.stringValue = @"切り替えています…";
+        [self.modeActionRow addArrangedSubview:busy];
+    } else if (r->ready) {
+        NSString* modeId = self.modeChosen;
+        [self.modeActionRow addArrangedSubview:Pill(r->current ? @"このモードで始める  ↵" : @"始める  ↵", MVPillPrimary, ^{
+                                [weakSelf startMode:modeId];
+                            })];
+    } else {
+        // Not a grey button: why, and the way out when the app has one now.
+        NSTextField* why = Wrapping(NS(r->reason), 320);
+        why.font = theme::body(theme::kTabTextSize);
+        why.textColor = theme::problemText();
+        why.alignment = NSTextAlignmentRight;
+        NSMutableArray* views = [NSMutableArray arrayWithObject:why];
+        const madoverse::ModeWay way = r->way;
+        if (way != madoverse::ModeWay::none)
+            [views addObject:Pill(NS(madoverse::modeWayLabel(way)), MVPillOutline, ^{
+                       [weakSelf takeWay:way];
+                   })];
+        NSStackView* col = [NSStackView stackViewWithViews:views];
+        col.orientation = NSUserInterfaceLayoutOrientationVertical;
+        col.alignment = NSLayoutAttributeTrailing;
+        col.spacing = theme::kButtonGap;
+        [self.modeActionRow addArrangedSubview:col];
+    }
+}
+// The way out of a reason (madoverse::modeWayOut): the screens in the settings page, the Displays settings.
+- (void)takeWay:(madoverse::ModeWay)way {
+    switch (way) {
+    case madoverse::ModeWay::screens:
+        [self hideModes];
+        [self openControlPage:nil];
+        break;
+    case madoverse::ModeWay::displays:
+        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.Displays-Settings.extension"]];
+        break;
+    case madoverse::ModeWay::phonePairing:
+        [self hideModes];
+        [self showPhone:NO];
+        [self startPairing];
+        break;
+    case madoverse::ModeWay::none: break;
+    }
+}
+- (void)fetchPackThumbnail:(NSDictionary*)scene {
+    NSString* key = SceneKey(scene);
+    if (self.packThumbnails[key] || [self.packThumbnailsAsked containsObject:key]) return;
+    [self.packThumbnailsAsked addObject:key];
+    NSString* path = [NSString stringWithFormat:@"/api/v1/scenes/thumbnail?pack_id=%@&version=%@", Query(Str(scene[@"pack_id"])), Query(Str(scene[@"version"]))];
+    __weak MVAppUI* weakSelf = self;
+    [self.api get:path
+             done:^(NSInteger status, id json, NSData* data) {
+                 (void)json;
+                 MVAppUI* s = weakSelf;
+                 if (status == 200 && data.length) {
+                     NSImage* image = [[NSImage alloc] initWithData:data];
+                     if (image) s.packThumbnails[key] = image;
+                     [s renderModes];
+                 } else if (status == 202) // being rendered: ask again in a moment
+                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                         [s.packThumbnailsAsked removeObject:key];
+                         if (s.modesPanel.shown) [s fetchPackThumbnail:scene];
+                     });
+             }];
+}
+// The preview moves a little with the real eye; with tracking off or no face, a slow sway of its own
+// (D4, the default), never with reduced motion (ui-design-brief.md 2, 3.3). The window's eye is never touched.
+- (void)layoutModePreview {
+    const CGRect b = self.modePreview.layer.bounds;
+    const CGFloat room = theme::kModePreviewRoom;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.modePreviewImage.bounds = CGRectMake(0, 0, b.size.width + 2 * room, b.size.height + 2 * room);
+    self.modePreviewImage.position = CGPointMake(CGRectGetMidX(b) + self.modePreviewShift.x, CGRectGetMidY(b) + self.modePreviewShift.y);
+    [CATransaction commit];
+}
+- (void)stepModePreview {
+    self.modeSwayT += theme::kAberrationStepS;
+    if (self.modeSwayTicks++ % 3 == 0) [self refreshStatus];
+    NSPoint target = NSZeroPoint;
+    const BOOL following = Bool(Dict(self.status[@"tracking"])[@"enabled"]) && [Str(Dict(self.status[@"eye"])[@"state"]) isEqualToString:@"tracking"];
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) target = NSZeroPoint;
+    else if (following) {
+        NSArray* eye = Arr(Dict(self.status[@"eye"])[@"render_eye_world_m"]);
+        if (eye.count == 3) target = NSMakePoint(-Num(eye[0], 0) * theme::kModePreviewPtPerM, Num(eye[1], 0) * theme::kModePreviewPtPerM);
+    } else {
+        const double t = self.modeSwayT;
+        target = NSMakePoint(0.3 * std::sin(t * 0.63) + 0.16 * std::sin(t * 1.71 + 1.3), 0.2 * std::sin(t * 0.47 + 2.0) + 0.1 * std::sin(t * 1.33 + 0.7));
+        target.x *= theme::kModePreviewRoom;
+        target.y *= theme::kModePreviewRoom;
+    }
+    const CGFloat room = theme::kModePreviewRoom;
+    target.x = std::max(-room, std::min(room, target.x));
+    target.y = std::max(-room, std::min(room, target.y));
+    NSPoint p = self.modePreviewShift;
+    p.x += (target.x - p.x) * theme::kModePreviewEase;
+    p.y += (target.y - p.y) * theme::kModePreviewEase;
+    self.modePreviewShift = p;
+    [self layoutModePreview];
+}
+
+- (BOOL)modesKey:(NSEvent*)e {
+    const auto rows = madoverse::modeRows([self modeInfos], [self machine]);
+    if (e.keyCode == 53) { // esc: back where it was called from
+        [self hideModes];
+        if (self.modesFromHome) [self showHome];
+        return YES;
+    }
+    if (rows.empty()) return NO;
+    NSInteger at = 0;
+    for (size_t i = 0; i < rows.size(); ++i)
+        if ([NS(rows[i].id) isEqualToString:self.modeChosen]) at = NSInteger(i);
+    switch (e.keyCode) {
+    case 126: // up
+        self.modeChosen = NS(rows[size_t(std::max<NSInteger>(0, at - 1))].id);
+        [self renderModes];
+        return YES;
+    case 125: // down
+        self.modeChosen = NS(rows[size_t(std::min<NSInteger>(NSInteger(rows.size()) - 1, at + 1))].id);
+        [self renderModes];
+        return YES;
+    case 36:
+    case 76: // return
+        if (rows[size_t(at)].ready) [self startMode:self.modeChosen];
+        return YES;
+    }
+    return NO;
+}
+
+// 始める: POST /api/v1/experience (202 switching, 200 the current one; 409 with the reason), then by
+// the mode's eye (madoverse::startStep): the face aligns once a run, the phone shows its connection.
+- (void)startMode:(NSString*)modeId {
+    NSString* eye = [self eyeOfMode:modeId];
+    __weak MVAppUI* weakSelf = self;
+    [self.api post:@"/api/v1/experience"
+              body:@{@"mode" : modeId}
+              done:^(NSInteger status, id json, NSData* data) {
+                  (void)data;
+                  MVAppUI* s = weakSelf;
+                  if (status != 200 && status != 202) {
+                      NSString* reason = Str(Dict(json)[@"reason"]);
+                      [s notice:reason.length ? reason : [@"始められませんでした：" stringByAppendingString:Failure(status, json)]];
+                      s.modesSignature = nil;
+                      [s refreshStatus];
+                      return;
+                  }
+                  [s hideModes];
+                  [s notice:[NSString stringWithFormat:@"「%@」で始めます", [s titleOfMode:modeId]]];
+                  [s afterStart:eye];
+                  [s refreshStatus];
+              }];
+}
+- (void)afterStart:(NSString*)eye {
+    NSDictionary* a = Dict(self.status[@"alignment"]);
+    const BOOL usable = Bool(a[@"enabled"]) && [Str(self.status[@"mode"]) isEqualToString:@"camera"];
+    switch (madoverse::startStep(Utf8(eye), usable, self.alignedThisRun)) {
+    case madoverse::StartStep::align: [self alignThenWindow]; break;
+    case madoverse::StartStep::window: [self showStrip]; break;
+    case madoverse::StartStep::phone: [self showPhone:YES]; break;
+    }
+}
+
+#pragma mark the phone (the stereo mode's eye; SPEC 2.4, 13.6)
+
+// A floating card at the middle: the phone's connection now (madoverse::phoneWords), the pairing's
+// QR code when one is asked for (POST /api/v1/phone/pairing; the code is shown, never logged), and on
+// to the window. Opened after 始める in the stereo mode, or from the settings panel.
+- (void)buildPhone {
+    NSTextField* eyebrow = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    eyebrow.stringValue = @"立体視モード — スマートフォン";
+    NSTextField* heading = [NSTextField labelWithAttributedString:theme::displayText(@"Your phone\nis the eye.", 56, theme::ink(), theme::kModesHeadingTrackingEm)];
+    heading.maximumNumberOfLines = 2;
+    self.phoneDot = [[NSView alloc] init];
+    self.phoneDot.wantsLayer = YES;
+    self.phoneDot.layer.cornerRadius = theme::kCornerDot / 2;
+    [self.phoneDot.widthAnchor constraintEqualToConstant:theme::kCornerDot].active = YES;
+    [self.phoneDot.heightAnchor constraintEqualToConstant:theme::kCornerDot].active = YES;
+    self.phoneState = ThemeLabel(theme::body(theme::kLeadSize, 700), theme::ink());
+    NSStackView* stateRow = Row(@[ self.phoneDot, self.phoneState ]);
+    stateRow.spacing = theme::kButtonGap;
+    self.phoneLine = Wrapping(@"", 420);
+    self.phoneLine.font = theme::body(theme::kLeadSize);
+    self.phoneLine.textColor = theme::textSecondary();
+    self.phoneQR = [[NSImageView alloc] init];
+    self.phoneQR.imageScaling = NSImageScaleNone;
+    self.phoneQR.wantsLayer = YES;
+    self.phoneQR.layer.backgroundColor = NSColor.whiteColor.CGColor;
+    self.phoneQR.layer.cornerRadius = theme::kRadiusCard;
+    [self.phoneQR.widthAnchor constraintEqualToConstant:theme::kPhoneQR + 24].active = YES;
+    [self.phoneQR.heightAnchor constraintEqualToConstant:theme::kPhoneQR + 24].active = YES;
+    self.phoneQR.hidden = YES;
+    self.phoneExpiry = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    self.phoneButtons = Row(@[]);
+    self.phoneButtons.spacing = theme::kButtonGap;
+    NSStackView* stack = [NSStackView stackViewWithViews:@[ eyebrow, heading, stateRow, self.phoneLine, self.phoneQR, self.phoneExpiry, self.phoneButtons ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.spacing = 18;
+    stack.edgeInsets = NSEdgeInsetsMake(36, 36, 36, 36);
+    [stack.widthAnchor constraintEqualToConstant:theme::kPhoneWidth].active = YES;
+    stack.wantsLayer = YES;
+    stack.layer.backgroundColor = theme::panel(0.97).CGColor;
+    stack.layer.cornerRadius = theme::kRadiusPanelLarge;
+    stack.layer.borderColor = theme::hairline().CGColor;
+    stack.layer.borderWidth = 1;
+    stack.layer.shadowColor = theme::shadow().CGColor;
+    stack.layer.shadowOpacity = float(theme::kShadowOpacityHigh);
+    stack.layer.shadowRadius = 40;
+    stack.layer.shadowOffset = CGSizeMake(0, -16);
+    self.phonePanel = [self cornerWithContent:stack];
+}
+- (void)showPhone:(BOOL)thenWindow {
+    if (!self.phonePanel) return;
+    self.phoneThenWindow = thenWindow;
+    [self hideStrip];
+    self.phoneSignature = nil;
+    [self renderPhone];
+    [self layoutPanels];
+    self.phonePanel.ignoresMouseEvents = NO;
+    [self.phonePanel show:YES];
+    [self setCursorVisible:YES];
+}
+- (void)hidePhone {
+    if (!self.phonePanel.shown) return;
+    self.phonePanel.ignoresMouseEvents = YES;
+    [self.phonePanel show:NO];
+    self.pairingText = nil; // the code goes with the panel
+    self.phoneQR.image = nil;
+}
+- (void)phoneToWindow {
+    [self hidePhone];
+    [self showStrip];
+}
+- (void)renderPhone {
+    const madoverse::ModeMachine m = [self machine];
+    madoverse::PhoneWords w = madoverse::phoneWords(m);
+    // The switch to the stereo mode did not happen: the Window's words, not a wait without end.
+    NSDictionary* experience = Dict(self.status[@"experience"]);
+    if (![Str(experience[@"eye_source"]) isEqualToString:@"phone"] && !Bool(experience[@"switching"]) && Str(experience[@"last_error"]).length) {
+        w.state = "切り替えられませんでした";
+        w.line = Utf8(Str(experience[@"last_error"]));
+        w.offerPairing = false;
+    }
+    const NSTimeInterval left = self.pairingUntil - NSDate.timeIntervalSinceReferenceDate;
+    if (self.pairingText.length && left <= 0) self.pairingText = nil; // expired
+    if (w.ready) self.pairingText = nil;                             // connected: the code is not needed
+    NSDictionary* device = Dict(Dict(Dict(self.status[@"experience"])[@"phone"])[@"device"]);
+    NSString* signature = [NSString stringWithFormat:@"%@|%@|%d|%d|%@", NS(w.state), NS(w.line), self.pairingText.length > 0, w.ready, Str(device[@"name"])];
+    self.phoneExpiry.stringValue = self.pairingText.length ? [NSString stringWithFormat:@"このQRコードは、あと %d:%02d 有効です（1回だけ使えます）", int(left) / 60, int(left) % 60] : @"";
+    self.phoneExpiry.hidden = !self.pairingText.length;
+    if ([signature isEqualToString:self.phoneSignature ?: @""]) return;
+    self.phoneSignature = signature;
+    self.phoneState.stringValue = w.ready && device ? [NSString stringWithFormat:@"%@ · %@", NS(w.state), Str(device[@"name"])] : NS(w.state);
+    self.phoneDot.layer.backgroundColor = (w.ready ? theme::accent() : m.phoneKnown && !m.phoneConfigured ? theme::problemDot() : theme::dotOff()).CGColor;
+    self.phoneLine.stringValue = NS(w.line);
+    self.phoneQR.hidden = !self.pairingText.length;
+    self.phoneQR.image = self.pairingText.length ? QRImage(self.pairingText, theme::kPhoneQR) : nil; // expired or used: gone
+    ClearStack(self.phoneButtons);
+    __weak MVAppUI* weakSelf = self;
+    if (w.offerPairing && !self.pairingText.length)
+        [self.phoneButtons addArrangedSubview:Pill(m.phoneDevices ? @"別のスマートフォンをつなぐ" : @"ペアリングを始める", MVPillPrimary, ^{
+                               [weakSelf startPairing];
+                           })];
+    [self.phoneButtons addArrangedSubview:Pill(self.phoneThenWindow ? (w.ready ? @"窓へ" : @"あとで · 窓へ") : @"閉じる", w.ready ? MVPillPrimary : MVPillOutline, ^{
+                           if (weakSelf.phoneThenWindow) [weakSelf phoneToWindow];
+                           else [weakSelf hidePhone];
+                       })];
+    [self layoutPanels];
+    // Connected after the start: on to the window by itself in a moment.
+    if (w.ready && self.phoneThenWindow && !self.phoneClosing) {
+        self.phoneClosing = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, int64_t(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            weakSelf.phoneClosing = NO;
+            if (weakSelf.phonePanel.shown && madoverse::phoneWords([weakSelf machine]).ready) [weakSelf phoneToWindow];
+        });
+    }
+}
+- (void)startPairing {
+    __weak MVAppUI* weakSelf = self;
+    [self.api post:@"/api/v1/phone/pairing"
+              body:@{}
+              done:^(NSInteger status, id json, NSData* data) {
+                  (void)data;
+                  MVAppUI* s = weakSelf;
+                  if (status != 200) {
+                      [s notice:[@"ペアリングを始められませんでした：" stringByAppendingString:Failure(status, json)]];
+                      return;
+                  }
+                  s.pairingText = Str(Dict(json)[@"qr_text"]);
+                  s.pairingUntil = NSDate.timeIntervalSinceReferenceDate + std::max(0.0, Num(Dict(json)[@"expires_in_s"], 300));
+                  s.phoneSignature = nil;
+                  if (!s.phonePanel.shown) [s showPhone:NO];
+                  [s renderPhone];
+              }];
+}
+
+#pragma mark the mode's controls with the strip (ModeShell.dc.html)
+
+// The mode button: the modes to switch to at once (one that cannot be chosen with its reason), and
+// the mode screen.
+- (void)modeMenu:(id)sender {
+    NSMenu* menu = [[NSMenu alloc] initWithTitle:@"モード"];
+    menu.autoenablesItems = NO;
+    const BOOL switching = Bool(Dict(self.status[@"experience"])[@"switching"]);
+    const auto rows = madoverse::modeRows([self modeInfos], [self machine]);
+    for (const auto& r : rows) {
+        NSMutableAttributedString* title = [[NSMutableAttributedString alloc]
+            initWithString:[NSString stringWithFormat:@"%@  ", NS(r.number)]
+                attributes:@{NSFontAttributeName : theme::mono(theme::kLabelSize), NSForegroundColorAttributeName : theme::accent()}];
+        [title appendAttributedString:[[NSAttributedString alloc] initWithString:NS(r.title) attributes:@{NSFontAttributeName : theme::body(theme::kMenuTextSize, 500)}]];
+        [title appendAttributedString:[[NSAttributedString alloc]
+                                          initWithString:[@"  " stringByAppendingString:NS(r.titleEn)]
+                                              attributes:@{NSFontAttributeName : [NSFont systemFontOfSize:theme::kLabelSize weight:NSFontWeightMedium],
+                                                           NSForegroundColorAttributeName : theme::textMuted()}]];
+        NSMenuItem* item = [menu addItemWithTitle:NS(r.title) action:@selector(chooseMode:) keyEquivalent:@""];
+        item.attributedTitle = title;
+        item.target = self;
+        item.representedObject = NS(r.id);
+        item.state = r.current ? NSControlStateValueOn : NSControlStateValueOff;
+        item.enabled = r.ready && !switching;
+        if (!r.ready) {
+            item.toolTip = NS(r.reason);
+            [menu addItemWithTitle:[@"　" stringByAppendingString:NS(r.reason)] action:nil keyEquivalent:@""].enabled = NO;
+        }
+    }
+    if (rows.empty()) [menu addItemWithTitle:@"（まだ読み込んでいません）" action:nil keyEquivalent:@""].enabled = NO;
+    [menu addItem:NSMenuItem.separatorItem];
+    NSMenuItem* screen = [menu addItemWithTitle:@"すべてのモードを見る →" action:@selector(openModes:) keyEquivalent:@""];
+    screen.target = self;
+    NSView* view = [sender isKindOfClass:NSView.class] ? sender : nil;
+    // Below the button, whichever way its coordinates run.
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, view.isFlipped ? NSHeight(view.bounds) + 6 : -6) inView:view];
+}
+- (void)chooseMode:(NSMenuItem*)item {
+    NSString* modeId = Str(item.representedObject);
+    if (Bool(Dict([self modeDict:modeId])[@"current"])) return;
+    NSString* eye = [self eyeOfMode:modeId];
+    __weak MVAppUI* weakSelf = self;
+    [self.api post:@"/api/v1/experience"
+              body:@{@"mode" : modeId}
+              done:^(NSInteger status, id json, NSData* data) {
+                  (void)data;
+                  MVAppUI* s = weakSelf;
+                  if (status == 200 || status == 202) {
+                      [s notice:[NSString stringWithFormat:@"「%@」に切り替えます", [s titleOfMode:modeId]]];
+                      if ([eye isEqualToString:@"phone"]) [s showPhone:YES]; // the phone: its connection first
+                  } else {
+                      NSString* reason = Str(Dict(json)[@"reason"]);
+                      [s notice:reason.length ? reason : [@"切り替えられませんでした：" stringByAppendingString:Failure(status, json)]];
+                  }
+                  [s refreshStatus];
+              }];
+}
+- (NSDictionary*)modeDict:(NSString*)modeId {
+    for (id raw in Arr(Dict(self.status[@"experience"])[@"modes"]))
+        if ([Str(Dict(raw)[@"id"]) isEqualToString:modeId]) return Dict(raw);
+    return nil;
+}
+- (void)openModes:(id)sender {
+    (void)sender;
+    self.modesFromHome = NO;
+    self.modeChosen = nil;
+    [self showModes];
+}
+
+// The mode's settings panel on the right: from the small table per mode (madoverse::modeSettings),
+// with general parts (toggle, range, action); each change goes to the Window's own API.
+- (void)buildSettings {
+    NSStackView* rows = nil;
+    NSScrollView* scroll = ScrollingStack(&rows);
+    rows.edgeInsets = NSEdgeInsetsZero;
+    rows.spacing = 6;
+    self.settingsRows = rows;
+    NSTextField* title = ThemeLabel(theme::body(18, 700), theme::ink());
+    title.stringValue = @"モードの設定";
+    self.settingsTitle = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+    NSStackView* names = [NSStackView stackViewWithViews:@[ title, self.settingsTitle ]];
+    names.orientation = NSUserInterfaceLayoutOrientationVertical;
+    names.alignment = NSLayoutAttributeLeading;
+    names.spacing = 2;
+    [names setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    MVRoundButton* close = RoundButton(@"xmark", 13, @"閉じる", self, @selector(toggleSettings:));
+    close.fill = theme::hover();
+    NSStackView* head = Row(@[ names, close ]);
+    NSStackView* stack = [NSStackView stackViewWithViews:@[ head, scroll ]];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    stack.alignment = NSLayoutAttributeLeading;
+    stack.spacing = 6;
+    stack.edgeInsets = NSEdgeInsetsMake(18, 18, 18, 18);
+    [head.widthAnchor constraintEqualToConstant:theme::kSettingsWidth - 36].active = YES;
+    [scroll.widthAnchor constraintEqualToConstant:theme::kSettingsWidth - 36].active = YES;
+    self.settingsHeight = [scroll.heightAnchor constraintEqualToConstant:theme::kSettingsHeight];
+    self.settingsHeight.active = YES;
+    stack.wantsLayer = YES;
+    stack.layer.backgroundColor = theme::panel(0.97).CGColor;
+    stack.layer.cornerRadius = theme::kRadiusPanel + 2;
+    stack.layer.shadowColor = theme::shadow().CGColor;
+    stack.layer.shadowOpacity = float(theme::kShadowOpacity);
+    stack.layer.shadowRadius = 30;
+    stack.layer.shadowOffset = CGSizeMake(0, -12);
+    self.settingsPanel = [self cornerWithContent:stack];
+}
+- (void)toggleSettings:(id)sender {
+    (void)sender;
+    const BOOL show = !self.settingsPanel.shown;
+    if (show) {
+        self.settingsSignature = nil;
+        [self renderSettings];
+        [self layoutPanels];
+    }
+    self.settingsPanel.ignoresMouseEvents = !show;
+    [self.settingsPanel show:show];
+}
+// The value of a setting now, from the status.
+- (double)settingValue:(NSString*)key {
+    NSDictionary* s = self.status;
+    if ([key isEqualToString:@"tracking"]) return Bool(Dict(s[@"tracking"])[@"enabled"]);
+    if ([key isEqualToString:@"motion_gain"]) return Num(Arr(Dict(s[@"viewpoint"])[@"gain"]).firstObject, 1);
+    if ([key isEqualToString:@"glass_drops"]) return Bool(Dict(s[@"glass_drops_setting"])[@"enabled"]);
+    if ([key isEqualToString:@"rain"]) return std::round(Num(Dict(s[@"glass_drops_setting"])[@"scale"], 1) * 100);
+    return 0;
+}
+- (void)renderSettings {
+    if (!self.settingsPanel) return;
+    NSDictionary* experience = Dict(self.status[@"experience"]);
+    NSString* mode = Str(experience[@"mode"]);
+    const BOOL drops = Dict(self.status[@"glass_drops"]) != nil;
+    const BOOL game = Dict(experience[@"game"])[@"figures"] != nil;
+    auto table = madoverse::modeSettings(Utf8(mode), drops, game);
+    NSMutableString* signature = [NSMutableString stringWithFormat:@"%@|%d%d", mode, drops, game];
+    for (const auto& st : table) [signature appendFormat:@"|%s=%g", st.key.c_str(), [self settingValue:NS(st.key)]];
+    if ([signature isEqualToString:self.settingsSignature ?: @""]) return;
+    if (NSEvent.pressedMouseButtons) return; // not under a slider being dragged
+    self.settingsSignature = signature;
+    self.settingsTitle.stringValue = [NSString stringWithFormat:@"%@ · %@", Str(experience[@"title"]), Str([self modeDict:mode][@"title_en"])];
+    ClearStack(self.settingsRows);
+    const CGFloat width = theme::kSettingsWidth - 36;
+    __weak MVAppUI* weakSelf = self;
+    for (const auto& st : table) {
+        NSString* key = NS(st.key);
+        NSTextField* label = ThemeLabel(theme::body(theme::kMenuTextSize), theme::ink());
+        label.stringValue = NS(st.label);
+        [label setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSView* row = nil;
+        if (st.kind == madoverse::SettingKind::toggle) {
+            MVSwitch* toggle = Switch([self settingValue:key] != 0, NS(st.label), ^(BOOL on) {
+                [weakSelf applySetting:key value:@(on)];
+            });
+            NSStackView* line = Row(@[ label, toggle ]);
+            [line.heightAnchor constraintGreaterThanOrEqualToConstant:theme::kElementRowHeight].active = YES;
+            row = line;
+        } else if (st.kind == madoverse::SettingKind::range) {
+            const double lo = st.min, step = st.step;
+            const double hi = [key isEqualToString:@"rain"] ? Num(Dict(self.status[@"glass_drops_setting"])[@"max_scale"], st.max / 100) * 100 : st.max;
+            NSString* unit = NS(st.unit);
+            const double now = [self settingValue:key];
+            NSTextField* shown = ThemeLabel(theme::mono(theme::kLabelSize), theme::textMuted());
+            shown.stringValue = [NSString stringWithFormat:step >= 1 ? @"%.0f%@" : @"%.2f%@", now, unit];
+            NSSlider* slider = [NSSlider sliderWithValue:now minValue:lo maxValue:hi target:nil action:nil];
+            slider.continuous = NO;
+            slider.controlSize = NSControlSizeSmall;
+            slider.trackFillColor = theme::accent();
+            Relabel(slider, NS(st.label));
+            __weak NSSlider* weakSlider = slider;
+            OnAction(slider, ^{
+                double v = weakSlider.doubleValue;
+                if (step > 0) v = lo + std::round((v - lo) / step) * step;
+                shown.stringValue = [NSString stringWithFormat:step >= 1 ? @"%.0f%@" : @"%.2f%@", v, unit];
+                [weakSelf applySetting:key value:@(v)];
+            });
+            NSStackView* top = Row(@[ label, shown ]);
+            NSStackView* col = [NSStackView stackViewWithViews:@[ top, slider ]];
+            col.orientation = NSUserInterfaceLayoutOrientationVertical;
+            col.alignment = NSLayoutAttributeLeading;
+            col.spacing = 6;
+            col.edgeInsets = NSEdgeInsetsMake(8, 0, 8, 0);
+            [top.widthAnchor constraintEqualToConstant:width].active = YES;
+            [slider.widthAnchor constraintEqualToConstant:width].active = YES;
+            row = col;
+        } else if (st.kind == madoverse::SettingKind::action) {
+            MVPillButton* act = Pill(NS(st.label), MVPillOutline, ^{
+                [weakSelf applySetting:key value:@YES];
+            });
+            NSStackView* line = Row(@[ act ]);
+            line.edgeInsets = NSEdgeInsetsMake(6, 0, 6, 0);
+            row = line;
+        }
+        if (!row) continue;
+        [self.settingsRows addArrangedSubview:row];
+        [row.widthAnchor constraintEqualToConstant:width].active = YES;
+    }
+    if (table.empty()) [self.settingsRows addArrangedSubview:Wrapping(@"このモードで変えられる設定はありません。", width)];
+    // As tall as the rows, up to the most (then it scrolls).
+    [self.settingsRows layoutSubtreeIfNeeded];
+    self.settingsHeight.constant = std::min(theme::kSettingsHeight, std::ceil(self.settingsRows.fittingSize.height));
+}
+// A change to the Window's own API (the same as the menus'); the status then shows it.
+- (void)applySetting:(NSString*)key value:(id)value {
+    self.lastActivity = NSDate.timeIntervalSinceReferenceDate;
+    if ([key isEqualToString:@"tracking"]) [self post:@"/api/v1/tracking" body:@{@"enabled" : value}];
+    else if ([key isEqualToString:@"motion_gain"]) [self post:@"/api/v1/viewpoint" body:@{@"gain" : @[ value, value, value ]}];
+    else if ([key isEqualToString:@"glass_drops"]) [self post:@"/api/v1/glass-drops" body:@{@"enabled" : value}];
+    else if ([key isEqualToString:@"rain"]) [self post:@"/api/v1/glass-drops" body:@{@"scale" : @([value doubleValue] / 100)}];
+    else if ([key isEqualToString:@"game_reset"]) {
+        __weak MVAppUI* weakSelf = self;
+        [self.api post:@"/api/v1/experience/game"
+                  body:@{@"action" : @"reset"}
+                  done:^(NSInteger status, id json, NSData* data) {
+                      (void)data;
+                      [weakSelf notice:status < 300 ? @"ゲームを最初からにしました" : [@"やり直せませんでした：" stringByAppendingString:Failure(status, json)]];
+                      [weakSelf refreshStatus];
+                  }];
+    } else if ([key isEqualToString:@"phone_pairing"]) {
+        if (self.settingsPanel.shown) [self toggleSettings:nil];
+        [self showPhone:NO];
+        [self startPairing];
+    }
+    self.settingsSignature = nil;
 }
 
 #pragma mark the logo's chromatic aberration
@@ -1972,6 +3068,17 @@ static void Place(NSWindow* w, NSRect r) {
     const CGFloat am = theme::kStripShadowMargin;
     Place(self.alignPanel, NSMakeRect(NSMinX(f) + NSWidth(f) * theme::kAlignLeft - am, NSMaxY(f) - NSHeight(f) * theme::kAlignTop - al.height - am,
                                       al.width + 2 * am, al.height + 2 * am));
+    // The mode's settings on the right below the corner; the phone's card at the middle; the mode screen whole.
+    if (self.settingsPanel) {
+        const NSSize se = Fit(self.settingsPanel);
+        Place(self.settingsPanel, NSMakeRect(NSMaxX(f) - theme::kSettingsRight - se.width - r, NSMaxY(f) - theme::kSettingsTop - se.height - r, se.width + 2 * r,
+                                             se.height + 2 * r));
+    }
+    if (self.phonePanel) {
+        const NSSize ph = Fit(self.phonePanel);
+        Place(self.phonePanel, NSMakeRect(NSMidX(f) - ph.width / 2 - r, NSMidY(f) - ph.height / 2 - r, ph.width + 2 * r, ph.height + 2 * r));
+    }
+    if (self.modesPanel && !NSEqualRects(self.modesPanel.frame, f)) [self.modesPanel setFrame:f display:NO];
 }
 
 #pragma mark menus
@@ -2343,11 +3450,10 @@ static void Place(NSWindow* w, NSRect r) {
         }
     }
     if (!Arr(experience[@"modes"]).count) [modes addItemWithTitle:@"（まだ読み込んでいません）" action:nil keyEquivalent:@""].enabled = NO;
+    [modes addItem:NSMenuItem.separatorItem];
+    [self add:modes title:@"すべてのモードを見る…" action:@selector(openModes:) key:nil];
     modeItem.submenu = modes;
     return modeItem;
-}
-- (void)chooseMode:(NSMenuItem*)item {
-    [self post:@"/api/v1/experience" body:@{@"mode" : Str(item.representedObject)}];
 }
 - (void)activateScene:(NSMenuItem*)item {
     [self activateSceneDict:Dict(item.representedObject)];
@@ -2478,7 +3584,10 @@ static void Place(NSWindow* w, NSRect r) {
 }
 - (void)setLevel:(NSWindowLevel)level {
     self.display.level = level;
-    for (NSWindow* panel in @[ self.strip, self.topLeft, self.topRight, self.bottomLeft, self.bottomRight, self.alignPanel, self.noticePanel, self.homePanel ])
+    for (NSWindow* panel in @[
+             self.strip, self.topLeft, self.topRight, self.bottomLeft, self.bottomRight, self.alignPanel, self.noticePanel, self.homePanel, self.modesPanel,
+             self.settingsPanel, self.phonePanel
+         ])
         panel.level = level;
 }
 

@@ -301,6 +301,11 @@ PhoneStreamFactory PhoneTlsServer::factory(int timeoutMs) {
 std::unique_ptr<PhoneStream> connectPhoneTls(const std::string& host, int port, const std::string& fingerprint, int timeoutMs,
                                              std::string& error) {
     if (!isLoopbackAddress(host)) throw std::invalid_argument("the mock phone connects to the loopback interface only");
+    return connectPinnedTls(host, port, fingerprint, timeoutMs, error);
+}
+
+std::unique_ptr<PhoneStream> connectPinnedTls(const std::string& host, int port, const std::string& fingerprint, int timeoutMs,
+                                              std::string& error) {
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(uint16_t(port));

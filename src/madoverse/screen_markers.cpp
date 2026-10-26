@@ -58,9 +58,9 @@ std::vector<ScreenMarkerSpot> screenMarkerSpots(const Screens& screens, const st
         if (j.surfaceA == surfaceId) shared.insert(j.edgeA);
         if (j.surfaceB == surfaceId) shared.insert(j.edgeB);
     }
-    // From an edge to the marker's centre: by the lit edge, or seamGapM off a seam (off both where three screens
-    // meet: those markers are the nearest to a viewer at the box's corner; left out, the pose suffers beyond 50 cm).
-    auto from = [&](const char* edge) { return (shared.count(edge) ? m.seamGapM : m.insetM) + m.sizeM / 2; };
+    // From an edge to the marker's centre: by the lit edge, or seamGapM off a seam when set (off both where three
+    // screens meet: those markers are the nearest to a viewer at the box's corner; left out, the pose suffers beyond 50 cm).
+    auto from = [&](const char* edge) { return (shared.count(edge) && m.seamGapM > 0 ? m.seamGapM : m.insetM) + m.sizeM / 2; };
     std::vector<ScreenMarkerSpot> spots;
     for (int k = 0; k < 4; ++k) {
         const char* side = k == 0 || k == 3 ? "left" : "right";

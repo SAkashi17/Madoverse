@@ -18,10 +18,12 @@ std::string q(const std::string& s) { return '"' + s + '"'; }
 const std::vector<ExperienceMode>& builtinExperienceModes() {
     static const std::vector<ExperienceMode> modes{
         // One screen, CG landscapes with motion, sound and raindrops on the glass, drawn for the tracked face.
-        {"window", "窓モード", 1, "face", "window", false},
+        {"window", "窓モード", 1, "face", "window", false, "Window",
+         "1つの画面で、CGで作った写実的な風景を眺める。雲・水・木・光が少し動き、音が鳴り、ガラスに雨粒が付くこともある。顔の動きに合わせて、窓の向こうが見えてくる。"},
         // Front, side and top screens around a box with a floating island, drawn for the phone camera.
         // At least two (front and side, the user's trial of 2026-10-25); three is the full box.
-        {"stereo", "立体視モード", 2, "phone", "stereo", true},
+        {"stereo", "立体視モード", 2, "phone", "stereo", true, "Stereo",
+         "前・横・上の画面で囲んだ箱の中に、浮島が浮かぶ。スマートフォンを動かして島をいろいろな角度から見て、岩が重なって図形に見える方向を探す。"},
     };
     return modes;
 }
@@ -71,7 +73,8 @@ PackExperience parsePackExperience(const Json& e) {
 
 std::string experienceModeJson(const ExperienceMode& m) {
     std::ostringstream out;
-    out << "{\"id\":" << q(m.id) << ",\"title\":" << q(m.title) << ",\"surfaces_required\":" << m.requiredSurfaces << ",\"eye_source\":"
+    out << "{\"id\":" << q(m.id) << ",\"title\":" << q(m.title) << ",\"title_en\":" << q(m.titleEn) << ",\"description\":" << q(m.description)
+        << ",\"surfaces_required\":" << m.requiredSurfaces << ",\"eye_source\":"
         << q(m.eyeSource) << ",\"viewpoint_profile\":" << q(m.viewpointProfile) << ",\"game\":" << (m.game ? "true" : "false") << '}';
     return out.str();
 }

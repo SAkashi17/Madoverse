@@ -41,9 +41,12 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// The mock phone's side (tests, loopback only): TLS 1.3, and the peer's certificate must have this
-// SHA-256 (names, dates and chains are not looked at, as on the phone). error "fingerprint_mismatch"
-// when it does not.
+// A client's side: TLS 1.3 to host:port (IPv4), and the peer's certificate must have this SHA-256 (names,
+// dates and chains are not looked at, as on the phone). error "fingerprint_mismatch" when it does not,
+// "connect" or "tls_handshake" otherwise. The remote renderer of another Mac (remote_surface.hpp).
+std::unique_ptr<PhoneStream> connectPinnedTls(const std::string& host, int port, const std::string& fingerprint, int timeoutMs,
+                                              std::string& error);
+// The mock phone's side (tests): the same, to the loopback interface only.
 std::unique_ptr<PhoneStream> connectPhoneTls(const std::string& host, int port, const std::string& fingerprint, int timeoutMs,
                                              std::string& error);
 

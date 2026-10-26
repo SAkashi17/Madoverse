@@ -34,4 +34,9 @@ std::unique_ptr<PhoneStream> connectPhoneTls(const std::string&, int, const std:
     return nullptr;
 }
 
+std::unique_ptr<PhoneStream> connectPinnedTls(const std::string&, int, const std::string&, int, std::string& error) {
+    error = "tls_unavailable";
+    return nullptr;
+}
+
 } // namespace madoverse
