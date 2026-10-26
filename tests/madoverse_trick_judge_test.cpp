@@ -23,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -831,6 +832,75 @@ void packCheck(const fs::path& dir) {
 
 } // namespace
 
+// The island changes (2026-10-26): a hidden figure waits for the others; what clears reveal and
+// conceal, and the hidden figure's pieces, scale as functions of the clear times only.
+void islandChanges() {
+    TrickGame game;
+    auto figure = [](const std::string& id, std::vector<std::string> pieces) {
+        TrickFigure f;
+        f.id = id;
+        f.pieces = std::move(pieces);
+        f.centre = {0, 0, -0.1};
+        f.viewDirection = {0, 0, 1};
+        f.distanceMin = 0.3, f.distanceMax = 0.5;
+        return f;
+    };
+    game.figures = {figure("a", {"a_1"}), figure("b", {"b_1"}), figure("h", {"h_1", "h_2"})};
+    game.figures[0].effectReveal = {"water"};
+    game.figures[1].effectReveal = {"flowers"};
+    game.figures[1].effectConceal = {"rubble"};
+    game.figures[2].after = {"a", "b"};
+    const std::map<std::string, double> radii{{"a", 0.05}, {"b", 0.05}, {"h", 0.05}};
+    {
+        const TrickJudge start(game, radii);
+        expect(start.inPlay("a") && start.inPlay("b"), "the open figures are in play from the start");
+        expect(!start.available("h") && !start.inPlay("h"), "the hidden figure waits");
+        expect(trickGameJson(start, {}).find("\"id\":\"h\",\"title\":\"\",\"found\":false,\"in_play\":false,\"hidden\":true") != std::string::npos,
+               "the game says the figure is hidden");
+        const TrickJudge half(game, radii, {"a"});
+        expect(!half.inPlay("h"), "one of two found: still hidden");
+        const TrickJudge both(game, radii, {"a", "b"});
+        expect(both.available("h") && both.inPlay("h"), "both found: the hidden figure comes out");
+        expect(!both.complete(), "not complete before the hidden figure");
+    }
+    const int64_t s = 1'000'000'000;
+    auto at = [&](const std::map<std::string, int64_t>& cleared, int64_t t) { return trickNodeScales(game, cleared, t); };
+    {
+        const auto none = at({}, 50 * s);
+        expect(none.at("water") == 0 && none.at("flowers") == 0, "revealed nodes are hidden before their clear");
+        expect(none.at("rubble") == 1, "a concealed node is there before its clear");
+        expect(none.at("h_1") == 0 && none.at("h_2") == 0, "the hidden figure's pieces are hidden");
+        expect(!none.count("a_1"), "an open figure's pieces are left alone");
+    }
+    {
+        const std::map<std::string, int64_t> cleared{{"a", 10 * s}};
+        expect(at(cleared, 10 * s).at("water") == 0, "the reveal starts at the clear");
+        const double middle = at(cleared, 10 * s + int64_t(0.5 * kTrickRevealS * 1e9)).at("water");
+        expect(middle > 0.3 && middle < 1.05, "half way it has grown");
+        double top = 0;
+        for (int k = 0; k <= 100; ++k) top = std::max(top, at(cleared, 10 * s + int64_t(k * 0.01 * kTrickRevealS * 1e9)).at("water"));
+        expect(top > 1.0 && top < 1.15, "a small overshoot (a pop)");
+        expect(at(cleared, 10 * s + int64_t(kTrickRevealS * 1e9) + 1).at("water") == 1, "grown after kTrickRevealS");
+        expect(at(cleared, 20 * s).at("h_1") == 0, "the hidden figure still waits for b");
+    }
+    {
+        const std::map<std::string, int64_t> cleared{{"a", 10 * s}, {"b", 12 * s}};
+        const double mid = at(cleared, 12 * s + int64_t(0.5 * kTrickConcealS * 1e9)).at("rubble");
+        expect(mid > 0 && mid < 1, "the concealed node shrinks");
+        expect(at(cleared, 12 * s + int64_t(kTrickConcealS * 1e9) + 1).at("rubble") == 0, "and is gone after kTrickConcealS");
+        expect(at(cleared, 12 * s).at("h_1") == 0 && at(cleared, 12 * s + int64_t(kTrickRevealS * 1e9) + 1).at("h_1") == 1,
+               "the hidden figure grows in from the last clear it waits for");
+        expect(at(cleared, 11 * s).at("h_2") == 0, "not at the first");
+    }
+    {
+        const std::map<std::string, int64_t> before{{"a", kTrickFoundBefore}, {"b", kTrickFoundBefore}};
+        const auto now = at(before, 3 * s);
+        expect(now.at("water") == 1 && now.at("flowers") == 1 && now.at("rubble") == 0 && now.at("h_1") == 1,
+               "figures found before this play: their changes are complete at once");
+    }
+    expect(at({{"a", 10 * s}}, 10 * s + 700'000'000) == at({{"a", 10 * s}}, 10 * s + 700'000'000), "a pure function of the clear times");
+}
+
 int main() {
     const fs::path dir = fs::temp_directory_path() / ("madoverse-trick-judge-" + std::to_string(::getpid()));
     int status = 0;
@@ -846,6 +916,7 @@ int main() {
         motionCues();
         soundCues();
         packCheck(dir / "packs");
+        islandChanges();
     } catch (const std::exception& e) {
         std::cerr << "FAIL after " << checks << " checks: " << e.what() << "\n";
         status = 1;
@@ -853,6 +924,6 @@ int main() {
     std::error_code ignored;
     fs::remove_all(dir, ignored);
     if (status == 0)
-        std::cout << "madoverse trick judge: " << checks << " checks passed (T63 judge, replay, hint, order, progress; glow and sound cues; pack check)\n";
+        std::cout << "madoverse trick judge: " << checks << " checks passed (T63 judge, replay, hint, order, progress; glow and sound cues; pack check; island changes)\n";
     return status;
 }

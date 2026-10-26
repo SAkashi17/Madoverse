@@ -172,6 +172,38 @@ void trickJsonRoundTrip() {
     expectThrows(with(good + R"(,"effect":{"lights":["x"]})"), "an unknown key in the effect");
     expectThrows(with(good + R"(,"framing":{"min_size_ratio":2})"), "a size ratio above 1");
     expectThrows(with(R"("id":"a","center_m":[0,0,0],"view_direction":[0,0,1],"distance_m":[0.3,0.6],"tolerance_deg":4)"), "no pieces");
+
+    // The island changes (2026-10-26): after, effect.reveal and effect.conceal round trip and are refused
+    // when they wait for themselves, a missing or circular figure, or name a node twice.
+    {
+        TrickGame g;
+        g.figures = {hand.figure, hand.figure};
+        g.figures[1].id = "hidden";
+        g.figures[1].pieces = {"h_1"};
+        g.figures[1].after = {"grid"};
+        g.figures[0].effectReveal = {"water", "falls"};
+        g.figures[0].effectConceal = {"rubble"};
+        const TrickGame back = parseTrickJson(trickJson(g));
+        expect(back.figures[1].after == std::vector<std::string>{"grid"}, "after round trip");
+        expect(back.figures[0].effectReveal == std::vector<std::string>{"water", "falls"} && back.figures[0].effectConceal == std::vector<std::string>{"rubble"},
+               "reveal and conceal round trip");
+    }
+    const std::string two = R"({"schema_version":1,"figures":[{"id":"a","pieces":["p"],"center_m":[0,0,0],"view_direction":[0,0,1],"distance_m":[0.3,0.6],"tolerance_deg":4%A},{"id":"b","pieces":["q"],"center_m":[0,0,0],"view_direction":[0,0,1],"distance_m":[0.3,0.6],"tolerance_deg":4%B}]})";
+    auto pair = [&](const std::string& a, const std::string& b) {
+        std::string t = two;
+        t.replace(t.find("%A"), 2, a);
+        t.replace(t.find("%B"), 2, b);
+        return t;
+    };
+    parseTrickJson(pair("", R"(,"after":["a"],"effect":{"reveal":["water"],"conceal":["rubble"]})"));
+    ++checks;
+    expectThrows(pair(R"(,"after":["a"])", ""), "a figure waiting for itself");
+    expectThrows(pair("", R"(,"after":["c"])"), "waiting for a missing figure");
+    expectThrows(pair(R"(,"after":["b"])", R"(,"after":["a"])"), "a circle of waits");
+    expectThrows(pair(R"(,"effect":{"reveal":["q"]})", ""), "revealing another figure's piece");
+    expectThrows(pair(R"(,"effect":{"reveal":["w"]})", R"(,"effect":{"reveal":["w"]})"), "a node revealed by two figures");
+    expectThrows(pair(R"(,"effect":{"reveal":["w"],"conceal":["w"]})", ""), "a node revealed and concealed");
+    expectThrows(pair(R"(,"effect":{"show":["w"]})", ""), "an unknown key in the effect (show)");
 }
 
 void helpers() {

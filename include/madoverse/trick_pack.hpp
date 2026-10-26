@@ -18,6 +18,7 @@ struct TrickPack {
     TrickGame game;                         // in W
     std::map<std::string, MeshData> meshes; // every mesh and plane node (a plane as two triangles), in W
     std::map<std::string, double> boundingRadii; // by figure id (trickBoundingRadii)
+    std::map<std::string, Vec3> nodeCentres;     // every mesh node's bounding-box centre in W: the island changes scale about it
     std::map<std::string, const MeshData*> nodes() const;
 };
 

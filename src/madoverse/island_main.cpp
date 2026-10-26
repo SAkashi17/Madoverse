@@ -45,6 +45,7 @@
 #include "madoverse/http.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/procedural_mesh.hpp"
+#include "madoverse/sound_library.hpp"
 #include "madoverse/trick.hpp"
 
 #include <opencv2/core.hpp>
@@ -61,6 +62,7 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -242,6 +244,22 @@ struct Stage {
     bool lanterns = false, fireflies = false;
     Colour lamp{1.0, 0.80, 0.45};
     Colour rockGlow{0, 0, 0};
+    // The game (the user, 2026-10-26: "島が変わる"): the hidden figure that comes out once the others are
+    // found, the dry bed the water fills, the flowers that bloom.
+    std::string hidden = "heart";
+    Colour dryBed{0.58, 0.50, 0.40};
+    std::vector<Colour> flowers{{0.98, 0.62, 0.74}, {1.0, 0.96, 0.98}, {0.98, 0.86, 0.32}, {0.70, 0.62, 0.96}};
+    // Motion and sound (the user, 2026-10-26: "ステージに動きと音"): particles behind the island (motion.json
+    // places them 0.5 m or more from the centre of A, beyond the back of a 30 cm box), a slow
+    // change of the light, the synthesized library's beds (id, gain dB) and calls (ids, gain dB).
+    std::string particles = "birds"; // birds | snow | fireflies | "" (none)
+    int particleCount = 10;
+    std::array<double, 2> particleDepth{{1.5, 20}};
+    std::string particlePath = "soaring";
+    double lightDriftMin = 30, lightDriftAmplitude = 0.04;
+    std::vector<std::pair<std::string, double>> beds{{"wind", -24}, {"leaves", -26}};
+    std::vector<std::string> calls{"songbird_1", "songbird_2", "songbird_3", "songbird_4"};
+    double callsGain = -24;
 };
 
 std::vector<Stage> stageTable() {
@@ -263,6 +281,11 @@ std::vector<Stage> stageTable() {
         s.horizonGlow = {0.9, 0.35, 0.12};
         s.landmarkLow = {0.78, 0.20, 0.12}, s.landmarkHigh = {0.95, 0.42, 0.20}; // a maple in its autumn red
         s.lanterns = true;
+        s.hidden = "sun";
+        s.flowers = {{0.98, 0.42, 0.30}, {1.0, 0.70, 0.30}, {0.92, 0.30, 0.42}, {1.0, 0.88, 0.50}};
+        s.particleCount = 8, s.particleDepth = {{2, 25}}, s.particlePath = "gliding";
+        s.lightDriftMin = 20, s.lightDriftAmplitude = 0.06;
+        s.calls = {"gull_1", "gull_2", "gull_3"}, s.callsGain = -28;
         t.push_back(s);
     }
     {
@@ -286,6 +309,12 @@ std::vector<Stage> stageTable() {
         // Dark slate rocks, snow only on their tops: against the pale clouds they must stay dark.
         s.pieceStone = {0.42, 0.45, 0.52}, s.pieceTop = {0.96, 0.97, 0.99}, s.pieceTopFrom = 0.86, s.pieceTopNoise = 0.45;
         s.decoyTop = {0.95, 0.96, 0.98}, s.decoyRock = {0.62, 0.64, 0.70};
+        s.hidden = "star";
+        s.dryBed = {0.80, 0.84, 0.90}; // snow on the pond's bed; the clear brings the ice
+        s.flowers = {{0.86, 0.94, 1.0}, {1.0, 1.0, 1.0}, {0.72, 0.84, 1.0}, {0.90, 0.86, 1.0}}; // frost crystals
+        s.particles = "snow", s.particleCount = 220, s.particleDepth = {{0.5, 3}};
+        s.beds = {{"wind", -18}};
+        s.calls = {};
         t.push_back(s);
     }
     {
@@ -309,6 +338,13 @@ std::vector<Stage> stageTable() {
         s.fallWhite = {0.96, 0.88, 0.68}, s.fallBlue = {0.86, 0.72, 0.50}, s.mist = {0.92, 0.84, 0.68};
         s.pieceStone = {0.84, 0.64, 0.46}, s.pieceTop = {0.94, 0.82, 0.58};
         s.decoyTop = {0.92, 0.80, 0.56}, s.decoyRock = {0.80, 0.54, 0.36};
+        s.hidden = "key";
+        s.dryBed = {0.80, 0.64, 0.44}; // the dry oasis, cracked sand
+        s.flowers = {{0.98, 0.44, 0.62}, {1.0, 0.78, 0.30}, {0.96, 0.60, 0.80}, {1.0, 0.92, 0.70}}; // desert blooms
+        s.particleCount = 4, s.particleDepth = {{3, 30}};
+        s.lightDriftMin = 10, s.lightDriftAmplitude = 0.05;
+        s.beds = {{"wind", -20}};
+        s.calls = {};
         t.push_back(s);
     }
     {
@@ -326,6 +362,12 @@ std::vector<Stage> stageTable() {
         s.pieceStone = {0.86, 0.88, 0.98};
         s.lanterns = true, s.fireflies = true;
         s.rockGlow = {0.36, 0.42, 0.62};
+        s.hidden = "crescent";
+        s.flowers = {{0.62, 0.78, 1.0}, {0.82, 0.70, 1.0}, {0.70, 0.95, 0.92}, {0.95, 0.90, 1.0}}; // pale night flowers
+        s.particles = "fireflies", s.particleCount = 40, s.particleDepth = {{0.5, 1.5}};
+        s.lightDriftMin = 40, s.lightDriftAmplitude = 0.03;
+        s.beds = {{"wind", -28}, {"leaves", -30}};
+        s.calls = {};
         t.push_back(s);
     }
     return t;
@@ -691,8 +733,8 @@ struct Island {
         const Point p{lx, lz};
         double along = 0;
         const double c = channelMask(p, &along), w = pondMask(p);
-        t = t * (1 - c) + std::min(t, waterAt(along)) * c;
-        return t * (1 - w) + pondLevel * w;
+        t = t * (1 - c) + std::min(t, waterAt(along) - 0.008) * c;
+        return t * (1 - w) + (pondLevel - 0.014) * w; // the bed; the water (island_water) lies on it
     }
     double water(double lx, double lz) const { return std::max(pondMask({lx, lz}), channelMask({lx, lz})); }
     double bottom(double lx, double lz) const { // depth of the underside below the centre, positive
@@ -755,6 +797,9 @@ struct Feature {
 struct IslandParts {
     BakedMesh rock, life, ruins, tower, water;
     BakedMesh lights; // lamps and fireflies: their own colour, no light baked (stages with lanterns)
+    // The island changes (2026-10-26): the water of the pond and the stream, the flowers, the ruins as
+    // they are (broken) and as they were (restored).
+    BakedMesh pond, blossoms, ruinsBroken, ruinsRestored;
     Occluders shade;
     std::vector<Feature> contacts; // trunks and footings that darken the ground around them
 };
@@ -772,12 +817,11 @@ void buildRock(const Island& is, const Stage& st, BakedMesh& m) {
         const Point p = is.rim(th, q);
         return is.world(p.x, -is.bottom(p.x, p.y), p.y);
     };
-    const Colour grass = st.grass, deep = st.deepGrass, dry = st.dry, path = st.path, sand = st.bank, water = st.water, shallow = st.shallow, plaza = st.plaza,
-                 earth = st.earth;
+    const Colour grass = st.grass, deep = st.deepGrass, dry = st.dry, path = st.path, sand = st.bank, plaza = st.plaza, earth = st.earth;
     auto topColour = [&](const Vec3& c) {
         const double lx = (c.x - is.centre.x) / is.R, lz = (c.z - is.centre.z) / is.R, r = is.rho(lx, lz);
         const double w = is.water(lx, lz);
-        if (w > 0.5) return mix(shallow, water, smoothstep(0.5, 0.95, w));
+        if (w > 0.5) return scale(st.dryBed, 0.92 + 0.12 * hash2(int(c.x * 3000), int(c.z * 3000), 8)); // the dry bed (the water is island_water)
         if (w > 0.15) return sand;
         if (r > 0.965) return scale(earth, 0.95 + 0.1 * hash2(int(c.x * 3000), int(c.z * 3000), 5));
         if (std::hypot(lx - is.ruins.x, lz - is.ruins.y) < 0.27) return scale(plaza, 0.92 + 0.12 * hash2(int(c.x * 2000), int(c.z * 2000), 6));
@@ -1004,27 +1048,52 @@ void buildRuins(const Island& is, const Stage& st, Rng& rng, IslandParts& parts)
         const Vec3 base = is.world(p.x, ground + 0.012, p.y);
         cone(parts.ruins, base.x, base.z, base.y - 0.004 * R, base.y + 0.02 * R, 0.040 * R, 0.040 * R, 8, worn);
         cone(parts.ruins, base.x, base.z, base.y + 0.02 * R, base.y + h, 0.028 * R, 0.026 * R, 8, broken ? mossy : pale, a);
-        if (broken) cone(parts.ruins, base.x, base.z, base.y + h, base.y + h + 0.02 * R, 0.026 * R, 0.012 * R, 5, worn, a);
+        if (broken) {
+            cone(parts.ruinsBroken, base.x, base.z, base.y + h, base.y + h + 0.02 * R, 0.026 * R, 0.012 * R, 5, worn, a);
+            cone(parts.ruinsRestored, base.x, base.z, base.y + h - 0.004 * R, base.y + 0.27 * R, 0.0262 * R, 0.026 * R, 8, pale, a); // rebuilt
+        }
         tops[size_t(k)] = base + Vec3{0, h, 0};
         heights[size_t(k)] = broken ? 0 : h;
         parts.shade.boxes.push_back({base - Vec3{0.028 * R, 0, 0.028 * R}, base + Vec3{0.028 * R, h, 0.028 * R}});
         parts.contacts.push_back({p, 0.035});
     }
+    // The missing column, rebuilt.
+    {
+        const double a = 2 * kPi * (missing + 0.5) / columns;
+        const Point p = is.ruins + Point{0.21 * std::cos(a), 0.21 * std::sin(a)};
+        const Vec3 base = is.world(p.x, ground + 0.012, p.y);
+        cone(parts.ruinsRestored, base.x, base.z, base.y - 0.004 * R, base.y + 0.02 * R, 0.040 * R, 0.040 * R, 8, worn);
+        cone(parts.ruinsRestored, base.x, base.z, base.y + 0.02 * R, base.y + 0.27 * R, 0.028 * R, 0.026 * R, 8, pale, a);
+    }
     // Lintels over neighbouring whole columns.
+    std::vector<bool> spanned(columns, false);
     for (int k = 0; k < columns; ++k) {
         const int n = (k + 1) % columns;
         if (heights[size_t(k)] <= 0 || heights[size_t(n)] <= 0 || rng.next() < 0.35) continue;
+        spanned[size_t(k)] = true;
         const Vec3 a = tops[size_t(k)], b = tops[size_t(n)], along = normalized(b - a), side = normalized(cross(along, Vec3{0, 1, 0})) * (0.03 * R);
         const Vec3 a0 = a - along * (0.03 * R), b0 = b + along * (0.03 * R);
         slab(parts.ruins, a0 - side + Vec3{0, 0.012 * R, 0}, b0 - side + Vec3{0, 0.012 * R, 0}, b0 + side + Vec3{0, 0.012 * R, 0},
              a0 + side + Vec3{0, 0.012 * R, 0}, 0.024 * R, pale);
     }
-    // A fallen drum of a column on the floor, and the stone gate on the path to the pond.
+    // Restored, a ring of lintels over every pair of columns that a lintel does not span yet.
+    for (int k = 0; k < columns; ++k) {
+        const int n = (k + 1) % columns;
+        if (spanned[size_t(k)]) continue;
+        const double a0 = 2 * kPi * (k + 0.5) / columns, a1 = 2 * kPi * (n + 0.5) / columns;
+        const Point p0 = is.ruins + Point{0.21 * std::cos(a0), 0.21 * std::sin(a0)}, p1 = is.ruins + Point{0.21 * std::cos(a1), 0.21 * std::sin(a1)};
+        const Vec3 a = is.world(p0.x, ground + 0.012 + 0.27, p0.y), b = is.world(p1.x, ground + 0.012 + 0.27, p1.y);
+        const Vec3 along = normalized(b - a), side = normalized(cross(along, Vec3{0, 1, 0})) * (0.03 * R), lift{0, 0.026 * R, 0};
+        slab(parts.ruinsRestored, a - along * (0.03 * R) - side + lift, b + along * (0.03 * R) - side + lift, b + along * (0.03 * R) + side + lift,
+             a - along * (0.03 * R) + side + lift, 0.022 * R, pale);
+    }
+    // A fallen drum of a column on the floor (it goes back up when the ruins are restored), and the
+    // stone gate on the path to the pond.
     {
         const double a = rng.range(0, 2 * kPi);
         const Point p = is.ruins + Point{0.08 * std::cos(a), 0.08 * std::sin(a)};
         const Vec3 c = is.world(p.x, ground + 0.012 + 0.026, p.y), d{std::cos(a + 1.3) * 0.07 * R, 0, std::sin(a + 1.3) * 0.07 * R};
-        cylinderBetween(parts.ruins, c - d, c + d, 0.026 * R, 8, worn);
+        cylinderBetween(parts.ruinsBroken, c - d, c + d, 0.026 * R, 8, worn);
     }
     {
         const Point dir = is.pond - is.ruins;
@@ -1130,6 +1199,66 @@ void buildWater(const Island& is, const Stage& st, Rng& rng, IslandParts& parts)
     }
 }
 
+// The water of the pond and of the stream to the fall (revealed by a clear): a disc a little above the
+// dry bed and closed slabs along the stream, in the stage's water colour.
+void buildPondWater(const Island& is, const Stage& st, IslandParts& parts) {
+    const double R = is.R;
+    std::vector<Vec3> ring;
+    for (int k = 0; k < 40; ++k) {
+        const double a = 2 * kPi * k / 40;
+        ring.push_back(is.world(is.pond.x + 0.98 * is.pondRadius * std::cos(a), 0, is.pond.y + 0.98 * is.pondRadius * std::sin(a)));
+    }
+    const double y = is.centre.y + is.pondLevel * R;
+    prism(parts.pond, ring, y - 0.03 * R, y + 0.004 * R, st.shallow, st.water);
+    const int steps = 14;
+    for (int i = 0; i < steps; ++i) {
+        // Points along the stream (the channel polyline by its length).
+        auto at = [&](double f) {
+            double total = 0;
+            for (size_t k = 0; k + 1 < is.channel.size(); ++k) total += std::hypot(is.channel[k + 1].x - is.channel[k].x, is.channel[k + 1].y - is.channel[k].y);
+            double want = f * total;
+            for (size_t k = 0; k + 1 < is.channel.size(); ++k) {
+                const Point d = is.channel[k + 1] - is.channel[k];
+                const double len = std::hypot(d.x, d.y);
+                if (want <= len || k + 2 == is.channel.size()) return is.channel[k] + d * std::min(1.0, want / len);
+                want -= len;
+            }
+            return is.channel.back();
+        };
+        const Point a = at(double(i) / steps), b = at(double(i + 1) / steps), d = b - a;
+        const double len = std::max(1e-9, std::hypot(d.x, d.y));
+        const Point side{-d.y / len * 0.03, d.x / len * 0.03};
+        if (is.rho(b.x, b.y) > 1.0) break;
+        const double ya = is.waterAt(double(i) / steps) - 0.002, yb = is.waterAt(double(i + 1) / steps) - 0.002;
+        slab(parts.pond, is.world((a - side).x, ya, (a - side).y), is.world((b - side).x, yb, (b - side).y), is.world((b + side).x, yb, (b + side).y),
+             is.world((a + side).x, ya, (a + side).y), 0.008 * R, st.water);
+    }
+}
+
+// Flowers over the grass (revealed by a clear): small clusters of petals with a centre, in the stage's
+// colours, from their own random numbers.
+void buildBlossoms(const Island& is, const Stage& st, uint32_t seed, IslandParts& parts) {
+    const double R = is.R;
+    Rng rng(seed * 6151ull + 7);
+    int placed = 0;
+    for (int k = 0; k < 2000 && placed < 34; ++k) {
+        const double a = rng.range(0, 2 * kPi), q = std::sqrt(rng.range(0.02, 0.8));
+        const Point p = is.rim(a, q);
+        if (is.water(p.x, p.y) > 0.05 || std::hypot(p.x - is.ruins.x, p.y - is.ruins.y) < 0.28 || std::hypot(p.x - is.tower.x, p.y - is.tower.y) < 0.14) continue;
+        bool onPath = false;
+        for (const auto& line : is.paths) onPath = onPath || polylineDistance(line, p) < 0.05;
+        if (onPath) continue;
+        const Colour petal = st.flowers[size_t(rng.index(int(st.flowers.size())))];
+        const Vec3 base = is.world(p.x, is.top(p.x, p.y), p.y);
+        for (int j = 0; j < 3; ++j) {
+            const double b = rng.range(0, 2 * kPi), r = 0.028 * R;
+            const Vec3 c = base + Vec3{std::cos(b) * 0.035 * R, 0.03 * R + rng.range(0, 0.015) * R, std::sin(b) * 0.035 * R};
+            icosphere(parts.blossoms, c, {r, r * 0.7, r}, 0, nullptr, [&](const Vec3& d, const Vec3&) { return d.y > 0.6 ? Colour{1.0, 0.86, 0.30} : petal; });
+        }
+        ++placed;
+    }
+}
+
 // Lanterns along the paths and at the gate and the tower door (stages with lanterns), fireflies over the
 // grass (night). Placed from their own random numbers, after everything else, so the rest of the island
 // is the same with or without them.
@@ -1215,6 +1344,14 @@ BakedMesh decoyRock(const Vec3& c, double r, uint32_t seed, const Stage& st) {
     return m;
 }
 
+// The island's mesh nodes in the pack, by name (empty parts are left out by the callers).
+std::vector<std::pair<std::string, const BakedMesh*>> islandMeshes(const IslandParts& p) {
+    return {{"island_rock", &p.rock},        {"island_trees", &p.life},           {"island_ruins", &p.ruins},
+            {"island_tower", &p.tower},      {"island_waterfall", &p.water},      {"island_lights", &p.lights},
+            {"island_water", &p.pond},       {"island_blossoms", &p.blossoms},    {"island_ruins_broken", &p.ruinsBroken},
+            {"island_ruins_restored", &p.ruinsRestored}};
+}
+
 // Spheres around the island's geometry (cells of `cell` m), for the search of the figures.
 std::vector<std::pair<Vec3, double>> obstacleSpheres(const std::vector<const BakedMesh*>& meshes, double cell) {
     std::map<std::tuple<int, int, int>, std::vector<Vec3>> cells;
@@ -1258,6 +1395,8 @@ bool coneClear(const Vec3& eye, const Vec3& axis, double halfAngle, const std::v
 struct Options {
     std::string screensPath, output, library, report, id, title; // id, title: the stage's when not given
     std::string stage = "sky";
+    std::string hidden;  // the hidden figure: the stage's when empty, none for no hidden figure
+    std::string sounds;  // a sound library (madoverse-make-sounds DIR); empty: synthesized for this pack
     uint64_t seed = 1;
     std::vector<std::string> figures; // the stage's when not given
     double toleranceDeg = 4;
@@ -1548,17 +1687,17 @@ void writeSky(const fs::path& colourPath, const fs::path& maskPath, int width, c
 }
 
 // ---- The pack ----------------------------------------------------------------------------------------
-std::string manifestJson(const Options& o, const madoverse::EyeBox& volume, const std::vector<std::string>& meshNodes) {
+std::string manifestJson(const Options& o, const madoverse::EyeBox& volume, const std::vector<std::string>& meshNodes, const std::string& audioAssets) {
     std::ostringstream m;
     m << std::setprecision(10) << "{\n\"schema_version\":4,\"id\":" << madoverse::jsonQuote(o.id) << ",\"version\":1,\"title\":" << madoverse::jsonQuote(o.title)
       << ",\n\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
       << "\"experience\":{\"mode\":\"stereo\",\"game_file\":\"trick.json\"},\n"
       << "\"turn_with_lid\":false,\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
       << "\"supported_eye_volume\":{\"min_m\":" << vec(volume.min) << ",\"max_m\":" << vec(volume.max) << "},\n"
-      << "\"assets\":[{\"id\":\"sky\",\"kind\":\"image\",\"path\":\"media/sky.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}],\n"
+      << "\"assets\":[{\"id\":\"sky\",\"kind\":\"image\",\"path\":\"media/sky.png\",\"projection\":\"equirectangular_360x180\",\"transfer\":\"srgb\"}" << audioAssets << "],\n"
       << "\"nodes\":[\n {\"id\":\"sky\",\"geometry\":\"infinite_direction_background\",\"asset_id\":\"sky\"}";
     for (const auto& n : meshNodes) m << ",\n {\"id\":" << madoverse::jsonQuote(n) << ",\"geometry\":\"mesh\",\"mesh\":\"meshes/" << n << ".glb\"}";
-    m << "\n],\n\"motion_file\":\"motion.json\",\n"
+    m << "\n],\n\"motion_file\":\"motion.json\",\"sound_file\":\"sound.json\",\n"
          "\"quality\":{\"coverage_ratio\":1.0,\"scale_source\":\"authored\",\"approximations\":[\"baked_lighting\"]},\n"
          "\"provenance_file\":\"provenance.json\"\n}\n";
     return m.str();
@@ -1588,6 +1727,17 @@ int run(Options o) {
         if (found == table.end()) throw std::runtime_error("unknown figure " + name + " (" + shapeNames() + ")");
         shapes.push_back(*found);
     }
+    // The hidden figure (2026-10-26): it waits for every other figure, its rocks come out at the last clear.
+    // The stage's hidden figure gives way when --figures already has it; one named with --hidden does not.
+    const size_t regular = shapes.size();
+    const bool taken = std::find(o.figures.begin(), o.figures.end(), stage.hidden) != o.figures.end();
+    const std::string hidden = !o.hidden.empty() ? o.hidden : taken ? "none" : stage.hidden;
+    if (hidden != "none") {
+        const auto found = std::find_if(table.begin(), table.end(), [&](const ShapeDef& s) { return s.name == hidden; });
+        if (found == table.end()) throw std::runtime_error("unknown hidden figure " + hidden + " (" + shapeNames() + ", none)");
+        if (std::find(o.figures.begin(), o.figures.end(), hidden) != o.figures.end()) throw std::runtime_error("the hidden figure " + hidden + " is also in --figures");
+        shapes.push_back(*found);
+    }
     const Light light = stage.light;
 
     // The island and its figures, one per required surface in turn. A figure placed first can take the
@@ -1615,19 +1765,19 @@ int run(Options o) {
         buildTower(*island, stage, *parts);
         buildWater(*island, stage, rng, *parts);
         buildLights(*island, stage, seed32, *parts);
+        buildPondWater(*island, stage, *parts);
+        buildBlossoms(*island, stage, seed32, *parts);
+        if (regular < 3) parts->ruinsRestored = BakedMesh(); // no third figure to restore the ruins: they stay broken
         std::map<std::string, MeshData> islandGeometry;
         std::map<std::string, const MeshData*> islandNodes;
-        for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{{"island_rock", &parts->rock},
-                                                                                             {"island_trees", &parts->life},
-                                                                                             {"island_ruins", &parts->ruins},
-                                                                                             {"island_tower", &parts->tower},
-                                                                                             {"island_waterfall", &parts->water},
-                                                                                             {"island_lights", &parts->lights}}) {
+        std::vector<const BakedMesh*> all;
+        for (const auto& [name, mesh] : islandMeshes(*parts)) {
             if (mesh->empty()) continue;
             islandGeometry[name] = mesh->geometry();
             islandNodes[name] = &islandGeometry[name];
+            all.push_back(mesh);
         }
-        islandSpheres = obstacleSpheres({&parts->rock, &parts->life, &parts->ruins, &parts->tower, &parts->water, &parts->lights}, 0.012);
+        islandSpheres = obstacleSpheres(all, 0.012);
         std::vector<size_t> order(shapes.size());
         for (size_t k = 0; k < order.size(); ++k) order[k] = k;
         do {
@@ -1666,12 +1816,7 @@ int run(Options o) {
     IslandParts& parts = *partsPtr;
     std::map<std::string, MeshData> geometry;
     std::map<std::string, const MeshData*> nodes;
-    for (const auto& [name, mesh] : std::vector<std::pair<std::string, const BakedMesh*>>{{"island_rock", &parts.rock},
-                                                                                         {"island_trees", &parts.life},
-                                                                                         {"island_ruins", &parts.ruins},
-                                                                                         {"island_tower", &parts.tower},
-                                                                                         {"island_waterfall", &parts.water},
-                                                                                         {"island_lights", &parts.lights}}) {
+    for (const auto& [name, mesh] : islandMeshes(parts)) {
         if (mesh->empty()) continue;
         geometry[name] = mesh->geometry();
         nodes[name] = &geometry[name];
@@ -1708,6 +1853,31 @@ int run(Options o) {
     // All the figures again, together (SPEC 6.10 (a)-(e)).
     madoverse::TrickGame game;
     for (const auto& f : figures) game.figures.push_back(f.trick);
+    // What each clear does (2026-10-26, "島が変わる"): its rocks glow and a chime rings; the first figure
+    // fills the pond and starts the fall, the second makes flowers bloom (and lights the lanterns), the
+    // third restores the ruins; the hidden figure comes out at the last of them and ends with every rock
+    // glowing and a longer chime.
+    auto has = [&](const std::string& node) { return nodes.count(node) > 0; };
+    for (size_t k = 0; k < game.figures.size(); ++k) {
+        madoverse::TrickFigure& f = game.figures[k];
+        f.effectMotionIds = {f.id + "_glow"};
+        f.effectSoundIds = {"chime"};
+        if (k >= regular) {
+            for (size_t j = 0; j < regular; ++j) f.after.push_back(game.figures[j].id);
+            f.effectMotionIds.push_back("finale");
+            f.effectSoundIds.push_back("fanfare");
+            continue;
+        }
+        if (k == 0) f.effectReveal = {"island_water", "island_waterfall"};
+        if (k == 1) {
+            f.effectReveal = {"island_blossoms"};
+            if (has("island_lights")) f.effectReveal.push_back("island_lights");
+        }
+        if (k == 2 && has("island_ruins_restored")) {
+            f.effectReveal = {"island_ruins_restored"};
+            if (has("island_ruins_broken")) f.effectConceal = {"island_ruins_broken"};
+        }
+    }
     const auto checks = madoverse::checkTrickGeometry(game, screens, nodes);
     bool pass = true;
     for (const auto& c : checks) pass = pass && c.pass();
@@ -1752,6 +1922,10 @@ int run(Options o) {
     baked.push_back({"island_tower", parts.tower.bake(objectShader)});
     baked.push_back({"island_waterfall", parts.water.bake(waterShader)});
     if (!parts.lights.empty()) baked.push_back({"island_lights", parts.lights.bake([](const Triangle& t) { return t.albedo; })}); // they shine
+    if (!parts.pond.empty()) baked.push_back({"island_water", parts.pond.bake(waterShader)});
+    if (!parts.blossoms.empty()) baked.push_back({"island_blossoms", parts.blossoms.bake(objectShader)});
+    if (!parts.ruinsBroken.empty()) baked.push_back({"island_ruins_broken", parts.ruinsBroken.bake(ruinShader)});
+    if (!parts.ruinsRestored.empty()) baked.push_back({"island_ruins_restored", parts.ruinsRestored.bake(ruinShader)});
     if (!decoys.empty()) baked.push_back({"floating_rocks", decoys.bake(rockShader)});
     for (const auto& f : figures)
         for (size_t i = 0; i < f.rocks.size(); ++i) baked.push_back({f.trick.pieces[i], f.rocks[i].bake(rockShader)});
@@ -1771,17 +1945,98 @@ int run(Options o) {
     fs::create_directories(staging / "media");
     for (const auto& [name, mesh] : baked) madoverse::writeGlb((staging / "meshes" / (name + ".glb")).string(), mesh, {0, 0, 0});
     writeSky(staging / "media" / "sky.png", staging / "media" / "sky_mask.png", 2048, stage, seed32);
-    std::ofstream(staging / "motion.json") << "{\"schema_version\":1,\"wind\":{\"direction_deg\":60,\"speed\":0.25,\"gust_strength\":0.15,\"seed\":" << (o.seed % 1000000000000000ull)
-                                           << "},\n\"effects\":[{\"id\":\"clouds\",\"type\":\"sky_drift\",\"node\":\"sky\",\"mask\":\"media/sky_mask.png\",\"speed_deg_per_min\":1.0}]}\n";
+    {
+        // Motion (SPEC 6.7): the clouds drift; the stage's birds, snow or fireflies; the light changes
+        // slowly; a clear's rocks glow (cued); the lanterns breathe; the finale lights every rock.
+        std::ostringstream m;
+        m << std::setprecision(6) << "{\"schema_version\":1,\"wind\":{\"direction_deg\":60,\"speed\":0.25,\"gust_strength\":0.15,\"seed\":" << (o.seed % 1000000000000000ull)
+          << "},\n\"effects\":[\n {\"id\":\"clouds\",\"type\":\"sky_drift\",\"node\":\"sky\",\"mask\":\"media/sky_mask.png\",\"speed_deg_per_min\":1.0}";
+        if (!stage.particles.empty()) {
+            m << ",\n {\"id\":\"life\",\"type\":\"particles\",\"kind\":" << madoverse::jsonQuote(stage.particles) << ",\"count\":" << stage.particleCount
+              << ",\"depth_m\":[" << stage.particleDepth[0] << ',' << stage.particleDepth[1] << ']';
+            if (stage.particles == "birds") m << ",\"path\":" << madoverse::jsonQuote(stage.particlePath);
+            m << '}';
+        }
+        m << ",\n {\"id\":\"daylight\",\"type\":\"light_drift\",\"period_min\":" << stage.lightDriftMin << ",\"amplitude\":" << stage.lightDriftAmplitude << '}';
+        if (has("island_lights"))
+            m << ",\n {\"id\":\"lamps\",\"type\":\"glow\",\"nodes\":[\"island_lights\"],\"colour\":[1,0.8,0.5],\"strength\":0.25,\"pulse_hz\":0.6}";
+        auto idList = [](const std::vector<std::string>& v) {
+            std::string out;
+            for (const auto& x : v) out += (out.empty() ? "" : ",") + madoverse::jsonQuote(x);
+            return "[" + out + "]";
+        };
+        std::vector<std::string> everyRock;
+        for (const auto& f : game.figures) {
+            m << ",\n {\"id\":" << madoverse::jsonQuote(f.id + "_glow") << ",\"type\":\"glow\",\"nodes\":" << idList(f.pieces)
+              << ",\"colour\":[1,0.85,0.45],\"strength\":0.7,\"pulse_hz\":1.5,\"cue\":{\"duration_s\":3,\"fade_in_s\":0.15,\"fade_out_s\":1.5}}";
+            for (const auto& p : f.pieces)
+                if (everyRock.size() < 63) everyRock.push_back(p);
+        }
+        if (has("floating_rocks")) everyRock.push_back("floating_rocks");
+        if (game.figures.size() > regular)
+            m << ",\n {\"id\":\"finale\",\"type\":\"glow\",\"nodes\":" << idList(everyRock)
+              << ",\"colour\":[1,0.9,0.6],\"strength\":0.8,\"pulse_hz\":1.0,\"cue\":{\"duration_s\":10,\"fade_in_s\":0.5,\"fade_out_s\":4}}";
+        m << "\n]}\n";
+        std::ofstream(staging / "motion.json") << m.str();
+    }
+    // Sound (SPEC 6.8): the stage's beds and calls and the clears' chimes, from the synthesized starter
+    // library (CC0; --sounds names one already written, or it is synthesized here), copied into the pack.
+    std::string audioAssets, soundProvenance;
+    {
+        fs::path library = o.sounds;
+        const fs::path work = out.parent_path() / (out.filename().string() + ".sounds");
+        if (library.empty()) {
+            fs::remove_all(work);
+            library = work;
+            madoverse::writeSynthesizedLibrary(library.string());
+        }
+        const madoverse::SoundLibrary sounds = madoverse::loadSoundLibrary(library.string());
+        std::set<std::string> used;
+        auto use = [&](const std::string& id) {
+            const auto e = std::find_if(sounds.entries.begin(), sounds.entries.end(), [&](const madoverse::SoundLibraryEntry& x) { return x.id == id; });
+            if (e == sounds.entries.end()) throw std::runtime_error("the sound library " + library.string() + " has no " + id);
+            if (!used.insert(id).second) return;
+            fs::create_directories(staging / "media" / "sounds");
+            const std::string file = "media/sounds/" + id + fs::path(e->file).extension().string();
+            fs::copy_file(sounds.path(*e), staging / file, fs::copy_options::overwrite_existing);
+            audioAssets += ",\n {\"id\":" + madoverse::jsonQuote(id) + ",\"kind\":\"audio\",\"path\":" + madoverse::jsonQuote(file) + "}";
+            // A recording added to the library (library.json) keeps its own origin and source.
+            const bool recorded = e->origin == "recorded";
+            soundProvenance += std::string(",{\"origin\":") + (recorded ? "\"recorded\",\"source\":" + madoverse::jsonQuote(e->source)
+                                                                      : std::string("\"authored\",\"tool\":\"madoverse-make-sounds\"")) +
+                               ",\"asset\":" + madoverse::jsonQuote(id) + ",\"license\":" + madoverse::jsonQuote(e->license) + ",\"author\":" +
+                               madoverse::jsonQuote(e->author) + ",\"sha256\":" + madoverse::jsonQuote(e->sha256) + "}";
+        };
+        std::ostringstream snd;
+        snd << std::setprecision(6) << "{\"schema_version\":1,\"seed\":" << (o.seed % 1000000000000000ull) << ",\n\"beds\":[";
+        for (size_t k = 0; k < stage.beds.size(); ++k) {
+            use(stage.beds[k].first);
+            snd << (k ? "," : "") << "\n {\"id\":" << madoverse::jsonQuote(stage.beds[k].first + "_bed") << ",\"asset_id\":" << madoverse::jsonQuote(stage.beds[k].first)
+                << ",\"gain_db\":" << stage.beds[k].second << ",\"wind_gain_db\":3}";
+        }
+        snd << "],\n\"point_sources\":[";
+        if (!stage.calls.empty()) {
+            for (const auto& c : stage.calls) use(c);
+            std::string list;
+            for (const auto& c : stage.calls) list += (list.empty() ? "" : ",") + madoverse::jsonQuote(c);
+            snd << "\n {\"id\":\"calls\",\"asset_ids\":[" << list << "],\"azimuth_deg\":-35,\"elevation_deg\":20,\"distance_m\":8,\"gain_db\":" << stage.callsGain
+                << ",\"interval_s\":[7,20]}";
+        }
+        use("bell_1");
+        snd << "],\n\"cues\":[\n {\"id\":\"chime\",\"asset_ids\":[\"bell_1\"],\"gain_db\":-10},\n {\"id\":\"fanfare\",\"asset_ids\":[\"bell_1\"],\"gain_db\":-6,\"delay_s\":0.5}\n]}\n";
+        std::ofstream(staging / "sound.json") << snd.str();
+        if (o.sounds.empty()) fs::remove_all(work);
+    }
     std::ostringstream figuresList;
     for (size_t k = 0; k < figures.size(); ++k) figuresList << (k ? "," : "") << madoverse::jsonQuote(figures[k].shape);
     std::ofstream(staging / "provenance.json") << "{\"schema_version\":1,\"origin\":\"authored\",\"sources\":[{\"origin\":\"authored\",\"tool\":\"madoverse-make-island\",\"stage\":"
                                                << madoverse::jsonQuote(stage.name) << ",\"seed\":" << o.seed << ",\"figures\":[" << figuresList.str() << "],\"tolerance_deg\":" << o.toleranceDeg
-                                               << ",\"attempt\":" << attempt << ",\"license\":\"CC0-1.0\",\"note\":\"procedural; no game assets, images or sounds\"}]}\n";
+                                               << ",\"attempt\":" << attempt << ",\"license\":\"CC0-1.0\",\"note\":\"procedural; no game assets or downloaded images (the sounds are listed below)\"}"
+                                               << soundProvenance << "]}\n";
     const std::string trickText = madoverse::trickJson(game);
     madoverse::parseTrickJson(trickText); // refuse to publish what the parser would refuse
     std::ofstream(staging / "trick.json") << trickText;
-    std::ofstream(staging / "manifest.json") << manifestJson(o, screens.observationVolume, meshNodes);
+    std::ofstream(staging / "manifest.json") << manifestJson(o, screens.observationVolume, meshNodes, audioAssets);
     // Read it back as the Window does and refuse to publish a pack that fails the static checks.
     const madoverse::PackCheck content = madoverse::checkPackContent(madoverse::loadPackManifest(staging.string()), &screens);
     if (!content.ok()) {
@@ -1824,6 +2079,10 @@ int run(Options o) {
 const char* kUsage =
     "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
     "                             [--stage sky|sunset|snow|desert|night] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
+    "                             [--hidden FIGURE|none] [--sounds LIBRARY]\n"
+    "  --hidden: the figure that comes out once every other one is found (the stage's: sky heart, sunset sun,\n"
+    "            snow star, desert key, night crescent; none when --figures has it)\n"
+    "  --sounds: the sound library to copy the stage's sounds from (synthesized by madoverse-make-sounds when absent)\n"
     "  stages: sky (the first island; figures drop, star, key), sunset (house, cat, flower), snow (fish, crown, arrow),\n"
     "          desert (sun, bolt, crown), night (fish, cat, flower); --figures replaces the stage's\n"
     "  figures: drop, star, key, heart, crescent, fish, cat, crown, bolt, arrow, house, flower, sun\n"
@@ -1848,6 +2107,8 @@ int main(int argc, char** argv) {
             else if (key == "--library") o.library = value;
             else if (key == "--report") o.report = value;
             else if (key == "--stage") o.stage = value;
+            else if (key == "--hidden") o.hidden = value;
+            else if (key == "--sounds") o.sounds = value;
             else if (key == "--seed") {
                 size_t used = 0;
                 o.seed = std::stoull(value, &used);

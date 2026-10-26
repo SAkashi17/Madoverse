@@ -138,6 +138,8 @@ Windowの巡回への組み込みは、M14（眼の出所 `phone`）のマージ
   （`tests/madoverse_trick_check.py` で同じ形を確かめた）。音は sound.json の `cues` と、合成のチャイムの素材（`madoverse-make-sounds` に足す、CC0）が要る。
 - `docs/madoverse/pack-format.md` の9章（motion.json）・10章（sound.json）・11章（trick.json）は、`madoverse-phase1` へのマージのときに `glow`・`cue`・`cues`・`game` の検査を書き足した。
 - 光り方・音・長さは利用者の確認待ち。
+- 2026-10-26：生成ツールが図形ごとの `glow`（強さ0.7、1.5 Hz、3秒）と `effect`、`sound.json` の `cues`（合成の `bell_1` を `chime` と `fanfare` に）を
+  出すようになった。島の変化（`reveal`・`conceal`・`after`）も足した（[stereo-island.md](stereo-island.md) 2.5節・9節）。
 
 ## 8. 利用者に決めてもらうこと（仮の値で進めている、2026-10-24）
 
@@ -151,3 +153,21 @@ Windowの巡回への組み込みは、M14（眼の出所 `phone`）のマージ
 | 進み具合の単位 | パックidと版ごと（版が上がると、はじめから） | 版をまたいで同じ図形のidを引き継ぐか |
 | `motion.json` の `glow`・`cue`、`sound.json` の `cues` の形 | SPEC 6.7・6.8節に提案として追記 | この形でよいか |
 | 立体視でスマートフォン以外の眼（`--mode fixed`・`trajectory`） | 追跡なしとして判定（クリアしない） | 試しのために、固定の眼でも判定する入力を作るか |
+
+## 9. 島の変化（2026-10-26、利用者「1（島が変わる）から始めて」）
+
+SPEC 6.10節の「島の変化」。形式は [pack-format.md](pack-format.md) 11章、島の側（どのノードが何か）は [stereo-island.md](stereo-island.md) 2.5節。
+
+- 判定：`TrickJudge::available(id)` は `after` の図形をすべて見つけた図形だけ真。判定（`inPlay`）は見つけていない、かつ `available` の図形だけを扱う
+  （`order: sequential` の「最初の未クリア」もその中から）。`trickGameJson` は `available` でない図形を `hidden` に挙げる（`/api/v1/status` の `experience.game`）。
+- 大きさ：`trickNodeScales(game, clearMotionNs, motionTimeNs)`（`include/madoverse/trick_judge.hpp`）がノードごとの大きさを返す。`reveal` は
+  クリアから `kTrickRevealS`（1.5秒）で0から1へ（少し行き過ぎる曲線）、`conceal` は `kTrickConcealS`（1.0秒）で1から0へ（滑らか）、隠し図形の部品は
+  最後の `after` のクリアから `kTrickRevealS` で現れる。初めから見つけていた図形は `kTrickFoundBefore`（ずっと前）にクリアしたとして扱う。
+  Window は大きさ1のノードに変換を足さない。
+- Window：`clearFigure` がクリアの動きの時刻を覚え（`gameClearTimes`）、`startGame` で進み具合から見つけていた図形を `kTrickFoundBefore` に、`resetGame` で
+  空にする。巡回ごとに `ViewFamily::nodeTransforms` へ、ノードの外接箱の中心（`TrickPack::nodeCentres`、W）のまわりの拡大縮小を足す。全面に同じ値。
+- プレビュー：`madoverse-window --render-preview --cleared FIGURE[@TIME_NS]`（くり返せる）。パックのゲームを読み、色の描画に同じ大きさを使う。
+- パックの検査：`checkTrickPack` は `reveal`・`conceal` がmanifestのメッシュのノードであることも確かめる。読み込み（`parseTrickJson`）は、`after` が自分・
+  知らない図形・輪を含むこと、2つの図形が同じノードを出し入れすること、隠し図形の部品をほかの図形と分けることを拒否する。
+- 試験：`build/madoverse-trick-test`（往復と拒否）、`build/madoverse-trick-judge-test` の `islandChanges`、`tests/madoverse_island_check.py` の
+  `test_the_island_changes_with_the_clears`（生成したパックで、描画が変わること）。すべて合成で、実機の合格ではない（SPEC 0.5節）。

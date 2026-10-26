@@ -77,6 +77,14 @@ TrickPack loadTrickPack(const PackManifest& p) {
         }
     }
     out.boundingRadii = trickBoundingRadii(out.game, out.nodes());
+    for (const auto& [id, m] : out.meshes) {
+        Vec3 lo{1e30, 1e30, 1e30}, hi{-1e30, -1e30, -1e30};
+        for (size_t i = 0; i + 2 < m.positions.size(); i += 3) {
+            lo = {std::min(lo.x, double(m.positions[i])), std::min(lo.y, double(m.positions[i + 1])), std::min(lo.z, double(m.positions[i + 2]))};
+            hi = {std::max(hi.x, double(m.positions[i])), std::max(hi.y, double(m.positions[i + 1])), std::max(hi.z, double(m.positions[i + 2]))};
+        }
+        if (lo.x <= hi.x) out.nodeCentres[id] = (lo + hi) / 2.0;
+    }
     return out;
 }
 
@@ -107,6 +115,14 @@ TrickPackCheck checkTrickPack(const PackManifest& p, const Screens* screens, con
             if (n == p.nodes.end()) error("figure " + f.id, "(a) piece " + id + " is not a node of the manifest");
             else if (n->geometry == "infinite_direction_background") error("figure " + f.id, "(a) piece " + id + " is the direction background");
         }
+    // The island changes: what a clear reveals or conceals is a mesh node (scaled about its centre).
+    for (const auto& f : game.figures)
+        for (const auto* list : {&f.effectReveal, &f.effectConceal})
+            for (const auto& id : *list) {
+                const auto n = std::find_if(p.nodes.begin(), p.nodes.end(), [&](const PackNode& x) { return x.id == id; });
+                if (n == p.nodes.end()) error("figure " + f.id, "effect: " + id + " is not a node of the manifest");
+                else if (n->geometry != "mesh") error("figure " + f.id, "effect: " + id + " must be a mesh node (it grows in or shrinks away)");
+            }
     // The effects a clear starts (SPEC 6.10): glow effects with a cue in motion.json, cues in sound.json.
     std::optional<MotionSpec> motion;
     std::optional<SoundSpec> sound;

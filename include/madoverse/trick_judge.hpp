@@ -14,6 +14,7 @@
 #include "madoverse/trick.hpp"
 
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <set>
 #include <string>
@@ -81,7 +82,9 @@ public:
     // boundingRadii by figure id; cleared: figures already found (the progress file, or a replay's start).
     TrickJudge(TrickGame game, std::map<std::string, double> boundingRadii, std::set<std::string> cleared = {});
     TrickCycle update(const TrickView& view);
-    // Not cleared and, with order sequential, the first figure not yet cleared.
+    // Every figure it waits for (after) cleared: a hidden figure has come out.
+    bool available(const std::string& figureId) const;
+    // Not cleared, available and, with order sequential, the first figure not yet cleared.
     bool inPlay(const std::string& figureId) const;
     bool complete() const { return cleared_.size() == game_.figures.size(); }
     void reset();                     // play again from the start (the progress file is the caller's)
@@ -108,6 +111,17 @@ TrickCues trickClearCues(const TrickFigure& figure, const TrickClear& clear);
 // kTrickHintGlow (linear) at full strength. Nothing below a strength of 0.01.
 constexpr double kTrickHintGlow = 0.12;
 std::vector<NodeGlow> trickHintGlows(const TrickFigure& figure, double strength);
+
+// The island changes (the user, 2026-10-26): the scale of every node a figure reveals or conceals and of
+// every hidden figure's pieces at a motion time, from the motion times the figures were cleared at (a
+// figure found earlier, from the progress file, at the minimum time: its changes are complete). A
+// revealed node is 0 until its clear, then grows to 1 over kTrickRevealS with a small overshoot; a
+// concealed node shrinks from 1 to 0 over kTrickConcealS; a hidden figure's pieces grow in at the last
+// clear they wait for. Nodes no figure names are not in the map. The Window scales each node about its
+// centre (ViewFamily::nodeTransforms), the same on every surface, in a replay and in a preview.
+constexpr double kTrickRevealS = 1.5, kTrickConcealS = 1.0;
+constexpr int64_t kTrickFoundBefore = std::numeric_limits<int64_t>::min() / 4; // the clear time of a figure found before this play
+std::map<std::string, double> trickNodeScales(const TrickGame& game, const std::map<std::string, int64_t>& clearMotionNs, int64_t motionTimeNs);
 
 // experience.game of /api/v1/status and the phone's "game" message (SPEC 6.9, 13.6): the order, the
 // hint mode, every figure (id, title, found, in play), the hint and the hold in progress.

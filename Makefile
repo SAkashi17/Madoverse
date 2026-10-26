@@ -267,8 +267,8 @@ build/madoverse-make-miniature: src/madoverse/miniature_main.cpp src/madoverse/p
 # The stereo mode's floating island and trick-art figures (M15, docs/madoverse/stereo-island.md), the
 # phone-camera view put together from three rendered screens, and the checks of trick.json.
 MADOVERSE_ISLAND_SRC = src/madoverse/procedural_mesh.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC)
-build/madoverse-make-island: src/madoverse/island_main.cpp $(MADOVERSE_ISLAND_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
-	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/island_main.cpp $(MADOVERSE_ISLAND_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
+build/madoverse-make-island: src/madoverse/island_main.cpp src/madoverse/sound_library.cpp $(MADOVERSE_ISLAND_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
+	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/island_main.cpp src/madoverse/sound_library.cpp $(MADOVERSE_ISLAND_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
 build/madoverse-phone-view: src/madoverse/phone_view_main.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/phone_view_main.cpp src/madoverse/trick.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)

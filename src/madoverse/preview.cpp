@@ -8,6 +8,7 @@
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
 #include "madoverse/scene.hpp"
+#include "madoverse/trick_judge.hpp"
 #include "madoverse/trick_pack.hpp"
 
 #include <opencv2/imgcodecs.hpp>
@@ -65,10 +66,21 @@ struct Offline {
     int64_t timeNs = 0;
     std::vector<EffectCue> cues;
 
-    explicit Offline(const OfflineOptions& o) : timeNs(o.timeNs), cues(o.cues) {
+    std::map<std::string, int64_t> cleared;
+    std::shared_ptr<const TrickPack> game; // the island changes of the cleared figures (with a game)
+
+    explicit Offline(const OfflineOptions& o) : timeNs(o.timeNs), cues(o.cues), cleared(o.cleared) {
         runtime = loadRuntimeConfig(o.runtimePath);
         screens = loadScreens(o.screensPath);
         pack = loadPackManifest(packDirectory(o));
+        // A stereo pack's game: its hidden figures' pieces and the nodes clears reveal stay hidden unless
+        // --cleared opens them, as in the Window.
+        if (!pack.experience.gameFile.empty()) game = std::make_shared<TrickPack>(loadTrickPack(pack));
+        for (const auto& entry : cleared) {
+            const std::string& id = entry.first;
+            if (!game || !std::any_of(game->game.figures.begin(), game->game.figures.end(), [&](const TrickFigure& f) { return f.id == id; }))
+                throw std::runtime_error("--cleared " + id + ": no such figure in the pack's game");
+        }
         PlaybackOptions po;
         po.audioBackend = "none";
         po.startPlaying = false;
@@ -100,6 +112,15 @@ struct Offline {
         f.frameSetNumber = number;
         f.motionTimeNs = timeNs;
         f.cues = cues;
+        if (game && mode == RenderMode::colour)
+            for (const auto& [node, scale] : trickNodeScales(game->game, cleared, timeNs)) {
+                const auto c = game->nodeCentres.find(node);
+                if (scale == 1.0 || c == game->nodeCentres.end()) continue;
+                portal::Mat4 m = portal::Mat4::identity();
+                m.m[0] = m.m[5] = m.m[10] = scale;
+                m.m[12] = c->second.x * (1 - scale), m.m[13] = c->second.y * (1 - scale), m.m[14] = c->second.z * (1 - scale);
+                f.nodeTransforms.emplace_back(node, m);
+            }
         f.glassDropsOn = runtime.glassDropsEnabled; // the user's rain, as the Window shows it (SPEC 2.4)
         f.rainScale = runtime.rainScale;
         f.motionOff = motionOff;

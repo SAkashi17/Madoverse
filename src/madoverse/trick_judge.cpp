@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <limits>
+#include <optional>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -146,8 +148,16 @@ double TrickJudge::boundingRadius(const std::string& id) const {
     return found == radii_.end() ? 0 : found->second;
 }
 
+bool TrickJudge::available(const std::string& id) const {
+    const TrickFigure* f = figure(id);
+    if (!f) return false;
+    for (const auto& a : f->after)
+        if (!cleared_.count(a)) return false;
+    return true;
+}
+
 bool TrickJudge::inPlay(const std::string& id) const {
-    if (!figure(id) || cleared_.count(id)) return false;
+    if (!figure(id) || cleared_.count(id) || !available(id)) return false;
     if (game_.order != "sequential") return true;
     for (const auto& f : game_.figures)
         if (!cleared_.count(f.id)) return f.id == id;
@@ -228,7 +238,7 @@ std::string trickGameJson(const TrickJudge& judge, const TrickCycle& cycle) {
     for (size_t i = 0; i < game.figures.size(); ++i) {
         const TrickFigure& f = game.figures[i];
         o << (i ? "," : "") << "{\"id\":" << jsonQuote(f.id) << ",\"title\":" << jsonQuote(f.title) << ",\"found\":" << (judge.cleared().count(f.id) ? "true" : "false")
-          << ",\"in_play\":" << (judge.inPlay(f.id) ? "true" : "false") << '}';
+          << ",\"in_play\":" << (judge.inPlay(f.id) ? "true" : "false") << ",\"hidden\":" << (judge.available(f.id) ? "false" : "true") << '}';
     }
     o << "],\"hint\":{\"figure\":" << (cycle.hintFigure.empty() ? "null" : jsonQuote(cycle.hintFigure)) << ",\"strength\":" << number(cycle.hint) << '}';
     if (cycle.holding.empty()) o << ",\"holding\":null";
@@ -240,6 +250,51 @@ std::string trickGameJson(const TrickJudge& judge, const TrickCycle& cycle) {
     for (size_t i = 0; i < cycle.cleared.size(); ++i) o << (i ? "," : "") << jsonQuote(cycle.cleared[i].figureId);
     o << "]}";
     return o.str();
+}
+
+// ---- The island changes ------------------------------------------------------------------------
+
+namespace {
+// 0 .. 1 with a small overshoot near the end (a pop): the reveal's growth.
+double growCurve(double t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    const double c1 = 1.4, c3 = c1 + 1, u = t - 1;
+    return std::max(0.0, 1 + c3 * u * u * u + c1 * u * u);
+}
+double shrinkCurve(double t) {
+    if (t <= 0) return 1;
+    if (t >= 1) return 0;
+    return 1 - t * t * (3 - 2 * t);
+}
+} // namespace
+
+std::map<std::string, double> trickNodeScales(const TrickGame& game, const std::map<std::string, int64_t>& clearMotionNs, int64_t motionTimeNs) {
+    std::map<std::string, double> scale;
+    auto clearedAt = [&](const std::string& id) -> std::optional<int64_t> {
+        const auto it = clearMotionNs.find(id);
+        if (it == clearMotionNs.end()) return std::nullopt;
+        return it->second;
+    };
+    auto since = [&](int64_t at) { return double(motionTimeNs - at) * 1e-9; };
+    for (const TrickFigure& f : game.figures) {
+        const auto at = clearedAt(f.id);
+        for (const auto& node : f.effectReveal) scale[node] = at ? growCurve(since(*at) / kTrickRevealS) : 0.0;
+        for (const auto& node : f.effectConceal) scale[node] = at ? shrinkCurve(since(*at) / kTrickConcealS) : 1.0;
+        if (f.after.empty()) continue;
+        // A hidden figure's pieces grow in at the last clear it waits for.
+        std::optional<int64_t> open = std::numeric_limits<int64_t>::min();
+        for (const auto& a : f.after) {
+            const auto t = clearedAt(a);
+            if (!t) {
+                open.reset();
+                break;
+            }
+            open = std::max(*open, *t);
+        }
+        for (const auto& piece : f.pieces) scale[piece] = open ? growCurve(since(*open) / kTrickRevealS) : 0.0;
+    }
+    return scale;
 }
 
 // ---- Progress ---------------------------------------------------------------------------------

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <map>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -166,8 +167,13 @@ std::string trickJson(const TrickGame& game) {
           << ",\n      \"distance_m\": [" << f.distanceMin << ", " << f.distanceMax << "],\n      \"tolerance_deg\": " << f.toleranceDeg
           << ",\n      \"up\": " << vec(f.up) << ",\n      \"roll_tolerance_deg\": " << f.rollToleranceDeg << ",\n      \"aim_tolerance_ratio\": " << f.aimToleranceRatio
           << ",\n      \"framing\": {\"min_size_ratio\": " << f.minSizeRatio << ", \"margin_ratio\": " << f.marginRatio << "},\n      \"hold_s\": " << f.holdS;
-        if (!f.effectMotionIds.empty() || !f.effectSoundIds.empty())
-            o << ",\n      \"effect\": {\"motion_ids\": " << ids(f.effectMotionIds) << ", \"sound_ids\": " << ids(f.effectSoundIds) << "}";
+        if (!f.after.empty()) o << ",\n      \"after\": " << ids(f.after);
+        if (!f.effectMotionIds.empty() || !f.effectSoundIds.empty() || !f.effectReveal.empty() || !f.effectConceal.empty()) {
+            o << ",\n      \"effect\": {\"motion_ids\": " << ids(f.effectMotionIds) << ", \"sound_ids\": " << ids(f.effectSoundIds);
+            if (!f.effectReveal.empty()) o << ", \"reveal\": " << ids(f.effectReveal);
+            if (!f.effectConceal.empty()) o << ", \"conceal\": " << ids(f.effectConceal);
+            o << "}";
+        }
         o << "\n    }";
     }
     o << "\n  ]\n}\n";
@@ -201,7 +207,7 @@ TrickGame parseTrickJson(const std::string& text) {
         const std::string where = "$.figures[" + std::to_string(i) + "]";
         onlyKeys(n, where,
                  {"id", "title", "pieces", "center_m", "view_direction", "distance_m", "tolerance_deg", "up", "roll_tolerance_deg", "aim_tolerance_ratio", "framing",
-                  "hold_s", "effect"});
+                  "hold_s", "effect", "after"});
         TrickFigure f;
         const Json& id = need(n, where, "id");
         if (!id.isString() || !std::regex_match(id.string(), identifier())) fail(where + ".id", "must be an id");
@@ -231,12 +237,51 @@ TrickGame parseTrickJson(const std::string& text) {
         }
         if (const Json* v = n.find("hold_s")) f.holdS = number(*v, where + ".hold_s", 0, 10);
         if (const Json* v = n.find("effect")) {
-            onlyKeys(*v, where + ".effect", {"motion_ids", "sound_ids"});
+            onlyKeys(*v, where + ".effect", {"motion_ids", "sound_ids", "reveal", "conceal"});
             if (const Json* k = v->find("motion_ids")) f.effectMotionIds = idList(*k, where + ".effect.motion_ids", 0, 16);
             if (const Json* k = v->find("sound_ids")) f.effectSoundIds = idList(*k, where + ".effect.sound_ids", 0, 16);
+            if (const Json* k = v->find("reveal")) f.effectReveal = idList(*k, where + ".effect.reveal", 0, 32);
+            if (const Json* k = v->find("conceal")) f.effectConceal = idList(*k, where + ".effect.conceal", 0, 32);
         }
+        if (const Json* v = n.find("after")) f.after = idList(*v, where + ".after", 1, 15);
         game.figures.push_back(f);
     }
+    // Across the figures: hidden figures wait for others (no cycle, one figure at least in play from the
+    // start). Pieces may be shared by open figures; a node revealed or concealed by a clear, or a piece of
+    // a hidden figure (hidden until it comes out), belongs to that alone: no other piece, reveal or conceal.
+    std::map<std::string, std::string> role; // node -> what it is
+    std::map<std::string, std::string> shared; // pieces of open figures -> the first figure
+    auto claim = [&](const std::string& node, const std::string& what, const std::string& where) {
+        const auto [it, fresh] = role.emplace(node, what);
+        if (!fresh || shared.count(node)) fail(where, "node " + node + " is " + (fresh ? "a piece of " + shared.at(node) : it->second) + " and " + what);
+    };
+    for (const auto& f : game.figures)
+        if (f.after.empty())
+            for (const auto& p : f.pieces) shared.emplace(p, f.id);
+    for (size_t i = 0; i < game.figures.size(); ++i) {
+        const TrickFigure& f = game.figures[i];
+        const std::string where = "$.figures[" + std::to_string(i) + "]";
+        if (!f.after.empty())
+            for (const auto& p : f.pieces) claim(p, "a piece of the hidden figure " + f.id, where + ".pieces");
+        for (const auto& r : f.effectReveal) claim(r, "revealed by " + f.id, where + ".effect.reveal");
+        for (const auto& c : f.effectConceal) claim(c, "concealed by " + f.id, where + ".effect.conceal");
+        for (const auto& a : f.after) {
+            if (a == f.id) fail(where + ".after", "a figure cannot wait for itself");
+            if (!figureIds.count(a)) fail(where + ".after", "no figure " + a);
+        }
+    }
+    // Every figure must come into play: follow the waits until each reaches a figure with none.
+    std::set<std::string> open;
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const auto& f : game.figures) {
+            if (open.count(f.id)) continue;
+            bool ready = true;
+            for (const auto& a : f.after) ready = ready && open.count(a);
+            if (ready) open.insert(f.id), grew = true;
+        }
+    }
+    if (open.size() != game.figures.size()) fail("$.figures", "the figures' after lists wait in a circle");
     return game;
 }
 

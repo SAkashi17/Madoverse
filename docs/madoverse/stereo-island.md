@@ -32,11 +32,13 @@ M13のマージ後に片付けた（7節）：`trick.json` の形式と検査は
 ```bash
 make build/madoverse-make-island
 ./build/madoverse-make-island --screens config/sample/madoverse/screens-stereo.json --output build/stereo-island/pack \
-    --report build/stereo-island/report.json [--seed 1] [--stage sky] [--figures drop,star,key] [--tolerance-deg 4]
+    --report build/stereo-island/report.json [--seed 1] [--stage sky] [--figures drop,star,key] [--tolerance-deg 4] \
+    [--hidden heart|none] [--sounds 音の文庫]
 ```
 
 - 出力（`--output`、または `--library DIR` で `DIR/stereo_island/1`）：manifest **v4**（`experience: {"mode":"stereo","game_file":"trick.json"}`、
-  SPEC 6.9節）、`trick.json`、`motion.json`（空の雲の `sky_drift` だけ）、`provenance.json`（`authored`、ツール・種・図形・試行・CC0）、
+  SPEC 6.9節）、`trick.json`、`motion.json`（雲・粒子・光の変化・クリアの光、2.6節）、`sound.json` と `media/sounds/*.wav`（2.6節）、
+  `provenance.json`（`authored`、ツール・ステージ・種・図形・試行・CC0と、音ごとのライセンス・作者・SHA-256）、
   `media/sky.png`（2048×1024の正距円筒）と `media/sky_mask.png`、`meshes/*.glb`（頂点色の低ポリゴン）。staging に書いてから rename する。
 - 書き出しの前に、`trick.json` を `parseTrickJson` で読み直し、manifestをWindowと同じく読み直して（`loadPackManifest`）`checkPackContent`
   （静的な検査）に通らなければ公開しない（M13のマージまでは v3 の写しを書いて検査していた。7節）。図形の検査 (a)〜(e)（`checkTrickGeometry`）に
@@ -46,7 +48,8 @@ make build/madoverse-make-island
 - `--report`（標準出力にも同じJSON）：島の中心と半径、図形ごとの視点・中心・向き・上・距離の範囲・半画角・面・検査 (a)〜(e) の結果と数値、探索の記録。
 - 終了コード：0 書いて全図形が合格、3 書いたが検査に落ちた図形がある、1 誤り（何も公開しない）。
 - 決定的：同じ種・同じ引数なら同じファイル（8回の生成で全ファイルのSHA-256が一致）。ネットから何も取らない。新しい依存なし（C++17・OpenCV・cgltf）。
-- 大きさ：種1で三角形 約3.3万（上限15万）、メッシュのノード41、パック約3.9 MB。生成は約1秒。
+- 大きさ：種1で三角形 約3.3万（上限15万）、メッシュのノード41、パック約3.9 MB。生成は約1秒（2026-10-23）。
+  島が変わるゲームと音を足した後（2026-10-26）：三角形3.5〜3.9万、パック12〜18 MB（うち音が8〜14 MB、風と木の葉の音のループが大きい）。生成は約6秒（図形4つ）。
 
 ### 2.1 島
 
@@ -88,7 +91,7 @@ make build/madoverse-make-island
 
 `trick.json` の値：`tolerance_deg` 4、`distance_m` は中心までの距離の0.86〜1.14倍、`up` は視線に直交する上、`roll_tolerance_deg` 30、
 `aim_tolerance_ratio` 0.08、`framing` は `margin_ratio` 0.03 と、図形の外接球が最も遠い距離で短辺に占める割合の0.9倍（最大0.2）を `min_size_ratio`、
-`hold_s` 0.5。`effect` は書いていない（クリアの演出の動き・音は未定、6節）。
+`hold_s` 0.5。`effect`（クリアの光・鐘・島の変化）は2.5節。
 
 ### 2.4 ステージ（`--stage`、2026-10-26）
 
@@ -98,11 +101,11 @@ make build/madoverse-make-island
 
 | `--stage` | パックのid・題名 | 既定の図形 | 中身 |
 |---|---|---|---|
-| `sky`（既定） | `stereo_island`・立体視：空の浮島 | 雫・星・鍵 | 最初の島。来歴に `"stage":"sky"` が増えたほかは、変更前と同じファイル（種1・2で確認） |
-| `sunset` | `stereo_island_sunset`・立体視：夕焼けの浮島 | 家・猫・花 | 箱の左奥の低い夕日、橙と桃色の空と雲海、地平線の夕焼けの帯。赤いもみじ、小道の灯籠と灯った塔の窓。図形は夕空を背に黒い影で見える |
-| `snow` | `stereo_island_snow`・立体視：雪の浮島 | 魚・王冠・矢印 | 雪原、雪をかぶった針葉樹、霜の木、凍った池と滝、灰青の縞の岩。浮き岩は暗い粘板岩で上だけ雪（白い雲を背に見えるように） |
-| `desert` | `stereo_island_desert`・立体視：砂漠の空中遺跡 | 太陽・稲妻・王冠 | 高い日差し、砂の上、ヤシの立つオアシス、金色のドーム、砂岩の遺跡、縁から落ちる砂、赤い砂岩の縞 |
-| `night` | `stereo_island_night`・立体視：夜の浮島 | 魚・猫・花 | 星空と月、月明かり、灯籠と灯った窓と蛍。浮き岩は淡く光る月長石（夜空を背に見えるように） |
+| `sky`（既定） | `stereo_island`・立体視：空の浮島 | 雫・星・鍵（隠し：ハート） | 最初の島。来歴に `"stage":"sky"` が増えたほかは、変更前と同じファイル（種1・2で確認。2026-10-26に2.5節の部品を足して変わった） |
+| `sunset` | `stereo_island_sunset`・立体視：夕焼けの浮島 | 家・猫・花（隠し：太陽） | 箱の左奥の低い夕日、橙と桃色の空と雲海、地平線の夕焼けの帯。赤いもみじ、小道の灯籠と灯った塔の窓。図形は夕空を背に黒い影で見える |
+| `snow` | `stereo_island_snow`・立体視：雪の浮島 | 魚・王冠・矢印（隠し：星） | 雪原、雪をかぶった針葉樹、霜の木、凍った池と滝、灰青の縞の岩。浮き岩は暗い粘板岩で上だけ雪（白い雲を背に見えるように） |
+| `desert` | `stereo_island_desert`・立体視：砂漠の空中遺跡 | 太陽・稲妻・王冠（隠し：鍵） | 高い日差し、砂の上、ヤシの立つオアシス、金色のドーム、砂岩の遺跡、縁から落ちる砂、赤い砂岩の縞 |
+| `night` | `stereo_island_night`・立体視：夜の浮島 | 魚・猫・花（隠し：三日月） | 星空と月、月明かり、灯籠と灯った窓と蛍。浮き岩は淡く光る月長石（夜空を背に見えるように） |
 
 - 灯籠・灯った窓・蛍は自分の色のまま（光を焼かない）の `island_lights` ノード。灯籠と蛍は自分の乱数で最後に置くので、ほかの物の配置は変えない。
 - 種1〜3で、どのステージも1回目の試行で図形を置け（半画角6.5〜9.5°）、`--validate-pack --screens screens-stereo.json` に合格した（問題0、
@@ -113,6 +116,50 @@ make build/madoverse-make-island
   `--library` で入れた（`stereo_island_sunset`・`_snow`・`_desert`・`_night` の版1。報告は `local/stereo2/island-report-<ステージ>.json`）。
   面が2つなので3つ目の図形は前の面から見る（例：夕焼けは家と花がA、猫がB）。4つとも1回目の試行で置け、その配置で `--validate-pack` に合格
   （問題0、穴・層の端・裏面0、`experience` stereo）。前からあった `stereo_island` はそのまま。実機で遊べるかは利用者の確認待ち（not_run）。
+  **入れたのは2.5節・2.6節の前の版**（島は変わらず、動きは雲だけ、音なし）。新しい版を入れるかは利用者が決める。
+
+### 2.5 島が変わる（2026-10-26）
+
+利用者「もっと面白いゲームにできないかな？」への案のうち「1（島が変わる）から始めて」。図形を見つけるたびに島が変わり、3つ見つけると隠し図形が
+現れる。形式は `trick.json` の `effect.reveal`・`effect.conceal`・`after`（SPEC 6.10節、[pack-format.md](pack-format.md) 11章）。
+
+| 見つけた図形 | 島の変化 | `trick.json` |
+|---|---|---|
+| 1つ目（空では雫） | 乾いた池に水が満ち、縁から滝が落ち始める（雪は氷の池と凍った滝、砂漠はオアシスの水と落ちる砂） | `reveal`：`island_water`（池と小川の水面）・`island_waterfall` |
+| 2つ目（星） | 島じゅうに花が咲く（雪は霜の結晶）。灯りのあるステージ（夕焼け・夜）は灯籠・窓・蛍もともる | `reveal`：`island_blossoms`（34輪、ステージの色）と `island_lights` |
+| 3つ目（鍵） | 遺跡が建ち直る：欠けた柱が立ち、折れた柱が伸びて梁が渡り、倒れた柱と折れた頭は消える | `reveal`：`island_ruins_restored`、`conceal`：`island_ruins_broken` |
+| 隠し図形（ハート） | 3つを見つけるまで判定せず、岩も出ない。最後のクリアから岩が伸びて現れ、見つけると全部の岩が10秒光り、鐘が2度鳴る | `after`：3つの図形、`effect`：`heart_glow`・`finale`、`chime`・`fanfare` |
+
+- どの図形もクリアで部品が3秒光り（`<id>_glow`、金色、1.5 Hz）、鐘が鳴る（`chime`）。
+- 大きさの変化（Window、`trickNodeScales`）：現れるノードは1.5秒で、少し行き過ぎてから元の大きさへ。消えるノードは1.0秒で滑らかに縮む。中心はノードの
+  外接箱の中心。進み具合のファイルで初めから見つけていた図形は、変化を終えた姿で始める。
+- 島の作りの変更：池の底を地形より1.4 cm、小川を0.8 cm下げ（水が満ちる窪み）、地形の池は乾いた底の色（ステージの `dryBed`）。遺跡は、変わらない床と
+  柱の根元（`island_ruins`）・折れた柱の頭と倒れた柱（`island_ruins_broken`）・建ち直った柱の上・欠けた柱・梁（`island_ruins_restored`）の3つに分けた。
+  花は自分の乱数で置くので、ほかの物の配置は変わらない。
+- 隠し図形はステージごと（空：ハート、夕焼け：太陽、雪：星、砂漠：鍵、夜：三日月）。`--hidden FIGURE` で替え、`--hidden none` でなし。`--figures` に
+  ステージの隠し図形があるときは隠し図形なし。4つ目なので次の面（A）を通して見る（半画角5.8〜9.5°、ほかの図形より小さいことがある）。
+- `--figures` で図形が2つ以下のときは遺跡は建ち直らない（`island_ruins_restored` を作らない）。
+- 確かめ方：`madoverse-window --render-preview --pack DIR --screens … --eye … --cleared drop --cleared star@1500000000`
+  （時刻なしは初めから見つけていた図形、`@` の後は動きの時刻のns）。
+
+### 2.6 ステージの動きと音（2026-10-26）
+
+利用者「ステージに動きと音をつけて欲しい」。新しい動き・音の種類は足さず、既存の `motion.json`（SPEC 6.7節）と `sound.json`（6.8節）で書く。
+
+| ステージ | 粒子 | 光の変化（周期・振幅） | 環境音（bed） | 鳴き声（7〜20秒ごと） |
+|---|---|---|---|---|
+| sky | 鳥10羽（`soaring`、1.5〜20 m） | 30分・4% | 風 −24 dB・木の葉 −26 dB | 小鳥4種 −24 dB |
+| sunset | 鳥8羽（`gliding`、2〜25 m） | 20分・6%、灯籠がゆっくり明滅 | 風・木の葉 | カモメ3種 −28 dB |
+| snow | 雪220粒（0.5〜3 m） | 30分・4% | 強い風 −18 dB | なし |
+| desert | 鳥4羽（3〜30 m） | 10分・5% | 風 −20 dB | なし |
+| night | 蛍40（0.5〜1.5 m） | 40分・3%、灯籠がゆっくり明滅 | 弱い風 −28 dB・木の葉 −30 dB | なし |
+
+- どのステージも雲が流れ（`sky_drift`）、2.5節のクリアの光と鐘（`bell_1`：`chime` −10 dB、`fanfare` −6 dB・0.5秒遅れ）を持つ。
+- 粒子は `motion.json` の決まりで、Aの中心から0.5 m以上（30 cmの箱の奥より向こう）に置かれ、島の後ろの空に見える。箱の中を舞う雪や蛍は、
+  今の動きの種類では書けない（足すなら形式の変更、利用者が決める）。
+- 音は合成の音の文庫（`madoverse-make-sounds`、CC0）から写す。`--sounds 文庫` で既にある文庫を使い（`library.json` で足した録音なら、来歴に
+  `recorded` と出所）、なければ一時的に合成して消す。ネットから取らない。
+- 音の再生は窓モードと同じWindowの音の経路（M10）。立体視モードで実際にどの機器から鳴るかは確かめていない（not_run）。
 
 ## 3. `trick.json` の形式と検査（SPEC 6.10節）
 
@@ -126,9 +173,9 @@ make build/madoverse-make-island build/madoverse-phone-view build/madoverse-wind
 python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く（--stage でステージを選ぶ）
 ```
 
-- 図形ごとに、視点（形になる）と、15°ずれた2つの視点（観察範囲に深く入る方位）、島の全景の視点から、`madoverse-window --render-preview` で
+- 図形ごとに、視点（形になる）と、15°ずれた2つの視点（観察範囲に深く入る方位）、島の全景の視点（何も見つけていない島と、全部見つけた島。2026-10-26）から、`madoverse-window --render-preview` で
   v4のパックの3面を描き、`madoverse-phone-view` でその視点の仮のカメラ（向きは図形の中心、水平画角67°、1440×1080、照準付き）の画へ、面ごとの
-  射影変換で貼り合わせる（暗い部屋と面の縁。面の一部がカメラの後ろにあるときは、カメラの前の部分だけを貼る）。`build/stereo-island/phone/*.png` と一覧 `contact-sheet.png`。
+  射影変換で貼り合わせる（暗い部屋と面の縁。面の一部がカメラの後ろにあるときは、カメラの前の部分だけを貼る。隠し図形は、待つ図形を見つけた島で描く）。`build/stereo-island/phone/*.png` と一覧 `contact-sheet.png`。
 - 合成の画であり、実機・実際のスマートフォンの合格ではない（SPEC 0.5節）。見た目は利用者の確認待ち（not_run）。
 
 ## 5. 試験
@@ -136,8 +183,9 @@ python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く�
 | 試験 | 内容 |
 |---|---|
 | `tests/madoverse_miniature_check.py`（同） | `MADOVERSE_MINIATURE_REFERENCE` に別のビルド（共通の部品を変える前のコミットなど）を渡すと、ミニチュアと扉の全種類と傾き・種・奥行きを替えた10通りで、全ファイルのSHA-256がそのビルドと一致する（このホストで） |
-| `build/madoverse-trick-test`（`make madoverse-test`） | `trick.json` の往復と拒否（16の誤り）、補助（傾け・重なり・線分と三角形・カメラ）、手で作った3×3の格子の図形（このツールと独立の作り方）が (a)〜(e) に合格し、部品の欠け・Bを通る部品（継ぎ目）・前をふさぐノード・縁の余裕・観察範囲の外・平らな図形（どこからでも形になる）・範囲の重なる2図形をそれぞれ不合格にする（T63のパックの検査の部分、生成側） |
-| `tests/madoverse_island_check.py`（同） | 同じ種で全ファイル一致・別の種で別の島と空、v4のパックが `--validate-pack --screens screens-stereo.json` に合格（穴・層の端・裏面0、問題0、`experience` stereo・`source` pack・`turn_with_lid` false）、manifestが `schemas/manifest-v4.schema.json` に合う（立体視で禁じる `turn_with_lid: true`・`eye_z_mode`・窓モードの `game_file`・試作のモード・`overrides` は不合格になる）、来歴、三角形15万以下、`trick.json` がスキーマに合う、全図形が (a)〜(e) に合格し (d) の重なりが0.5未満、(a)(b)(c) をGLBから独立にもう一度確かめる、図形がA・B・Cを1つずつ通る、ほかの題材（ハート・三日月・雫と、2026-10-26に足した8つを3つずつ。どれも合格し、A・B・Cを1つずつ通る）、ステージ（夕焼け・雪・砂漠・夜それぞれのidと題名と図形、来歴の `stage`、灯りのノードの有無、5つの空がどれも違う、夜のパックが `--validate-pack` に合格、`--figures` がステージの図形に代わる）、誤った引数の拒否（知らないステージも） |
+| `build/madoverse-trick-test`（`make madoverse-test`） | `trick.json` の往復（2026-10-26から `after`・`reveal`・`conceal` も）と拒否（23の誤り。自分や知らない図形の `after`、`after` の輪、2つの図形が同じノードを出し入れする、隠し図形の部品をほかの図形と分ける、など）、補助（傾け・重なり・線分と三角形・カメラ）、手で作った3×3の格子の図形（このツールと独立の作り方）が (a)〜(e) に合格し、部品の欠け・Bを通る部品（継ぎ目）・前をふさぐノード・縁の余裕・観察範囲の外・平らな図形（どこからでも形になる）・範囲の重なる2図形をそれぞれ不合格にする（T63のパックの検査の部分、生成側） |
+| `tests/madoverse_island_check.py`（同） | 同じ種で全ファイル一致・別の種で別の島と空、v4のパックが `--validate-pack --screens screens-stereo.json` に合格（穴・層の端・裏面0、問題0、`experience` stereo・`source` pack・`turn_with_lid` false）、manifestが `schemas/manifest-v4.schema.json` に合う（立体視で禁じる `turn_with_lid: true`・`eye_z_mode`・窓モードの `game_file`・試作のモード・`overrides` は不合格になる）、来歴、三角形15万以下、`trick.json` がスキーマに合う、全図形が (a)〜(e) に合格し (d) の重なりが0.5未満、(a)(b)(c) をGLBから独立にもう一度確かめる、図形がA・B・Cを1つずつ通る、ほかの題材（ハート・三日月・雫と、2026-10-26に足した8つを3つずつ。どれも合格し、A・B・Cを1つずつ通る）、ステージ（夕焼け・雪・砂漠・夜それぞれのidと題名と図形、来歴の `stage`、灯りのノードの有無、5つの空がどれも違う、夜のパックが `--validate-pack` に合格、`--figures` がステージの図形に代わる、ステージごとの粒子・灯りの明滅・環境音と鳴き声）、島の変化（2026-10-26：隠し図形の `after`、各図形の `reveal`・`conceal` がメッシュのノード、クリアの光と鐘がきっかけ付き、`--render-preview --cleared` で全部見つけた島が見つける前と違い、クリアの瞬間はまだ何も伸びていない、知らない図形は拒否、`--hidden none`）、音（`sound.json` の音がmanifestの音の素材とちょうど同じで、ファイルのSHA-256とCC0が来歴にある）、誤った引数の拒否（知らないステージ・隠し図形、`--figures` と同じ隠し図形、ない音の文庫も）。音は試験の中で1回合成した文庫から写す |
+| `build/madoverse-trick-judge-test`（同） | 2026-10-26に足した `islandChanges`：`after` の図形をすべて見つけるまで隠し図形を判定しない、状態の `hidden`、クリアからのノードの大きさ（現れる・行き過ぎ・消える・隠し図形の部品・初めから見つけていた図形） |
 
 試験は専用の一時ディレクトリと `XDG_STATE_HOME` を使い、利用者のライブラリ・設定に触れず、窓・カメラ・ブラウザを開かない。
 `--validate-pack` は雲の流れの描画費用をこのホストのGPUで測る（4 ms）。混んでいると超えることがあるので、試験はその時間だけでは落とさない（メモを出す）。
@@ -148,11 +196,11 @@ python3 scripts/stereo-island-preview.py      # build/stereo-island/ に書く�
   図形の中心から0.22〜0.5 m。種1〜10、既定の雫・星・鍵とハート・三日月・雫と鍵・星・ハートの順はすべて1回目の試行で置ける（題材と順によっては5〜6.5°）。
   最初の版（3面が同時に見える象限だけ）は4〜6°だった。島を直径約10 cmに小さくしても4.6〜5.8°で、効いたのは観察範囲の決まりだった（1節）。
 - 図形の視点は、今のWindowでは範囲外になる（1節、M14で決まりを改める）。
-- 図形の部品は漂わない（動きの種類を足していない）。滝は静止（頂点色のメッシュに水の動きの種類がない）。環境音（`sound.json`）はない。
-- クリアの演出（`effect` の動き・音）、ヒントの光り方、進み具合の保存は TrickJudge（M15の残り）で決める。
+- 図形の部品は漂わない（動きの種類を足していない）。滝は静止（頂点色のメッシュに水の動きの種類がない。2.5節で現れるだけ）。粒子は島の後ろだけ（2.6節）。
+- クリアの演出は2.5節（部品の光と鐘、島の変化、最後は全部の岩が光る）。見た目と音は利用者の確認待ち（not_run）。
 
 利用者に決めてもらうこと：図形の題材（既定は雫・星・鍵。表にハート・三日月・魚・猫・王冠・稲妻・矢印・家・花・太陽もある）と数、MacBook 2台とiPadの機種（面の実寸）、島の雰囲気（色・建物・木の量）、
-図形の大きさと見つけやすさ（許容4°・ずれた所でのばらけ方）、クリアの演出。
+図形の大きさと見つけやすさ（許容4°・ずれた所でのばらけ方）、クリアの演出、島の変わる順と隠し図形、音の大きさ。
 
 ## 7. M13のマージ後にすること（2026-10-23に片付けた、ブランチ `claude/stereo-cg-cleanup-4fde48`）
 

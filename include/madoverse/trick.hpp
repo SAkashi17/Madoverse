@@ -29,7 +29,13 @@ struct TrickFigure {
     double aimToleranceRatio = 0.08;
     double minSizeRatio = 0.2, marginRatio = 0.03;
     double holdS = 0.5;
-    std::vector<std::string> effectMotionIds, effectSoundIds; // "effect" (omitted when both are empty)
+    std::vector<std::string> effectMotionIds, effectSoundIds; // "effect" (omitted when every list is empty)
+    // The island changes (the user, 2026-10-26: "島が変わる"): mesh nodes that grow in (reveal) or shrink
+    // away (conceal) when this figure is cleared; they are hidden (reveal) or shown (conceal) before.
+    std::vector<std::string> effectReveal, effectConceal;
+    // A hidden figure: in play only once every figure listed here is cleared; its pieces are hidden until
+    // then and grow into place at the last of those clears.
+    std::vector<std::string> after;
     // The centre of the viewpoint range: the camera on the view direction at the middle distance.
     Vec3 eye() const { return centre + viewDirection * ((distanceMin + distanceMax) / 2); }
 };

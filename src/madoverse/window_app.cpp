@@ -419,6 +419,7 @@ struct WindowApp::Impl {
     uint64_t gamePackVersion = 0;
     std::shared_ptr<SoundScene> gameSound;              // the scene's sound.json mix (cue sounds)
     std::vector<EffectCue> gameMotionCues, gameSoundCues; // the clears' effects so far in this scene
+    std::map<std::string, int64_t> gameClearTimes;      // figure -> the motion time it was cleared at (the island changes)
     std::unique_ptr<TrickProgressStore> progress;       // found figures (not in a replay)
     std::string gameError;
     std::unique_ptr<std::ofstream> gameLog;             // record: game.jsonl
@@ -894,6 +895,7 @@ struct WindowApp::Impl {
         judge.reset();
         gameMotionCues.clear();
         gameSoundCues.clear();
+        gameClearTimes.clear();
         lastGameCycle = {};
         gameSound = in.sound;
         gamePack = in.game;
@@ -920,6 +922,8 @@ struct WindowApp::Impl {
                 }
             }
             judge = std::make_unique<TrickJudge>(gamePack->game, gamePack->boundingRadii, found);
+            gameClearTimes.clear();
+            for (const auto& id : found) gameClearTimes[id] = kTrickFoundBefore; // found before: its changes are complete
             GameLogLine start;
             start.kind = GameLogLine::Kind::start;
             start.view.timeNs = nowNs();
@@ -976,6 +980,17 @@ struct WindowApp::Impl {
         }
         for (const auto& v : views) judgeView(v);
         family.cues = gameMotionCues;
+        // The island changes (the user, 2026-10-26): nodes revealed, concealed and hidden figures' pieces,
+        // scaled about their centres on every surface alike.
+        if (gamePack)
+            for (const auto& [node, scale] : trickNodeScales(judge->game(), gameClearTimes, family.motionTimeNs)) {
+                const auto c = gamePack->nodeCentres.find(node);
+                if (scale == 1.0 || c == gamePack->nodeCentres.end()) continue;
+                portal::Mat4 m = portal::Mat4::identity();
+                m.m[0] = m.m[5] = m.m[10] = scale;
+                m.m[12] = c->second.x * (1 - scale), m.m[13] = c->second.y * (1 - scale), m.m[14] = c->second.z * (1 - scale);
+                family.nodeTransforms.emplace_back(node, m);
+            }
         if (const TrickFigure* f = judge->figure(lastGameCycle.hintFigure)) family.glows = trickHintGlows(*f, lastGameCycle.hint);
         publishGame();
         sendGame(eye.renderNs, false);
@@ -995,6 +1010,7 @@ struct WindowApp::Impl {
         const TrickFigure* f = judge->figure(k.figureId);
         if (!f) return;
         ++gameClears;
+        gameClearTimes[k.figureId] = k.motionTimeNs;
         const TrickCues cues = trickClearCues(*f, k);
         gameMotionCues.insert(gameMotionCues.end(), cues.motion.begin(), cues.motion.end());
         if (!cues.sound.empty()) {
@@ -1034,6 +1050,7 @@ struct WindowApp::Impl {
         lastGameCycle = {};
         gameMotionCues.clear();
         gameSoundCues.clear();
+        gameClearTimes.clear();
         if (gameSound) gameSound->setCues({});
         if (progress && options.mode != "replay") {
             try {

@@ -2,8 +2,8 @@
 """The trick-art game in the running Window (M15; SPEC 6.9, 6.10, 13.6, 17.3; T63 through the Window).
 
 The Window runs the stereo mode (the sample's three surfaces at half size, software EGL / the GPU on
-macOS) on the island from build/madoverse-make-island, with a glow and a cue for every figure's pieces
-(motion.json, trick.json effect), the phone listener on the loopback interface only and TLS in a private
+macOS) on the island from build/madoverse-make-island, which writes a glow with a cue for every figure's
+pieces (motion.json, trick.json effect) and a hidden fourth figure (after the other three), the phone listener on the loopback interface only and TLS in a private
 directory, a private library, runtime and state. The mock phone (build/madoverse-phone-mock) pairs, and
 walks a synthetic camera from 15 degrees off to the middle of a figure's viewpoint range and holds it
 there, sending the marker corners it sees. Checked: the phone hears "game" (the hint rising, the hold)
@@ -64,16 +64,14 @@ class Game(unittest.TestCase):
                              env=self.env, timeout=300)
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         self.pack = self.library / "stereo_island" / "1"
-        # A glow with a cue on every figure's pieces, started by its clear (SPEC 6.7, 6.10).
+        # A glow with a cue on every figure's pieces, started by its clear (SPEC 6.7, 6.10): the generator's.
         trick = json.loads((self.pack / "trick.json").read_text())
-        motion = json.loads((self.pack / "motion.json").read_text())
+        motion = {e["id"]: e for e in json.loads((self.pack / "motion.json").read_text())["effects"]}
         for f in trick["figures"]:
-            motion["effects"].append({"id": f["id"] + "_glow", "type": "glow", "nodes": f["pieces"], "strength": 0.8,
-                                      "cue": {"duration_s": 3, "fade_in_s": 0.2, "fade_out_s": 1}})
-            f["effect"] = {"motion_ids": [f["id"] + "_glow"], "sound_ids": []}
-        (self.pack / "trick.json").write_text(json.dumps(trick, ensure_ascii=False))
-        (self.pack / "motion.json").write_text(json.dumps(motion))
+            self.assertEqual(f["effect"]["motion_ids"][0], f["id"] + "_glow")
+            self.assertIn("cue", motion[f["id"] + "_glow"])
         self.figures = trick["figures"]
+        self.open_figures = [f for f in self.figures if "after" not in f]  # the hidden one waits for these
         self.phone_dir = self.directory / "phone"
         self.port = free_port()
         self.runtime = self.directory / "runtime.json"
@@ -115,7 +113,7 @@ class Game(unittest.TestCase):
                 self.skipTest("built without OpenSSL: " + ready["phone"]["tls"])  # not_run
             game = ready["game"]
             self.assertEqual((game["state"], game["pack_id"], game["version"], game["found"], game["total"], game["order"], game["hint_mode"]),
-                             ("playing", "stereo_island", 1, 0, 3, "free", "soft"), game)
+                             ("playing", "stereo_island", 1, 0, len(self.figures), "free", "soft"), game)
             self.assertEqual([f["id"] for f in game["figures"]], [f["id"] for f in self.figures])
             self.assertTrue(game["progress_file"].startswith(str(self.state)), game["progress_file"])
             self.assertEqual(server.request("/api/v1/experience/game", "POST", body={"action": "again"})[0], 400)
@@ -125,7 +123,7 @@ class Game(unittest.TestCase):
             qr = json.loads(json.loads(body)["qr_text"])
             # Walk to each figure in turn until one is cleared (a viewpoint must see enough printed markers).
             token, cleared, figure = self.directory / "token", None, None
-            for i, f in enumerate(self.figures):
+            for i, f in enumerate(self.open_figures):
                 received = self.directory / f"received-{f['id']}.jsonl"
                 auth = ["--pair", qr["code"], "--token-out", str(token)] if i == 0 else ["--token-file", str(token)]
                 run = self.mock("--cert-sha256", qr["cert_sha256"], *auth, "--seconds", "3.4", "--path", str(self.path_to(f, f"path-{f['id']}.csv")),
@@ -143,7 +141,7 @@ class Game(unittest.TestCase):
             self.assertEqual(len(done), 1, done)
             label = figure.get("title") or figure["id"]
             self.assertEqual((done[0]["v"], done[0]["figure_id"], done[0]["label"], done[0]["figures_cleared"], done[0]["figures_total"]),
-                             (1, figure["id"], label, 1, 3))
+                             (1, figure["id"], label, 1, len(self.figures)))
             games = [m for m in messages if m["type"] == "game"]
             self.assertGreater(len(games), 5, "the phone hears the game")
             self.assertLessEqual(len(games), 10 * 3.4 + 5, "at most 10 Hz (and once on the clear)")
@@ -212,7 +210,7 @@ class Game(unittest.TestCase):
         try:
             game = server.wait_for(lambda: (lambda g: g if g and g.get("figures") else None)(server.json("/api/v1/status")["experience"]["game"]), 30)
             self.assertIsNotNone(game)
-            self.assertEqual((game["found"], [x["found"] for x in game["figures"]]), (1, [True, False, False]))
+            self.assertEqual((game["found"], [x["found"] for x in game["figures"]]), (1, [True] + [False] * (len(self.figures) - 1)))
             time.sleep(1.0)
             game = server.json("/api/v1/status")["experience"]["game"]
             self.assertEqual((game["found"], game["hint"]["strength"], game["holding"]), (1, 0, None), "no phone: nothing is judged as tracked")

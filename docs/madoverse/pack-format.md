@@ -338,7 +338,8 @@ JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、�
    "center_m": [0.02, 0.06, -0.14], "view_direction": [-0.55, 0.30, 0.78], "distance_m": [0.35, 0.45], "tolerance_deg": 4,
    "up": [0, 1, 0], "roll_tolerance_deg": 30, "aim_tolerance_ratio": 0.08,
    "framing": {"min_size_ratio": 0.2, "margin_ratio": 0.03}, "hold_s": 0.5,
-   "effect": {"motion_ids": ["drop_glow"], "sound_ids": ["chime"]}}]}
+   "effect": {"motion_ids": ["drop_glow"], "sound_ids": ["chime"], "reveal": ["island_water", "island_waterfall"]}},
+  {"id": "heart", "title": "ハート", "pieces": ["heart_01", "heart_02"], "after": ["drop"], "...": "..."}]}
 ```
 
 | キー | 内容 |
@@ -356,9 +357,13 @@ JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、�
 | `aim_tolerance_ratio` | 照準（画像の中心）から図形の中心の投影までの距離÷画像の短辺（0より大きく0.5以下、既定0.08） |
 | `framing` | `min_size_ratio`（図形の外接球が短辺に占める割合の下限、0〜1、既定0.2）と `margin_ratio`（画像の縁からの余白、0〜0.25、既定0.03） |
 | `hold_s` | すべての条件を続けて満たす時間（0〜10 s、既定0.5） |
-| `effect` | クリアで始める `motion.json` の効果のid（`motion_ids`、`cue` 付きの `glow`）と `sound.json` のきっかけの音のid（`sound_ids`、`cues`）、それぞれ16件まで |
+| `effect` | クリアで始める `motion.json` の効果のid（`motion_ids`、`cue` 付きの `glow`）と `sound.json` のきっかけの音のid（`sound_ids`、`cues`）、それぞれ16件まで。島の変化（2026-10-26）：`reveal`（クリアで現れるメッシュのノード）と `conceal`（クリアで消えるメッシュのノード）、それぞれ32件まで |
+| `after` | 隠し図形（2026-10-26）：先に見つける図形のid（1〜15件、自分を含まず、輪にならない）。すべて見つけるまで判定せず部品も描かない |
 
 - 判定（クリアの条件(1)〜(5)、ヒント、進み具合の保存）はSPEC 6.10節と `include/madoverse/trick_judge.hpp`（TrickJudge、M15。[trick-game.md](trick-game.md)）。
+- 島の変化（SPEC 6.10節、2026-10-26）：`reveal` のノードは見つけるまで描かず、クリアから1.5秒で少し行き過ぎながら元の大きさへ、`conceal` のノードは
+  1.0秒で縮んで消える（ノードの外接箱の中心のまわり、動きの時刻で）。隠し図形の部品は最後の `after` のクリアから1.5秒で現れる。あるノードを出し入れする
+  図形は1つだけで、隠し図形の部品はほかの図形と分けない（読み込みで拒否する。ほかの図形どうしは部品を分けてよい）。
 - 幾何の検査 `checkTrickGeometry`（`include/madoverse/trick.hpp`）。Wの座標で、パックの全メッシュのノードを渡す。範囲の中心の視点は、中心から
   `view_direction` へ距離の範囲の中央。
   - (a) `pieces` がすべて、三角形のあるメッシュのノード。
@@ -370,7 +375,7 @@ JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、�
   - (e) 図形どうしの視点の範囲（向きの円錐×距離）が重ならない（両方の範囲を中心・2つの輪×12方向・3つの距離で標本化して判定）。
   - SPEC 6.10節に加えて：許容の半分の8方向と距離の両端で重なりが0.6以上（範囲の中ほどで図形が崩れない）、iPhoneの広角（水平67°、4:3）を仮定して、
     外接球が最も近い距離で余白付きで画像に収まり、最も遠い距離で `min_size_ratio` 以上（判定の条件(4)を満たせる）。許容いっぱいの重なりは報告だけする。
-- `--validate-pack` は結果の `game`（`checkTrickPack`、`include/madoverse/trick_pack.hpp`）で、trick.json、部品がmanifestのノードであること、`effect` がクリアで始められること（`motion_ids` は `cue` 付きの `glow`、`sound_ids` は `cues`）、`--screens` があれば trick.json を T_W_S でWへ直して (a)〜(e) を確かめる（なければ幾何は `not_run`）。生成ツール `madoverse-make-island` は、書いた
+- `--validate-pack` は結果の `game`（`checkTrickPack`、`include/madoverse/trick_pack.hpp`）で、trick.json、部品と `reveal`・`conceal` がmanifestの（メッシュの）ノードであること、`effect` がクリアで始められること（`motion_ids` は `cue` 付きの `glow`、`sound_ids` は `cues`）、`--screens` があれば trick.json を T_W_S でWへ直して (a)〜(e) を確かめる（なければ幾何は `not_run`）。生成ツール `madoverse-make-island` は、書いた
   `trick.json` を `parseTrickJson` で読み直し、全図形を `checkTrickGeometry` にかける（落ちた図形があれば終了コード3）。
 
 ## 12. 立体視モードのパック（SPEC 6.9・6.10）
