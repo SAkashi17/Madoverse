@@ -105,6 +105,7 @@ Claude Designで作ったデザイン案を、今のmacOSアプリ（`src/madove
   案内（`/api/v1/status` の `alignment.offset_mm` から「少し左へ」「そのまま」など。左右・上下2 cm、距離4 cmのしきい値はSPEC 10.5.1のまま）、
   進み具合の帯（`alignment.progress`）、「省略して始める space」「やり直す R」（`POST /api/v1/alignment`）。
 - GLの円の位置・大きさをデザインに寄せるなら、`Window` 側の描画の変更になるので段を分ける（4.3bとして、状態の値と見た目の確認だけ）。
+  - 4.3b（2026-10-26、実装）：アプリの重ねが出ている間、Windowはカメラの絵の上の文を描かない（`setAlignmentWordsByApp`、文が2か所に出ていたため）。円の位置・大きさはまだ変えていない。
 
 ### 4.4 Home（`Home.dc.html`、新規）
 

@@ -71,13 +71,18 @@ std::string sceneLabel(int index, const std::string& kind, const std::string& de
 
 // ---- the library and import window (ui-design-brief.md 4.6, 4.8) -------------------------------
 
-// The library's filters: all, photos (imported pictures), miniatures (the peek mode) and favourites.
-enum class LibraryFilter { all, photos, miniatures, favourites };
+// The library's filters: all, the two experience modes (SPEC 6.9: window, stereo; modes.md 6),
+// photos (imported pictures) and favourites. The library lists every mode's packs (/api/v1/scenes?all=1).
+enum class LibraryFilter { all, window, stereo, photos, favourites };
 struct LibraryRow {
     bool builtin = false, favourite = false;
-    std::string origin, representation, mode; // mode: the experience mode (empty: not known)
+    std::string origin, representation, mode; // mode: the pack's "experience" (window | stereo; empty: built in)
 };
 bool inLibraryFilter(LibraryFilter filter, const LibraryRow& row);
+// A mode's short word on the cards and the filters: 窓 (window), 立体視 (stereo); empty for anything else.
+std::string modeShortTitle(const std::string& mode);
+// Showing a pack of another mode first switches the mode (POST /api/v1/experience), then the pack.
+bool needsModeSwitch(const std::string& currentMode, const std::string& packMode);
 
 // The import's five steps (Import.dc.html) from what is going on: a file waiting for its rights
 // confirmation, else the chosen job's state (empty: none).

@@ -92,16 +92,25 @@ void testKind() {
 }
 
 void testLibrary() {
-    LibraryRow photo{false, false, "imported", "layered_scene_image", "door"}, door{false, true, "authored", "world_scene", "door"};
-    LibraryRow miniature{false, false, "authored", "world_scene", "peek"}, lab{true, false, "authored", "foundation", ""};
-    for (const auto& r : {photo, door, miniature, lab}) expect(inLibraryFilter(LibraryFilter::all, r), "all shows everything");
+    // The packs' "experience" from /api/v1/scenes?all=1 (SPEC 6.9): window or stereo; the built-in scene has none.
+    LibraryRow photo{false, false, "imported", "layered_scene_image", "window"}, door{false, true, "authored", "world_scene", "window"};
+    LibraryRow island{false, false, "authored", "world_scene", "stereo"}, lab{true, false, "authored", "foundation", ""};
+    for (const auto& r : {photo, door, island, lab}) expect(inLibraryFilter(LibraryFilter::all, r), "all shows everything");
+    expect(inLibraryFilter(LibraryFilter::window, photo) && inLibraryFilter(LibraryFilter::window, door) && !inLibraryFilter(LibraryFilter::window, island),
+           "window: the window mode's packs, photos included");
+    expect(inLibraryFilter(LibraryFilter::stereo, island) && !inLibraryFilter(LibraryFilter::stereo, door), "stereo: the stereo mode's packs");
+    expect(!inLibraryFilter(LibraryFilter::window, lab) && !inLibraryFilter(LibraryFilter::stereo, lab), "the built-in scene is in no mode's filter");
+    expect(!inLibraryFilter(LibraryFilter::window, {false, false, "authored", "world_scene", "peek"}), "the 2026-10-23 trial modes are no mode");
     expect(inLibraryFilter(LibraryFilter::photos, photo) && !inLibraryFilter(LibraryFilter::photos, door), "photos: imported pictures");
-    expect(!inLibraryFilter(LibraryFilter::photos, {false, false, "imported", "planar_video", "door"}), "an imported video is not a photo");
+    expect(!inLibraryFilter(LibraryFilter::photos, {false, false, "imported", "planar_video", "window"}), "an imported video is not a photo");
     expect(inLibraryFilter(LibraryFilter::photos, {false, false, "imported", "planar_image", "window"}), "a photo as it is is a photo");
-    expect(inLibraryFilter(LibraryFilter::miniatures, miniature) && !inLibraryFilter(LibraryFilter::miniatures, door), "miniatures: the peek mode");
-    expect(!inLibraryFilter(LibraryFilter::miniatures, {false, false, "authored", "world_scene", ""}), "no mode known: not a miniature");
     expect(inLibraryFilter(LibraryFilter::favourites, door) && !inLibraryFilter(LibraryFilter::favourites, photo), "favourites");
     expect(!inLibraryFilter(LibraryFilter::favourites, {true, true, "", "", ""}), "the built-in scene is never a favourite");
+    expect(modeShortTitle("window") == "窓" && modeShortTitle("stereo") == "立体視" && modeShortTitle("peek").empty() && modeShortTitle("").empty(),
+           "the modes' short words");
+    expect(needsModeSwitch("window", "stereo") && needsModeSwitch("stereo", "window"), "another mode's pack: switch the mode first");
+    expect(!needsModeSwitch("window", "window") && !needsModeSwitch("window", "") && !needsModeSwitch("", "stereo"),
+           "the same mode, the built-in scene or an unknown current mode: activate directly");
 }
 
 void testImport() {

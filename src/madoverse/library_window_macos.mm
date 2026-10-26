@@ -538,7 +538,9 @@ static void WriteAppUI(NSString* key, id value) {
 @property(nonatomic, strong) MVGlobePicker* placePicker; // the scene panel's globe
 @property(nonatomic, strong) NSTextField* placeUnder;     // the place under its cross
 @property(nonatomic, strong) NSStackView* sceneDetail;
-@property(nonatomic, strong) NSArray* scenes;     // the Window's /api/v1/scenes
+@property(nonatomic, strong) NSArray* scenes;     // the Window's /api/v1/scenes?all=1 (every mode's packs)
+@property(nonatomic, copy) NSString* currentMode; // the experience mode shown now (the scenes list's "experience")
+@property(nonatomic, strong) NSDictionary* pendingScene; // a pack of another mode: shown once its mode is (needsModeSwitch)
 @property(nonatomic, strong) NSArray* shown;      // those the filter lets through
 @property(nonatomic, strong) NSDictionary* studioPacks; // pack_id -> the Studio's library entry
 @property(nonatomic, strong) NSDictionary* studioStatus;
@@ -683,7 +685,9 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
     const struct {
         NSString* label;
         madoverse::LibraryFilter filter;
-    } kinds[] = {{@"すべて", madoverse::LibraryFilter::all}, {@"写真", madoverse::LibraryFilter::photos}, {@"お気に入り", madoverse::LibraryFilter::favourites}};
+    } kinds[] = {{@"すべて", madoverse::LibraryFilter::all},       {@"窓", madoverse::LibraryFilter::window},
+                 {@"立体視", madoverse::LibraryFilter::stereo},    {@"写真", madoverse::LibraryFilter::photos},
+                 {@"お気に入り", madoverse::LibraryFilter::favourites}};
     for (const auto& k : kinds) {
         const madoverse::LibraryFilter f = k.filter;
         MVPillButton* b = Pill(k.label, MVPillFilter, ^{
@@ -913,7 +917,7 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
 - (void)refresh {
     if (!self.window.isVisible) return;
     __weak MVLibraryController* weakSelf = self;
-    [self.api get:@"/api/v1/scenes"
+    [self.api get:@"/api/v1/scenes?all=1"
              done:^(NSInteger status, id json, NSData* data) {
                  (void)data;
                  if (status != 200 || !Dict(json)) return;
@@ -950,6 +954,13 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
 
 - (void)scenesArrived:(NSDictionary*)json {
     NSArray* scenes = Arr(json[@"scenes"]);
+    self.currentMode = Str(json[@"experience"]);
+    // A pack of another mode waits for its mode (activate:); once the Window shows that mode, show the pack.
+    NSDictionary* pending = self.pendingScene;
+    if (pending && [Str(pending[@"experience"]) isEqualToString:self.currentMode]) {
+        self.pendingScene = nil;
+        [self activate:pending];
+    }
     BOOL same = scenes.count == self.scenes.count;
     for (NSUInteger i = 0; same && i < scenes.count; ++i)
         same = [SceneKey(scenes[i]) isEqualToString:SceneKey(self.scenes[i])] && Bool(scenes[i][@"active"]) == Bool(self.scenes[i][@"active"]) &&
@@ -987,13 +998,15 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
     r.favourite = Bool(scene[@"favorite"]);
     r.origin = Utf8(Str(scene[@"origin"]));
     r.representation = Utf8(Str(scene[@"representation"]));
-    r.mode = Utf8(Str(scene[@"experience_mode"]));
+    r.mode = Utf8(Str(scene[@"experience"]));
     return r;
 }
 - (void)setFilter:(madoverse::LibraryFilter)filter {
     _filter = filter;
-    const madoverse::LibraryFilter order[] = {madoverse::LibraryFilter::all, madoverse::LibraryFilter::photos, madoverse::LibraryFilter::favourites};
-    for (NSUInteger i = 0; i < self.filterButtons.count && i < 3; ++i) self.filterButtons[i].chosen = order[i] == filter;
+    const madoverse::LibraryFilter order[] = {madoverse::LibraryFilter::all, madoverse::LibraryFilter::window, madoverse::LibraryFilter::stereo,
+                                              madoverse::LibraryFilter::photos, madoverse::LibraryFilter::favourites};
+    const NSUInteger n = sizeof order / sizeof order[0];
+    for (NSUInteger i = 0; i < self.filterButtons.count && i < n; ++i) self.filterButtons[i].chosen = order[i] == filter;
     [self applyFilter];
 }
 - (void)applyFilter {
@@ -1078,10 +1091,9 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
     return 0;
 }
 - (NSString*)kindOf:(NSDictionary*)scene {
-    // The mode's title is not in the scenes list: the Studio's words for an imported one, else the mode.
-    NSString* mode = Str(scene[@"experience_mode"]);
-    NSString* title = [mode isEqualToString:@"peek"] ? @"ミニチュア" : [mode isEqualToString:@"door"] ? @"どこでもドア" : mode;
-    return NS(madoverse::sceneKind(Bool(scene[@"builtin"]), Utf8(Str(scene[@"origin"])), Utf8(Str(scene[@"representation"])), Utf8(title)));
+    // The Studio's words for an imported one, else the pack's mode (窓, 立体視: the scenes list's "experience").
+    const std::string mode = madoverse::modeShortTitle(Utf8(Str(scene[@"experience"])));
+    return NS(madoverse::sceneKind(Bool(scene[@"builtin"]), Utf8(Str(scene[@"origin"])), Utf8(Str(scene[@"representation"])), mode));
 }
 - (NSString*)lineOf:(NSDictionary*)scene {
     if (Str(scene[@"problem"]).length) return @"読めません";
@@ -1416,6 +1428,29 @@ static NSStackView* Header(NSString* eyebrow, NSTextField* heading, NSString* le
 
 - (void)activate:(NSDictionary*)scene {
     if (!scene || Str(scene[@"problem"]).length) return;
+    // Another mode's pack: the Window refuses it (409) until that mode shows, so switch the mode first
+    // (POST /api/v1/experience) and show the pack when the scenes list says the mode changed.
+    NSString* packMode = Str(scene[@"experience"]);
+    if (madoverse::needsModeSwitch(Utf8(self.currentMode ?: @""), Utf8(packMode))) {
+        __weak MVLibraryController* weakSelf = self;
+        NSString* word = NS(madoverse::modeShortTitle(Utf8(packMode)));
+        [self.api post:@"/api/v1/experience"
+                  body:@{@"mode" : packMode}
+                  done:^(NSInteger status, id json, NSData* data) {
+                      (void)data;
+                      MVLibraryController* s = weakSelf;
+                      if (status == 200 || status == 202) {
+                          s.pendingScene = scene;
+                          [s say:[NSString stringWithFormat:@"%@モードに切り替えてから %@ を出します", word, SceneTitle(scene)]];
+                      } else {
+                          NSString* reason = Str(Dict(json)[@"reason"]);
+                          [s say:[NSString stringWithFormat:@"%@モードにできませんでした：%@", word, reason.length ? reason : Failure(status, json)]];
+                      }
+                      [s refresh];
+                  }];
+        return;
+    }
+    self.pendingScene = nil;
     NSMutableDictionary* body = [@{@"pack_id" : Str(scene[@"pack_id"])} mutableCopy];
     if (!Bool(scene[@"builtin"])) body[@"version"] = @(Num(scene[@"version"], 1));
     __weak MVLibraryController* weakSelf = self;

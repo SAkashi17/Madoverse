@@ -90,10 +90,21 @@ bool inLibraryFilter(LibraryFilter filter, const LibraryRow& row) {
     case LibraryFilter::all: return true;
     case LibraryFilter::photos:
         return !row.builtin && row.origin == "imported" && (row.representation == "layered_scene_image" || row.representation == "planar_image");
-    case LibraryFilter::miniatures: return !row.builtin && row.mode == "peek";
+    case LibraryFilter::window: return !row.builtin && row.mode == "window";
+    case LibraryFilter::stereo: return !row.builtin && row.mode == "stereo";
     case LibraryFilter::favourites: return !row.builtin && row.favourite;
     }
     return true;
+}
+
+std::string modeShortTitle(const std::string& mode) {
+    if (mode == "window") return "窓";
+    if (mode == "stereo") return "立体視";
+    return "";
+}
+
+bool needsModeSwitch(const std::string& currentMode, const std::string& packMode) {
+    return !packMode.empty() && !currentMode.empty() && packMode != currentMode;
 }
 
 ImportStep importStep(bool rightsPending, const std::string& jobState) {

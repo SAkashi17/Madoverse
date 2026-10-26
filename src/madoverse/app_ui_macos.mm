@@ -2044,6 +2044,8 @@ static NSTextField* SceneLabel(void) {
     self.alignFoot.stringValue = [foot componentsJoinedByString:@" · "];
     self.alignPanel.ignoresMouseEvents = !show;
     [self.alignPanel show:show];
+    // While these words show, the Window leaves them out of the camera's picture (4.3b).
+    madoverse::setAlignmentWordsByApp(show);
 }
 
 #pragma mark the notice

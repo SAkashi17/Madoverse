@@ -77,6 +77,9 @@ void requestWindowReload();
 // The start-up alignment (runtime startup_alignment): skip it now (Space, Return), or start it again (R).
 void requestAlignmentSkip();
 void requestAlignmentRestart();
+// The macOS app shows the alignment's words beside the camera's picture (ui-design-brief.md 4.3b):
+// while true, the picture keeps only the circles, the eyes and the bar (false: the words on it, as before).
+void setAlignmentWordsByApp(bool byApp);
 // The processing view (the window mode's camera, face, eye and view at the top left): on, off (D on the display).
 void requestDebugViewToggle();
 // The next (+1) or previous (-1) scene of the library, in its order (N / P, arrow keys on the display).

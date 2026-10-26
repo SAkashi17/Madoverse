@@ -66,6 +66,7 @@ namespace madoverse {
 namespace {
 
 std::atomic<bool> gStop{false}, gReload{false}, gAlignSkip{false}, gAlignRestart{false};
+std::atomic<bool> gAlignWordsByApp{false}; // the macOS app shows the alignment's words (ui-design-brief.md 4.3b)
 std::atomic<int> gSceneStep{0};
 std::atomic<int> gDebugViewToggles{0};
 
@@ -258,6 +259,7 @@ void requestWindowStop() { gStop.store(true); }
 void requestWindowReload() { gReload.store(true); }
 void requestAlignmentSkip() { gAlignSkip.store(true); }
 void requestAlignmentRestart() { gAlignRestart.store(true); }
+void setAlignmentWordsByApp(bool byApp) { gAlignWordsByApp.store(byApp); }
 void requestDebugViewToggle() { gDebugViewToggles.fetch_add(1); }
 void requestSceneStep(int step) { gSceneStep.fetch_add(step); }
 
@@ -2365,8 +2367,26 @@ struct WindowApp::Impl {
         for (const auto& g : {g0, g1}) cv::circle(view, g, radius, ring, 3, cv::LINE_AA);
         if (v.haveEyes)
             for (const auto& e : v.eyesPx) cv::circle(view, mirrored(e[0], e[1]), 5, cv::Scalar(0, 210, 255), cv::FILLED, cv::LINE_AA);
-        // The instructions on a dark band at the top, the hold progress at the bottom.
+        // The instructions on a dark band at the top, the hold progress at the bottom. While the macOS
+        // app shows the words beside the picture (ui-design-brief.md 4.3b), the picture keeps only the
+        // circles, the eyes and the bar, so the words are not shown twice.
         const int band = std::max(60, height / 6);
+        if (!gAlignWordsByApp.load()) drawAlignmentWords(view, v, width, band);
+        if (v.progress > 0) cv::rectangle(view, cv::Rect(0, height - 10, int(width * v.progress), 10), cv::Scalar(90, 220, 90), cv::FILLED);
+        cv::rectangle(view, cv::Rect(0, 0, width, height), cv::Scalar(255, 255, 255), 2);
+        auto inset = std::make_shared<ScreenInset>();
+        cv::Mat rgba;
+        cv::cvtColor(view, rgba, cv::COLOR_BGR2RGBA);
+        inset->width = rgba.cols;
+        inset->height = rgba.rows;
+        inset->rgba.assign(rgba.data, rgba.data + rgba.total() * 4);
+        std::lock_guard<std::mutex> lock(alignMutex);
+        inset->serial = ++alignInsetSerial;
+        alignInset = std::move(inset);
+    }
+
+    // The alignment's words on a dark band at the top of the camera's picture (inference thread).
+    void drawAlignmentWords(cv::Mat& view, const AlignView& v, int width, int band) {
         cv::Mat top = view(cv::Rect(0, 0, width, band));
         top *= 0.35;
         std::string line1 = "両目を白い丸に合わせてください", line2;
@@ -2400,17 +2420,6 @@ struct WindowApp::Impl {
 #endif
             cv::putText(view, "Align your eyes with the circles (Space: skip, R: again)", cv::Point(12, band / 2), cv::FONT_HERSHEY_SIMPLEX,
                         0.6, cv::Scalar(255, 255, 255), 1, cv::LINE_AA);
-        if (v.progress > 0) cv::rectangle(view, cv::Rect(0, height - 10, int(width * v.progress), 10), cv::Scalar(90, 220, 90), cv::FILLED);
-        cv::rectangle(view, cv::Rect(0, 0, width, height), cv::Scalar(255, 255, 255), 2);
-        auto inset = std::make_shared<ScreenInset>();
-        cv::Mat rgba;
-        cv::cvtColor(view, rgba, cv::COLOR_BGR2RGBA);
-        inset->width = rgba.cols;
-        inset->height = rgba.rows;
-        inset->rgba.assign(rgba.data, rgba.data + rgba.total() * 4);
-        std::lock_guard<std::mutex> lock(alignMutex);
-        inset->serial = ++alignInsetSerial;
-        alignInset = std::move(inset);
     }
 
     // ---- the processing view (the user, 2026-10-26) ---------------------------------------------
