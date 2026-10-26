@@ -293,3 +293,8 @@ Airは一式を `~/madoverse-air/` に置き、SSHから `madoverse-remote-rende
 試験：`madoverse-remote-test`（伝言の往復、回転でないもの・1 mを超えるものの拒否、つながっている描く側へすぐ届くこと、次のwelcomeの後にも届くこと）、`madoverse_remote_check.py`（保存した置き方で起動したホストから、本物の描く側が1回受け取る）。
 
 メモ（2026-10-26）：`madoverse_remote_check.py` の「headlessの T_N からの遅れ p95 5 ms未満」は、この時のこのMacでは6.3〜6.8 msで落ちる。変更前（HEAD a55d223）を別の作業ツリーで組んでも同じ6.6 msだったので、今回の変更ではなく、このMacの今の状態によるもの（p50 4.7 ms。以前は p95 2.4 ms）。
+
+### 9.11 ステージで替わるパックへついていく（2026-10-26の夜）
+
+トリックアートのステージ（SPEC 6.10節、[trick-game.md](trick-game.md) 12章）でホストの場面が替わると、描く側のパックが合わなくなり `pack_mismatch`（4005）で切られる。登録済みの描く側（つながっていた・登録済みのトークンでhelloした）には、その知らせに `"pack":{"id","version","sha256"}` を添える（未登録には添えない）。`madoverse-remote-renderer --library DIR` は `DIR/<id>/<version>` を読み、SHA-256が同じなら場面を作り直して同じリンクでつなぎ直す（置き方の補正はwelcomeの後にまた届く）。報告に `packs_loaded` と最後の `pack` を足した。Airでは、ステージのパックを全部 `~/madoverse-air/stereo3/library` に写しておく。
+最初の実機では、補正を受けた後のつなぎ直しで面Bの出力の大きさが壊れ（置き換えた `screens` の中を指していたポインタ）、ホストが `bad_message` で切った。大きさを値で持つように直した（`madoverse_remote_check.py` の `test_the_remote_follows_the_next_pack`）。直した後は、夕焼けから雪への切り替えにもついていった。

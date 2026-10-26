@@ -1398,6 +1398,8 @@ struct Options {
     std::string hidden;  // the hidden figure: the stage's when empty, none for no hidden figure
     std::string clear = "shoot"; // how a figure is found: shoot the light arrow (2026-10-26) or hold it in the sight
     uint64_t version = 1;        // the pack's version (--library: DIR/<id>/<version>, never over an existing one)
+    int stageNumber = 0, stageCount = 0; // --stage-number N/M: this island is stage N of M (trick.json stage)
+    std::string next;                    // --next ID: the pack the Window goes on to once every figure is found
     std::string sounds;  // a sound library (madoverse-make-sounds DIR); empty: synthesized for this pack
     uint64_t seed = 1;
     std::vector<std::string> figures; // the stage's when not given
@@ -1875,6 +1877,9 @@ int run(Options o) {
     // All the figures again, together (SPEC 6.10 (a)-(e)).
     madoverse::TrickGame game;
     game.clear = o.clear;
+    game.stageNumber = o.stageNumber;
+    game.stageCount = o.stageCount;
+    game.stageNext = o.next;
     for (const auto& f : figures) game.figures.push_back(f.trick);
     // What each clear does (2026-10-26, "島が変わる"): its rocks glow and a chime rings; the first figure
     // fills the pond and starts the fall, the second makes flowers bloom (and lights the lanterns), the
@@ -2107,6 +2112,9 @@ const char* kUsage =
     "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
     "                             [--stage sky|sunset|snow|desert|night] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
     "                             [--hidden FIGURE|none] [--sounds LIBRARY] [--clear shoot|hold] [--version N] [--min-screen-distance 0.25]\n"
+    "                             [--stage-number N/M [--next PACK_ID]]\n"
+    "  --stage-number, --next: this island is stage N of M; once every figure is found the Window goes on to the pack\n"
+    "           PACK_ID of its library (none for the last stage, N = M)\n"
     "  --version: the pack's version (default 1); with --library it goes to DIR/<id>/<N>, and an existing version is refused\n"
     "  --clear: shoot (default, 2026-10-26): a figure is found by shooting the light arrow from the phone while it\n"
     "           forms in the sight; hold: by keeping it there for hold_s (phone apps before the light arrow)\n"
@@ -2147,7 +2155,13 @@ int main(int argc, char** argv) {
             } else if (key == "--clear") {
                 if (value != "shoot" && value != "hold") throw std::runtime_error("--clear takes shoot or hold");
                 o.clear = value;
-            }
+            } else if (key == "--stage-number") {
+                char slash = 0;
+                std::istringstream in(value);
+                if (!(in >> o.stageNumber >> slash >> o.stageCount) || slash != '/' || !in.eof() || o.stageNumber < 1 || o.stageNumber > o.stageCount ||
+                    o.stageCount > 99)
+                    throw std::runtime_error("--stage-number takes N/M with 1 <= N <= M <= 99");
+            } else if (key == "--next") o.next = value;
             else if (key == "--seed") {
                 size_t used = 0;
                 o.seed = std::stoull(value, &used);
@@ -2167,6 +2181,8 @@ int main(int argc, char** argv) {
         if (o.figures.size() > 6) throw std::runtime_error("--figures takes 1 to 6 names");
         if (!(o.toleranceDeg >= 2 && o.toleranceDeg <= 10)) throw std::runtime_error("--tolerance-deg must be 2..10");
         if (!(o.minScreenDistanceM >= 0.12 && o.minScreenDistanceM <= 0.8)) throw std::runtime_error("--min-screen-distance must be 0.12..0.8 (m)");
+        if (!o.next.empty() && (o.stageNumber == 0 || o.stageNumber == o.stageCount))
+            throw std::runtime_error("--next needs --stage-number N/M with N < M (the last stage has no next)");
         return run(o);
     } catch (const std::exception& e) {
         std::cerr << "madoverse-make-island: " << e.what() << "\n";

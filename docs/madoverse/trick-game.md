@@ -209,3 +209,14 @@ SPEC 6.10節の `clear: shoot` と13.6節の `shoot`・`shot`。島の側は [st
 - 2回目の試し（直した判定、記録 `record-2`）：鍵と星はクリア（そろいが0.51秒・1.3秒）。雫は向き・回転・照準・収まりはそろったが距離で外れた（中心から0.50〜0.84 m、決まり0.25〜0.34 m）。雫の向きで近づくと中心から約0.42 m（MacBook Proの画面の手前約21 cm）で毎回位置を見失っていた（158回、理由はほぼ「印が見えない」）。雫の視点は画面の手前13 cmで、画面の印だけの構成では届かない所だった。
 - 直したこと：浮島の生成で、いちばん近い視点を覗く面から `--min-screen-distance`（既定0.25 m）以上離す（[stereo-island.md](stereo-island.md)）。0.30 mでは今夜の3面でAir越しの星を置けなかった。種1の新しい島：雫は画面の手前約45 cm（中心から0.51〜0.68 m）、星はAirの右約33 cm（0.43〜0.57 m）、鍵はiPadの上約36 cm（0.41〜0.54 m）。前の島は `local/stereo-air3/library-near-20261026`、Airでは `stereo3/library-near` に残した。図形のidが同じで進み具合が引き継がれたので、`POST /api/v1/experience/game {"action": "reset"}` で最初からにした。
 - 試験：`madoverse-trick-judge-test`（160項目。どの持ち方でも回転が合うこと、45°傾けると外れること、0.1秒の追跡の途切れでは数え直さず0.35秒では数え直すこと、0.17秒外れても続くこと）、`madoverse_game_check.py`（模擬スマートフォン、3件）、`madoverse_trick_check.py`（4件、生成した島の検査）、`madoverse-remote-test`（85項目、島の絵）。実機：鍵と星のクリアは pass（2回目の試し、Windowの状態で2／3）。新しい島（3回目の試し、記録 `record-3`）で3図形ともクリア：pass（星→鍵→雫、Windowの状態で3／3・完了。利用者「新しい浮島で3つともクリアできた」）。
+
+## 12. ステージの自動の切り替えと、タップで射る（2026-10-26の夜）
+
+利用者：「次のステージに自動的に進みたい」（ステージは新しい浮島と新しい図形、最後は全部クリアで止まる、5ステージ）、「光の矢を射る仕様もあるはずです。スマホの画面をタップして射ることができるようにして」。ステージと新しい図形・光の矢は `claude/stereo-island-cg-16a6a9` にあったので取り込んだ（`c9ee13e`）。
+
+- `trick.json` の `stage`（`number`・`count`・`next`、[pack-format.md](pack-format.md) 11章）。`madoverse-make-island --stage-number N/M --next ID` が書く。
+- Window：`clearFigure` で全部見つけたとき、`next` があれば知らせ（「…を見つけました。ステージNをクリア。まもなく次のステージへ」）、`kStageAdvanceNs`（6秒）後に巡回の境で `advanceStage` がライブラリの `next`（最新の版）を通常の場面の要求として出す。最後のステージは「全部のステージをクリアしました」で止まる。`startGame`（どの場面でも）が待ちを取り消す。記録再生では切り替えない。状態 `experience.game.stage`、スマホの `game` の `stage`。
+- スマホのアプリ：「射る」のボタンをやめ、`clear: shoot` の間はカメラの映像のどこをタップしても射る（上下の帯のボタンは別）。下に「タップで射る」の札（図形ができている間は金色）と「ステージ n / m　図形 x / y」。
+- 別のMacで描く面：ホストは登録済みの描く側への `pack_mismatch` に新しいパックのid・版・SHA-256を添え（[remote-surface.md](remote-surface.md) 9.11節）、`madoverse-remote-renderer --library DIR` はそれを読み直してつなぎ直す。
+- 実機（2026-10-26の夜〜27日、MacBook Pro＋Air＋iPadの3画面、iPhone 17 Pro Max、記録 `local/stereo-air3/record-4`）：5ステージ（空・夕焼け・雪・砂漠・夜、どれも4図形・射抜く）を3画面の箱で作り、Airにも写した。ステージ1と2の8図形を射抜いてクリアし、そのたびにWindowが次のステージへ自分で進んだ（pass）。1回目の切り替えではAirの画面が閉じた：Airは夕焼けを読み直したが、つなぎ直しのhelloで面Bの出力の大きさに壊れた値を送り、ホストが `bad_message` で切った（置き方の補正で `screens` を置き換えた後も、前の面を指すポインタを使っていた）。大きさを値で持つように直し、`madoverse_remote_check.py` の `test_the_remote_follows_the_next_pack`（ループバックで同じ失敗を再現）が通るようになった。直した後、Airは雪のステージへの切り替えにもついていった（利用者「次のステージに進んでもAirは続けて描いている」）。
+- 試験：`madoverse-trick-test`（94項目、`stage` の往復と拒否）、`madoverse_game_check.py` の `test_the_next_stage_after_the_last_figure`（図形1つの2ステージ。模擬スマホが1つ目を射抜くと、`game` に `stage`、状態の秒読み、6秒後に2つ目へ。2つ目は `next` なし）、`madoverse-remote-test`（89項目、名前付きの `pack_mismatch`、未登録には名前を出さない）、MadoversePhoneKit（24、`game` の `stage`）。実機は not_run。

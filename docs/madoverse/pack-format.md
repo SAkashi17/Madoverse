@@ -352,6 +352,7 @@ JSON Schemaは [schemas/trick.schema.json](../../schemas/trick.schema.json)、�
 |---|---|
 | `order` | `free`（どれからでも、既定）か `sequential`（並んだ順） |
 | `clear` | `hold`（既定。条件を `hold_s` 保つとクリア）か `shoot`（2026-10-26、光の矢：条件を満たしている間にスマートフォンで射るとクリア。保つだけではクリアにならない）。`hold` は書かない |
+| `stage` | 省略可（2026-10-26）。`{"number": n, "count": m, "next": "パックid"}`、1 ≤ n ≤ m ≤ 99。島がステージの並びのn番目で、全部の図形を見つけるとWindowが6秒後にライブラリの `next`（最新の版）へ進む。最後（n = m）は `next` を書かない（書けば誤り）。`madoverse-make-island --stage-number n/m --next ID` が書く |
 | `hint` | `soft`（既定。向きの差が許容の4倍以内に入ると、近いほど部品がわずかに光り、スマートフォンの音が高くなる。動く向きは示さない）か `none` |
 | `figures[]` | 1〜16件。`id`（識別子、重複不可）、`title`（利用者に見せる名前、200文字まで） |
 | `pieces` | 図形を作る、manifestのメッシュのノードのid（1〜64件、重複不可） |

@@ -48,6 +48,11 @@ struct TrickGame {
     // hold: a figure clears once its conditions have held for hold_s; shoot: once the light arrow is shot
     // while they hold (the phone's shoot message, the user's "射抜く", 2026-10-26). Written only when shoot.
     std::string clear = "hold";
+    // The game's stage in a run of islands (the user, 2026-10-26: "次のステージに自動的に進みたい"): its number,
+    // how many there are, and the library pack the Window goes on to once every figure is found (empty: the
+    // last stage, where it stops). number 0: not a stage (written only when set).
+    int stageNumber = 0, stageCount = 0;
+    std::string stageNext;
 };
 
 // trick.json (schemas/trick.schema.json). The parser is strict (unknown keys, wrong types and

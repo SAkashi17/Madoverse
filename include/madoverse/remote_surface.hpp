@@ -116,6 +116,12 @@ struct RemotePong {
     uint64_t seq = 0;
     int64_t t1 = 0, t2 = 0, t3 = 0;
 };
+// The pack and screens the remote must have (the host's current ones).
+struct RemoteExpected {
+    std::string packId;
+    uint64_t packVersion = 0;
+    std::string packSha256, screensSha256;
+};
 // The stereo mode's placement calibration (placement_calibration.hpp, SPEC 10.7): each corrected surface's
 // correction, which the remote applies to its own copy of the screens (applyPlacement). Sent after the welcome
 // and whenever it changes; revision counts the host's placements. No corrections: the screens file as it is.
@@ -130,13 +136,16 @@ struct RemoteHostMessage {
     RemotePong pong;
     RemoteViewSample view;
     std::string noticeCode, noticeText;
+    // pack_mismatch to a registered remote (2026-10-26, the stages): the pack the host draws now, so the remote
+    // can load it from its library and come again (no picture, only its id, version and SHA-256).
+    std::optional<RemoteExpected> noticePack;
     RemotePlacement placement;
 };
 RemoteHostMessage parseRemoteHostMessage(const std::string& text);
 std::string remoteWelcomeJson(const RemoteWelcome& welcome);
 std::string remotePongJson(const RemotePong& pong);
 std::string remotePlacementJson(const RemotePlacement& placement);
-std::string remoteNoticeJson(const std::string& code);
+std::string remoteNoticeJson(const std::string& code, const RemoteExpected* pack = nullptr);
 std::string remoteCodeText(const std::string& code); // the Japanese text of a notice code
 
 // The remote's estimate of the host's clock: offset = host - remote from the exchange with the
@@ -173,12 +182,6 @@ struct RemoteSurfaceConfig {
     double budgetMs = 10;             // T_N = the cycle's start + budget
     int64_t helloTimeoutNs = 5'000'000'000;
     int64_t idleTimeoutNs = 5'000'000'000; // the remote pings every second
-};
-// The pack and screens the remote must have (the host's current ones).
-struct RemoteExpected {
-    std::string packId;
-    uint64_t packVersion = 0;
-    std::string packSha256, screensSha256;
 };
 struct RemoteSurfaceStatus {
     bool listening = false;
@@ -253,6 +256,7 @@ public:
     bool closed() const;
     int closeCode() const;
     std::string notice() const;       // the last notice's code
+    std::optional<RemoteExpected> noticePack() const; // the host's pack, from the last pack_mismatch notice that named it
     RemoteClock clock() const;
     int64_t localNs(int64_t hostNs) const; // the host's time on this Mac's clock (needs a synced clock)
     uint64_t superseded() const;

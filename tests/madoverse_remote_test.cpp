@@ -137,7 +137,15 @@ void viewMessages() {
     const RemoteHostMessage pong = parseRemoteHostMessage(remotePongJson({5, 1, 2, 3}));
     expect(pong.type == RemoteHostMessage::Type::pong && pong.pong.t3 == 3, "pong");
     const RemoteHostMessage notice = parseRemoteHostMessage(remoteNoticeJson("pack_mismatch"));
-    expect(notice.noticeCode == "pack_mismatch" && notice.noticeText.find("パック") != std::string::npos, "notices carry Japanese text");
+    expect(notice.noticeCode == "pack_mismatch" && notice.noticeText.find("パック") != std::string::npos && !notice.noticePack, "notices carry Japanese text");
+    // pack_mismatch naming the host's pack (the stages, 2026-10-26): exactly; a bad SHA-256 is refused.
+    const RemoteExpected hostPack{"stereo_island_snow", 3, std::string(64, 'a'), ""};
+    const RemoteHostMessage named = parseRemoteHostMessage(remoteNoticeJson("pack_mismatch", &hostPack));
+    expect(named.noticePack && named.noticePack->packId == "stereo_island_snow" && named.noticePack->packVersion == 3 &&
+               named.noticePack->packSha256 == hostPack.packSha256,
+           "pack_mismatch can name the host's pack");
+    expectProtocol([&] { parseRemoteHostMessage(replace(remoteNoticeJson("pack_mismatch", &hostPack), std::string(64, 'a'), "zz")); }, "bad_message",
+                   "the named pack's SHA-256 is 64 hex digits");
     // The placement calibration's corrections (SPEC 10.7): exactly, and only rotations.
     RemotePlacement placement;
     placement.revision = 3;
@@ -311,6 +319,7 @@ void listener(const fs::path& dir) {
     Remote mismatch = connect(st, h);
     expect(!mismatch.welcome && mismatch.client->closeCode() == kRemoteCloseMismatch && mismatch.client->notice() == "pack_mismatch",
            "another pack: refused (4005, pack_mismatch)");
+    expect(!mismatch.client->noticePack(), "a remote not yet registered is not told which pack");
     h.packSha256 = e.packSha256;
     h.surface = "C";
     Remote unknown = connect(st, h);
@@ -372,6 +381,8 @@ void listener(const fs::path& dir) {
     g.setExpected({"stereo_island", 2, std::string(64, 'f'), e.screensSha256});
     expect(waitFor([&] { return first.client->closed(); }) && first.client->closeCode() == kRemoteCloseMismatch && first.client->notice() == "pack_mismatch",
            "a new pack on the host closes the remote (4005)");
+    expect(first.client->noticePack() && first.client->noticePack()->packVersion == 2 && first.client->noticePack()->packSha256 == std::string(64, 'f'),
+           "the registered remote hears the host's new pack (to load it and come again)");
     first.client->close();
     expect(waitFor([&] { return !g.ready("B"); }), "not ready once closed");
     g.setExpected(e);

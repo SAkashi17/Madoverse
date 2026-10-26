@@ -215,6 +215,30 @@ void trickJsonRoundTrip() {
         bad.replace(bad.find("\"shoot\""), 7, "\"aim\"");
         expectThrows(bad, "clear is hold or shoot");
     }
+    // The stage in a run of islands (2026-10-26): not written when not set; number, count and next round trip;
+    // the last stage has no next; numbers in range.
+    {
+        TrickGame g;
+        g.figures = {hand.figure};
+        expect(trickJson(g).find("\"stage\"") == std::string::npos && parseTrickJson(trickJson(g)).stageNumber == 0, "no stage unless set");
+        g.stageNumber = 2;
+        g.stageCount = 5;
+        g.stageNext = "stereo_island_snow";
+        const TrickGame back = parseTrickJson(trickJson(g));
+        expect(back.stageNumber == 2 && back.stageCount == 5 && back.stageNext == "stereo_island_snow", "the stage round trips");
+        g.stageNumber = 5;
+        g.stageNext.clear();
+        expect(parseTrickJson(trickJson(g)).stageNext.empty(), "the last stage, without next");
+        std::string bad = trickJson(g);
+        bad.replace(bad.find("\"count\": 5"), 11, "\"count\": 5, \"next\": \"x\"");
+        expectThrows(bad, "the last stage has no next");
+        bad = trickJson(g);
+        bad.replace(bad.find("\"number\": 5"), 12, "\"number\": 6");
+        expectThrows(bad, "number at most count");
+        bad = trickJson(g);
+        bad.replace(bad.find("\"number\": 5"), 12, "\"number\": 1, \"level\": 2");
+        expectThrows(bad, "an unknown key in the stage");
+    }
 }
 
 void helpers() {

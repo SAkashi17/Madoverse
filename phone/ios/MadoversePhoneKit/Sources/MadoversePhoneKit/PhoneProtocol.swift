@@ -226,8 +226,12 @@ public struct GameState: Equatable, Sendable {
     public var clear: String = "hold"
     /// With "shoot": the figure forms in the sight now, a shot would hit it.
     public var ready: Bool = false
+    /// The island's stage in a run (2026-10-26): its number and how many there are; nil when not a stage.
+    public var stageNumber: Int?
+    public var stageCount: Int?
 
-    public init(figuresTotal: Int, figuresCleared: Int, figureID: String?, hold: Double, hint: Double, clear: String = "hold", ready: Bool = false) {
+    public init(figuresTotal: Int, figuresCleared: Int, figureID: String?, hold: Double, hint: Double, clear: String = "hold", ready: Bool = false,
+                stageNumber: Int? = nil, stageCount: Int? = nil) {
         self.figuresTotal = figuresTotal
         self.figuresCleared = figuresCleared
         self.figureID = figureID
@@ -235,6 +239,8 @@ public struct GameState: Equatable, Sendable {
         self.hint = hint
         self.clear = clear
         self.ready = ready
+        self.stageNumber = stageNumber
+        self.stageCount = stageCount
     }
 }
 
@@ -341,8 +347,19 @@ extension IncomingMessage {
             guard (0...1).contains(hint) else { throw DecodeError.badValue("hint") }
             // An unknown way to clear (a newer Window) is shown as holding: the phone never shoots then.
             let clear = try r.optionalString("clear") ?? "hold"
+            // The stage (2026-10-26): {"number": n, "count": m}, 1 <= n <= m; absent when the island is not a stage.
+            var stageNumber: Int?, stageCount: Int?
+            if let stage = r.object["stage"] {
+                guard let o = stage as? [String: Any] else { throw DecodeError.badValue("stage") }
+                let s = FieldReader(o)
+                let n = try s.int("number"), m = try s.int("count")
+                guard n >= 1, n <= m, m <= 99 else { throw DecodeError.badValue("stage") }
+                stageNumber = n
+                stageCount = m
+            }
             return .game(GameState(figuresTotal: total, figuresCleared: cleared, figureID: try r.optionalString("figure_id"),
-                                   hold: hold, hint: hint, clear: clear == "shoot" ? "shoot" : "hold", ready: try r.optionalBool("ready") ?? false))
+                                   hold: hold, hint: hint, clear: clear == "shoot" ? "shoot" : "hold", ready: try r.optionalBool("ready") ?? false,
+                                   stageNumber: stageNumber, stageCount: stageCount))
         case "cleared":
             return .cleared(Cleared(figureID: try r.string("figure_id"), label: try r.optionalString("label"),
                                     figuresCleared: try r.optionalInt("figures_cleared"),

@@ -161,6 +161,11 @@ std::string trickJson(const TrickGame& game) {
     o << std::setprecision(10) << "{\n  \"schema_version\": " << game.schemaVersion << ",\n  \"order\": " << jsonQuote(game.order)
       << ",\n  \"hint\": " << jsonQuote(game.hint);
     if (game.clear != "hold") o << ",\n  \"clear\": " << jsonQuote(game.clear);
+    if (game.stageNumber > 0) {
+        o << ",\n  \"stage\": {\"number\": " << game.stageNumber << ", \"count\": " << game.stageCount;
+        if (!game.stageNext.empty()) o << ", \"next\": " << jsonQuote(game.stageNext);
+        o << "}";
+    }
     o << ",\n  \"figures\": [";
     for (size_t i = 0; i < game.figures.size(); ++i) {
         const TrickFigure& f = game.figures[i];
@@ -190,7 +195,7 @@ TrickGame parseTrickJson(const std::string& text) {
     } catch (const JsonError& e) {
         fail("", e.what());
     }
-    onlyKeys(root, "$", {"schema_version", "order", "hint", "clear", "figures"});
+    onlyKeys(root, "$", {"schema_version", "order", "hint", "clear", "stage", "figures"});
     TrickGame game;
     const Json& version = need(root, "$", "schema_version");
     if (!version.isNumber() || version.numberText() != "1") fail("$.schema_version", "must be 1");
@@ -205,6 +210,23 @@ TrickGame parseTrickJson(const std::string& text) {
     if (const Json* v = root.find("clear")) {
         if (!v->isString() || (v->string() != "hold" && v->string() != "shoot")) fail("$.clear", "must be hold or shoot");
         game.clear = v->string();
+    }
+    if (const Json* v = root.find("stage")) {
+        if (!v->isObject()) fail("$.stage", "must be an object");
+        onlyKeys(*v, "$.stage", {"number", "count", "next"});
+        auto whole = [&](const char* key) {
+            const Json& n = need(*v, "$.stage", key);
+            if (!n.isNumber() || n.number() != std::floor(n.number()) || n.number() < 1 || n.number() > 99) fail(std::string("$.stage.") + key, "must be an integer 1..99");
+            return int(n.number());
+        };
+        game.stageNumber = whole("number");
+        game.stageCount = whole("count");
+        if (game.stageNumber > game.stageCount) fail("$.stage.number", "must be at most count");
+        if (const Json* n = v->find("next")) {
+            if (!n->isString() || n->string().empty() || n->string().size() > 64) fail("$.stage.next", "must be a pack id of 1..64 characters");
+            game.stageNext = n->string();
+        }
+        if (game.stageNumber == game.stageCount && !game.stageNext.empty()) fail("$.stage.next", "the last stage has no next");
     }
     const Json& figures = need(root, "$", "figures");
     if (!figures.isArray() || figures.items().empty() || figures.items().size() > 16) fail("$.figures", "must be an array of 1 to 16 figures");

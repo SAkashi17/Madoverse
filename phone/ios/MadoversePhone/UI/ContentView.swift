@@ -23,6 +23,17 @@ struct ContentView: View {
             ForEach(arrows, id: \.self) { _ in
                 ArrowFlight().allowsHitTesting(false)
             }
+            // The light arrow: a tap anywhere on the camera image shoots (the user, 2026-10-26: no button of its own,
+            // just tap the screen). The bars above still take their own taps.
+            if model.canShoot {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture { model.shoot() }
+                    .accessibilityElement()
+                    .accessibilityLabel("光の矢を射る")
+                    .accessibilityAddTraits(.isButton)
+            }
 
             VStack(spacing: 10) {
                 topBar
@@ -131,13 +142,22 @@ struct ContentView: View {
             if let game = model.game, game.figuresTotal > 0 {
                 Pill {
                     Image(systemName: "sparkles")
-                    Text("図形 \(game.figuresCleared) / \(game.figuresTotal)").monospacedDigit()
+                    if let n = game.stageNumber, let m = game.stageCount {
+                        Text("ステージ \(n) / \(m)　図形 \(game.figuresCleared) / \(game.figuresTotal)").monospacedDigit()
+                    } else {
+                        Text("図形 \(game.figuresCleared) / \(game.figuresTotal)").monospacedDigit()
+                    }
                 }
                 .font(.footnote.weight(.medium))
             }
             Spacer()
             if model.canShoot {
-                ShootButton(ready: model.game?.ready == true) { model.shoot() }
+                Pill {
+                    Image(systemName: "hand.tap")
+                    Text("タップで射る")
+                }
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(model.game?.ready == true ? Color(red: 1.0, green: 0.83, blue: 0.42) : Color.white)
                 Spacer()
             }
             if model.scanning, model.pairing != nil {
@@ -235,28 +255,6 @@ struct Sight: View {
         .onAppear {
             withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { pulse = true }
         }
-    }
-}
-
-/// The button that shoots the light arrow through the sight (only while the Window's game says `clear: shoot`).
-struct ShootButton: View {
-    var ready: Bool
-    var action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 2) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 26, weight: .bold))
-                Text("射る").font(.caption.weight(.semibold))
-            }
-            .frame(width: 76, height: 76)
-            .background(ready ? AnyShapeStyle(Color(red: 1.0, green: 0.83, blue: 0.42).opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
-            .overlay(Circle().stroke(Color.white.opacity(0.8), lineWidth: 1.5))
-            .foregroundStyle(ready ? Color.black : Color.white)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("光の矢を射る")
     }
 }
 

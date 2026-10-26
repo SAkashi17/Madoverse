@@ -96,6 +96,9 @@ std::string readFile(const std::string& path) {
 HttpResponse json(int status, const std::string& body) { return {status, "application/json", body, {}}; }
 HttpResponse error(int status, const std::string& message) { return json(status, "{\"error\":" + jsonQuote(message) + "}"); }
 
+// The next stage starts this long after the last figure of a stage is found (its clear's effects play first).
+constexpr int64_t kStageAdvanceNs = 6'000'000'000;
+
 // 128 random bits from the OS for the session token (SPEC 7.2).
 std::string randomToken() {
     std::ifstream urandom("/dev/urandom", std::ios::binary);
@@ -487,6 +490,10 @@ struct WindowApp::Impl {
     // The judge runs on the render thread with the phone camera each cycle was drawn for; the status
     // (experience.game) is kept as text under gameMutex for the HTTP threads.
     std::shared_ptr<const TrickPack> gamePack;
+    // The run of stages (2026-10-26): once every figure of a stage is found, the next stage's pack at this time
+    // (render thread; 0: none due).
+    int64_t stageAdvanceAtNs = 0;
+    std::string stageAdvanceTo, stageError;
     std::unique_ptr<TrickJudge> judge;
     std::string gamePackId;
     uint64_t gamePackVersion = 0;
@@ -1374,6 +1381,8 @@ struct WindowApp::Impl {
     // A committed scene's game: the judge starts from the figures already found (the progress file; a
     // replay from the recording's start of the same pack) and the clears' effects start over.
     void startGame(const Incoming& in) {
+        stageAdvanceAtNs = 0; // a scene that comes in (the next stage, or one chosen) ends the wait for the next stage
+        stageAdvanceTo.clear();
         judge.reset();
         gameMotionCues.clear();
         gameSoundCues.clear();
@@ -1571,7 +1580,19 @@ struct WindowApp::Impl {
         }
         const std::string label = f->title.empty() ? f->id : f->title;
         const size_t total = judge->game().figures.size(), found = judge->cleared().size();
-        notify(judge->complete() ? label + "を見つけました。全部の図形を見つけました" : label + "を見つけました（" + std::to_string(found) + "／" + std::to_string(total) + "）");
+        const TrickGame& game = judge->game();
+        if (!judge->complete()) notify(label + "を見つけました（" + std::to_string(found) + "／" + std::to_string(total) + "）");
+        else if (game.stageNumber == 0) notify(label + "を見つけました。全部の図形を見つけました");
+        else if (game.stageNext.empty()) notify(label + "を見つけました。全部のステージをクリアしました");
+        else {
+            // The next stage a few seconds later, after the clear's effects (SPEC 6.10); not in a replay (its scenes
+            // follow the recording).
+            notify(label + "を見つけました。ステージ" + std::to_string(game.stageNumber) + "をクリア。まもなく次のステージへ");
+            if (options.mode != "replay") {
+                stageAdvanceTo = game.stageNext;
+                stageAdvanceAtNs = nowNs() + kStageAdvanceNs;
+            }
+        }
         if (std::shared_ptr<PhoneGateway> g = connectedGateway()) {
             std::ostringstream o;
             o << "{\"v\":1,\"type\":\"cleared\",\"figure_id\":" << jsonQuote(f->id) << ",\"label\":" << jsonQuote(label) << ",\"figures_cleared\":" << found
@@ -1619,6 +1640,25 @@ struct WindowApp::Impl {
 
     // The phone's "game" (SPEC 13.6, at most 10 Hz): the figures found, the figure being held (or hinted),
     // how much of hold_s has passed and the hint's strength (its sound rises with it).
+    // At a cycle boundary: the next stage's pack when its time has come (its latest version in the library).
+    void advanceStage(int64_t now) {
+        if (!stageAdvanceAtNs || now < stageAdvanceAtNs) return;
+        stageAdvanceAtNs = 0;
+        const auto entry = findLibraryPack(libraryDir, stageAdvanceTo, 0);
+        if (!entry || !entry->problem.empty() || entry->experience != experienceMode) {
+            stageError = "the next stage " + stageAdvanceTo + ": " + (!entry ? "not in the library " + libraryDir : !entry->problem.empty() ? entry->problem : "not a stereo pack");
+            notify("次のステージ（" + stageAdvanceTo + "）がライブラリにありません");
+            return;
+        }
+        stageError.clear();
+        SceneRequest req;
+        req.kind = SceneRequest::library;
+        req.packId = entry->packId;
+        req.version = entry->version;
+        req.directory = entry->directory;
+        request(req);
+    }
+
     void sendGame(int64_t now, bool force) {
         if (!judge || (!force && now - lastGameSentNs < 100'000'000)) return;
         std::shared_ptr<PhoneGateway> g = connectedGateway();
@@ -1635,7 +1675,9 @@ struct WindowApp::Impl {
         if (!figure.empty()) o << ",\"figure_id\":" << jsonQuote(figure);
         // clear and ready (2026-10-26): with shoot the phone offers the light arrow, ready while the figure forms.
         o << ",\"hold\":" << hold << ",\"hint\":" << c.hint << ",\"clear\":" << jsonQuote(judge->game().clear)
-          << ",\"ready\":" << (shoot && !c.holding.empty() ? "true" : "false") << '}';
+          << ",\"ready\":" << (shoot && !c.holding.empty() ? "true" : "false");
+        if (judge->game().stageNumber > 0) o << ",\"stage\":{\"number\":" << judge->game().stageNumber << ",\"count\":" << judge->game().stageCount << '}';
+        o << '}';
         g->sendJson(o.str());
     }
 
@@ -1657,7 +1699,14 @@ struct WindowApp::Impl {
                     ",\"version\":" + std::to_string(gamePackVersion) + ",\"clears\":" + std::to_string(gameClears) +
                     ",\"shots\":{\"count\":" + std::to_string(gameShotCount) + ",\"hits\":" + std::to_string(gameHits) +
                     ",\"ignored\":" + std::to_string(gameShotsIgnored) + ",\"flying\":" + std::to_string(gameShots.size()) + "}" +
-                    ",\"replay\":" + (options.mode == "replay" ? "true" : "false") + ",\"progress_file\":" +
+                    ",\"replay\":" + (options.mode == "replay" ? "true" : "false") +
+                    (judge->game().stageNumber > 0
+                         ? ",\"stage\":{\"number\":" + std::to_string(judge->game().stageNumber) + ",\"count\":" + std::to_string(judge->game().stageCount) +
+                               ",\"next\":" + jsonQuote(judge->game().stageNext) + ",\"advance_in_s\":" +
+                               (stageAdvanceAtNs ? std::to_string(std::max<int64_t>(0, stageAdvanceAtNs - nowNs()) / 1'000'000 / 1000.0) : std::string("null")) +
+                               ",\"error\":" + jsonQuote(stageError) + "}"
+                         : std::string()) +
+                    ",\"progress_file\":" +
                     jsonQuote(progress ? progress->path() : "") + ",\"error\":" + jsonQuote(gameError) + "}";
         } else if (experienceMode == "stereo")
             text = "{\"state\":" + jsonQuote(gameError.empty() ? "none" : "error") + ",\"pack_id\":" + jsonQuote(gamePackId) + ",\"error\":" + jsonQuote(gameError) + "}";
@@ -4702,6 +4751,7 @@ struct WindowApp::Impl {
             const int64_t period = presentPeriodNs;
             if (gReload.exchange(false)) reload();
             advancePlacement(nowNs());
+            advanceStage(nowNs());
             if (options.presenter && options.presenter->displaysChanged()) configurePresenter("displays");
             if (const int step = gSceneStep.exchange(0); step != 0 && options.mode != "replay") stepScene(step);
             if (const int toggles = gDebugViewToggles.exchange(0); toggles % 2) setDebugView(!debugView.load());

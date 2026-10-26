@@ -279,6 +279,55 @@ class Game(unittest.TestCase):
               f"replayed alike", file=sys.stderr)
         self.assertEqual(server.process.returncode, 0)
 
+    def test_the_next_stage_after_the_last_figure(self):
+        """A run of stages (the user, 2026-10-26: "次のステージに自動的に進みたい"): stage 1 of 2 (one figure, next
+        stage_b) and stage 2 of 2. The last figure of stage 1 shot from its viewpoint: the phone hears the stage in
+        its game messages, the status counts down, and the Window goes on to stage_b by itself; stage 2 has no next."""
+        for pack_id, figure, stage, extra in (("stage_a", "drop", "1/2", ["--next", "stage_b"]), ("stage_b", "star", "2/2", [])):
+            run = subprocess.run([str(ISLAND), "--screens", str(SAMPLES / "screens-stereo.json"), "--library", str(self.library), "--id", pack_id,
+                                  "--figures", figure, "--hidden", "none", "--stage-number", stage, *extra,
+                                  "--min-screen-distance", "0.15"],  # the sample's small box: the stages are what is tested here
+                                 capture_output=True, text=True,
+                                 env=self.env, timeout=300)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        trick = json.loads((self.library / "stage_a" / "1" / "trick.json").read_text())
+        self.assertEqual((trick["clear"], trick["stage"]), ("shoot", {"number": 1, "count": 2, "next": "stage_b"}))
+        self.assertEqual(json.loads((self.library / "stage_b" / "1" / "trick.json").read_text())["stage"], {"number": 2, "count": 2})
+        f = trick["figures"][0]
+        server = Server(self.window_screens, "--mode", "mouse", "--runtime", str(self.runtime), "--library", str(self.library), "--scene", "stage_a",
+                        "--audio-backend", "none", "--phone-dir", str(self.phone_dir), env=self.env)
+        try:
+            def game():
+                return server.json("/api/v1/status")["experience"]["game"]
+
+            ready = server.wait_for(lambda: (lambda e: e if e["phone"]["listening"] and e["game"] and e["game"].get("figures") else None)(
+                server.json("/api/v1/status")["experience"]), 30)
+            self.assertIsNotNone(ready)
+            if "tls_unavailable" in ready["phone"]["error"]:
+                self.skipTest("built without OpenSSL: " + ready["phone"]["tls"])  # not_run
+            self.assertEqual((ready["game"]["pack_id"], ready["game"]["stage"]["number"], ready["game"]["stage"]["next"]), ("stage_a", 1, "stage_b"))
+            code, _, body = server.request("/api/v1/phone/pairing", "POST")
+            self.assertEqual(code, 200, body)
+            qr = json.loads(json.loads(body)["qr_text"])
+            received = self.directory / "stage.jsonl"
+            run = self.mock("--cert-sha256", qr["cert_sha256"], "--pair", qr["code"], "--seconds", "3.4", "--path", str(self.path_to(f, "stage.csv")),
+                            "--up", ",".join(map(str, f["up"])), "--orientation-deg", "90", "--noise-px", "0.2", "--shoot-at", "2.6",
+                            "--received-out", str(received))
+            out, err = run.communicate(timeout=60)
+            self.assertEqual(run.returncode, 0, out + err)
+            messages = [json.loads(line) for line in received.read_text().splitlines()]
+            self.assertEqual([m["figure_id"] for m in messages if m["type"] == "cleared"], ["drop"], out)
+            games = [m for m in messages if m["type"] == "game"]
+            self.assertTrue(games and all(m.get("stage") == {"number": 1, "count": 2} for m in games), "the phone hears the stage")
+            waiting = server.wait_for(lambda: (lambda g: g if g["pack_id"] == "stage_a" and g["state"] == "complete" else None)(game()), 5)
+            self.assertIsNotNone(waiting)
+            self.assertTrue(0 < waiting["stage"]["advance_in_s"] <= 6, waiting["stage"])
+            nxt = server.wait_for(lambda: (lambda g: g if g["pack_id"] == "stage_b" else None)(game()), 15)
+            self.assertIsNotNone(nxt, game())
+            self.assertEqual((nxt["stage"]["number"], nxt["stage"]["count"], nxt["stage"]["next"], nxt["state"], nxt["found"]), (2, 2, "", "playing", 0))
+        finally:
+            server.stop(10)
+
     def test_no_game_without_the_phone_and_found_figures_kept(self):
         # Found before: the progress file is read when the scene starts; a fixed eye (no phone) never clears.
         progress = self.state / "madoverse" / "trick-progress.json"

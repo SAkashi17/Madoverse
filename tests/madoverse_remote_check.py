@@ -103,6 +103,38 @@ class RemoteSurface(unittest.TestCase):
         lines = run.stdout.strip().splitlines()
         return run.returncode, (json.loads(lines[-1]) if lines else {}), run.stderr
 
+    def test_the_remote_follows_the_next_pack(self):
+        """The trick-art stages (2026-10-26): the host turns to another pack; the remote (registered, with --library)
+        hears its id, version and SHA-256 with pack_mismatch, loads it from its library and comes again."""
+        made = subprocess.run([str(ISLAND), "--screens", str(self.screens), "--library", str(self.library), "--stage", "sunset", "--seed", "1",
+                               "--min-screen-distance", "0.15"], capture_output=True, text=True, timeout=300)
+        self.assertEqual(made.returncode, 0, made.stderr[-2000:])
+        server = self.server()
+        status = server.wait_for(lambda: (lambda r: r if r and r["listening"] else None)(self.remote_status(server)), 30)
+        self.assertIsNotNone(status)
+        code, _, body = server.request("/api/v1/remote/pairing", "POST")
+        self.assertEqual(code, 200, body)
+        pairing_file = self.directory / "pairing.json"
+        pairing_file.write_text(json.loads(body)["pairing_text"])
+        proc = subprocess.Popen([str(REMOTE), "--headless", "--surface", "B", "--screens", str(self.screens), "--pack", str(self.pack), "--library",
+                                 str(self.library), "--pairing", str(pairing_file), "--link", str(self.directory / "remote" / "link.json"), "--name", "test remote",
+                                 "--seconds", "12"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.env)
+        try:
+            self.assertIsNotNone(server.wait_for(lambda: (lambda r: r if r["connected"] and r["counts"]["presented"] > 20 else None)(self.remote_status(server)), 15))
+            code, _, body = server.request("/api/v1/scenes/activate", "POST", body={"pack_id": "stereo_island_sunset"})
+            self.assertIn(code, (200, 202), body)
+            back = server.wait_for(lambda: (lambda r: r if r["connected"] and r["counts"]["connections"] >= 2 and r["counts"]["presented"] > 60 else None)(
+                self.remote_status(server)), 20)
+            self.assertIsNotNone(back, self.remote_status(server))
+            out, err = proc.communicate(timeout=40)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        report = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual((report["packs_loaded"], report["pack"]), (2, "stereo_island_sunset"), err)
+        self.assertGreater(report["drawn"], 60, report)
+        self.assertNotIn("bad_message", json.dumps(self.remote_status(server)["rejected"]), self.remote_status(server))
+
     def test_another_mac_draws_b(self):
         # A placement kept from an earlier calibration of these screens (B turned 0.5 degree; SPEC 10.7): the host
         # draws with it and sends it to the remote after the welcome.

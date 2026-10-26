@@ -375,10 +375,18 @@ RemoteHostMessage parseRemoteHostMessage(const std::string& raw) {
         out.type = RemoteHostMessage::Type::view;
         out.view = parseView(m);
     } else if (type == "notice") {
-        onlyKeys(m, "notice", {"v", "type", "code", "text"});
+        onlyKeys(m, "notice", {"v", "type", "code", "text", "pack"});
         out.type = RemoteHostMessage::Type::notice;
         out.noticeCode = text(need(m, "notice", "code"), "notice.code", 64);
         out.noticeText = text(need(m, "notice", "text"), "notice.text", 512);
+        if (const Json* p = m.find("pack")) {
+            onlyKeys(*p, "notice.pack", {"id", "version", "sha256"});
+            RemoteExpected e;
+            e.packId = text(need(*p, "notice.pack", "id"), "notice.pack.id", 64);
+            e.packVersion = uint64_t(integer(need(*p, "notice.pack", "version"), "notice.pack.version", 1, kMaxNs));
+            e.packSha256 = hexText(need(*p, "notice.pack", "sha256"), "notice.pack.sha256", 64);
+            out.noticePack = e;
+        }
     } else if (type == "placement") {
         onlyKeys(m, "placement", {"v", "type", "revision", "surfaces"});
         out.type = RemoteHostMessage::Type::placement;
@@ -444,8 +452,11 @@ std::string remoteCodeText(const std::string& code) {
     return "接続を閉じました（" + code + "）";
 }
 
-std::string remoteNoticeJson(const std::string& code) {
-    return "{\"v\":1,\"type\":\"notice\",\"code\":" + quote(code) + ",\"text\":" + quote(remoteCodeText(code)) + "}";
+std::string remoteNoticeJson(const std::string& code, const RemoteExpected* pack) {
+    std::string out = "{\"v\":1,\"type\":\"notice\",\"code\":" + quote(code) + ",\"text\":" + quote(remoteCodeText(code));
+    if (pack && !pack->packId.empty())
+        out += ",\"pack\":{\"id\":" + quote(pack->packId) + ",\"version\":" + std::to_string(pack->packVersion) + ",\"sha256\":" + quote(pack->packSha256) + "}";
+    return out + "}";
 }
 
 // ---- the clock ----------------------------------------------------------------------------------------
@@ -516,11 +527,11 @@ struct Connection {
         viewReady.notify_all();
     }
     // A notice (the remote reads it before the close frame, welcomed or not) and the close frame.
-    void end(const std::string& code, int closeCode) {
+    void end(const std::string& code, int closeCode, const RemoteExpected* pack = nullptr) {
         {
             std::lock_guard<std::mutex> lock(writeMutex);
             if (ws && !closing) {
-                if (!code.empty()) ws->send(remoteNoticeJson(code), 200);
+                if (!code.empty()) ws->send(remoteNoticeJson(code, pack), 200);
                 ws->close(closeCode);
             }
             closing = true;
@@ -599,7 +610,7 @@ struct RemoteSurfaceGateway::Impl {
     }
 
     // The surface, the pack and the screens (before anything is spent), then who the remote is.
-    bool admit(Connection& c, const RemoteHello& h, std::string& code, std::string& newToken) {
+    bool admit(Connection& c, const RemoteHello& h, std::string& code, std::string& newToken, std::optional<RemoteExpected>* tell = nullptr) {
         std::lock_guard<std::mutex> lock(mutex);
         if (std::find(config.surfaces.begin(), config.surfaces.end(), h.surface) == config.surfaces.end()) {
             code = "unknown_surface";
@@ -607,6 +618,8 @@ struct RemoteSurfaceGateway::Impl {
         }
         if (!expected.packSha256.empty() && (h.packId != expected.packId || h.packVersion != expected.packVersion || h.packSha256 != expected.packSha256)) {
             code = "pack_mismatch";
+            // A registered remote hears which pack to load (the stages change it); anyone else only the code.
+            if (tell && !h.deviceToken.empty() && devices.findByToken(h.deviceToken)) *tell = expected;
             return false;
         }
         if (!expected.screensSha256.empty() && h.screensSha256 != expected.screensSha256) {
@@ -741,9 +754,10 @@ struct RemoteSurfaceGateway::Impl {
             return;
         }
         std::string code, token;
-        if (!admit(*c, c->hello, code, token)) {
+        std::optional<RemoteExpected> tell;
+        if (!admit(*c, c->hello, code, token, &tell)) {
             reject(code);
-            c->end(code, closeCodeFor(code));
+            c->end(code, closeCodeFor(code), tell ? &*tell : nullptr);
             c->finish();
             leave();
             return;
@@ -985,7 +999,7 @@ void RemoteSurfaceGateway::setExpected(const RemoteExpected& e) {
             }
         }
     }
-    if (drop) drop->end(code, kRemoteCloseMismatch);
+    if (drop) drop->end(code, kRemoteCloseMismatch, code == "pack_mismatch" ? &e : nullptr); // a welcomed remote is registered
 }
 
 bool RemoteSurfaceGateway::ready(const std::string& surfaceId) const {
@@ -1064,6 +1078,7 @@ struct RemoteClient::Impl {
     std::condition_variable viewReady;
     std::optional<RemoteViewSample> view;
     std::optional<RemotePlacement> placement;
+    std::optional<RemoteExpected> noticePack;
     uint64_t superseded = 0, pingSeq = 0;
     std::map<uint64_t, int64_t> pings; // seq -> t1
     RemoteClock clock;
@@ -1095,7 +1110,10 @@ struct RemoteClient::Impl {
                 clock.add(m.pong.t1, m.pong.t2, m.pong.t3, now);
                 pings.erase(it);
             }
-        } else if (m.type == RemoteHostMessage::Type::notice) notice = m.noticeCode;
+        } else if (m.type == RemoteHostMessage::Type::notice) {
+            notice = m.noticeCode;
+            if (m.noticePack) noticePack = m.noticePack;
+        }
         else if (m.type == RemoteHostMessage::Type::placement) placement = m.placement;
     }
 
@@ -1197,6 +1215,11 @@ std::optional<RemoteViewSample> RemoteClient::takeView(int timeoutMs) {
     std::optional<RemoteViewSample> out = std::move(p.view);
     p.view.reset();
     return out;
+}
+
+std::optional<RemoteExpected> RemoteClient::noticePack() const {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->noticePack;
 }
 
 std::optional<RemotePlacement> RemoteClient::takePlacement() {
