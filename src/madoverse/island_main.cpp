@@ -1803,7 +1803,19 @@ int run(Options o) {
                     size_t e = 0;
                     for (const auto& p : placed)
                         for (const auto& id : p.trick.pieces) seen[id] = &earlier[e++];
-                    placed.push_back(placeFigure(screens, box, k % box.faces.size(), shapes[k], o, stage, figureRng, islandSpheres, seen, placed, log));
+                    // Figure k through surface k; one beyond the surfaces (the hidden figure) through the first of them,
+                    // in turn from k mod n, that has room (2026-10-26: 25 cm from the screens left none through A
+                    // beside the first figure's viewpoint).
+                    const size_t n = box.faces.size();
+                    for (size_t tried = 0;; ++tried) {
+                        try {
+                            Rng tryRng = figureRng;
+                            placed.push_back(placeFigure(screens, box, (k + tried) % n, shapes[k], o, stage, tryRng, islandSpheres, seen, placed, log));
+                            break;
+                        } catch (const std::exception&) {
+                            if (k < n || tried + 1 >= n) throw;
+                        }
+                    }
                     index.push_back(k);
                 }
             } catch (const std::exception& e) {
@@ -2105,7 +2117,7 @@ const char* kUsage =
     "  stages: sky (the first island; figures drop, star, key), sunset (house, cat, flower), snow (fish, crown, arrow),\n"
     "          desert (sun, bolt, crown), night (fish, cat, flower); --figures replaces the stage's\n"
     "  figures: drop, star, key, heart, crescent, fish, cat, crown, bolt, arrow, house, flower, sun\n"
-    "           (figure k through required surface k mod n)\n"
+    "           (figure k through required surface k; the ones beyond them through the first with room from k mod n)\n"
     "  exit 0: written and every figure passes SPEC 6.10 (a)-(e); 3: written but a check failed; 1: error\n";
 
 } // namespace
