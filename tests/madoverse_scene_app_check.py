@@ -367,7 +367,7 @@ class SceneWindow(unittest.TestCase):
             # The processing view (the user, 2026-10-26): off at start, switched through the API with the token;
             # it shows in the window mode, here without the camera's picture (no camera in tests).
             view = server.json("/api/v1/status")["debug_view"]
-            self.assertEqual(view, {"enabled": False, "available": True, "camera": False})
+            self.assertEqual(view, {"enabled": False, "available": True, "camera": False, "mode": "window"})
             self.assertEqual(server.request("/api/v1/debug-view", "POST", body={"enabled": True}, token=False)[0], 403)
             self.assertEqual(server.request("/api/v1/debug-view", "POST", body={"enabled": "yes"})[0], 400)
             self.assertEqual(server.request("/api/v1/debug-view", "POST", body={"enabled": True})[0], 204)
