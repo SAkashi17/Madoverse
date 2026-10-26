@@ -9,7 +9,7 @@ idと画像上の角・カメラの内部・取得時刻だけを、同じ Wi-Fi
 | 場所 | 内容 |
 |---|---|
 | `MadoversePhoneKit/` | 送受信の部品（Swift のパッケージ、OSの部品だけ）：メッセージ、QRコード、TLSの指紋の固定、再接続、上限、キーチェーン。試験と模擬Window |
-| `MadoversePhone/` | アプリ本体（SwiftUI）：カメラ、照準、案内、クリアの演出、光の矢の「射る」（2026-10-26）、設定。`Detection/` が印の検出（OpenCV があるときだけ中身が入る） |
+| `MadoversePhone/` | アプリ本体（SwiftUI）：カメラ、照準、案内、クリアの演出、光の矢（2026-10-26。画面のどこかをタップすると射る）、設定。`Detection/` が印の検出（OpenCV があるときだけ中身が入る） |
 | `MadoversePhone.xcodeproj` | Xcode のプロジェクト（フォルダの同期。ファイルを足すとそのまま入る） |
 | `Config/` | ビルドの設定（`MadoversePhone.xcconfig`）、`Info.plist`、署名の見本（`Local.xcconfig.example`） |
 | `DetectorTests/`・`scripts/test-detector-macos.sh` | 印の検出の合成の画像の試験（Mac の OpenCV で同じコードを組む） |
