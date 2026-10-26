@@ -123,6 +123,14 @@ Claude Designで作ったデザイン案を、今のmacOSアプリ（`src/madove
 
 ### 4.5 モード選択と共通UI（`Modes.dc.html`・`ModeShell.dc.html`）
 
+> **M13・SPEC v2.4 で2つのモード（2026-10-26）**：体験モードは窓モード（`window`、1面、顔）と立体視モード（`stereo`、2面以上、スマートフォン、トリックアートのゲーム）の2つになった（利用者の決定 2026-10-23、SPEC 0.1・2.4・6.9、`modes.md`）。
+> 画面は今までどおり状態の `experience.modes` の配列から作り、モードの数を前提にしない。この節はM13の形に合わせて次のように読み替える（記録は `app-ui.md` の「M13の2つのモードの上で作り直したモードのUI」）。
+> - 一覧・選べるか・理由はM13の `experience.modes`（`available`・`reason_code`・`reason`）。英名と説明は `mode.cpp` の項目から `title_en`・`description` で出す（SPEC 0.1の言葉）。解き方は `reason_code` から（画面の設定・ディスプレイをつなぐ。アプリで解けない理由は理由だけ）。
+> - 必要なものは面の数と眼（顔の追跡／スマートフォン）。手・蓋の角度は2つのモードの必要なものではないので出さない。
+> - 始めた後は眼で分ける：顔は1回の起動で一度だけ顔合わせ → 窓。スマートフォンは顔合わせなしで、接続の状態（未登録ならペアリングのQRコード）→ 窓。
+> - 設定パネルは、下の `settings` の定義と `POST /api/v1/experience {"settings"}` の代わりに、アプリの小さな表（`app_strip` の `modeSettings`）から作り、値は今あるAPI（`/api/v1/tracking`・`/api/v1/viewpoint`・`/api/v1/glass-drops`・`/api/v1/experience/game`・`/api/v1/phone/pairing`）へ送る。Windowに新しい設定は足していない。
+>   「水平を保つ／蓋の角度に合わせる」（どこでもドア・ミニチュア）は2つのモードにないので出さない。
+
 先に `modes.md` 7章の段2（`POST /api/v1/experience` と状態の `experience`）を入れる。モードの数は決まっていないので、画面はすべて `experience_modes` の配列から作る。
 
 - **モード選択**：左に一覧（番号・名前・英名・必要なものの短い印、何個でもスクロール）、右に浮いたパネル（そのモードのパックのサムネイル、名前、説明、必要なもの）。

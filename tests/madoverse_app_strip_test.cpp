@@ -160,6 +160,84 @@ void testDepth() {
     expect(depthPose(front, view, true, false, false).scale == 2, "zoom is clamped");
 }
 
+void testModes() {
+    ModeMachine mac;
+    mac.camera = true;
+    mac.faceFound = true;
+    ModeInfo window{"window", "窓モード", "Window", "1つの画面で", "face", true, true, "", "", 1, 1};
+    ModeInfo stereo{"stereo", "立体視モード", "Stereo", "3つの画面で", "phone", false, false, "too_few_surfaces", "面が足りません", 2, 1};
+    auto rows = modeRows({window, stereo}, mac);
+    expect(rows.size() == 2 && rows[0].number == "01" && rows[1].number == "02", "numbered");
+    expect(rows[0].ready && rows[0].current && rows[0].marks.size() == 1 && rows[0].marks[0].shortLabel == "顔", "the window mode: one screen, the face");
+    expect(rows[0].needs[1].state == "追跡中" && rows[0].needs[0].ok, "the face followed, one screen there");
+    expect(rows[0].needs[0].key == "screens" && rows[0].needs[1].key == "eye", "each need says what it is");
+    expect(!rows[1].ready && rows[1].reason == "面が足りません" && rows[1].way == ModeWay::screens, "too few surfaces: the reason and the screens' way");
+    expect(rows[1].marks.size() == 2 && rows[1].marks[0].shortLabel == "画面2+" && !rows[1].marks[0].ok, "two screens wanted, one set");
+    expect(rows[1].needs[1].label == "スマートフォン" && rows[1].needs[1].state == "立体視モードで確かめます", "the phone not known outside the stereo mode");
+    // Whatever their number: 1 .. 12 modes keep their numbers and at most three marks.
+    for (int count : {1, 2, 5, 12}) {
+        std::vector<ModeInfo> many;
+        for (int i = 0; i < count; ++i) many.push_back({"m" + std::to_string(i), "モード", "Mode", "", i % 2 ? "phone" : "face", false, i % 3 != 0, "", "", 1 + i % 4, 2});
+        const auto r = modeRows(many, mac);
+        expect(int(r.size()) == count, "a row per mode");
+        for (int i = 0; i < count; ++i) {
+            char n[8];
+            std::snprintf(n, sizeof n, "%02d", i + 1);
+            expect(r[size_t(i)].number == n && r[size_t(i)].marks.size() <= 3 && r[size_t(i)].ready == (i % 3 != 0), "row " + std::to_string(i));
+        }
+    }
+    expect(modeRows({}, mac).empty(), "no modes, no rows");
+    // The ways out.
+    expect(modeWayOut("too_few_surfaces") == ModeWay::screens && modeWayOut("no_screens") == ModeWay::screens &&
+               modeWayOut("screens_unreadable") == ModeWay::screens && modeWayOut("displays_missing") == ModeWay::displays,
+           "screens and displays have a way");
+    expect(modeWayOut("no_phone_settings") == ModeWay::none && modeWayOut("") == ModeWay::none && modeWayOut("anything") == ModeWay::none,
+           "no way the app has: the reason alone");
+    expect(std::string(modeWayLabel(ModeWay::displays)).size() > 0 && std::string(modeWayLabel(ModeWay::none)).empty(), "labels");
+    stereo.reasonCode = "no_phone_settings";
+    stereo.surfaces = 3;
+    rows = modeRows({stereo}, mac);
+    expect(!rows[0].needs[1].ok && rows[0].needs[1].state == "接続の設定がありません" && rows[0].needs[0].ok, "no phone settings shown on the phone");
+    // The phone known (the stereo mode is current).
+    mac.phoneKnown = mac.phoneConfigured = true;
+    stereo = {"stereo", "立体視モード", "Stereo", "", "phone", true, true, "", "", 2, 3};
+    expect(modeRows({stereo}, mac)[0].needs[1].state == "まだ登録していません", "no phone registered");
+    mac.phoneDevices = 1;
+    mac.phoneListening = true;
+    expect(modeRows({stereo}, mac)[0].needs[1].state == "接続を待っています", "registered, waiting");
+    mac.phoneConnected = true;
+    expect(modeRows({stereo}, mac)[0].needs[1].state == "接続中", "connected");
+    // The start by the eye.
+    expect(startStep("face", true, false) == StartStep::align && startStep("face", true, true) == StartStep::window, "the face: align once a run");
+    expect(startStep("face", false, false) == StartStep::window, "no alignment (not the camera): the window");
+    expect(startStep("phone", true, false) == StartStep::phone && startStep("phone", false, true) == StartStep::phone, "the phone: never the alignment");
+    // The phone's panel.
+    ModeMachine p;
+    expect(!phoneWords(p).offerPairing && !phoneWords(p).ready, "not known yet");
+    p.phoneKnown = true;
+    expect(!phoneWords(p).offerPairing && phoneWords(p).state == "接続の設定がありません", "not configured: no pairing to offer");
+    p.phoneConfigured = true;
+    expect(phoneWords(p).offerPairing && phoneWords(p).state == "まだ登録していません", "none registered: the pairing");
+    p.phoneDevices = 1;
+    expect(phoneWords(p).offerPairing && phoneWords(p).state == "接続していません" && !phoneWords(p).ready, "registered, not connected");
+    p.phoneConnected = true;
+    expect(phoneWords(p).ready && !phoneWords(p).offerPairing, "connected: ready");
+    // The settings table: only what works.
+    auto keys = [](const std::vector<ModeSetting>& v) {
+        std::string k;
+        for (const auto& s : v) k += s.key + ",";
+        return k;
+    };
+    expect(keys(modeSettings("window", false, false)) == "tracking,motion_gain,", "window without drops");
+    expect(keys(modeSettings("window", true, false)) == "tracking,motion_gain,glass_drops,rain,", "window with drops");
+    expect(keys(modeSettings("stereo", false, true)) == "game_reset,phone_pairing,", "stereo with a game: no gain");
+    expect(keys(modeSettings("stereo", true, false)) == "phone_pairing,", "stereo without a game; drops are the window mode's");
+    expect(modeSettings("nothing", true, true).empty(), "an unknown mode: none");
+    const auto gain = modeSettings("window", true, false)[1];
+    expect(gain.kind == SettingKind::range && gain.min == 0.5 && gain.max == 2 && gain.step == 0.05, "the gain's range (the viewpoint API takes 0.5 .. 3)");
+    expect(modeSettings("window", true, false)[3].max == 200 && modeSettings("stereo", false, true)[0].kind == SettingKind::action, "rain to 200 %, actions");
+}
+
 void testAlignment() {
     AlignmentWords w = alignmentWords(false, false, 0, 0, 0, 0);
     expect(!w.done && w.guide.find("顔が見つかりません") == 0 && w.progress == "待機" && w.headline == "Meet the\nwindow.", "no face");
@@ -188,6 +266,7 @@ int main() {
         testLibrary();
         testImport();
         testAlignment();
+        testModes();
         testDepth();
     } catch (const std::exception& e) {
         std::cerr << "madoverse-app-strip-test: FAIL: " << e.what() << std::endl;

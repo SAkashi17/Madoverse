@@ -9,6 +9,7 @@
 #include "madoverse/pack.hpp"
 #include "madoverse/raster.hpp"
 #include "madoverse/scene.hpp"
+#include "madoverse/screen_markers.hpp"
 #include "madoverse/video.hpp"
 #include "media_fixture.hpp"
 
@@ -215,6 +216,45 @@ void setCodes(RasterSceneRenderer& renderer) {
             expect(setCode(s) == (number & 0xffff), "T07 every surface of set " + std::to_string(number) + " shows its code (" + s.id + ")");
     }
     expect(renderer.counters().inflightCycles == 0, "nothing left in flight");
+}
+
+// The stereo mode's screen markers (screen_markers.hpp): on every surface the GPU fills exactly the pixels
+// of the CPU picture the detector was checked on (madoverse-screen-markers-test), and nothing else changes
+// (the set code is left out), four on each surface, none at the seams.
+void screenMarkers(RasterSceneRenderer& renderer) {
+    const Screens flrf = sample("screens-flrf.json");
+    renderer.configure(flrf, 8);
+    ViewFamily plain = family(flrf, 41001, {0.05, 0.02, 0.9}, 8);
+    plain.drawSetCode = false;
+    ViewFamily marked = plain;
+    marked.drawSetCode = true; // left out with the markers
+    marked.screenMarkers.enabled = true;
+    renderer.submit(plain);
+    const auto a = renderer.poll(true);
+    renderer.submit(marked);
+    const auto b = renderer.poll(true);
+    expect(a.size() == 1 && b.size() == 1 && b[0].surfaces.size() == 4, "screen markers: both cycles published");
+    int index = 0;
+    for (const auto& sf : flrf.layout.surfaces) {
+        const RenderedSurface &p = surfaceOf(a[0], sf.id.c_str()), &q = surfaceOf(b[0], sf.id.c_str());
+        cv::Mat want(sf.outputHeight, sf.outputWidth, CV_8UC1, cv::Scalar(77)); // 77: not a marker pixel
+        drawScreenMarkers(want, sf, index++, screenMarkerSpots(flrf, sf.id, marked.screenMarkers), marked.screenMarkers);
+        size_t marker = 0, wrong = 0, changed = 0;
+        for (int y = 0; y < q.height; ++y)
+            for (int x = 0; x < q.width; ++x) {
+                const uint8_t w = want.at<uint8_t>(q.height - 1 - y, x); // the picture is y down, the read-back bottom row first
+                const Rgb got = pixel(q, x, y), before = pixel(p, x, y);
+                if (w == 77) {
+                    changed += got.r != before.r || got.g != before.g || got.b != before.b;
+                    continue;
+                }
+                ++marker;
+                wrong += got.r != w || got.g != w || got.b != w;
+            }
+        expect(marker > 0 && wrong == 0, "screen markers: " + sf.id + " shows the CPU picture's marker pixels (" + std::to_string(wrong) + " of " +
+                                             std::to_string(marker) + " differ)");
+        expect(changed == 0, "screen markers: nothing else on " + sf.id + " changes, no set code (" + std::to_string(changed) + " pixels)");
+    }
 }
 
 void reconfiguration(RasterSceneRenderer& renderer) {
@@ -522,6 +562,7 @@ int main() {
         std::cout << "renderer: " << renderer.glRenderer() << (renderer.softwareRenderer() ? " (software)" : "") << "\n";
         occlusionAndPositions(renderer);
         setCodes(renderer);
+        screenMarkers(renderer);
         edgeDimming(renderer);
         sceneTurn(renderer);
         inset(renderer);
@@ -540,6 +581,6 @@ int main() {
         if (!mediaDir.empty()) std::filesystem::remove_all(mediaDir);
         return 1;
     }
-    std::cout << "madoverse render: " << checks << " checks passed (depth/position, T07 set codes, T55 edge darkening, T08/T26/T27 renderer, T21 colour/orientation/SAR, T15 shared picture)\n";
+    std::cout << "madoverse render: " << checks << " checks passed (depth/position, T07 set codes, screen markers, T55 edge darkening, T08/T26/T27 renderer, T21 colour/orientation/SAR, T15 shared picture)\n";
     return 0;
 }

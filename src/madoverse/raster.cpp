@@ -2,6 +2,7 @@
 
 #include "madoverse/diagnostics.hpp"
 #include "madoverse/glass_drops.hpp"
+#include "madoverse/screen_markers.hpp"
 #include "madoverse/timecode.hpp"
 #include "scene_gl.hpp"
 
@@ -275,6 +276,7 @@ struct RasterSceneRenderer::Impl {
     bool pendingFoundation = false;    // a change back to foundation_lab is pending
     std::map<std::string, Surface> surfaces;
     std::vector<std::string> surfaceOrder; // configuration order: a surface's timecode markers (timecode.hpp)
+    Screens screens;                       // as configured: where the screen markers go (the seams, screen_markers.hpp)
     uint64_t surfaceBytes = 0;
     uint64_t sceneBytes() const { return (scene ? scene->bytes() : 0) + (pendingScene ? pendingScene->bytes() : 0); }
     GLsizei triangleCount = 0, sharedLineFirst = 0, sharedLineCount = 0;
@@ -607,6 +609,23 @@ struct RasterSceneRenderer::Impl {
         glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size()));
     }
 
+    // The stereo mode's screen markers (screen_markers.hpp): pixels (y down from the top) to NDC (y up).
+    void drawScreenMarkers(const Target& t, const Surface& surface, int surfaceIndex, const ScreenMarkerSettings& settings) {
+        std::vector<Vertex> v;
+        for (const auto& r : screenMarkerRects(surface, surfaceIndex, screenMarkerSpots(screens, surface.id, settings), settings)) {
+            const float x0 = float(2 * r.x0 / t.width - 1), x1 = float(2 * r.x1 / t.width - 1);
+            const float y0 = float(1 - 2 * r.y0 / t.height), y1 = float(1 - 2 * r.y1 / t.height);
+            const float c = r.dark ? 0.0f : 1.0f;
+            const Vertex a{x0, y0, 0, c, c, c}, b{x1, y0, 0, c, c, c}, d{x1, y1, 0, c, c, c}, e{x0, y1, 0, c, c, c};
+            for (const Vertex& q : {a, b, d, a, d, e}) v.push_back(q);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, overlayVbo);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(v.size() * sizeof(Vertex)), v.data(), GL_STREAM_DRAW);
+        glUseProgram(overlayProgram);
+        glBindVertexArray(overlayVao);
+        glDrawArrays(GL_TRIANGLES, 0, GLsizei(v.size()));
+    }
+
     // The display timecode panel (timecode.hpp) in the middle of the surface, over everything.
     void drawTimecode(const Target& t, int surfaceIndex, uint32_t code) {
         const TimecodePlacement place = timecodePlacement(t.width, t.height);
@@ -658,6 +677,7 @@ void RasterSceneRenderer::configure(const Screens& screens, uint64_t surfaceSetG
         p.surfaces[sf.id] = sf;
         p.surfaceOrder.push_back(sf.id);
     }
+    p.screens = screens;
     p.generation = surfaceSetGeneration;
     p.surfaceBytes = bytes;
     p.counters.ownedGpuBytes = bytes + p.sceneBytes();
@@ -817,7 +837,15 @@ void RasterSceneRenderer::submit(const ViewFamily& family) {
         glDisable(GL_DEPTH_TEST);
         if (!coverage && family.eye.edgeDimStrength > 0) p.drawEdgeDim(t, p.surfaces.at(view.id), family.eye);
         if (!coverage && family.inset && family.insetAlpha > 0 && view.id == family.insetSurface) p.drawInset(family);
-        if (!coverage && family.drawSetCode) p.drawSetCode(t, family.frameSetNumber);
+        if (!coverage && family.drawSetCode && !family.screenMarkers.enabled) p.drawSetCode(t, family.frameSetNumber);
+        if (!coverage && family.screenMarkers.enabled) {
+            int index = 0; // among the enabled surfaces, in configuration order (screen_markers.hpp)
+            for (const auto& id : p.surfaceOrder) {
+                if (id == view.id) break;
+                if (p.surfaces.at(id).enabled) ++index;
+            }
+            p.drawScreenMarkers(t, p.surfaces.at(view.id), index, family.screenMarkers);
+        }
         if (!coverage && family.timecode >= 0) {
             const auto at = std::find(p.surfaceOrder.begin(), p.surfaceOrder.end(), view.id);
             const int index = int(at - p.surfaceOrder.begin());

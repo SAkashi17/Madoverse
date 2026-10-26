@@ -111,8 +111,21 @@ struct RuntimeConfig : ViewpointSettings {
         // The markers around the box (SPEC 10.7, markers-stereo.json; relative to the runtime file,
         // see runtimeRelativePath) and the pose's limits (marker_pose.hpp: a marker with a corner
         // farther than poseInlierPx is not used; a pose whose corners' RMS exceeds poseMaxRmsPx is not used).
+        // "" : no printed markers (the screen markers alone).
         std::string markers = "markers-stereo.json";
         double poseInlierPx = 4, poseMaxRmsPx = 2;
+        // Markers shown on the screens themselves (the user's decision, 2026-10-26; screen_markers.hpp):
+        // ArUco 4x4 squares by the four corners of every enabled surface, off the seams, placed from the
+        // screens' corners and added to the printed layout (or used alone when markers is "").
+        struct ScreenMarkers {
+            bool enabled = false;
+            // The black square's side. 20 mm: in blurred, low-contrast synthetic photographs (1920 x 1440, fx 1450)
+            // found and within 5 mm up to 65 cm from the box; 15 mm only to 50 cm (2026-10-26).
+            double sizeM = 0.02;
+            double insetM = 0.004; // from the lit edge to the black square (holds the white border, size / 6)
+            double seamGapM = 0.05; // from an edge beside another screen (the screens' adjacency) to the black square
+            int firstId = 30;      // enabled surface n (configuration order): firstId + 4n + corner (bottom-left, bottom-right, top-right, top-left)
+        } screenMarkers;
         bool configured() const { return enabled && !interface.empty(); }
     } phone;
     // Per experience mode (window | stereo): "viewpoint" with the profile's keys over it. A

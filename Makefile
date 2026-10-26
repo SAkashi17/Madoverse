@@ -68,7 +68,7 @@ else
 PHONE_TLS_SRC = src/madoverse/phone_tls_stub.cpp
 endif
 # The stereo mode's phone (M14): its eye from the marker corners, the listener, TLS.
-MADOVERSE_PHONE_SRC = src/madoverse/phone_eye.cpp src/madoverse/phone_gateway.cpp src/madoverse/marker_pose.cpp $(PHONE_TLS_SRC)
+MADOVERSE_PHONE_SRC = src/madoverse/phone_eye.cpp src/madoverse/phone_gateway.cpp src/madoverse/marker_pose.cpp src/madoverse/screen_markers.cpp $(PHONE_TLS_SRC)
 
 TRACKING_SRC = src/tracking/tracking.cpp src/tracking/replay.cpp src/tracking/pose.cpp src/tracking/camera.cpp src/tracking/landmark_flow.cpp src/tracking/face_landmarker.cpp src/tracking/face_mesh.cpp src/tracking/hand_tracker.cpp
 ifeq ($(UNAME_S),Darwin)
@@ -203,6 +203,10 @@ build/madoverse-tracking-test: tests/madoverse_tracking_test.cpp $(MADOVERSE_TRA
 MADOVERSE_MARKER_SRC = src/madoverse/marker_pose.cpp src/madoverse/json.cpp $(MADOVERSE_GEOMETRY_SRC)
 build/madoverse-marker-pose-test: tests/madoverse_marker_pose_test.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_marker_pose_test.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
+# Markers on the screens (stereo mode, the user's decision of 2026-10-26; screen_markers.hpp): the bit table against
+# OpenCV's, the placements, the drawn picture through the detector and the pose from a synthetic photograph.
+build/madoverse-screen-markers-test: tests/madoverse_screen_markers_test.cpp src/madoverse/screen_markers.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_screen_markers_test.cpp src/madoverse/screen_markers.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 # Printable markers (ArUco: objdetect in OpenCV 4.7+, opencv_contrib's aruco in Ubuntu's 4.6).
 build/madoverse-make-markers: src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) src/madoverse/make_markers_main.cpp src/madoverse/aruco.cpp $(MADOVERSE_MARKER_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
@@ -227,7 +231,7 @@ MADOVERSE_FRAMESET_SRC = src/madoverse/frameset.cpp
 build/madoverse-frameset-test: tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) $(MADOVERSE_HEADERS) | build check-native
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(NATIVE_FLAGS) tests/madoverse_frameset_test.cpp $(MADOVERSE_FRAMESET_SRC) src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC) -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS)
 
-MADOVERSE_RENDER_SRC = src/madoverse/raster.cpp src/madoverse/timecode.cpp src/madoverse/gl_context.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
+MADOVERSE_RENDER_SRC = src/madoverse/raster.cpp src/madoverse/timecode.cpp src/madoverse/screen_markers.cpp src/madoverse/marker_pose.cpp src/madoverse/gl_context.cpp src/madoverse/runtime.cpp src/madoverse/tracking.cpp $(MADOVERSE_GEOMETRY_SRC) $(TRACKING_SRC)
 MADOVERSE_RENDER_ALL = tests/madoverse_render_test.cpp tests/media_fixture.cpp $(MADOVERSE_RENDER_SRC) $(MADOVERSE_SCENE_SRC) src/madoverse/video.cpp src/madoverse/media_time.cpp
 build/madoverse-render-test: $(MADOVERSE_RENDER_ALL) tests/media_fixture.hpp src/madoverse/scene_gl.hpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) $(MADOVERSE_RENDER_ALL) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
@@ -301,12 +305,13 @@ build/madoverse-scene-test: $(MADOVERSE_SCENE_TEST_ALL) tests/media_fixture.hpp 
 window-lab: build/madoverse-make-window-lab
 	./build/madoverse-make-window-lab build/library all
 
-madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
+madoverse-test: build/madoverse-import-test build/madoverse-import build/madoverse-make-import-media build/madoverse-scene-test build/madoverse-pack-test build/madoverse-make-window-lab build/madoverse-make-media build/madoverse-window build/madoverse-geometry-test build/madoverse-calibrate build/madoverse-tracking-test build/madoverse-eye-tune build/madoverse-frameset-test build/madoverse-render-test build/madoverse-media-test build/madoverse-audio-test build/madoverse-sound-test build/madoverse-make-sounds build/madoverse-make-miniature build/madoverse-app-strip-test $(MADOVERSE_MAC_TEST_BIN) build/madoverse-make-island build/madoverse-trick-test build/madoverse-marker-pose-test build/madoverse-screen-markers-test build/madoverse-make-markers build/madoverse-trick-judge-test build/madoverse-phone-test build/madoverse-phone-mock \
 	build/madoverse-display-test build/madoverse-display-timing
 	./build/madoverse-geometry-test
 	./build/madoverse-display-test
 	./build/madoverse-tracking-test
 	./build/madoverse-marker-pose-test
+	./build/madoverse-screen-markers-test
 	./build/madoverse-phone-test
 	./build/madoverse-frameset-test
 	./build/madoverse-media-test

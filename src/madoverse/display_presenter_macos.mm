@@ -231,6 +231,7 @@ int DisplayPresenter::run(const std::function<int(DisplayPresenter&)>& body) {
                                                       return nil;
                                                   }
                                                   if (!event.window || !impl->ours(event.window)) return event;
+                                                  if (event.keyCode == 53 && [[MVAppUI shared] handleDisplayKey:event]) return nil; // Esc closes a card first
                                                   if (event.keyCode == 53) { // Esc
                                                       madoverse::requestWindowStop();
                                                       return nil;
