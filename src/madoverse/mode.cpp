@@ -20,7 +20,8 @@ const std::vector<ExperienceMode>& builtinExperienceModes() {
         // One screen, CG landscapes with motion, sound and raindrops on the glass, drawn for the tracked face.
         {"window", "窓モード", 1, "face", "window", false},
         // Front, side and top screens around a box with a floating island, drawn for the phone camera.
-        {"stereo", "立体視モード", 3, "phone", "stereo", true},
+        // At least two (front and side, the user's trial of 2026-10-25); three is the full box.
+        {"stereo", "立体視モード", 2, "phone", "stereo", true},
     };
     return modes;
 }

@@ -111,7 +111,7 @@ class Modes(unittest.TestCase):
             modes = {m["id"]: m for m in e["modes"]}
             self.assertEqual(list(modes), ["window", "stereo"], "only two modes (SPEC 0.1)")
             self.assertTrue(modes["window"]["current"] and modes["window"]["available"])
-            self.assertEqual((modes["stereo"]["available"], modes["stereo"]["reason_code"], modes["stereo"]["surfaces_required"]), (False, "no_screens", 3))
+            self.assertEqual((modes["stereo"]["available"], modes["stereo"]["reason_code"], modes["stereo"]["surfaces_required"]), (False, "no_screens", 2))
             self.assertIn("experience_screens.stereo", modes["stereo"]["reason"], "the reason says what is missing")
 
             # The library and N/P: the window mode's packs only; ?all=1 shows every mode's.

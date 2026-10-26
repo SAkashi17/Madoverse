@@ -536,8 +536,8 @@ void experienceModes() {
     expect(modes.size() == 2 && modes[0].id == "window" && modes[1].id == "stereo", "modes: window and stereo are built in, nothing else");
     expect(findExperienceMode("window")->requiredSurfaces == 1 && findExperienceMode("window")->eyeSource == "face" && !findExperienceMode("window")->game,
            "modes: the window mode has one surface, the face, no game");
-    expect(findExperienceMode("stereo")->requiredSurfaces == 3 && findExperienceMode("stereo")->eyeSource == "phone" && findExperienceMode("stereo")->game,
-           "modes: the stereo mode has three surfaces, the phone, the game");
+    expect(findExperienceMode("stereo")->requiredSurfaces == 2 && findExperienceMode("stereo")->eyeSource == "phone" && findExperienceMode("stereo")->game,
+           "modes: the stereo mode has at least two surfaces, the phone, the game");
     for (const auto& m : modes) expect(m.viewpointProfile == m.id && Json::parse(experienceModeJson(m)).find("id")->string() == m.id, "modes: " + m.id + " is complete");
     expect(!findExperienceMode("door") && !isExperienceMode("peek"), "modes: the prototype's presets are gone");
 

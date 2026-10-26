@@ -141,8 +141,9 @@ Box boxOf(const madoverse::Screens& screens) {
         box.ids.push_back(id);
     }
     box.size = std::min({box.hi.x - box.lo.x, box.hi.y - box.lo.y, box.hi.z - box.lo.z});
-    if (box.faces.size() < 3 || box.size < 0.1)
-        throw std::runtime_error("the stereo island needs a box of at least three required surfaces about 10 cm or more on a side (screens-stereo.json)");
+    // Two surfaces (front and side, the user's trial of 2026-10-25) already bound the box: their corners give all three sides.
+    if (box.faces.size() < 2 || box.size < 0.1)
+        throw std::runtime_error("the stereo island needs a box of at least two required surfaces about 10 cm or more on a side (screens-stereo.json)");
     // The island stays inside: something must lie behind every surface.
     if (!box.inside(box.centre(), 0.02, false)) throw std::runtime_error("the centre of the box is not behind every required surface");
     box.beyond = 0.5 * box.size;

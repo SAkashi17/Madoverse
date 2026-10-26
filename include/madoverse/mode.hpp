@@ -14,7 +14,7 @@ namespace madoverse {
 
 struct ExperienceMode {
     std::string id, title;            // window | stereo
-    int requiredSurfaces = 1;         // window 1, stereo 3 (front, side, top)
+    int requiredSurfaces = 1;         // the least: window 1, stereo 2 (front and side; the full box adds the top)
     std::string eyeSource;            // face (the camera, SPEC 10.1-10.6) | phone (the phone camera, SPEC 10.7)
     std::string viewpointProfile;     // runtime viewpoint_profiles key: the mode's id
     bool game = false;                // the trick-art game (trick.json, SPEC 6.10)
