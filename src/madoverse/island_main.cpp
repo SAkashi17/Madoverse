@@ -1397,6 +1397,7 @@ struct Options {
     std::string stage = "sky";
     std::string hidden;  // the hidden figure: the stage's when empty, none for no hidden figure
     std::string clear = "shoot"; // how a figure is found: shoot the light arrow (2026-10-26) or hold it in the sight
+    uint64_t version = 1;        // the pack's version (--library: DIR/<id>/<version>, never over an existing one)
     std::string sounds;  // a sound library (madoverse-make-sounds DIR); empty: synthesized for this pack
     uint64_t seed = 1;
     std::vector<std::string> figures; // the stage's when not given
@@ -1690,7 +1691,7 @@ void writeSky(const fs::path& colourPath, const fs::path& maskPath, int width, c
 // ---- The pack ----------------------------------------------------------------------------------------
 std::string manifestJson(const Options& o, const madoverse::EyeBox& volume, const std::vector<std::string>& meshNodes, const std::string& audioAssets) {
     std::ostringstream m;
-    m << std::setprecision(10) << "{\n\"schema_version\":4,\"id\":" << madoverse::jsonQuote(o.id) << ",\"version\":1,\"title\":" << madoverse::jsonQuote(o.title)
+    m << std::setprecision(10) << "{\n\"schema_version\":4,\"id\":" << madoverse::jsonQuote(o.id) << ",\"version\":" << o.version << ",\"title\":" << madoverse::jsonQuote(o.title)
       << ",\n\"representation\":\"world_scene\",\"depth_level\":\"D3\",\"origin\":\"authored\",\"world_units\":\"meters\",\n"
       << "\"experience\":{\"mode\":\"stereo\",\"game_file\":\"trick.json\"},\n"
       << "\"turn_with_lid\":false,\"T_W_S\":[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]],\n"
@@ -1940,7 +1941,11 @@ int run(Options o) {
     if (triangles > 150000) throw std::runtime_error("too many triangles: " + std::to_string(triangles) + " (at most 150000 for three screens on a Mac)");
 
     // Write the pack: staging, then rename (SPEC 7.2).
-    const fs::path out = fs::absolute(o.output.empty() ? fs::path(o.library) / o.id / "1" : fs::path(o.output));
+    const fs::path out = fs::absolute(o.output.empty() ? fs::path(o.library) / o.id / std::to_string(o.version) : fs::path(o.output));
+    // A library keeps every version (the Window shows the newest): a new one goes beside them, never over one.
+    if (o.output.empty() && fs::exists(out))
+        throw std::runtime_error("version " + std::to_string(o.version) + " of " + o.id + " is already in the library " + o.library +
+                                 " (--version " + std::to_string(o.version + 1) + " adds a new one)");
     const fs::path staging = out.parent_path() / (out.filename().string() + ".staging");
     fs::remove_all(staging);
     fs::create_directories(staging / "meshes");
@@ -2081,7 +2086,8 @@ int run(Options o) {
 const char* kUsage =
     "usage: madoverse-make-island --screens SCREENS (--output DIR | --library DIR) [--report FILE] [--seed N]\n"
     "                             [--stage sky|sunset|snow|desert|night] [--figures drop,star,key] [--tolerance-deg 4] [--id ID] [--title TITLE]\n"
-    "                             [--hidden FIGURE|none] [--sounds LIBRARY] [--clear shoot|hold]\n"
+    "                             [--hidden FIGURE|none] [--sounds LIBRARY] [--clear shoot|hold] [--version N]\n"
+    "  --version: the pack's version (default 1); with --library it goes to DIR/<id>/<N>, and an existing version is refused\n"
     "  --clear: shoot (default, 2026-10-26): a figure is found by shooting the light arrow from the phone while it\n"
     "           forms in the sight; hold: by keeping it there for hold_s (phone apps before the light arrow)\n"
     "  --hidden: the figure that comes out once every other one is found (the stage's: sky heart, sunset sun,\n"
@@ -2113,7 +2119,11 @@ int main(int argc, char** argv) {
             else if (key == "--stage") o.stage = value;
             else if (key == "--hidden") o.hidden = value;
             else if (key == "--sounds") o.sounds = value;
-            else if (key == "--clear") {
+            else if (key == "--version") {
+                size_t used = 0;
+                o.version = std::stoull(value, &used);
+                if (used != value.size() || o.version < 1) throw std::runtime_error("--version takes a positive integer");
+            } else if (key == "--clear") {
                 if (value != "shoot" && value != "hold") throw std::runtime_error("--clear takes shoot or hold");
                 o.clear = value;
             }

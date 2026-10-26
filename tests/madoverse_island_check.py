@@ -419,9 +419,27 @@ class Island(unittest.TestCase):
         self.assertNotIn("clear", trick)
         self.assertTrue(report["pass"])
 
+    def test_versions_in_a_library(self):
+        # --library DIR --version N: DIR/<id>/<N> with that version in the manifest; an existing version is
+        # refused (nothing written over it), the next one goes beside it (2026-10-26, the user's trial library).
+        library = self.directory / "versions"
+        def make(version):
+            return subprocess.run([str(TOOL), "--screens", str(SCREENS), "--library", str(library), "--stage", "snow", "--hidden", "none",
+                                   "--sounds", str(self.sounds), "--version", str(version)], capture_output=True, text=True, env=self.env, timeout=300)
+        self.assertEqual(make(1).returncode, 0)
+        first = hashlib.sha256((library / "stereo_island_snow" / "1" / "manifest.json").read_bytes()).hexdigest()
+        again = make(1)
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("already in the library", again.stderr)
+        self.assertEqual(hashlib.sha256((library / "stereo_island_snow" / "1" / "manifest.json").read_bytes()).hexdigest(), first, "untouched")
+        self.assertEqual(make(2).returncode, 0)
+        self.assertEqual(json.loads((library / "stereo_island_snow" / "2" / "manifest.json").read_text())["version"], 2)
+        self.assertEqual(sorted(p.name for p in (library / "stereo_island_snow").iterdir()), ["1", "2"], "no staging or sound work left behind")
+
     def test_refuses_bad_options(self):
         for extra in (["--figures", "teapot"], ["--tolerance-deg", "50"], ["--seed", "x"], ["--nonsense", "1"], ["--stage", "volcano"],
-                      ["--hidden", "teapot"], ["--hidden", "drop"], ["--sounds", str(self.directory / "no-such-library")], ["--clear", "aim"]):
+                      ["--hidden", "teapot"], ["--hidden", "drop"], ["--sounds", str(self.directory / "no-such-library")], ["--clear", "aim"],
+                      ["--version", "0"], ["--version", "x"]):
             run = subprocess.run([str(TOOL), "--screens", str(SCREENS), "--output", str(self.directory / "bad"), *extra], capture_output=True, text=True,
                                  env=self.env, timeout=60)
             self.assertEqual(run.returncode, 1, extra)

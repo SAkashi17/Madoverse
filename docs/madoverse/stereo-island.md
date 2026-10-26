@@ -33,10 +33,11 @@ M13のマージ後に片付けた（7節）：`trick.json` の形式と検査は
 make build/madoverse-make-island
 ./build/madoverse-make-island --screens config/sample/madoverse/screens-stereo.json --output build/stereo-island/pack \
     --report build/stereo-island/report.json [--seed 1] [--stage sky] [--figures drop,star,key] [--tolerance-deg 4] \
-    [--hidden heart|none] [--sounds 音の文庫] [--clear shoot|hold]
+    [--hidden heart|none] [--sounds 音の文庫] [--clear shoot|hold] [--version N]
 ```
 
-- 出力（`--output`、または `--library DIR` で `DIR/stereo_island/1`）：manifest **v4**（`experience: {"mode":"stereo","game_file":"trick.json"}`、
+- 出力（`--output`、または `--library DIR` で `DIR/<パックのid>/<版>`。版は `--version`、既定1。ライブラリーにすでにある版は上書きせず
+  誤りにする。Window は版を書かないといちばん新しい版を出す）：manifest **v4**（`experience: {"mode":"stereo","game_file":"trick.json"}`、
   SPEC 6.9節）、`trick.json`、`motion.json`（雲・粒子・光の変化・クリアの光、2.6節）、`sound.json` と `media/sounds/*.wav`（2.6節）、
   `provenance.json`（`authored`、ツール・ステージ・種・図形・試行・CC0と、音ごとのライセンス・作者・SHA-256）、
   `media/sky.png`（2048×1024の正距円筒）と `media/sky_mask.png`、`meshes/*.glb`（頂点色の低ポリゴン）。staging に書いてから rename する。
@@ -116,7 +117,12 @@ make build/madoverse-make-island
   `--library` で入れた（`stereo_island_sunset`・`_snow`・`_desert`・`_night` の版1。報告は `local/stereo2/island-report-<ステージ>.json`）。
   面が2つなので3つ目の図形は前の面から見る（例：夕焼けは家と花がA、猫がB）。4つとも1回目の試行で置け、その配置で `--validate-pack` に合格
   （問題0、穴・層の端・裏面0、`experience` stereo）。前からあった `stereo_island` はそのまま。実機で遊べるかは利用者の確認待ち（not_run）。
-  **入れたのは2.5節・2.6節の前の版**（島は変わらず、動きは雲だけ、音なし）。新しい版を入れるかは利用者が決める。
+  このとき入れたのは2.5節〜2.7節の前の版（島は変わらず、動きは雲だけ、音なし、保つとクリア）。
+- 新しい版（2026-10-26、利用者「島が変わる・動きと音・光の矢の入った新しい版で入れ直してください」）：同じ2画面の配置・種1で `--version 2` として
+  入れた（版1はそのまま残る。Window は版2を出し、進み具合は版ごとなので最初から遊べる）。報告は `local/stereo2/island-report-<ステージ>-v2.json`。
+  4つとも1回目の試行で図形4つ（隠し図形はBを通す）を置け、`--validate-pack --screens local/stereo2/screens-stereo.json` に合格（問題0、
+  穴・層の端・裏面0、ゲームの検査も合格、`clear` shoot）。大きさは12〜19 MB。音はこのセッションで合成した文庫（CC0）から写した。
+  光の矢で遊ぶには iPhone のアプリの入れ直しが要る（2.7節）。実機で遊べるかは not_run。
 
 ### 2.5 島が変わる（2026-10-26）
 
@@ -172,7 +178,7 @@ make build/madoverse-make-island
   当たるとクリア（部品の光・鐘・島の変化）。外れると、当たった物の上で小さく弾けるか、奥で消える。
 - 確認の画：`madoverse-window --render-preview … --eye 視点 --time-ns T+100000000 --shot 図形の中心@T`（合成、見た目は not_run）。
 - **光の矢のパックで遊ぶには、スマホのアプリを入れ直す**（`phone/ios/README.md` の手順で Xcode から iPhone へ）。古いアプリは「射る」を出さないので、
-  `clear: shoot` の島ではクリアできない。`local/stereo2/library` に入れた4つのステージは前の版（保つとクリア）のまま。
+  `clear: shoot` の島ではクリアできない。`local/stereo2/library` の4つのステージは版2が光の矢（2.4節）。
 
 ## 3. `trick.json` の形式と検査（SPEC 6.10節）
 
