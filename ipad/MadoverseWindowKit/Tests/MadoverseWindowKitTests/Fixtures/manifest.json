@@ -1,0 +1,20 @@
+{
+"schema_version":4,"id":"door_rain","version":1,"title":"雨の山里",
+"representation":"world_scene","depth_level":"D3","origin":"authored","world_units":"meters",
+"experience":{"mode":"window"},"motion_file":"motion.json","sound_file":"sound.json","screen_tilt_deg":0,"T_W_S":[[1,0,0,0],[0,0.9975640503,0.06975647374,0],[0,-0.06975647374,0.9975640503,0],[0,0,0,1]],
+"supported_eye_volume":{"min_m":[-0.5,-0.3,0.2],"max_m":[0.5,0.4,1.2]},
+"assets":[
+ {"id":"sky","kind":"image","path":"media/sky.png","projection":"equirectangular_360x180","transfer":"srgb"},
+ {"id":"far","kind":"image","path":"media/far.png","transfer":"srgb","alpha":"straight"}
+,
+ {"id":"rain","kind":"audio","path":"media/sounds/rain.wav"}
+],
+"nodes":[
+ {"id":"sky","geometry":"infinite_direction_background","asset_id":"sky"},
+ {"id":"far","geometry":"plane","asset_id":"far","corners_m":{"bottom_left":[-1258.649447,-628.5161033,-1534.997652],"bottom_right":[1258.649447,-628.5161033,-1534.997652],"top_left":[-1258.649447,785.5239721,-1460.890952]},"opaque":false},
+ {"id":"railing","geometry":"mesh","mesh":"meshes/railing.glb"},
+ {"id":"plants","geometry":"mesh","mesh":"meshes/plants.glb"}
+],
+"quality":{"coverage_ratio":1.0,"scale_source":"authored","approximations":["baked_lighting"]},
+"provenance_file":"provenance.json"
+}

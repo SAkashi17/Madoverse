@@ -1,0 +1,3 @@
+{"schema_version":1,"seed":7,
+"beds":[{"id":"rain_bed","asset_id":"rain","gain_db":-12,"wind_gain_db":2}],
+"point_sources":[]}

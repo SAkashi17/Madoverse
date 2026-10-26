@@ -1,0 +1,32 @@
+// Build settings of the iPad window app (SPEC 2.4, 3.3; the user's decision of 2026-10-27). The signing team comes from
+// the phone app's Local.xcconfig when there is one (the same Personal Team; the bundle id is that one's with
+// ".window"), and Config/Local.xcconfig (git-ignored; copy Local.xcconfig.example) overrides both.
+
+PRODUCT_NAME = MadoverseWindow
+MADOVERSE_BUNDLE_ID = local.madoverse
+INFOPLIST_FILE = Config/Info.plist
+GENERATE_INFOPLIST_FILE = NO
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SUPPORTS_MACCATALYST = NO
+SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 2
+
+SWIFT_VERSION = 5.0
+SWIFT_STRICT_CONCURRENCY = minimal
+CLANG_ENABLE_OBJC_ARC = YES
+DEAD_CODE_STRIPPING = YES
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+MTL_FAST_MATH = YES
+
+CODE_SIGN_STYLE = Automatic
+DEVELOPMENT_TEAM =
+
+#include? "../../phone/ios/Config/Local.xcconfig"
+MADOVERSE_WINDOW_BUNDLE_ID = $(MADOVERSE_BUNDLE_ID).window
+#include? "Local.xcconfig"
+PRODUCT_BUNDLE_IDENTIFIER = $(MADOVERSE_WINDOW_BUNDLE_ID)

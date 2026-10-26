@@ -1,0 +1,5 @@
+{"schema_version":1,"wind":{"direction_deg":100,"speed":0.25,"gust_strength":0.2,"seed":7},"effects":[
+ {"id":"rain","type":"particles","kind":"rain","count":260,"depth_m":[1.5,25]},
+ {"id":"drops","type":"glass_drops","intensity":0.85,"size_mm":[0.5,4.5],"max_drops":450,"flow":true,"rain_link":["rain","rain_bed"]},
+ {"id":"dim","type":"light_drift","period_min":20,"amplitude":0.04}
+]}

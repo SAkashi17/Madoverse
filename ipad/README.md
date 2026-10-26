@@ -1,0 +1,51 @@
+# Madoverse の iPad の窓（窓モードを iPad 単体で）
+
+窓モード（SPEC 2.4節）を iPad だけで動かすアプリ（利用者の決定、2026-10-27）。iPad の画面がそのまま窓になり、前面カメラで見る人の目の
+位置を測って（ARKit の顔の追跡）、Mac で作った窓モードの景色のパック（遠景の板・360度の空・手前の手すりや植物、雨の粒とガラスの雨粒、
+雨音）を、その目から見えるとおりに Metal で描く。Mac も通信も使わない。カメラの映像は保存も送信もしない。
+設計と試験の記録は [docs/madoverse/ipad-window.md](../docs/madoverse/ipad-window.md)。
+
+## 中身
+
+| 場所 | 内容 |
+|---|---|
+| `MadoverseWindowKit/` | 計算の部品（Swift のパッケージ、OSの部品だけ）：パックと GLB の読込、画像を線形の光に、窓の投影、目のフィルターと奥行きの規則、iPad の画面とカメラの位置、カメラの軸の確かめ、雨（粒・ガラスの雨粒・雨音のループ）。試験 |
+| `MadoverseWindow/` | アプリ本体（SwiftUI）：`Render/` が Metal の描画（シェーダーは起動時にコンパイル）、`Tracking/` が ARKit の顔とモーションセンサーの傾き、`Sound/` が雨音、`Library/` が景色の一覧、`UI/` が画面・設定・処理の様子 |
+| `MadoverseWindow.xcodeproj` | Xcode のプロジェクト（フォルダの同期。ファイルを足すとそのまま入る） |
+| `Config/` | ビルドの設定（`MadoverseWindow.xcconfig`）、`Info.plist`、署名の見本（`Local.xcconfig.example`） |
+| `scripts/bundle-packs.sh` | Mac のライブラリから景色のパックを `Packs/` へ写す（アプリに入れる） |
+| `Packs/`（git に入れない） | アプリに入れる景色のパック |
+
+## iPad で動かす
+
+1. アプリに入れる景色を写す（既定は窓モードの3つの風景 door_fuji・door_sea・door_rain、合わせて約150 MB）：
+   ```bash
+   ipad/scripts/bundle-packs.sh
+   ```
+   ほかの窓モードのパックは id を並べる（`ipad/scripts/bundle-packs.sh door_rain miniature_island`）。別のライブラリは `--library DIR`。
+2. 署名：スマホのアプリの `phone/ios/Config/Local.xcconfig` があれば、そのチームと「そのバンドルid＋`.window`」を使う。
+   別にしたいときは `ipad/Config/Local.xcconfig.example` を `Local.xcconfig` に写して書く（git に入れない）。
+3. `ipad/MadoverseWindow.xcodeproj` を Xcode で開き、iPad をつないで実行する。初回は iPad の設定で開発元を信頼する。
+   カメラの許可を求められたら許可する。
+4. 画面をタップすると景色の一覧とボタンが出る。景色は書類フォルダにも足せる（Mac の Finder で iPad を選び「ファイル」からこのアプリへ
+   パックのフォルダ `<id>/<版>/manifest.json` を入れ、「景色を読み直す」）。
+
+対応：iPadOS 17以降、ARKit の顔の追跡ができる iPad（A12 以降）。画面の大きさと前面カメラの位置は iPad Air（第4・第5世代）を表に持つ。
+ほかの iPad は画素から 264 ppi として大きさを推し量る（設定の「このiPad」に「推定」と出る）。
+
+## 試験
+
+```bash
+cd ipad/MadoverseWindowKit && swift test
+```
+
+Window（C++）と同じ数字になるか（ガラスの雨粒、雨の粒、光のゆらぎ、風、窓の投影）を、Window のコードで出した値と比べる試験を含む。
+
+ビルドの確かめ（署名なし。シェーダーは実行時にコンパイルするので Metal Toolchain は要らない）：
+
+```bash
+xcodebuild -project ipad/MadoverseWindow.xcodeproj -scheme MadoverseWindow -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+シミュレーターには顔の追跡がないので、指でなぞると視点が動く。確かめ用の起動引数：`-MVOrientation landscapeRight`（画面の向き）、
+`-MVEye eye:-0.15,0.06,0.35`（視点、m）、`-last_pack door_rain`（景色）、`-processing_view YES`（処理の様子）。

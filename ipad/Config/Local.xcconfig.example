@@ -1,0 +1,6 @@
+// Copy to Local.xcconfig (git-ignored) and fill in your own values to run on your iPad. Without it the phone app's
+// Local.xcconfig is used (its team, its bundle id with ".window").
+// The team id is shown in Xcode > Settings > Accounts (a free Apple ID's "Personal Team" works for your own iPad).
+
+DEVELOPMENT_TEAM = XXXXXXXXXX
+MADOVERSE_WINDOW_BUNDLE_ID = local.madoverse.window.yourname

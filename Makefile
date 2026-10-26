@@ -412,6 +412,15 @@ madoverse-test: build/madoverse-import-test build/madoverse-import build/madover
 	$(PYTHON) tests/madoverse_studio_check.py
 	$(PYTHON) tests/madoverse_studio_relay_check.py
 
+# The iPad window (ipad/, 2026-10-27): the Swift package's tests on this Mac (no camera, no window, no device), and
+# the app's build for a device without signing (macOS with Xcode only).
+.PHONY: ipad-test ipad-build
+ipad-test:
+	cd ipad/MadoverseWindowKit && swift test
+ipad-build:
+	xcodebuild -project ipad/MadoverseWindow.xcodeproj -scheme MadoverseWindow -configuration Release -destination 'generic/platform=iOS' \
+		-derivedDataPath ipad/build/device CODE_SIGNING_ALLOWED=NO build
+
 # Studio (M6): a Python 3.12 virtual environment of its own; the Studio needs the standard library
 # only, so no pip is required (python3-venv without ensurepip works).
 .PHONY: studio-venv
