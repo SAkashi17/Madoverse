@@ -4,8 +4,8 @@ import MadoverseWindowKit
 import SwiftUI
 import UIKit
 
-struct SettingsView: View {
-    @Bindable var model: AppModel
+struct WindowSettingsView: View {
+    @Bindable var model: WindowModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -14,7 +14,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("頭の追跡（前面のカメラ）", isOn: $model.trackingOn)
                     Picker("奥行きの扱い", selection: $model.depth) {
-                        ForEach(DepthSetting.allCases) { Text(Texts.depth($0)).tag($0) }
+                        ForEach(DepthSetting.allCases) { Text(WindowTexts.depth($0)).tag($0) }
                     }
                     VStack(alignment: .leading) {
                         Text("普段の目と画面の距離：\(Int(model.distanceCm)) cm")
@@ -22,7 +22,7 @@ struct SettingsView: View {
                     }
                     Toggle("景色を水平に保つ（iPadの傾きに合わせて回す）", isOn: $model.keepLevel)
                 } header: { Text("視点") } footer: {
-                    Text(Texts.viewpointFooter)
+                    Text(WindowTexts.viewpointFooter)
                 }
                 Section("動きと音") {
                     Toggle("景色の動き（雨の粒、光のゆらぎ）", isOn: $model.motionOn)
@@ -41,13 +41,13 @@ struct SettingsView: View {
                     LabeledContent("機種", value: model.geometry.name + (model.geometry.estimated ? "（表にない機種：大きさは画素から推定）" : ""))
                     LabeledContent("画面", value: String(format: "%.1f × %.1f cm", model.geometry.longM * 100, model.geometry.shortM * 100))
                     LabeledContent("前面カメラ", value: model.geometry.cameraEdge == .portraitTop ? "縦向きの上の辺の中央" : "横向きの上の辺の中央")
-                    LabeledContent("カメラの軸", value: Texts.axes(model.status.tracker))
+                    LabeledContent("カメラの軸", value: WindowTexts.axes(model.status.tracker))
                     Button("カメラの軸を確かめ直す") { model.tracker.resetAxes() }
                 } header: { Text("このiPad") } footer: {
-                    Text(Texts.axesFooter)
+                    Text(WindowTexts.axesFooter)
                 }
                 Section {
-                    Text(Texts.addPacks).font(.callout)
+                    Text(WindowTexts.addPacks).font(.callout)
                     Button("景色を読み直す") { model.refreshLibrary() }
                     ForEach(model.entries.filter { $0.problem != nil }) { e in
                         VStack(alignment: .leading) {

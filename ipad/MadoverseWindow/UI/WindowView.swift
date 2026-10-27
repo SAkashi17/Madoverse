@@ -1,11 +1,11 @@
-// The window itself: a Metal view over the whole screen, drawn every display frame from AppModel.frameInputs.
+// The window itself: a Metal view over the whole screen, drawn every display frame from WindowModel.frameInputs.
 import MadoverseWindowKit
 import MetalKit
 import SwiftUI
 import UIKit
 
 struct WindowView: UIViewRepresentable {
-    let model: AppModel
+    let model: WindowModel
     var paused = false
 
     final class Coordinator {

@@ -4,8 +4,8 @@
 import MadoverseWindowKit
 import SwiftUI
 
-struct ContentView: View {
-    @Bindable var model: AppModel
+struct RootView: View {
+    @Bindable var model: WindowModel
 
     var body: some View {
         ZStack {
@@ -13,12 +13,26 @@ struct ContentView: View {
             if model.screen == .globe {
                 GlobeHomeView(model: model).transition(.opacity)
             }
+            if model.screen == .eye, let eye = model.eye {
+                // The phone app's screen as it is; the way home above its settings button.
+                ContentView(model: eye)
+                    .overlay(alignment: .bottomTrailing) {
+                        Button { model.goHome() } label: {
+                            Image(systemName: "globe.asia.australia").font(.title3).frame(width: 44, height: 44)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.trailing, 16).padding(.bottom, 76)
+                        .accessibilityLabel("地球儀へ")
+                    }
+                    .transition(.opacity)
+            }
         }
         .animation(.easeInOut(duration: 0.35), value: model.screen)
         .background(Color.black)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
-        .sheet(isPresented: $model.settingsShown) { SettingsView(model: model) }
+        .sheet(isPresented: $model.settingsShown) { WindowSettingsView(model: model) }
         .sheet(isPresented: $model.photoImportShown) { PhotoImportView(model: model) }
         .sheet(item: $model.placing) { PlacePickerView(model: model, entry: $0) }
         .confirmationDialog(model.deleting.map { "「\($0.title)」を削除しますか？" } ?? "", isPresented: Binding(get: { model.deleting != nil }, set: { if !$0 { model.deleting = nil } }),
@@ -31,7 +45,7 @@ struct ContentView: View {
 
 /// The window: the scene drawn for the eye, and what a tap brings up over it.
 struct WindowScreen: View {
-    @Bindable var model: AppModel
+    @Bindable var model: WindowModel
     @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
@@ -70,7 +84,7 @@ struct WindowScreen: View {
                 } else if model.entries.isEmpty {
                     VStack(spacing: 8) {
                         Text("景色のパックがありません").font(.headline)
-                        Text(Texts.noPacks).font(.callout).multilineTextAlignment(.center)
+                        Text(WindowTexts.noPacks).font(.callout).multilineTextAlignment(.center)
                     }
                     .padding(18)
                     .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 12))
@@ -106,8 +120,9 @@ struct WindowScreen: View {
 
 /// The scenes and the buttons, at the bottom.
 struct ControlStrip: View {
-    @Bindable var model: AppModel
+    @Bindable var model: WindowModel
     let interacted: () -> Void
+    @Environment(\.horizontalSizeClass) private var widthClass
 
     var body: some View {
         VStack(spacing: 10) {
@@ -144,18 +159,31 @@ struct ControlStrip: View {
                     .toggleStyle(.button)
                 Button { interacted(); model.settingsShown = true } label: { Label("設定", systemImage: "gearshape") }
                 Button { interacted(); model.refreshLibrary() } label: { Label("景色を読み直す", systemImage: "arrow.clockwise") }
-                if !model.trackingOn || !model.faceTrackingSupported {
+                if (!model.trackingOn || !model.faceTrackingSupported) && widthClass != .compact {
                     Text(model.faceTrackingSupported ? "頭の追跡は切ってあります。指でなぞると視点が動きます" : "この端末では顔を追えません。指でなぞると視点が動きます")
                         .font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
             }
             .buttonStyle(.bordered)
             .tint(.white)
+            .labelStyle(AdaptiveLabelStyle(compact: widthClass == .compact))
         }
         .padding(.vertical, 12)
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 16))
         .padding(.horizontal, 16)
         .foregroundStyle(.white)
         .onTapGesture { interacted() }
+    }
+}
+
+/// Words and picture on an iPad; the picture only on a narrow iPhone (the words go to VoiceOver).
+struct AdaptiveLabelStyle: LabelStyle {
+    let compact: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if compact {
+            configuration.icon
+        } else {
+            HStack(spacing: 6) { configuration.icon; configuration.title }
+        }
     }
 }

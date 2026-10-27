@@ -91,6 +91,19 @@ final class EyeTests: XCTestCase {
         XCTAssertTrue(PadGeometry.forModel("iPad99,1", nativePixels: SIMD2(1640, 2360)).estimated)
     }
 
+    func testAnIPhone() {
+        // iPhone 17 Pro Max: 2868 x 1320 at 460 ppi, the camera inside the display's top, right of the middle.
+        let g = PadGeometry.forModel("iPhone18,2", nativePixels: SIMD2(1320, 2868))
+        XCTAssertFalse(g.estimated)
+        XCTAssertEqual(g.longM, 2868 / 460 * 0.0254, accuracy: 1e-9)
+        XCTAssertEqual(g.shortM, 1320 / 460 * 0.0254, accuracy: 1e-9)
+        let c = g.camera(.portrait)
+        XCTAssertEqual(c.x, 0.008, accuracy: 1e-9)
+        XCTAssertLessThan(c.y, g.longM / 2, "inside the display")
+        XCTAssertEqual(g.surface(.portrait).width, g.shortM, accuracy: 1e-12)
+        XCTAssertTrue(PadGeometry.forModel("iPhone99,9", nativePixels: SIMD2(1206, 2622)).estimated)
+    }
+
     func testAWindowedApp() {
         let g = PadGeometry.forModel("iPad13,1", nativePixels: SIMD2(1640, 2360))
         XCTAssertEqual(g.surface(.landscapeRight, region: SIMD4(0, 0, 1, 1)), g.surface(.landscapeRight))

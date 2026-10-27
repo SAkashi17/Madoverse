@@ -7,7 +7,7 @@ import SwiftUI
 import simd
 
 struct ProcessingView: View {
-    let model: AppModel
+    let model: WindowModel
 
     var body: some View {
         let s = model.status
@@ -24,12 +24,12 @@ struct ProcessingView: View {
                 line("① カメラ", s.tracker.running ? String(format: "%.0f fps・顔%@", s.tracker.cameraFps, s.tracker.faceSeen ? "あり" : "なし")
                      : s.tracker.supported ? (s.tracker.failure ?? "止まっています") : "この端末では顔を追えません")
                 line("② 測った目", s.tracker.measuredEye.map(cm) ?? "—")
-                line("③ 奥行き", "\(Texts.zMode(s.zMode))（\(s.zSource)）")
-                line("④ 描く目", "\(cm(s.drawnEye))・\(s.manual ? "指で決めた視点" : Texts.eyeState(s.eyeState))")
+                line("③ 奥行き", "\(WindowTexts.zMode(s.zMode))（\(s.zSource)）")
+                line("④ 描く目", "\(cm(s.drawnEye))・\(s.manual ? "指で決めた視点" : WindowTexts.eyeState(s.eyeState))")
                 line("⑤ 窓", String(format: "%.1f × %.1f cm・カメラ (%.1f, %.1f) cm", s.surface.width * 100, s.surface.height * 100, s.camera.x * 100, s.camera.y * 100))
                 line("⑥ 傾き", s.tiltDeg.map { String(format: "水平に保つ（%.1f°回す）", $0) } ?? "画面に固定")
                 line("⑦ 描画", String(format: "%.0f fps・GPU %.1f ms・雨の粒 %d・雨粒 %d", s.fps, s.report.gpuMs, s.report.particles, s.report.drops))
-                line("カメラの軸", Texts.axes(s.tracker))
+                line("カメラの軸", WindowTexts.axes(s.tracker))
             }
             .font(.system(size: 12).monospacedDigit())
         }

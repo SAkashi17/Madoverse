@@ -36,17 +36,20 @@ func storedNumber(_ key: String, _ fallback: Double) -> Double {
     UserDefaults.standard.object(forKey: key) == nil ? fallback : UserDefaults.standard.double(forKey: key)
 }
 
-/// What fills the screen: the globe (the home, the user's decision of 2026-10-27) or the window.
+/// What fills the screen: the globe (the home, the user's decision of 2026-10-27), the window, or the stereo mode's eye
+/// (the phone app's screen: the back camera on the Mac's screens; one app for iPhone and iPad, 2026-10-27).
 enum AppScreen {
-    case globe, window
+    case globe, window, eye
 }
 
 @Observable
-final class AppModel {
+final class WindowModel {
     var screen: AppScreen = UserDefaults.standard.string(forKey: "MVScreen") == "window" ? .window : .globe
     var entries: [LibraryEntry] = []
-    var places = PlaceBook.load(AppModel.placesURL)
+    var places = PlaceBook.load(WindowModel.placesURL)
     var placing: LibraryEntry?        // the place picker's scene
+    /// The stereo mode's eye (the phone app's model), made when the eye is first opened.
+    var eye: AppModel?
     let globe = GlobeMotion()
     var current: LibraryEntry?
     var loading: String?
@@ -107,7 +110,7 @@ final class AppModel {
         var model = withUnsafeBytes(of: &info.machine) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
         if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { model = simulated }
         let pixels = UIScreen.main.nativeBounds.size
-        geometry = PadGeometry.forModel(model, nativePixels: SIMD2(Int(pixels.width), Int(pixels.height)))
+        geometry = PadGeometry.forModel(model, nativePixels: SIMD2(Int(pixels.width), Int(pixels.height)))   // iPhones: 460 ppi
         tracker = FaceTracker(estimator: estimator, lock: estimatorLock, geometry: geometry)
         tracker.wantsPicture = processingView
         // Checks in the simulator (no face tracking there): -MVEye eye:x,y,z puts the eye (metres in W; the "eye:" keeps
@@ -139,6 +142,7 @@ final class AppModel {
 
     // MARK: lifecycle
 
+    @MainActor
     func becameActive() {
         guard !active else { return }
         active = true
@@ -146,6 +150,9 @@ final class AppModel {
         tilt.start()
         applyTracking()
         if screen == .globe { globe.start() }
+        if screen == .eye { eye?.becameActive() }
+        // -MVScreen eye opens the eye at launch (checks in the simulator).
+        if eye == nil, UserDefaults.standard.string(forKey: "MVScreen") == "eye" { openEye() }
         if entries.isEmpty {
             refreshLibrary()
             // -MVSelect PACK_ID: the globe starts turned to that scene with its card (checks in the simulator).
@@ -185,6 +192,7 @@ final class AppModel {
     }
     #endif
 
+    @MainActor
     func becameInactive() {
         guard active else { return }
         active = false
@@ -192,6 +200,7 @@ final class AppModel {
         tracker.stop()
         tilt.stop()
         globe.stop()
+        eye?.becameInactive()
         beds.update(timeS: 0, rainScale: 0, on: false)
     }
 
@@ -248,7 +257,7 @@ final class AppModel {
         guard target.deletingLastPathComponent().path == documents else { return }
         try? FileManager.default.removeItem(at: target)
         places.forget(entry.packId)
-        try? places.save(AppModel.placesURL)
+        try? places.save(WindowModel.placesURL)
         if globe.selected == entry.packId { globe.selected = nil }
         if current == entry {
             current = nil
@@ -266,7 +275,7 @@ final class AppModel {
 
     func setPlace(_ entry: LibraryEntry, _ place: ScenePlace?) {
         places.set(entry.packId, place)
-        try? places.save(AppModel.placesURL)
+        try? places.save(WindowModel.placesURL)
     }
 
     /// The window for a scene: its pack loaded (unless it is the one loaded), the camera and the sound on.
@@ -278,8 +287,26 @@ final class AppModel {
         applyTracking()
     }
 
+    /// The stereo mode's eye: the back camera, the link to the Mac; the screen held upright (the eye's sight and the
+    /// picture's turn are the phone app's, portrait only).
+    @MainActor
+    func openEye() {
+        if eye == nil { eye = AppModel() }
+        screen = .eye
+        globe.stop()
+        applyTracking()
+        beds.update(timeS: 0, rainScale: 0, on: false)
+        OrientationLock.hold(.portrait)
+        eye?.becameActive()
+    }
+
     /// Back to the globe: the camera off, the sound silent, the drawing paused.
+    @MainActor
     func goHome() {
+        if screen == .eye {
+            eye?.becameInactive()
+            OrientationLock.hold(nil)
+        }
         screen = .globe
         applyTracking()
         beds.update(timeS: 0, rainScale: 0, on: false)
@@ -289,7 +316,7 @@ final class AppModel {
 
     func thumbnail(_ entry: LibraryEntry) async -> CGImage? {
         guard let pack = entry.pack else { return nil }
-        let cache = AppModel.thumbnailCache
+        let cache = WindowModel.thumbnailCache
         return await Task.detached(priority: .utility) { cachedThumbnail(pack, cache: cache) }.value
     }
 
@@ -318,7 +345,7 @@ final class AppModel {
                     var built = try buildScene(pack)
                     let gpu = try GPUScene(built, device: device, queue: queue)
                     built.textures = []   // on the GPU now; the pictures leave memory
-                    return (gpu, built, chooseZMode(built, window: window, eyes: AppModel.eyeBox))
+                    return (gpu, built, chooseZMode(built, window: window, eyes: WindowModel.eyeBox))
                 }
             }.value
             guard let self, self.current == entry, !Task.isCancelled else { return }

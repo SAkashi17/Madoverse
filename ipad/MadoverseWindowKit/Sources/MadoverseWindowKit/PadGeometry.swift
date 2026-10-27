@@ -53,7 +53,8 @@ public struct PadGeometry: Sendable, Equatable {
     public var longM: Double              // the display's long side
     public var shortM: Double             // its short side
     public var cameraEdge: CameraEdge
-    public var cameraOutsideM: Double     // from the display's edge out to the camera's centre
+    public var cameraOutsideM: Double     // from the display's edge out to the camera's centre (negative: inside it)
+    public var cameraAcrossM = 0.0        // along that edge from its middle (portraitTop: towards the portrait right)
     public var estimated: Bool            // not from the table: the size from the pixels at 264 ppi
 
     /// iPads measured from their published display (pixels at 264 ppi) and front camera placement.
@@ -63,7 +64,21 @@ public struct PadGeometry: Sendable, Equatable {
     ]
 
     /// nativePixels: the screen's pixels (UIScreen.nativeBounds), for the size; 264 ppi unless known.
-    public static func forModel(_ identifier: String, nativePixels: SIMD2<Int>, ppi: Double = 264) -> PadGeometry {
+    /// iPhones (the window mode on an iPhone too, 2026-10-27): 460 ppi, the front camera in the Dynamic Island, inside
+    /// the display about 5 mm from its top and 8 mm right of the middle (estimated from the published sizes).
+    public static let phoneTable: [String: String] = ["iPhone18,2": "iPhone 17 Pro Max", "iPhone18,1": "iPhone 17 Pro", "iPhone18,3": "iPhone 17"]
+
+    public static func forModel(_ identifier: String, nativePixels: SIMD2<Int>, ppi ppi0: Double? = nil) -> PadGeometry {
+        if identifier.hasPrefix("iPhone") {
+            let ppi = ppi0 ?? 460
+            var g = PadGeometry(modelIdentifier: identifier, name: phoneTable[identifier] ?? identifier,
+                                longM: Double(max(nativePixels.x, nativePixels.y)) / ppi * 0.0254,
+                                shortM: Double(min(nativePixels.x, nativePixels.y)) / ppi * 0.0254, cameraEdge: .portraitTop, cameraOutsideM: -0.005,
+                                estimated: phoneTable[identifier] == nil)
+            g.cameraAcrossM = 0.008
+            return g
+        }
+        let ppi = ppi0 ?? 264
         let long = Double(max(nativePixels.x, nativePixels.y)) / ppi * 0.0254
         let short = Double(min(nativePixels.x, nativePixels.y)) / ppi * 0.0254
         if let (name, edge) = table[identifier] {
@@ -92,7 +107,7 @@ public struct PadGeometry: Sendable, Equatable {
     /// The front camera's centre in the device's portrait frame.
     public var cameraInPortrait: SIMD3<Double> {
         switch cameraEdge {
-        case .portraitTop: return SIMD3(0, longM / 2 + cameraOutsideM, 0)
+        case .portraitTop: return SIMD3(cameraAcrossM, longM / 2 + cameraOutsideM, 0)
         case .portraitRight: return SIMD3(shortM / 2 + cameraOutsideM, 0, 0)
         }
     }

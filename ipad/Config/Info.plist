@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>ja</string>
 	<key>CFBundleDisplayName</key>
-	<string>Madoverse 窓</string>
+	<string>Madoverse</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -25,7 +25,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>画面の前の目の位置を測り、景色をその目から見えるとおりに描くために、前面のカメラを使います。映像はこのiPadの中で顔の位置を求めるのに使うだけで、保存も送信もしません。</string>
+	<string>窓モードでは、前面のカメラで画面の前の目の位置を測り、景色をその目から見えるとおりに描きます。立体視モードの目では、背面のカメラで箱のまわりの印を見つけ、Macへは印の番号と角の座標だけを送ります。映像はこの端末の中で使うだけで、保存も送信もしません。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>立体視モードで、同じWi-FiのMacで動くMadoverseへ、印の番号と角の座標を送るために使います。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -53,10 +55,7 @@
 	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
-		<string>UIInterfaceOrientationLandscapeRight</string>
-		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationPortrait</string>
-		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
 </dict>
 </plist>

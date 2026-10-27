@@ -10,6 +10,7 @@
 		4D575000000000000000001A /* ne_110m_land.json in Resources */ = {isa = PBXBuildFile; fileRef = 4D5750000000000000000019 /* ne_110m_land.json */; };
 		4D5750000000000000000018 /* Packs in Resources */ = {isa = PBXBuildFile; fileRef = 4D5750000000000000000017 /* Packs */; };
 		4D5750000000000000000016 /* MadoverseWindowKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4D5750000000000000000015 /* MadoverseWindowKit */; };
+		4D575000000000000000001D /* MadoversePhoneKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4D575000000000000000001C /* MadoversePhoneKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -21,8 +22,19 @@
 		4D5750000000000000000009 /* Local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = Local.xcconfig.example; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		4D575000000000000000001F /* Exceptions for "MadoversePhone" folder in "MadoverseWindow" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				App/MadoversePhoneApp.swift,
+			);
+			target = 4D575000000000000000000A /* MadoverseWindow */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		4D5750000000000000000005 /* MadoverseWindow */ = {isa = PBXFileSystemSynchronizedRootGroup; path = MadoverseWindow; sourceTree = "<group>"; };
+		4D575000000000000000001E /* MadoversePhone */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (4D575000000000000000001F /* Exceptions for "MadoversePhone" folder in "MadoverseWindow" target */, ); name = MadoversePhone; path = ../phone/ios/MadoversePhone; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -31,6 +43,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D5750000000000000000016 /* MadoverseWindowKit in Frameworks */,
+				4D575000000000000000001D /* MadoversePhoneKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -41,6 +54,7 @@
 			isa = PBXGroup;
 			children = (
 				4D5750000000000000000005 /* MadoverseWindow */,
+				4D575000000000000000001E /* MadoversePhone */,
 				4D5750000000000000000017 /* Packs */,
 				4D5750000000000000000019 /* ne_110m_land.json */,
 				4D5750000000000000000006 /* Config */,
@@ -83,10 +97,12 @@
 			);
 			fileSystemSynchronizedGroups = (
 				4D5750000000000000000005 /* MadoverseWindow */,
+				4D575000000000000000001E /* MadoversePhone */,
 			);
 			name = MadoverseWindow;
 			packageProductDependencies = (
 				4D5750000000000000000015 /* MadoverseWindowKit */,
+				4D575000000000000000001C /* MadoversePhoneKit */,
 			);
 			productName = MadoverseWindow;
 			productReference = 4D5750000000000000000004 /* MadoverseWindow.app */;
@@ -118,6 +134,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				4D5750000000000000000014 /* XCLocalSwiftPackageReference "MadoverseWindowKit" */,
+				4D575000000000000000001B /* XCLocalSwiftPackageReference "../phone/ios/MadoversePhoneKit" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4D5750000000000000000003 /* Products */;
@@ -243,12 +260,20 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = MadoverseWindowKit;
 		};
+		4D575000000000000000001B /* XCLocalSwiftPackageReference "../phone/ios/MadoversePhoneKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../phone/ios/MadoversePhoneKit;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		4D5750000000000000000015 /* MadoverseWindowKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MadoverseWindowKit;
+		};
+		4D575000000000000000001C /* MadoversePhoneKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MadoversePhoneKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

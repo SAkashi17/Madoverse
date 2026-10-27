@@ -2407,8 +2407,8 @@ auto_approve_below: 0
 | `src/stream/`・`web/` | FrameSet公開、HTTP、中継、要求元の検査、表示ページ、コントロールページ（既存を拡張） |
 | `src/render/`・`shaders/pathtrace.frag` 等 | 凍結したパストレーサー（変更しない） |
 | `studio/madoverse_studio/` | voice、planner、jobs、providers（mockを含む）、reconstruct、analyze（領域分割・動き・音）、pack、library、api |
-| `phone/ios/` | スマホのアプリ（Swift、Xcodeのプロジェクト。立体視モード、2026-10-23） |
-| `ipad/` | iPadの窓（Swift・Metal・ARKit、Xcodeのプロジェクト。窓モード単体、2026-10-27）。`Packs/` はアプリに入れるパック（gitに入れない） |
+| `phone/ios/` | スマホのアプリ（Swift。立体視モード、2026-10-23）。2026-10-27から `ipad/` の1つのアプリの「立体視の目」として組む（ソースはここ、プロジェクトは `ipad/`） |
+| `ipad/` | iPhone・iPadの1つのアプリ（Swift・Metal・ARKit、Xcodeのプロジェクト。窓モード単体と立体視の目、2026-10-27）。`Packs/` はアプリに入れるパック（gitに入れない） |
 | `schemas/` | ScenePlan、manifest v2・v3・v4、motion、sound、trick、provenance、各設定のJSON Schema（WindowとStudioで共有） |
 | `config/sample/`・`assets/` | 未校正サンプル、foundation_lab、window_lab、motion_lab、基準パックと出典 |
 

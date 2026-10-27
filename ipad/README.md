@@ -1,6 +1,12 @@
-# Madoverse の iPad の窓（窓モードを iPad 単体で）
+# Madoverse（iPhone・iPad のアプリ）
 
-窓モード（SPEC 2.4節）を iPad だけで動かすアプリ（利用者の決定、2026-10-27）。iPad の画面がそのまま窓になり、前面カメラで見る人の目の
+iPhone と iPad の1つのアプリ（利用者の決定、2026-10-27）。ホームの地球儀から、2つのことができる：
+
+- **窓モード**（この端末だけで）：画面が窓になる。下に書く。
+- **立体視モードの目**：Mac の3画面の箱を背面カメラでのぞく、以前の iPhone アプリ（[phone/ios](../phone/ios/README.md)）。そのソースをこのアプリが
+  その場所のまま組み込む。地球儀の右上「立体視の目」で開き、目の画面の地球儀の印で戻る。目の画面は縦向き（iPad も縦に固定）。
+
+窓モード（SPEC 2.4節）を端末だけで動かす（iPad で始め、2026-10-27 に iPhone も）。画面がそのまま窓になり、前面カメラで見る人の目の
 位置を測って（ARKit の顔の追跡）、Mac で作った窓モードの景色のパック（遠景の板・360度の空・手前の手すりや植物、雨の粒とガラスの雨粒、
 雨音）を、その目から見えるとおりに Metal で描く。iPad の写真も、その場で遠くの景色にして見られる（2026-10-27）。
 Mac も通信も使わない。カメラの映像は保存も送信もしない。
@@ -12,12 +18,14 @@ Mac も通信も使わない。カメラの映像は保存も送信もしない�
 |---|---|
 | `MadoverseWindowKit/` | 計算の部品（Swift のパッケージ、OSの部品だけ）：パックと GLB の読込、画像を線形の光に、窓の投影、目のフィルターと奥行きの規則、iPad の画面とカメラの位置、カメラの軸の確かめ、雨（粒・ガラスの雨粒・雨音のループ）、写真から遠くの景色のパックを作る（`FlatPhoto.swift`）。試験 |
 | `MadoverseWindow/` | アプリ本体（SwiftUI）：`Render/` が Metal の描画（シェーダーは起動時にコンパイル）、`Tracking/` が ARKit の顔とモーションセンサーの傾き、`Sound/` が雨音、`Library/` が景色の一覧、`UI/` が画面・設定・処理の様子 |
-| `MadoverseWindow.xcodeproj` | Xcode のプロジェクト（フォルダの同期。ファイルを足すとそのまま入る） |
+| `MadoverseWindow.xcodeproj` | Xcode のプロジェクト（フォルダの同期。ファイルを足すとそのまま入る）。目のソース `../phone/ios/MadoversePhone`（`@main` を除く）とパッケージ `../phone/ios/MadoversePhoneKit` も組む。iPhone と iPad の両方（`TARGETED_DEVICE_FAMILY` 1,2） |
 | `Config/` | ビルドの設定（`MadoverseWindow.xcconfig`）、`Info.plist`、署名の見本（`Local.xcconfig.example`） |
 | `scripts/bundle-packs.sh` | Mac のライブラリから景色のパックを `Packs/` へ写す（アプリに入れる） |
 | `Packs/`（git に入れない） | アプリに入れる景色のパック |
 
-## iPad で動かす
+## iPhone・iPad で動かす
+
+0. 目の印の検出を入れるなら、OpenCV for iOS を一度取る（`phone/ios/scripts/fetch-opencv-ios.sh`）。なくても窓モードは動く。
 
 1. アプリに入れる景色を写す（既定は窓モードの3つの風景 door_fuji・door_sea・door_rain、合わせて約150 MB）：
    ```bash
@@ -26,7 +34,7 @@ Mac も通信も使わない。カメラの映像は保存も送信もしない�
    ほかの窓モードのパックは id を並べる（`ipad/scripts/bundle-packs.sh door_rain miniature_island`）。別のライブラリは `--library DIR`。
 2. 署名：スマホのアプリの `phone/ios/Config/Local.xcconfig` があれば、そのチームと「そのバンドルid＋`.window`」を使う。
    別にしたいときは `ipad/Config/Local.xcconfig.example` を `Local.xcconfig` に写して書く（git に入れない）。
-3. `ipad/MadoverseWindow.xcodeproj` を Xcode で開き、iPad をつないで実行する。初回は次の2つが要る（2026-10-27 に実機で通した手順）：
+3. `ipad/MadoverseWindow.xcodeproj` を Xcode で開き、iPad か iPhone をつないで実行する。初回は次の2つが要る（2026-10-27 に実機で通した手順）：
    - iPad の「設定」→「プライバシーとセキュリティ」→ いちばん下の「デベロッパモード」をオン → 再起動 → 「オンにする」。
      この項目は Mac につないで開発用に一度使おうとしてから現れる（出なければ Xcode の Window → Devices and Simulators で iPad を選ぶ）。
    - 「設定」→「一般」→「VPNとデバイス管理」で開発元（自分の Apple ID）を信頼する。

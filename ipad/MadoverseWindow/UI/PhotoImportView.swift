@@ -8,7 +8,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct PhotoImportView: View {
-    @Bindable var model: AppModel
+    @Bindable var model: WindowModel
     @Environment(\.dismiss) private var dismiss
     @State private var item: PhotosPickerItem?
     @State private var data: Data?
@@ -143,7 +143,7 @@ struct PhotoImportView: View {
             fileName = name
             hfov = i.hfovDeg.rounded()
             problem = nil
-            if title.isEmpty { title = name.isEmpty ? Texts.photoTitle(Date()) : (name as NSString).deletingPathExtension }
+            if title.isEmpty { title = name.isEmpty ? WindowTexts.photoTitle(Date()) : (name as NSString).deletingPathExtension }
             preview = UIImage(data: d)?.preparingThumbnail(of: CGSize(width: 520, height: 520 * Double(i.height) / Double(max(i.width, 1))))
         } catch {
             problem = "\(error)"

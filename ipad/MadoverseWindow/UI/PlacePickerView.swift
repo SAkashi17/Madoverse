@@ -4,7 +4,7 @@ import MadoverseWindowKit
 import SwiftUI
 
 struct PlacePickerView: View {
-    let model: AppModel
+    let model: WindowModel
     let entry: LibraryEntry
     @Environment(\.dismiss) private var dismiss
     @State private var view = GlobeView(lat0: 35, lon0: 138)

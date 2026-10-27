@@ -66,7 +66,7 @@ func drawEarth(_ ctx: GraphicsContext, centre c: CGPoint, radius r: CGFloat, vie
 }
 
 struct GlobeHomeView: View {
-    @Bindable var model: AppModel
+    @Bindable var model: WindowModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var placed: [(entry: LibraryEntry, place: ScenePlace)] {
@@ -89,7 +89,10 @@ struct GlobeHomeView: View {
                     .position(x: centre.x + radius * 0.1, y: centre.y - radius * 0.05)
                 globe(centre: centre, radius: radius)
                 VStack(alignment: .leading, spacing: 0) {
-                    header(landscape: landscape)
+                    header(landscape: landscape, narrow: w < 500)
+                    if model.entries.isEmpty && w < 500 {
+                        Text(WindowTexts.noPacks).font(.system(size: 13)).foregroundStyle(GlobeColors.lead).padding(.top, 16)
+                    }
                     if landscape {
                         placedList.frame(width: min(w * 0.36, 440)).frame(maxHeight: h * 0.3).padding(.top, 20).padding(.leading, -12)
                     }
@@ -97,12 +100,12 @@ struct GlobeHomeView: View {
                     if !landscape { placedChips.padding(.bottom, 10) }
                     unplacedChips
                 }
-                .padding(.leading, 40).padding(.top, 36).padding(.bottom, 32)
+                .padding(.leading, w < 500 ? 20 : 40).padding(.trailing, w < 500 ? 20 : 0).padding(.top, w < 500 ? 56 : 36).padding(.bottom, 32)
                 .frame(maxWidth: landscape ? w * 0.42 : w, maxHeight: .infinity, alignment: .topLeading)
-                topRight.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.trailing, 32).padding(.top, 32)
+                topRight.frame(maxWidth: .infinity, alignment: .topTrailing).padding(.trailing, w < 500 ? 16 : 32).padding(.top, w < 500 ? 12 : 32)
                 if let e = selectedEntry {
                     SceneCard(model: model, entry: e, place: model.place(of: e))
-                        .frame(width: 320)
+                        .frame(width: min(320, w - 40))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: landscape ? .bottomTrailing : .bottom)
                         .padding(landscape ? 32 : 20)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -189,14 +192,14 @@ struct GlobeHomeView: View {
         if let p = model.place(of: e) { model.globe.focus(p.latLon) }
     }
 
-    private func header(landscape: Bool) -> some View {
+    private func header(landscape: Bool, narrow: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: landscape ? 16 : 10) {
-            Text("Madoverse").font(.system(size: 26, weight: .heavy)).tracking(-1)
+            Text("Madoverse").font(.system(size: narrow ? 20 : 26, weight: .heavy)).tracking(-1)
             VStack(alignment: .leading, spacing: landscape ? -10 : -6) {
                 Text("Travel")
                 Text("by globe.")
             }
-            .font(.system(size: landscape ? 72 : 52, weight: .heavy)).tracking(-3)
+            .font(.system(size: landscape ? 72 : narrow ? 38 : 52, weight: .heavy)).tracking(narrow ? -1.5 : -3)
             .padding(.top, landscape ? 26 : 8)
             Text("取り込んだ風景を、撮った場所に置く。地球儀を回して、ひらきたい窓を選ぶ。")
                 .font(.system(size: 15)).foregroundStyle(GlobeColors.lead).lineSpacing(6).frame(maxWidth: 420, alignment: .leading)
@@ -265,16 +268,26 @@ struct GlobeHomeView: View {
         .foregroundStyle(GlobeColors.text)
     }
 
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    /// The buttons' words on an iPad, only their pictures on a narrow iPhone.
+    @ViewBuilder private func label(_ title: String, _ image: String) -> some View {
+        if widthClass == .compact { Image(systemName: image).accessibilityLabel(title) } else { Label(title, systemImage: image) }
+    }
+
     private var topRight: some View {
         VStack(alignment: .trailing, spacing: 14) {
             HStack(spacing: 10) {
-                Button { model.photoImportShown = true } label: { Label("写真を追加", systemImage: "photo.badge.plus") }
-                Button { model.settingsShown = true } label: { Label("設定", systemImage: "gearshape") }
+                Button { model.openEye() } label: { label("立体視の目", "camera.viewfinder") }
+                Button { model.photoImportShown = true } label: { label("写真を追加", "photo.badge.plus") }
+                Button { model.settingsShown = true } label: { label("設定", "gearshape") }
             }
             .buttonStyle(.bordered).tint(.white).font(.system(size: 14))
-            Text("ドラッグで回す · 2本指で拡大 · 点を押すとその場所へ").font(.system(size: 11, design: .monospaced)).foregroundStyle(GlobeColors.muted)
-            if model.entries.isEmpty {
-                Text(Texts.noPacks).font(.system(size: 13)).foregroundStyle(GlobeColors.lead).frame(maxWidth: 360, alignment: .trailing)
+            if widthClass != .compact {
+                Text("ドラッグで回す · 2本指で拡大 · 点を押すとその場所へ").font(.system(size: 11, design: .monospaced)).foregroundStyle(GlobeColors.muted)
+            }
+            if model.entries.isEmpty && widthClass != .compact {
+                Text(WindowTexts.noPacks).font(.system(size: 13)).foregroundStyle(GlobeColors.lead).frame(maxWidth: 360, alignment: .trailing)
                     .multilineTextAlignment(.trailing)
             }
         }
@@ -283,7 +296,7 @@ struct GlobeHomeView: View {
 
 /// The chosen scene: its picture, its title, its place and where the place came from, "この窓をひらく".
 struct SceneCard: View {
-    let model: AppModel
+    let model: WindowModel
     let entry: LibraryEntry
     let place: ScenePlace?
     @State private var picture: CGImage?

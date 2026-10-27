@@ -35,7 +35,7 @@
   まわりは写真の縁を広げてぼかした空にする。iPhoneのHEICの写真もmacOSで読める（向きを直し、縦長の写真は短い辺で画角を出す）。
   手順は [import-studio.md](docs/madoverse/import-studio.md)。
 - 体験としての受け入れ：利用者の体験で受け入れ済み（2026-10-24。数値の測定は未実施）。記録は [M13-report.md](docs/madoverse/M13-report.md)。
-- **iPadだけでも**（2026-10-27）。iPadアプリ（[ipad](ipad/README.md)）が、iPadの画面を窓にし、前面カメラ（ARKitの顔の追跡）で目を測って、
+- **iPhone・iPadだけでも**（2026-10-27）。iPhone・iPadの1つのアプリ（[ipad](ipad/README.md)）が、端末の画面を窓にし、前面カメラ（ARKitの顔の追跡）で目を測って、
   Macで作った窓モードの風景を雨・ガラスの雨粒・雨音ごと描く（Metal）。Macも通信も使わない。
   - ホームは地球儀（Macの案C）。景色は撮った場所に点で並び、押すとカードが出て「この窓をひらく」で窓になる。窓からは「地球儀へ」で戻る。
     ドラッグで回り（北は上のまま。指を離しても勢いで回り続けて止まる）、2本指で指の場所を中心に0.8〜5倍に拡大する。
@@ -55,7 +55,7 @@
   - 上のiPadは、Sidecarの拡張ディスプレイとして面Cを出す。
   - 手順は [remote-surface.md](docs/madoverse/remote-surface.md) と [stereo-displays.md](docs/madoverse/stereo-displays.md)。
 - **iPhoneが眼**
-  - iPhoneアプリ（[phone/ios](phone/ios/README.md)）が、Windowが画面の隅に描くArUcoの印を見つけ、印の番号と角の座標だけを送る。
+  - iPhoneの目（[phone/ios](phone/ios/README.md)。2026-10-27からiPhone・iPadの1つのアプリの「立体視の目」）が、Windowが画面の隅に描くArUcoの印を見つけ、印の番号と角の座標だけを送る。
     カメラの映像は送らない。Windowはそこからカメラの位置を求める。
   - 初回はQRコードでペアリングし、通信はTLS 1.3。
   - 詳しくは [phone-markers.md](docs/madoverse/phone-markers.md)、[phone-gateway.md](docs/madoverse/phone-gateway.md)、[phone-app.md](docs/madoverse/phone-app.md)。
@@ -99,14 +99,15 @@ make install-app        # build/Madoverse.app を作って ~/Applications に入
 
 Finder・Spotlight・Launchpadから起動し、Escで終わる。日常の起動と停止は [daily-operation.md](docs/madoverse/daily-operation.md) を参照。
 
-### iPadのアプリ（窓モード）
+### iPhone・iPadのアプリ（窓モードと立体視の目）
 
 ```bash
 ipad/scripts/bundle-packs.sh   # 窓モードの3つの風景を ipad/Packs に写す（アプリに入る）
 make ipad-test                 # 計算の部品の試験（このMacで）
 ```
 
-`ipad/MadoverseWindow.xcodeproj` をXcodeで開き、iPadをつないで実行する。署名はiPhoneアプリと同じ（[ipad/README.md](ipad/README.md)）。
+`ipad/MadoverseWindow.xcodeproj` をXcodeで開き、iPadかiPhoneをつないで実行する。署名は以前のiPhoneアプリと同じチーム（[ipad/README.md](ipad/README.md)）。
+目の印の検出には `phone/ios/scripts/fetch-opencv-ios.sh` でOpenCV for iOSを一度取る。
 初回はiPadの「設定」でデベロッパモードをオンにし（項目はMacにつないでから現れる）、「一般」→「VPNとデバイス管理」で開発元を信頼する。
 無料のApple IDの署名は7日で切れるので、そのたびにつないで入れ直す。
 
@@ -136,7 +137,7 @@ make air                                        # MacBook Air用の描画プロ�
   [defaults.md](docs/madoverse/defaults.md) とSPEC 16.2節にまとめている。
 - Air側では `madoverse-remote-renderer --surface B --screens 面の設定.json --pack ライブラリ/stereo_island/2 --library ライブラリ` を動かす。
   ステージが替わると、Airも自分のライブラリから次の浮島を読み込む。
-- iPhoneアプリの組み方と入れ方は [phone/ios/README.md](phone/ios/README.md)。
+- iPhoneの目（1つのアプリの「立体視の目」）の組み方と入れ方は [phone/ios/README.md](phone/ios/README.md) と [ipad/README.md](ipad/README.md)。
 
 ### 取り込み（Studio）
 
