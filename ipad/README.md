@@ -26,8 +26,14 @@ Mac も通信も使わない。カメラの映像は保存も送信もしない�
    ほかの窓モードのパックは id を並べる（`ipad/scripts/bundle-packs.sh door_rain miniature_island`）。別のライブラリは `--library DIR`。
 2. 署名：スマホのアプリの `phone/ios/Config/Local.xcconfig` があれば、そのチームと「そのバンドルid＋`.window`」を使う。
    別にしたいときは `ipad/Config/Local.xcconfig.example` を `Local.xcconfig` に写して書く（git に入れない）。
-3. `ipad/MadoverseWindow.xcodeproj` を Xcode で開き、iPad をつないで実行する。初回は iPad の設定で開発元を信頼する。
-   カメラの許可を求められたら許可する。
+3. `ipad/MadoverseWindow.xcodeproj` を Xcode で開き、iPad をつないで実行する。初回は次の2つが要る（2026-10-27 に実機で通した手順）：
+   - iPad の「設定」→「プライバシーとセキュリティ」→ いちばん下の「デベロッパモード」をオン → 再起動 → 「オンにする」。
+     この項目は Mac につないで開発用に一度使おうとしてから現れる（出なければ Xcode の Window → Devices and Simulators で iPad を選ぶ）。
+   - 「設定」→「一般」→「VPNとデバイス管理」で開発元（自分の Apple ID）を信頼する。
+   カメラの許可を求められたら許可する。無料の Apple ID の署名は7日で切れるので、そのたびにつないで入れ直す。
+   コマンドで入れるとき：`xcodebuild -project ipad/MadoverseWindow.xcodeproj -scheme MadoverseWindow -destination 'id=<iPadのUDID>' -derivedDataPath ipad/build/signed -allowProvisioningUpdates -allowProvisioningDeviceRegistration build` の後、
+   `xcrun devicectl device install app --device <UDID> ipad/build/signed/Build/Products/Debug-iphoneos/MadoverseWindow.app`。
+   Debug 版は `xcrun devicectl device process launch --console --device <UDID> <バンドルid>` で、目の状態を1秒ごとに見られる（画像は出さない）。
 4. 画面をタップすると景色の一覧とボタンが出る。景色は書類フォルダにも足せる（Mac の Finder で iPad を選び「ファイル」からこのアプリへ
    パックのフォルダ `<id>/<版>/manifest.json` を入れ、「景色を読み直す」）。
 5. 写真を見る：「写真を追加」で写真アプリかファイルから選び、権利（自分で撮影／利用の許諾、作者かURL、利用の条件）を確かめ、
