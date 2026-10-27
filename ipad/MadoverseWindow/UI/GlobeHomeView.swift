@@ -79,12 +79,13 @@ struct GlobeHomeView: View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
             let landscape = w >= h
-            let radius = landscape ? min(h * 0.36, w * 0.27) : min(w * 0.40, h * 0.25)
+            let usual = landscape ? min(h * 0.36, w * 0.27) : min(w * 0.40, h * 0.25)
+            let radius = usual * CGFloat(model.globe.zoom)
             let centre = landscape ? CGPoint(x: w * 0.64, y: h * 0.5) : CGPoint(x: w * 0.5, y: h * 0.42)
             ZStack(alignment: .topLeading) {
                 GlobeColors.sky.ignoresSafeArea()
                 stars(size: geo.size)
-                Circle().fill(GlobeColors.accent).opacity(0.45).frame(width: radius * 1.9, height: radius * 1.9).blur(radius: radius * 0.33)
+                Circle().fill(GlobeColors.accent).opacity(0.45).frame(width: usual * 1.9, height: usual * 1.9).blur(radius: usual * 0.33)
                     .position(x: centre.x + radius * 0.1, y: centre.y - radius * 0.05)
                 globe(centre: centre, radius: radius)
                 VStack(alignment: .leading, spacing: 0) {
@@ -159,9 +160,15 @@ struct GlobeHomeView: View {
         .gesture(
             DragGesture(minimumDistance: 6)
                 .onChanged { v in model.globe.drag(dx: v.translation.width, dy: v.translation.height, radius: radius) }
-                .onEnded { _ in model.globe.endDrag() }
+                .onEnded { v in model.globe.endDrag(velocity: v.velocity, radius: radius) }
+        )
+        .simultaneousGesture(
+            MagnifyGesture()
+                .onChanged { v in model.globe.pinch(Double(v.magnification)) }
+                .onEnded { _ in model.globe.endPinch() }
         )
         .onTapGesture(coordinateSpace: .local) { loc in
+            model.globe.hold()
             let x = Double((loc.x - centre.x) / radius), y = Double((centre.y - loc.y) / radius)
             let list = placed
             if let i = globeHit(list.map { $0.place.latLon }, model.globe.view, x: x, y: y, radius: Double(28 / radius)) {
@@ -262,7 +269,7 @@ struct GlobeHomeView: View {
                 Button { model.settingsShown = true } label: { Label("設定", systemImage: "gearshape") }
             }
             .buttonStyle(.bordered).tint(.white).font(.system(size: 14))
-            Text("ドラッグで回す · 点を押すとその場所へ").font(.system(size: 11, design: .monospaced)).foregroundStyle(GlobeColors.muted)
+            Text("ドラッグで回す · 2本指で拡大 · 点を押すとその場所へ").font(.system(size: 11, design: .monospaced)).foregroundStyle(GlobeColors.muted)
             if model.entries.isEmpty {
                 Text(Texts.noPacks).font(.system(size: 13)).foregroundStyle(GlobeColors.lead).frame(maxWidth: 360, alignment: .trailing)
                     .multilineTextAlignment(.trailing)

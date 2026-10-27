@@ -176,6 +176,47 @@ public func globeDrag(_ start: GlobeView, dx: Double, dy: Double, radiusPoints: 
 
 public let globeSpinDegPerS = 1.2
 
+/// A fling (2026-10-27, the user: the globe keeps turning after the finger lets go): the turning speed, in degrees a
+/// second (latitude, longitude), that the finger's speed when it lets go (points a second) gave the globe while it was
+/// dragging (globeDrag's scale), at most 720 degrees a second.
+public func globeFlingRate(vx: Double, vy: Double, radiusPoints: Double) -> SIMD2<Double> {
+    let r = max(radiusPoints, 1)
+    var rate = SIMD2(vy * 82.5 / r, -vx * 99 / r)
+    let speed = (rate.x * rate.x + rate.y * rate.y).squareRoot()
+    if speed > 720 { rate *= 720 / speed }
+    return rate.x.isFinite && rate.y.isFinite ? rate : .zero
+}
+
+/// The globe's size against its usual size after a pinch (2026-10-27, the user: two fingers zoom in): the size when
+/// the pinch began times the pinch's magnification, within 0.8 (a little smaller) .. 5 (a region fills the screen).
+public let globeZoomRange = 0.8...5.0
+public func globeZoomed(_ start: Double, by magnification: Double) -> Double {
+    guard magnification.isFinite, magnification > 0, start.isFinite else { return min(max(start.isFinite ? start : 1, globeZoomRange.lowerBound), globeZoomRange.upperBound) }
+    return min(max(start * magnification, globeZoomRange.lowerBound), globeZoomRange.upperBound)
+}
+
+/// What is left of a fling's speed after a second (it slows smoothly to a stop in about two seconds).
+public let globeFlingLeftPerS = 0.08
+/// Below this speed (degrees a second) a fling has stopped.
+public let globeFlingStopDegPerS = 1.5
+
+/// One step of a fling: the view turned by the rate over dt, the rate slowed; at a latitude limit the rate across
+/// stops there. Returns nil for the rate when the fling has stopped.
+public func globeFlingStep(_ view: GlobeView, rate: SIMD2<Double>, dt: Double, latMin: Double = -30, latMax: Double = 70) -> (GlobeView, SIMD2<Double>?) {
+    let k = pow(globeFlingLeftPerS, dt)
+    // The distance turned over dt with the speed falling exponentially: rate x (1 - k) / ln(1 / left).
+    let travel = rate * ((1 - k) / -log(globeFlingLeftPerS))
+    var lat = view.lat0 + travel.x
+    var next = rate * k
+    if lat <= latMin || lat >= latMax {
+        lat = min(max(lat, latMin), latMax)
+        next.x = 0
+    }
+    let out = GlobeView(lat0: lat, lon0: wrapLongitude(view.lon0 + travel.y))
+    let speed = (next.x * next.x + next.y * next.y).squareRoot()
+    return (out, speed < globeFlingStopDegPerS ? nil : next)
+}
+
 /// nil when the place is valid, else why not.
 public func placeProblem(lat: Double, lon: Double) -> String? {
     if !lat.isFinite || !lon.isFinite { return "the place must be two numbers" }

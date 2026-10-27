@@ -105,6 +105,49 @@ final class GlobeTests: XCTestCase {
         XCTAssertEqual(globeDrag(GlobeView(lat0: 20, lon0: 120), dx: 0, dy: -10000, radiusPoints: 330, latMin: -89, latMax: 89).lat0, -89)
     }
 
+    func testFling() {
+        // A finger leaving at 330 points a second to the right on a globe of radius 330: 99 degrees a second westwards.
+        let rate = globeFlingRate(vx: 330, vy: 0, radiusPoints: 330)
+        XCTAssertEqual(rate.y, -99, accuracy: 1e-9)
+        XCTAssertEqual(rate.x, 0, accuracy: 1e-9)
+        XCTAssertEqual(globeFlingRate(vx: 0, vy: 330, radiusPoints: 330).x, 82.5, accuracy: 1e-9)
+        let capped = globeFlingRate(vx: 100_000, vy: 0, radiusPoints: 330)
+        XCTAssertEqual((capped.x * capped.x + capped.y * capped.y).squareRoot(), 720, accuracy: 1e-9)
+        XCTAssertEqual(globeFlingRate(vx: .nan, vy: 0, radiusPoints: 330), .zero)
+        // It turns on, slows, and stops in a couple of seconds; small steps or one big step go as far.
+        var v = GlobeView(lat0: 20, lon0: 0)
+        var r: SIMD2<Double>? = rate
+        var t = 0.0
+        while let current = r, t < 10 {
+            (v, r) = globeFlingStep(v, rate: current, dt: 1.0 / 60)
+            t += 1.0 / 60
+        }
+        XCTAssertNil(r)
+        XCTAssertLessThan(t, 3)
+        XCTAssertLessThan(v.lon0, -30, "it went on westwards after the finger let go")
+        let whole = 99 / -log(globeFlingLeftPerS)   // the whole distance of an endless slow-down
+        XCTAssertEqual(-v.lon0, whole, accuracy: 2)
+        let (once, _) = globeFlingStep(GlobeView(lat0: 20, lon0: 0), rate: rate, dt: 0.5)
+        var steps = GlobeView(lat0: 20, lon0: 0)
+        var rr: SIMD2<Double>? = rate
+        for _ in 0..<30 { if let c = rr { (steps, rr) = globeFlingStep(steps, rate: c, dt: 0.5 / 30) } }
+        XCTAssertEqual(once.lon0, steps.lon0, accuracy: 1e-6)
+        // At a latitude limit the turn across stops; along goes on.
+        let (top, after) = globeFlingStep(GlobeView(lat0: 69, lon0: 0), rate: SIMD2(200, 50), dt: 0.1)
+        XCTAssertEqual(top.lat0, 70)
+        XCTAssertEqual(after?.x, 0)
+        XCTAssertNotEqual(after?.y ?? 0, 0)
+    }
+
+    func testZoom() {
+        XCTAssertEqual(globeZoomed(1, by: 2), 2)
+        XCTAssertEqual(globeZoomed(2, by: 0.5), 1)
+        XCTAssertEqual(globeZoomed(4, by: 3), 5, "at most 5")
+        XCTAssertEqual(globeZoomed(1, by: 0.1), 0.8, "at least 0.8")
+        XCTAssertEqual(globeZoomed(2, by: .nan), 2)
+        XCTAssertEqual(globeZoomed(2, by: 0), 2)
+    }
+
     func testPlaces() {
         XCTAssertNil(placeProblem(lat: 35.4, lon: 138.7))
         XCTAssertNotNil(placeProblem(lat: 90.01, lon: 0))
