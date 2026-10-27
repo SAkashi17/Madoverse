@@ -148,6 +148,24 @@ final class GlobeTests: XCTestCase {
         XCTAssertEqual(globeZoomed(2, by: 0), 2)
     }
 
+    func testPinchKeepsThePlaceUnderTheFingers() throws {
+        // Fingers over Kyushu on the usual globe; the globe grows twice: Kyushu half as far from the middle.
+        let start = GlobeView(lat0: 24, lon0: 120)
+        let kyushu = LatLon(lat: 32.8, lon: 130.7)
+        let p = globeProject(kyushu, start)
+        let kept = try XCTUnwrap(globeKeep(kyushu, at: SIMD2(p.x / 2, p.y / 2), from: start))
+        let q = globeProject(kyushu, kept)
+        XCTAssertEqual(q.x, p.x / 2, accuracy: 1e-6)
+        XCTAssertEqual(q.y, p.y / 2, accuracy: 1e-6)
+        XCTAssertGreaterThan(q.z, 0)
+        XCTAssertNotNil(globeKeep(kyushu, at: SIMD2(0, 0), from: start), "to the middle at five times")
+        // Iceland near the edge, to the middle; a place behind cannot be put on the front's edge beyond the disc.
+        XCTAssertNotNil(globeKeep(LatLon(lat: 64.1, lon: -21.9), at: SIMD2(0.1, 0.1), from: GlobeView(lat0: 40, lon0: -40)))
+        XCTAssertNil(globeKeep(kyushu, at: SIMD2(0.9, 0.9), from: start), "outside the disc")
+        // The latitude stays within the limits given.
+        XCTAssertNil(globeKeep(LatLon(lat: 89, lon: 0), at: SIMD2(0, 0), from: GlobeView(lat0: 60, lon0: 0), latMax: 80))
+    }
+
     func testPlaces() {
         XCTAssertNil(placeProblem(lat: 35.4, lon: 138.7))
         XCTAssertNotNil(placeProblem(lat: 90.01, lon: 0))

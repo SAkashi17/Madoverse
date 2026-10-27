@@ -164,7 +164,10 @@ struct GlobeHomeView: View {
         )
         .simultaneousGesture(
             MagnifyGesture()
-                .onChanged { v in model.globe.pinch(Double(v.magnification)) }
+                .onChanged { v in
+                    model.globe.pinch(Double(v.magnification), startPoint: SIMD2(Double(v.startLocation.x - centre.x), Double(centre.y - v.startLocation.y)),
+                                      usualRadius: Double(radius) / model.globe.zoom)
+                }
                 .onEnded { _ in model.globe.endPinch() }
         )
         .onTapGesture(coordinateSpace: .local) { loc in

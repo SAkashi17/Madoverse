@@ -195,6 +195,34 @@ public func globeZoomed(_ start: Double, by magnification: Double) -> Double {
     return min(max(start * magnification, globeZoomRange.lowerBound), globeZoomRange.upperBound)
 }
 
+/// The view that shows `place` at the disc point `at` (disc units), found from `start` (Newton's method on the view's
+/// latitude and longitude): a pinch keeps the place under the fingers while the globe grows (2026-10-27, the user:
+/// zoom where the fingers are). Nil when no view within latMin..latMax shows it there on the front.
+public func globeKeep(_ place: LatLon, at: SIMD2<Double>, from start: GlobeView, latMin: Double = -80, latMax: Double = 80) -> GlobeView? {
+    var v = start
+    func error(_ v: GlobeView) -> SIMD2<Double> {
+        let d = globeProject(place, v)
+        return SIMD2(d.x - at.x, d.y - at.y)
+    }
+    for _ in 0..<20 {
+        let e = error(v)
+        if (e.x * e.x + e.y * e.y).squareRoot() < 1e-10 { break }
+        let h = 1e-4
+        let dLat = (error(GlobeView(lat0: v.lat0 + h, lon0: v.lon0)) - e) / h
+        let dLon = (error(GlobeView(lat0: v.lat0, lon0: v.lon0 + h)) - e) / h
+        let det = dLat.x * dLon.y - dLon.x * dLat.y
+        guard abs(det) > 1e-12 else { return nil }
+        // Solve [dLat dLon] (a, b) = e.
+        var a = (e.x * dLon.y - dLon.x * e.y) / det, b = (dLat.x * e.y - e.x * dLat.y) / det
+        let step = (a * a + b * b).squareRoot()
+        if step > 20 { a *= 20 / step; b *= 20 / step }   // at most 20 degrees a step
+        v = GlobeView(lat0: min(max(v.lat0 - a, latMin), latMax), lon0: wrapLongitude(v.lon0 - b))
+    }
+    let e = error(v)
+    guard (e.x * e.x + e.y * e.y).squareRoot() < 1e-6, globeProject(place, v).z > 0 else { return nil }
+    return v
+}
+
 /// What is left of a fling's speed after a second (it slows smoothly to a stop in about two seconds).
 public let globeFlingLeftPerS = 0.08
 /// Below this speed (degrees a second) a fling has stopped.
