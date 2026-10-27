@@ -42,11 +42,11 @@ enum Texts {
     }
 
     static func axes(_ t: FaceTracker.Snapshot) -> String {
-        let which = t.axesDocumented ? "説明書どおり" : "説明書と違う向きに補正"
+        let which = t.axesDefault ? "既定の向き" : "既定と違う向きに補正"
         switch t.axesState {
         case "確定": return "確定（\(which)）"
         case "確認中": return "確認中（\(t.axesVotes)回、いまは\(which)）"
-        default: return "未確認（説明書どおりで描いています）"
+        default: return "未確認（既定の向きで描いています）"
         }
     }
 }

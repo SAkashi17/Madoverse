@@ -75,6 +75,7 @@ final class AppModel {
     @ObservationIgnored private var startTime = CACurrentMediaTime()
     @ObservationIgnored private var lastStatus = 0.0
     @ObservationIgnored private var lastSound = 0.0
+    @ObservationIgnored private var lastDebugLog = 0.0
     @ObservationIgnored private var frameTimes: [Double] = []
     @ObservationIgnored private var active = false
     @ObservationIgnored var orientation: ScreenOrientation = .landscapeRight
@@ -312,6 +313,20 @@ final class AppModel {
             beds.volume = Float(volume)
             beds.update(timeS: t, rainScale: rainScale, on: soundOn && motionOn)
         }
+        #if DEBUG
+        // Once a second to the console (devicectl --console): what the eye is drawn from, no pictures.
+        if now - lastDebugLog > 1 {
+            lastDebugLog = now
+            let t = tracker.current
+            func f(_ v: SIMD3<Double>?) -> String { v.map { String(format: "(%+.3f %+.3f %+.3f)", $0.x, $0.y, $0.z) } ?? "-" }
+            estimatorLock.lock()
+            let mode = estimator.zMode
+            estimatorLock.unlock()
+            print("madoverse-window: pack=\(scene?.pack.id ?? "-") z=\(mode)(\(zSource)) o=\(o) tracking=\(tracking) running=\(t.running) supported=\(t.supported) face=\(t.faceSeen) fps=\(Int(t.cameraFps)) " +
+                  "measured=\(f(t.measuredEye)) rule=\(f(rule)) eye=\(f(eye)) state=\(state) axes=\(t.axesState)/\(t.axesVotes)/\(t.axesDefault ? "default" : "other") " +
+                  "up=\(f(gravityPortrait.map { -$0 })) cam_eye=\(f(t.eyeCamera)) cam_faceup=\(f(t.faceUpCamera)) failure=\(t.failure ?? "-")")
+        }
+        #endif
         if processingView, now - lastStatus > 0.2 {
             lastStatus = now
             var s = status

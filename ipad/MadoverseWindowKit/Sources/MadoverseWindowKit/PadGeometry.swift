@@ -4,9 +4,12 @@
 //
 // The camera's axes. ARKit documents its camera space as fixed to the device: x along the long axis from the front
 // camera away from it, y up when the device is held with the camera on the left, z out of the screen towards the
-// viewer. Rather than trusting that for the front camera on every iPad, CameraAxesResolver checks it against two
-// things it can see: the head is about upright (the face's own up against the device's gravity) and the eye is in
-// front of the screen. It keeps the documented axes until a clear majority of frames says otherwise.
+// viewer. Face tracking's space is a mirror image of the room, as its selfie view is: on the iPad Air (4th generation,
+// iPadOS 27.0.1, 2026-10-27) the eye came out with the documented x and y but behind the screen, and only the mirror
+// put a viewer in front of the screen where they sat. So the candidates are the 24 axis rotations each composed with
+// that mirror (z flipped), and CameraAxesResolver picks among them from what it can see: the eye is in front of the
+// screen, and the face's up matches the device's up on the screen's plane. It keeps the default (the documented x and
+// y, z mirrored) until a clear majority of frames says otherwise.
 import Foundation
 import simd
 
@@ -114,16 +117,25 @@ public let axisRotations: [simd_double3x3] = {
 /// portrait right, z out of the screen.
 public let documentedCameraAxes = simd_double3x3(columns: (SIMD3(0, -1, 0), SIMD3(1, 0, 0), SIMD3(0, 0, 1)))
 
+/// Face tracking's mirror: its camera space's z points away from the viewer.
+public let faceTrackingMirror = simd_double3x3(diagonal: SIMD3(1, 1, -1))
+
+/// The candidates for face tracking's camera axes in the device's portrait frame: each axis rotation with the mirror.
+public let cameraAxisCandidates: [simd_double3x3] = axisRotations.map { $0 * faceTrackingMirror }
+
+/// The default: the documented axes, mirrored (as found on the iPad Air, 2026-10-27).
+public let defaultCameraAxes = documentedCameraAxes * faceTrackingMirror
+
 public struct CameraAxesResolver: Sendable {
     public private(set) var votes: [Int]
     public private(set) var locked: Int?
-    public static let documentedIndex: Int = axisRotations.firstIndex { simd_equal($0, documentedCameraAxes) }!
+    public static let defaultIndex: Int = cameraAxisCandidates.firstIndex { simd_equal($0, defaultCameraAxes) }!
     public var lockVotes = 60
     public var lockShare = 0.95
 
     public init(locked: Int? = nil) {
-        votes = Array(repeating: 0, count: axisRotations.count)
-        self.locked = locked.flatMap { axisRotations.indices.contains($0) ? $0 : nil }
+        votes = Array(repeating: 0, count: cameraAxisCandidates.count)
+        self.locked = locked.flatMap { cameraAxisCandidates.indices.contains($0) ? $0 : nil }
     }
 
     /// The camera axes in the device's portrait frame now.
@@ -131,10 +143,10 @@ public struct CameraAxesResolver: Sendable {
         if let locked { return locked }
         let total = votes.reduce(0, +)
         if let best = votes.indices.max(by: { votes[$0] < votes[$1] }), votes[best] >= 15, Double(votes[best]) >= 0.8 * Double(total) { return best }
-        return Self.documentedIndex
+        return Self.defaultIndex
     }
-    public var axes: simd_double3x3 { axisRotations[current] }
-    public var isDocumented: Bool { current == Self.documentedIndex }
+    public var axes: simd_double3x3 { cameraAxisCandidates[current] }
+    public var isDefault: Bool { current == Self.defaultIndex }
     public var totalVotes: Int { votes.reduce(0, +) }
 
     /// One frame. faceUpCamera: the face's own up in camera space; eyeCamera: the eye in camera space (m);
@@ -142,18 +154,24 @@ public struct CameraAxesResolver: Sendable {
     @discardableResult
     public mutating func observe(faceUpCamera: SIMD3<Double>, eyeCamera: SIMD3<Double>, deviceUp: SIMD3<Double>) -> Int? {
         guard locked == nil else { return nil }
+        // Up and the face's up compared on the screen's plane, which fixes the turn about the screen's normal: an iPad
+        // leaning far back (on a stand, in the lap) still shows which edge is up (2026-10-27, the iPad Air at 55
+        // degrees had no vote when only a standing screen counted). A screen lying flat says nothing.
         let up = simd_normalize(deviceUp)
-        // The screen must stand: up lies mostly in its plane, which fixes the turn about the screen's normal.
-        guard abs(up.z) < 0.7, simd_length(eyeCamera) > 0.15 else { return nil }
+        let upOnScreen = SIMD2(up.x, up.y)
+        guard simd_length(upOnScreen) > 0.3, simd_length(eyeCamera) > 0.15 else { return nil }
         let faceUp = simd_normalize(faceUpCamera), eye = simd_normalize(eyeCamera)
         var best: Int?
         var bestScore = -2.0
-        for (i, r) in axisRotations.enumerated() {
-            guard (r * eye).z > 0.7 else { continue }   // the eye in front of the screen, within 45 degrees
-            let score = simd_dot(r * faceUp, up)
+        for (i, r) in cameraAxisCandidates.enumerated() {
+            guard (r * eye).z > 0.5 else { continue }   // the eye in front of the screen, within 60 degrees
+            let f = r * faceUp
+            let faceOnScreen = SIMD2(f.x, f.y)
+            guard simd_length(faceOnScreen) > 0.3 else { continue }
+            let score = simd_dot(simd_normalize(faceOnScreen), simd_normalize(upOnScreen))
             if score > bestScore { bestScore = score; best = i }
         }
-        // The head about upright (within ~35 degrees of the device's up).
+        // The head about upright (within ~35 degrees of the device's up, on the screen's plane).
         guard let chosen = best, bestScore > 0.82 else { return nil }
         votes[chosen] += 1
         let total = votes.reduce(0, +)

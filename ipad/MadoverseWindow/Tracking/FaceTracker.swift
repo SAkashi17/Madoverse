@@ -19,10 +19,12 @@ final class FaceTracker: NSObject, ARSessionDelegate {
         var measuredEye: SIMD3<Double>?      // W
         var axesState = ""
         var axesVotes = 0
-        var axesDocumented = true
+        var axesDefault = true
         var failure: String?
         var picture: CGImage?                // the camera's view (processing view only)
         var pictureEyes: [CGPoint] = []      // the eyes in that picture, normalised 0..1 from the top-left
+        var eyeCamera: SIMD3<Double>?         // as ARKit gives it, in the camera's space (the console's check)
+        var faceUpCamera: SIMD3<Double>?
     }
 
     private let session = ARSession()
@@ -39,7 +41,7 @@ final class FaceTracker: NSObject, ARSessionDelegate {
     private var lastPicture = 0.0
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
     var wantsPicture = false
-    private static let axesKey = "camera_axes_"
+    private static let axesKey = "camera_axes_mirrored_"   // the mirrored candidates (2026-10-27); the old key's index meant others
 
     init(estimator: EyeEstimator, lock: NSLock, geometry: PadGeometry) {
         self.estimator = estimator
@@ -108,6 +110,7 @@ final class FaceTracker: NSObject, ARSessionDelegate {
         let fps = frameTimes.count > 1 ? Double(frameTimes.count - 1) / max(frameTimes.last! - frameTimes.first!, 1e-6) : 0
         let face = frame.anchors.compactMap { $0 as? ARFaceAnchor }.first { $0.isTracked }
         var measured: SIMD3<Double>?
+        var rawEye: SIMD3<Double>?, rawUp: SIMD3<Double>?
         var eyeWorld: simd_float3?
         if let face {
             let rel = simd_mul(frame.camera.transform.inverse, face.transform)
@@ -119,6 +122,8 @@ final class FaceTracker: NSObject, ARSessionDelegate {
             let up = rel.columns.1
             let eyeCamera = SIMD3<Double>(Double(e.x), Double(e.y), Double(e.z))
             let faceUp = SIMD3<Double>(Double(up.x), Double(up.y), Double(up.z))
+            rawEye = eyeCamera
+            rawUp = faceUp
             if let deviceUp, resolver.locked == nil {
                 resolver.observe(faceUpCamera: faceUp, eyeCamera: eyeCamera, deviceUp: deviceUp)
                 if let locked = resolver.locked { UserDefaults.standard.set(locked, forKey: Self.axesKey + geometry.modelIdentifier) }
@@ -141,15 +146,17 @@ final class FaceTracker: NSObject, ARSessionDelegate {
             (picture, eyes) = cameraPicture(frame, eye: eyeWorld)
         }
         let axesState = resolver.locked != nil ? "確定" : resolver.totalVotes > 0 ? "確認中" : "未確認"
-        let votes = resolver.totalVotes, documented = resolver.isDocumented
+        let votes = resolver.totalVotes, isDefault = resolver.isDefault
         update {
             $0.lastFrameTime = t
             $0.cameraFps = fps
             $0.faceSeen = face != nil
             $0.measuredEye = measured ?? $0.measuredEye
+            $0.eyeCamera = rawEye ?? $0.eyeCamera
+            $0.faceUpCamera = rawUp ?? $0.faceUpCamera
             $0.axesState = axesState
             $0.axesVotes = votes
-            $0.axesDocumented = documented
+            $0.axesDefault = isDefault
             if makePicture {
                 $0.picture = picture
                 $0.pictureEyes = eyes

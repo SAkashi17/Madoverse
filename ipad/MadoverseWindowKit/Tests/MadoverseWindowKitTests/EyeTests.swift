@@ -106,7 +106,9 @@ final class EyeTests: XCTestCase {
     func testAxisRotations() {
         XCTAssertEqual(axisRotations.count, 24)
         for r in axisRotations { XCTAssertEqual(simd_determinant(r), 1, accuracy: 1e-12) }
-        XCTAssertTrue(simd_equal(axisRotations[CameraAxesResolver.documentedIndex], documentedCameraAxes))
+        XCTAssertEqual(cameraAxisCandidates.count, 24)
+        for r in cameraAxisCandidates { XCTAssertEqual(simd_determinant(r), -1, accuracy: 1e-12) }   // face tracking's mirror
+        XCTAssertTrue(simd_equal(cameraAxisCandidates[CameraAxesResolver.defaultIndex], defaultCameraAxes))
         // The documented camera space is the displayed frame when the camera is on the left (landscapeRight).
         let shown = ScreenOrientation.landscapeRight.fromPortrait * documentedCameraAxes
         XCTAssertTrue(simd_almost_equal_elements(shown, matrix_identity_double3x3, 1e-9))
@@ -124,25 +126,55 @@ final class EyeTests: XCTestCase {
         }
     }
 
-    func testResolverConfirmsTheDocumentedAxes() {
+    func testResolverConfirmsTheDefaultAxes() {
         var r = CameraAxesResolver()
-        XCTAssertTrue(r.isDocumented)
+        XCTAssertTrue(r.isDefault)
         for o in [ScreenOrientation.landscapeRight, .landscapeLeft] {
-            for f in frames(truth: documentedCameraAxes, orientation: o, count: 40) { r.observe(faceUpCamera: f.0, eyeCamera: f.1, deviceUp: f.2) }
+            for f in frames(truth: defaultCameraAxes, orientation: o, count: 40) { r.observe(faceUpCamera: f.0, eyeCamera: f.1, deviceUp: f.2) }
         }
-        XCTAssertEqual(r.locked, CameraAxesResolver.documentedIndex)
+        XCTAssertEqual(r.locked, CameraAxesResolver.defaultIndex)
     }
 
     func testResolverFindsOtherAxes() {
         // A camera turned half a turn about its own z (the other landscape as its native one).
-        let truth = documentedCameraAxes * simd_double3x3(columns: (SIMD3(-1, 0, 0), SIMD3(0, -1, 0), SIMD3(0, 0, 1)))
+        let truth = defaultCameraAxes * simd_double3x3(columns: (SIMD3(-1, 0, 0), SIMD3(0, -1, 0), SIMD3(0, 0, 1)))
         var r = CameraAxesResolver()
         for f in frames(truth: truth, orientation: .portrait, count: 70) { r.observe(faceUpCamera: f.0, eyeCamera: f.1, deviceUp: f.2) }
         XCTAssertNotNil(r.locked)
         XCTAssertTrue(simd_equal(r.axes, truth))
-        XCTAssertFalse(r.isDocumented)
+        XCTAssertFalse(r.isDefault)
         // Once locked it stays (kept across launches by the app).
         XCTAssertNil(r.observe(faceUpCamera: SIMD3(0, 1, 0), eyeCamera: SIMD3(0, 0, 0.4), deviceUp: SIMD3(1, 0, 0)))
+    }
+
+    func testResolverOnAnIPadLeaningBack() {
+        // The iPad Air of 2026-10-27: leaning back 55 degrees, face tracking's mirrored axes.
+        let truth = defaultCameraAxes
+        let a = 55.0 * .pi / 180
+        let toPortrait = ScreenOrientation.landscapeRight.fromPortrait.transpose
+        var r = CameraAxesResolver()
+        for i in 0..<70 {
+            let eyeShown = SIMD3(0.03 * sin(Double(i)), 0.02, 0.3)
+            let upShown = SIMD3(0, cos(a), sin(a))      // world up seen from the screen: its top edge and out of it
+            let eye = truth.transpose * (toPortrait * eyeShown), faceUp = truth.transpose * (toPortrait * upShown)
+            r.observe(faceUpCamera: faceUp, eyeCamera: eye, deviceUp: toPortrait * upShown)
+        }
+        XCTAssertNotNil(r.locked)
+        XCTAssertTrue(simd_equal(r.axes, truth))
+    }
+
+    func testAViewerInFrontOfTheIPadAir() {
+        // ARKit's numbers on the iPad Air (2026-10-27, landscapeRight, the viewer sitting in front of the screen): the
+        // eye at (+0.135, +0.013, -0.303) m in face tracking's camera space. With the mirrored default it is in front of
+        // the screen, near its middle; with the documented axes it would be behind the glass.
+        let g = PadGeometry.forModel("iPad13,1", nativePixels: SIMD2(1640, 2360))
+        let eyeCamera = SIMD3(0.135, 0.013, -0.303)
+        let o = ScreenOrientation.landscapeRight
+        let shown = o.fromPortrait * (defaultCameraAxes * eyeCamera + g.cameraInPortrait)
+        XCTAssertEqual(shown.x, 0.016, accuracy: 0.002)
+        XCTAssertEqual(shown.y, 0.013, accuracy: 0.002)
+        XCTAssertEqual(shown.z, 0.303, accuracy: 0.002)
+        XCTAssertLessThan((o.fromPortrait * (documentedCameraAxes * eyeCamera)).z, 0)
     }
 
     func testResolverIgnoresAFlatIPad() {
