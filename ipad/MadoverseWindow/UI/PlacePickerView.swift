@@ -31,15 +31,15 @@ struct PlacePickerView: View {
                         DragGesture(minimumDistance: 2)
                             .onChanged { v in
                                 if start == nil { start = view }
-                                // 2.5 times finer than the home's globe, nearly to the poles.
-                                view = globeDrag(start!, dx: v.translation.width, dy: v.translation.height, radiusPoints: r * 2.5, latMin: -89, latMax: 89)
+                                // 2.5 times finer than the home's globe, over the poles too.
+                                view = globeDrag(start!, dx: v.translation.width, dy: v.translation.height, radiusPoints: r * 2.5)
                             }
                             .onEnded { _ in start = nil }
                     )
                 }
                 .frame(width: 380, height: 380)
                 .background(GlobeColors.sky, in: RoundedRectangle(cornerRadius: 20))
-                Text("十字の下 · \(placeText(LatLon(lat: view.lat0, lon: view.lon0)))").font(.system(size: 13, design: .monospaced))
+                Text("十字の下 · \(placeText(view.centre))").font(.system(size: 13, design: .monospaced))
                 Text("場所は約1 kmに丸めて、このiPadの中にだけ置きます。").font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 14) {
                     if model.place(of: entry) != nil {
@@ -50,7 +50,7 @@ struct PlacePickerView: View {
                         }
                     }
                     Button {
-                        let p = ScenePlace(lat: view.lat0, lon: wrapLongitude(view.lon0), source: .manual)
+                        let p = ScenePlace(lat: view.centre.lat, lon: view.centre.lon, source: .manual)
                         model.setPlace(entry, p)
                         model.globe.selected = entry.packId
                         model.globe.focus(p.latLon)

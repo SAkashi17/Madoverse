@@ -7,6 +7,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
+import simd
 @testable import MadoverseWindowKit
 
 final class GlobeTests: XCTestCase {
@@ -91,31 +92,46 @@ final class GlobeTests: XCTestCase {
         XCTAssertNil(globeHit(places, v, x: 0.9, y: -0.9, radius: 0.02))
         XCTAssertLessThanOrEqual(santorini.z, 0.02)
         XCTAssertNotEqual(globeHit(places, v, x: santorini.x, y: santorini.y, radius: 0.5), 2)
-        XCTAssertEqual(v.lat0, 35.4 * 0.8, accuracy: 1e-12)
-        XCTAssertEqual(globeFocus(LatLon(lat: 80, lon: 10)).lat0, 55)
-        XCTAssertEqual(globeFocus(LatLon(lat: -60, lon: 10)).lat0, -10)
-        XCTAssertEqual(abs(globeStep(GlobeView(lat0: 0, lon0: 170), GlobeView(lat0: 0, lon0: -170), rate: 0.5).lon0), 180, accuracy: 1e-9)
+        XCTAssertEqual(v.centre.lat, 35.4 * 0.8, accuracy: 1e-9)
+        XCTAssertEqual(v.centre.lon, 138.7, accuracy: 1e-9)
+        XCTAssertEqual(globeFocus(LatLon(lat: 80, lon: 10)).centre.lat, 55, accuracy: 1e-9)
+        XCTAssertEqual(globeFocus(LatLon(lat: -60, lon: 10)).centre.lat, -10, accuracy: 1e-9)
+        // Easing goes the short way round (across 180, not through 0) and arrives.
+        XCTAssertEqual(abs(globeStep(GlobeView(lat0: 0, lon0: 170), GlobeView(lat0: 0, lon0: -170), rate: 0.5).centre.lon), 180, accuracy: 1e-9)
         var s = GlobeView(lat0: 0, lon0: 0)
         for _ in 0..<400 { s = globeStep(s, GlobeView(lat0: 40, lon0: 100), rate: 0.12) }
-        XCTAssertEqual(s.lat0, 40, accuracy: 1e-6)
-        XCTAssertEqual(s.lon0, 100, accuracy: 1e-6)
-        let d = globeDrag(GlobeView(lat0: 20, lon0: 120), dx: 330, dy: 0, radiusPoints: 330)
-        XCTAssertEqual(d.lon0, 21, accuracy: 1e-9)
-        XCTAssertEqual(globeDrag(GlobeView(lat0: 20, lon0: 120), dx: 0, dy: 10000, radiusPoints: 330).lat0, 70)
-        XCTAssertEqual(globeDrag(GlobeView(lat0: 20, lon0: 120), dx: 0, dy: -10000, radiusPoints: 330, latMin: -89, latMax: 89).lat0, -89)
+        XCTAssertEqual(s, GlobeView(lat0: 40, lon0: 100))
+        // A drag across at the equator turns the middle westwards, as the Mac's.
+        let d = globeDrag(GlobeView(lat0: 0, lon0: 120), dx: 330, dy: 0, radiusPoints: 330)
+        XCTAssertEqual(d.centre.lon, 21, accuracy: 1e-9)
+        XCTAssertEqual(d.centre.lat, 0, accuracy: 1e-9)
+        // A drag down from 60N carries the middle over the north pole to the other side (2026-10-27: it stopped at 70).
+        let over = globeDrag(GlobeView(lat0: 60, lon0: 0), dx: 0, dy: 660, radiusPoints: 330)   // 165 degrees
+        XCTAssertEqual(over.centre.lat, -45, accuracy: 1e-9)
+        XCTAssertEqual(abs(over.centre.lon), 180, accuracy: 1e-9)
+        let north = globeProject(LatLon(lat: 90, lon: 0), over)
+        XCTAssertLessThan(north.y, 0, "upside down: the north pole below the middle")
+        // Drags at the pole itself turn smoothly: a small drag is a small turn.
+        let atPole = GlobeView(lat0: 89.9, lon0: 0)
+        for (dx, dy) in [(5.0, 0.0), (0.0, 5.0), (-3.0, 4.0)] {
+            let t = globeDrag(atPole, dx: dx, dy: dy, radiusPoints: 330)
+            let a = earthVectorOf(atPole.centre), b = earthVectorOf(t.centre)
+            XCTAssertLessThan(acos(min(1, simd_dot(a, b))) * 180 / .pi, 2, "(\(dx), \(dy))")
+        }
     }
 
     func testFling() {
-        // A finger leaving at 330 points a second to the right on a globe of radius 330: 99 degrees a second westwards.
+        // A finger leaving at 330 points a second to the right on a globe of radius 330: 99 degrees a second about the
+        // view's up (the surface goes right, the middle westwards).
         let rate = globeFlingRate(vx: 330, vy: 0, radiusPoints: 330)
-        XCTAssertEqual(rate.y, -99, accuracy: 1e-9)
+        XCTAssertEqual(rate.y, 99, accuracy: 1e-9)
         XCTAssertEqual(rate.x, 0, accuracy: 1e-9)
         XCTAssertEqual(globeFlingRate(vx: 0, vy: 330, radiusPoints: 330).x, 82.5, accuracy: 1e-9)
         let capped = globeFlingRate(vx: 100_000, vy: 0, radiusPoints: 330)
         XCTAssertEqual((capped.x * capped.x + capped.y * capped.y).squareRoot(), 720, accuracy: 1e-9)
         XCTAssertEqual(globeFlingRate(vx: .nan, vy: 0, radiusPoints: 330), .zero)
         // It turns on, slows, and stops in a couple of seconds; small steps or one big step go as far.
-        var v = GlobeView(lat0: 20, lon0: 0)
+        var v = GlobeView(lat0: 0, lon0: 0)
         var r: SIMD2<Double>? = rate
         var t = 0.0
         while let current = r, t < 10 {
@@ -124,19 +140,19 @@ final class GlobeTests: XCTestCase {
         }
         XCTAssertNil(r)
         XCTAssertLessThan(t, 3)
-        XCTAssertLessThan(v.lon0, -30, "it went on westwards after the finger let go")
+        XCTAssertLessThan(v.centre.lon, -30, "it went on westwards after the finger let go")
         let whole = 99 / -log(globeFlingLeftPerS)   // the whole distance of an endless slow-down
-        XCTAssertEqual(-v.lon0, whole, accuracy: 2)
+        XCTAssertEqual(-v.centre.lon, whole, accuracy: 2)
         let (once, _) = globeFlingStep(GlobeView(lat0: 20, lon0: 0), rate: rate, dt: 0.5)
         var steps = GlobeView(lat0: 20, lon0: 0)
         var rr: SIMD2<Double>? = rate
         for _ in 0..<30 { if let c = rr { (steps, rr) = globeFlingStep(steps, rate: c, dt: 0.5 / 30) } }
-        XCTAssertEqual(once.lon0, steps.lon0, accuracy: 1e-6)
-        // At a latitude limit the turn across stops; along goes on.
-        let (top, after) = globeFlingStep(GlobeView(lat0: 69, lon0: 0), rate: SIMD2(200, 50), dt: 0.1)
-        XCTAssertEqual(top.lat0, 70)
-        XCTAssertEqual(after?.x, 0)
-        XCTAssertNotEqual(after?.y ?? 0, 0)
+        XCTAssertEqual(once, steps)
+        // A fling downwards goes on over the north pole.
+        var up = GlobeView(lat0: 60, lon0: 0)
+        var down: SIMD2<Double>? = SIMD2(300, 0)
+        while let c = down { (up, down) = globeFlingStep(up, rate: c, dt: 1.0 / 60) }
+        XCTAssertGreaterThan(abs(up.centre.lon), 90, "past the pole, on the other side")
     }
 
     func testZoom() {
@@ -162,8 +178,42 @@ final class GlobeTests: XCTestCase {
         // Iceland near the edge, to the middle; a place behind cannot be put on the front's edge beyond the disc.
         XCTAssertNotNil(globeKeep(LatLon(lat: 64.1, lon: -21.9), at: SIMD2(0.1, 0.1), from: GlobeView(lat0: 40, lon0: -40)))
         XCTAssertNil(globeKeep(kyushu, at: SIMD2(0.9, 0.9), from: start), "outside the disc")
-        // The latitude stays within the limits given.
-        XCTAssertNil(globeKeep(LatLon(lat: 89, lon: 0), at: SIMD2(0, 0), from: GlobeView(lat0: 60, lon0: 0), latMax: 80))
+        // Near the poles as anywhere (2026-10-27: a pinch near a pole went wrong): the pole itself, and a place just past it.
+        for place in [LatLon(lat: 90, lon: 0), LatLon(lat: 89.5, lon: 170), LatLon(lat: -88, lon: -40)] {
+            let from = globeFocus(LatLon(lat: place.lat > 0 ? 70 : -70, lon: place.lon))
+            let p0 = globeProject(place, from)
+            guard p0.z > 0 else { continue }
+            for k in [1.5, 3.0, 5.0] {
+                let kept = try XCTUnwrap(globeKeep(place, at: SIMD2(p0.x / k, p0.y / k), from: from))
+                let q = globeProject(place, kept)
+                XCTAssertEqual(q.x, p0.x / k, accuracy: 1e-9)
+                XCTAssertEqual(q.y, p0.y / k, accuracy: 1e-9)
+            }
+        }
+    }
+
+    func earthVectorOf(_ p: LatLon) -> SIMD3<Double> {
+        let phi = p.lat * .pi / 180, lam = p.lon * .pi / 180
+        return SIMD3(cos(phi) * cos(lam), cos(phi) * sin(lam), sin(phi))
+    }
+
+    func testTheViewIsTheMacsWithNorthUp() {
+        // North up, the view is the Mac's orthographic projection (Snyder 20): the same numbers.
+        for (lat0, lon0) in [(24.0, 120.0), (-30.0, -170.0), (70.0, 10.0), (0.0, 0.0)] {
+            let v = GlobeView(lat0: lat0, lon0: lon0)
+            XCTAssertEqual(v.centre.lat, lat0, accuracy: 1e-9)
+            XCTAssertEqual(wrapLongitude(v.centre.lon - lon0), 0, accuracy: 1e-9)
+            for p in [LatLon(lat: 35.4, lon: 138.7), LatLon(lat: -33.9, lon: 151.2), LatLon(lat: 64.1, lon: -21.9)] {
+                let phi = p.lat * .pi / 180, lam = (p.lon - lon0) * .pi / 180, phi0 = lat0 * .pi / 180
+                let d = globeProject(p, v)
+                XCTAssertEqual(d.x, cos(phi) * sin(lam), accuracy: 1e-12)
+                XCTAssertEqual(d.y, cos(phi0) * sin(phi) - sin(phi0) * cos(phi) * cos(lam), accuracy: 1e-12)
+                XCTAssertEqual(d.z, sin(phi0) * sin(phi) + cos(phi0) * cos(phi) * cos(lam), accuracy: 1e-12)
+            }
+        }
+        // The spin: the middle's longitude grows, north stays up.
+        let spun = GlobeView(lat0: 24, lon0: 120).spun(degrees: 10)
+        XCTAssertEqual(spun, GlobeView(lat0: 24, lon0: 130))
     }
 
     func testPlaces() {

@@ -4,7 +4,8 @@
 // seconds (the user, 2026-10-27); a touch or a choice stops it. With Reduce Motion it neither spins, eases nor
 // flings: it is where it is asked to be. Two fingers pinch it bigger or smaller (0.8 .. 5 times, the user,
 // 2026-10-27) about the place where they began, which the globe turns to keep under them (globeKeep); a drag turns a
-// bigger globe less per point, so the land under the finger keeps up with it.
+// bigger globe less per point, so the land under the finger keeps up with it. The globe turns freely, over the poles
+// too (a trackball, 2026-10-27); choosing a place brings north up again.
 import CoreGraphics
 import Foundation
 import MadoverseWindowKit
@@ -52,7 +53,7 @@ final class GlobeMotion {
             return
         }
         if dragStart == nil && zoomStart == nil && selected == nil && !reduceMotion {
-            target.lon0 = wrapLongitude(target.lon0 + globeSpinDegPerS * dt)
+            target = target.spun(degrees: globeSpinDegPerS * dt)
         }
         view = reduceMotion ? target : globeStep(view, target, rate: 1 - pow(0.88, dt * 30))
     }
@@ -64,14 +65,11 @@ final class GlobeMotion {
         if reduceMotion { view = target }
     }
 
-    /// Latitude limits of a drag: the design's -30..70 at the usual size, further towards the poles when bigger.
-    var latLimits: (Double, Double) { zoom > 1.2 ? (-80, 80) : (-30, 70) }
-
     func drag(dx: Double, dy: Double, radius: Double) {
         fling = nil
         if zoomStart != nil || dragSuppressed { return }
         if dragStart == nil { dragStart = view }
-        target = globeDrag(dragStart!, dx: dx, dy: dy, radiusPoints: radius, latMin: latLimits.0, latMax: latLimits.1)
+        target = globeDrag(dragStart!, dx: dx, dy: dy, radiusPoints: radius)
         view = target
     }
 
@@ -105,7 +103,7 @@ final class GlobeMotion {
         var at = point / r
         let l = (at.x * at.x + at.y * at.y).squareRoot()
         if l > 0.98 { at *= 0.98 / l }   // a smaller globe: the place as near the fingers as the disc allows
-        if let v = globeKeep(place, at: at, from: view, latMin: -80, latMax: 80) {
+        if let v = globeKeep(place, at: at, from: view) {
             view = v
             target = v
         }
