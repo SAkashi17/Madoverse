@@ -34,10 +34,13 @@ Mac も通信も使わない。カメラの映像は保存も送信もしない�
    コマンドで入れるとき：`xcodebuild -project ipad/MadoverseWindow.xcodeproj -scheme MadoverseWindow -destination 'id=<iPadのUDID>' -derivedDataPath ipad/build/signed -allowProvisioningUpdates -allowProvisioningDeviceRegistration build` の後、
    `xcrun devicectl device install app --device <UDID> ipad/build/signed/Build/Products/Debug-iphoneos/MadoverseWindow.app`。
    Debug 版は `xcrun devicectl device process launch --console --device <UDID> <バンドルid>` で、目の状態を1秒ごとに見られる（画像は出さない）。
-4. 画面をタップすると景色の一覧とボタンが出る。景色は書類フォルダにも足せる（Mac の Finder で iPad を選び「ファイル」からこのアプリへ
+4. アプリを開くと地球儀（ホーム）。景色は撮った場所（作った景色は既定の場所）に点で並び、点か一覧を押すとカードが出て、「この窓をひらく」で窓になる。
+   窓では画面をタップすると景色の一覧とボタンが出て、「地球儀へ」で戻る。場所のない景色は下に並び、カードの「場所を置く」で地球儀に置ける。
+   景色は書類フォルダにも足せる（Mac の Finder で iPad を選び「ファイル」からこのアプリへ
    パックのフォルダ `<id>/<版>/manifest.json` を入れ、「景色を読み直す」）。
 5. 写真を見る：「写真を追加」で写真アプリかファイルから選び、権利（自分で撮影／利用の許諾、作者かURL、利用の条件）を確かめ、
-   名前と画角を決めて「景色にする」。Mac の取込の「そのまま」と同じく、写真を窓の約1.5 km先に1枚の絵として置き、まわりは写真の縁を広げて
+   名前と画角を決めて「景色にする」。写真に撮影場所の記録があれば、地球儀のその場所に置く（「撮った場所に置く」で切れる。
+   場所は約1 kmに丸めて、このiPadの非公開の場所にだけ置く）。Mac の取込の「そのまま」と同じく、写真を窓の約1.5 km先に1枚の絵として置き、まわりは写真の縁を広げて
    ぼかした空にする（奥行きは推定しない）。画角は写真の記録（35 mm 換算の焦点距離）から、なければ65°。「窓に収める」で写真全体が
    普段の距離から窓に収まる大きさにできる。パックは書類フォルダの `photo_<写真のSHA-256の先頭8桁>/<版>/` に入り、写真の位置情報や
    カメラの情報は写さない。足した景色は一覧で長押しすると削除できる。

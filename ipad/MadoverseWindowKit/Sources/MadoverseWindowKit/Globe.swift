@@ -1,0 +1,235 @@
+// The globe the iPad's home is (the Mac's library globe, ui-design-brief.md 6 C, IdeaGlobe.dc.html; the user's decision
+// of 2026-10-27): an orthographic view of the earth, the land it draws (Natural Earth 1:110m,
+// third_party/natural-earth/), and the scenes' places. The functions of src/madoverse/globe.cpp, line for line, without
+// a window. A place is personal: nothing here logs one.
+import Foundation
+
+public struct LatLon: Sendable, Equatable, Codable {
+    public var lat: Double   // -90..90, north +
+    public var lon: Double   // -180..180, east +
+    public init(lat: Double, lon: Double) {
+        self.lat = lat
+        self.lon = lon
+    }
+}
+
+/// The face of the globe shown: the place at the middle of the disc.
+public struct GlobeView: Sendable, Equatable {
+    public var lat0 = 24.0, lon0 = 120.0
+    public init(lat0: Double = 24, lon0: Double = 120) {
+        self.lat0 = lat0
+        self.lon0 = lon0
+    }
+}
+
+/// A place on the disc of radius 1: x to the right, y up; on the front when z > 0.
+public struct DiscPoint: Sendable, Equatable {
+    public var x = 0.0, y = 0.0, z = 0.0
+}
+
+public typealias DiscPath = [SIMD2<Double>]
+
+private let deg = Double.pi / 180
+private let front = 1e-9
+
+public func wrapLongitude(_ lon: Double) -> Double {
+    guard lon.isFinite else { return 0 }
+    var w = fmod(lon + 180, 360)
+    if w < 0 { w += 360 }
+    return w - 180
+}
+
+/// The orthographic projection (Snyder, Map Projections, 20), y up.
+public func globeProject(_ p: LatLon, _ v: GlobeView) -> DiscPoint {
+    let phi = p.lat * deg, lam = (p.lon - v.lon0) * deg, phi0 = v.lat0 * deg
+    return DiscPoint(x: cos(phi) * sin(lam), y: cos(phi0) * sin(phi) - sin(phi0) * cos(phi) * cos(lam),
+                     z: sin(phi0) * sin(phi) + cos(phi0) * cos(phi) * cos(lam))
+}
+
+/// The place under a point of the disc; nil outside it.
+public func globeUnproject(_ x: Double, _ y: Double, _ v: GlobeView) -> LatLon? {
+    let rho = (x * x + y * y).squareRoot()
+    guard rho <= 1 else { return nil }
+    if rho < 1e-12 { return LatLon(lat: v.lat0, lon: wrapLongitude(v.lon0)) }
+    let c = asin(rho), phi0 = v.lat0 * deg
+    let lat = asin(min(max(cos(c) * sin(phi0) + y * sin(c) * cos(phi0) / rho, -1), 1))
+    let lon = v.lon0 * deg + atan2(x * sin(c), rho * cos(c) * cos(phi0) - y * sin(c) * sin(phi0))
+    return LatLon(lat: lat / deg, lon: wrapLongitude(lon / deg))
+}
+
+/// A ring of land (flat longitude, latitude pairs) on the disc: the ring clipped to the hemisphere in front, each run
+/// that goes behind replaced by the disc's edge between where it leaves and where it comes back, the shorter way round.
+/// (The Mac's globe carries hidden points to the edge along their own direction; on the iPad, 2026-10-27, that made
+/// North America, mostly behind from (24N, 120E), wind once round the edge and fill the whole disc, so the even-odd
+/// fill turned land into sea.) Empty when all of it is behind.
+public func globeRing(_ lonLat: [Double], _ v: GlobeView) -> DiscPath {
+    let n = lonLat.count / 2
+    guard n >= 3 else { return [] }
+    var pts: [DiscPoint] = []
+    pts.reserveCapacity(n)
+    for i in 0..<n { pts.append(globeProject(LatLon(lat: lonLat[2 * i + 1], lon: lonLat[2 * i]), v)) }
+    guard let start = pts.firstIndex(where: { $0.z > front }) else { return [] }
+    if pts.allSatisfy({ $0.z > front }) { return pts.map { SIMD2($0.x, $0.y) } }
+    // Where the arc P-Q meets the edge (z = 0), on the unit circle.
+    func crossing(_ p: DiscPoint, _ q: DiscPoint) -> SIMD2<Double> {
+        let t = p.z / (p.z - q.z)
+        let c = SIMD2(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t)
+        let l = (c.x * c.x + c.y * c.y).squareRoot()
+        return l > 1e-12 ? c / l : SIMD2(1, 0)
+    }
+    var out: DiscPath = [SIMD2(pts[start].x, pts[start].y)]
+    var exitAngle = 0.0
+    for k in 0..<n {
+        let i = (start + k) % n, j = (i + 1) % n
+        let p = pts[i], q = pts[j]
+        let pIn = p.z > front, qIn = q.z > front
+        if pIn && qIn {
+            if j != start { out.append(SIMD2(q.x, q.y)) }
+        } else if pIn {
+            let c = crossing(p, q)
+            out.append(c)
+            exitAngle = atan2(c.y, c.x)
+        } else if qIn {
+            let c = crossing(q, p)
+            let entry = atan2(c.y, c.x)
+            var delta = entry - exitAngle
+            while delta > .pi { delta -= 2 * .pi }
+            while delta <= -.pi { delta += 2 * .pi }
+            let steps = max(1, Int((abs(delta) / (5 * deg)).rounded(.up)))
+            for s in 1..<steps {
+                let a = exitAngle + delta * Double(s) / Double(steps)
+                out.append(SIMD2(cos(a), sin(a)))
+            }
+            out.append(c)
+            if j != start { out.append(SIMD2(q.x, q.y)) }
+        }
+    }
+    return out
+}
+
+/// A line on the disc: the runs on the front, pen up behind.
+public func globePolyline(_ points: [LatLon], _ v: GlobeView) -> [DiscPath] {
+    var out: [DiscPath] = []
+    var run: DiscPath = []
+    for p in points {
+        let d = globeProject(p, v)
+        if d.z > front {
+            run.append(SIMD2(d.x, d.y))
+        } else {
+            if run.count >= 2 { out.append(run) }
+            run.removeAll()
+        }
+    }
+    if run.count >= 2 { out.append(run) }
+    return out
+}
+
+/// Meridians every 20 degrees, parallels every 20 degrees to 60 without the equator (drawn on its own).
+public func globeGraticule(_ v: GlobeView) -> [DiscPath] {
+    var out: [DiscPath] = []
+    for lon in stride(from: -180, to: 180, by: 20) {
+        out += globePolyline(stride(from: -84, through: 84, by: 4).map { LatLon(lat: Double($0), lon: Double(lon)) }, v)
+    }
+    for lat in stride(from: -60, through: 60, by: 20) where lat != 0 {
+        out += globePolyline(stride(from: -180, through: 180, by: 4).map { LatLon(lat: Double(lat), lon: Double($0)) }, v)
+    }
+    return out
+}
+
+public func globeEquator(_ v: GlobeView) -> [DiscPath] {
+    globePolyline(stride(from: -180, through: 180, by: 4).map { LatLon(lat: 0, lon: Double($0)) }, v)
+}
+
+/// The nearest place well on the front within radius (disc units) of (x, y); nil when none.
+public func globeHit(_ places: [LatLon], _ v: GlobeView, x: Double, y: Double, radius: Double) -> Int? {
+    var best: Int?
+    var bestD = radius * radius
+    for (i, p) in places.enumerated() {
+        let d = globeProject(p, v)
+        if d.z <= 0.02 { continue }
+        let dd = (d.x - x) * (d.x - x) + (d.y - y) * (d.y - y)
+        if dd <= bestD {
+            bestD = dd
+            best = i
+        }
+    }
+    return best
+}
+
+/// The view that brings a place to the front, a little above it (lat x 0.8 within -10..55).
+public func globeFocus(_ p: LatLon) -> GlobeView {
+    GlobeView(lat0: min(max(p.lat * 0.8, -10), 55), lon0: wrapLongitude(p.lon))
+}
+
+/// One eased step towards a target view, the shorter way round in longitude.
+public func globeStep(_ from: GlobeView, _ target: GlobeView, rate r0: Double) -> GlobeView {
+    let r = min(max(r0, 0), 1)
+    return GlobeView(lat0: from.lat0 + (target.lat0 - from.lat0) * r, lon0: wrapLongitude(from.lon0 + wrapLongitude(target.lon0 - from.lon0) * r))
+}
+
+/// A drag from a start view: dx to the right and dy downwards, in points, on a globe of radiusPoints (0.3 and 0.25
+/// degrees per point at a radius of 330).
+public func globeDrag(_ start: GlobeView, dx: Double, dy: Double, radiusPoints: Double, latMin: Double = -30, latMax: Double = 70) -> GlobeView {
+    let r = max(radiusPoints, 1)
+    return GlobeView(lat0: min(max(start.lat0 + dy * 82.5 / r, latMin), latMax), lon0: wrapLongitude(start.lon0 - dx * 99 / r))
+}
+
+public let globeSpinDegPerS = 1.2
+
+/// nil when the place is valid, else why not.
+public func placeProblem(lat: Double, lon: Double) -> String? {
+    if !lat.isFinite || !lon.isFinite { return "the place must be two numbers" }
+    if lat < -90 || lat > 90 { return "the latitude must be within -90..90" }
+    if lon < -180 || lon > 180 { return "the longitude must be within -180..180" }
+    return nil
+}
+
+/// To 0.01 degree (about 1 km): no more is kept.
+public func roundPlace(_ p: LatLon) -> LatLon {
+    LatLon(lat: (p.lat * 100).rounded() / 100, lon: (p.lon * 100).rounded() / 100)
+}
+
+/// "35.40°N 138.70°E"
+public func placeText(_ p: LatLon) -> String {
+    let r = roundPlace(p)
+    return String(format: "%.2f°%@ %.2f°%@", abs(r.lat), r.lat < 0 ? "S" : "N", abs(r.lon), r.lon < 0 ? "W" : "E")
+}
+
+/// The land (third_party/natural-earth/ne_110m_land.json), checked as untrusted: schema 1, rings of at least three
+/// points, numbers within range, bounded sizes.
+public struct Land: Sendable {
+    public var name = "", version = "", license = ""
+    public var rings: [[Double]] = []   // flat longitude, latitude pairs
+    public var points: Int { rings.reduce(0) { $0 + $1.count / 2 } }
+    public init() {}
+}
+
+public func parseLand(_ data: Data) throws -> Land {
+    guard data.count <= 4 << 20 else { throw PackError("the land file is larger than 4 MiB") }
+    guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw PackError("the land file is not an object") }
+    guard (root["schema_version"] as? NSNumber)?.intValue == 1 else { throw PackError("the land file's schema_version must be 1") }
+    var land = Land()
+    land.name = root["name"] as? String ?? ""
+    land.version = root["version"] as? String ?? ""
+    land.license = root["license"] as? String ?? ""
+    guard let rings = root["rings"] as? [Any] else { throw PackError("the land file has no rings") }
+    guard rings.count <= 4000 else { throw PackError("the land file has too many rings") }
+    var points = 0
+    for ring in rings {
+        guard let items = ring as? [Any], items.count % 2 == 0, items.count >= 6 else {
+            throw PackError("a ring of the land must be at least three longitude, latitude pairs")
+        }
+        var flat: [Double] = []
+        flat.reserveCapacity(items.count)
+        for (i, item) in items.enumerated() {
+            guard let n = item as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else { throw PackError("a ring of the land holds something that is not a number") }
+            let value = n.doubleValue, limit = i % 2 == 0 ? 180.0 : 90.0
+            guard value >= -limit, value <= limit else { throw PackError("a point of the land is out of range") }
+            flat.append(value)
+        }
+        points += flat.count / 2
+        guard points <= 200_000 else { throw PackError("the land file has too many points") }
+        land.rings.append(flat)
+    }
+    return land
+}

@@ -1,16 +1,43 @@
-// The screen: the window over everything; a tap shows or hides the scenes and the buttons; the processing view at the
-// top left when it is on. Without face tracking a finger moves the eye.
+// The screens: the globe (the home, 2026-10-27) over the window, which stays underneath with its drawing paused so a
+// scene opens at once; in the window a tap shows or hides the scenes and the buttons (and the way back to the globe),
+// the processing view sits at the top left when it is on, and without face tracking a finger moves the eye.
 import MadoverseWindowKit
 import SwiftUI
 
 struct ContentView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        ZStack {
+            WindowScreen(model: model)
+            if model.screen == .globe {
+                GlobeHomeView(model: model).transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.35), value: model.screen)
+        .background(Color.black)
+        .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .sheet(isPresented: $model.settingsShown) { SettingsView(model: model) }
+        .sheet(isPresented: $model.photoImportShown) { PhotoImportView(model: model) }
+        .sheet(item: $model.placing) { PlacePickerView(model: model, entry: $0) }
+        .confirmationDialog(model.deleting.map { "「\($0.title)」を削除しますか？" } ?? "", isPresented: Binding(get: { model.deleting != nil }, set: { if !$0 { model.deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("削除", role: .destructive) { if let e = model.deleting { model.delete(e) }; model.deleting = nil }
+            Button("やめる", role: .cancel) { model.deleting = nil }
+        } message: { Text("このiPadの書類フォルダから、この景色のパックを消します。元の写真は消えません。") }
+    }
+}
+
+/// The window: the scene drawn for the eye, and what a tap brings up over it.
+struct WindowScreen: View {
     @Bindable var model: AppModel
     @State private var hideTask: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                WindowView(model: model)
+                WindowView(model: model, paused: model.screen != .window)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .gesture(
@@ -51,7 +78,7 @@ struct ContentView: View {
                     .frame(maxWidth: 560)
                 }
 
-                if model.controlsShown {
+                if model.controlsShown && model.screen == .window {
                     ControlStrip(model: model, interacted: scheduleHide)
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .padding(.bottom, 20)
@@ -60,16 +87,7 @@ struct ContentView: View {
             }
         }
         .background(Color.black)
-        .statusBarHidden(true)
-        .persistentSystemOverlays(.hidden)
-        .sheet(isPresented: $model.settingsShown) { SettingsView(model: model) }
-        .sheet(isPresented: $model.photoImportShown) { PhotoImportView(model: model) }
-        .confirmationDialog(model.deleting.map { "「\($0.title)」を削除しますか？" } ?? "", isPresented: Binding(get: { model.deleting != nil }, set: { if !$0 { model.deleting = nil } }),
-                            titleVisibility: .visible) {
-            Button("削除", role: .destructive) { if let e = model.deleting { model.delete(e) }; model.deleting = nil }
-            Button("やめる", role: .cancel) { model.deleting = nil }
-        } message: { Text("このiPadの書類フォルダから、この景色のパックを消します。元の写真は消えません。") }
-        .onAppear { scheduleHide() }
+        .onChange(of: model.screen) { _, s in if s == .window { model.controlsShown = false } }
     }
 
     private func toggleControls() {
@@ -121,9 +139,9 @@ struct ControlStrip: View {
                 .padding(.horizontal, 16)
             }
             HStack(spacing: 12) {
+                Button { interacted(); model.goHome() } label: { Label("地球儀へ", systemImage: "globe.asia.australia") }
                 Toggle(isOn: $model.processingView) { Label("処理の様子", systemImage: "waveform.path.ecg.rectangle") }
                     .toggleStyle(.button)
-                Button { interacted(); model.photoImportShown = true } label: { Label("写真を追加", systemImage: "photo.badge.plus") }
                 Button { interacted(); model.settingsShown = true } label: { Label("設定", systemImage: "gearshape") }
                 Button { interacted(); model.refreshLibrary() } label: { Label("景色を読み直す", systemImage: "arrow.clockwise") }
                 if !model.trackingOn || !model.faceTrackingSupported {

@@ -18,6 +18,8 @@ struct PhotoImportView: View {
     @State private var title = ""
     @State private var rights = PhotoRights(author: UserDefaults.standard.string(forKey: "photo_author") ?? "")
     @State private var hfov = defaultPhotoHfovDeg
+    @State private var gps: LatLon?
+    @State private var useGPS = true
     @State private var working = false
     @State private var problem: String?
     @State private var filesShown = false
@@ -52,6 +54,17 @@ struct PhotoImportView: View {
                 }
 
                 Section {
+                    if let gps {
+                        Toggle("撮った場所に置く（写真の位置情報）", isOn: $useGPS)
+                        Text("撮影場所 \(placeText(gps))").font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                    } else if data != nil {
+                        Text("この写真には撮影場所の記録がありません。取り込んだあと、地球儀のカードの「場所を置く」で置けます。").font(.callout)
+                    }
+                } header: { Text("③ 地球儀の場所") } footer: {
+                    Text("場所は約1 kmに丸めて、このiPadの中にだけ置きます。景色のパックや来歴には書きません。")
+                }
+
+                Section {
                     TextField("名前", text: $title)
                     VStack(alignment: .leading) {
                         Text(hfovText)
@@ -63,7 +76,7 @@ struct PhotoImportView: View {
                         .buttonStyle(.bordered)
                         .disabled(info == nil)
                     }
-                } header: { Text("③ 見せ方") } footer: {
+                } header: { Text("④ 見せ方") } footer: {
                     Text("遠くの景色として、窓の約1.5 km先に1枚の絵として置きます（奥行きは推定しません）。写真の位置情報やカメラの情報はパックに写しません。")
                 }
 
@@ -125,6 +138,8 @@ struct PhotoImportView: View {
             let i = try photoInfo(d)
             data = d
             info = i
+            gps = photoPlace(d)
+            useGPS = gps != nil
             fileName = name
             hfov = i.hfovDeg.rounded()
             problem = nil
@@ -151,7 +166,11 @@ struct PhotoImportView: View {
             case let .success(made):
                 model.refreshLibrary()
                 if let entry = model.entries.first(where: { $0.directory.resolvingSymlinksInPath().path == made.directory.resolvingSymlinksInPath().path }) {
-                    model.show(entry)
+                    if useGPS, let gps { model.setPlace(entry, ScenePlace(lat: gps.lat, lon: gps.lon, source: .exif)) }
+                    // On the globe: the new scene chosen, turned to its place (or among the scenes without one).
+                    model.globe.selected = entry.packId
+                    if let p = model.place(of: entry) { model.globe.focus(p.latLon) }
+                    if model.screen == .window { model.openWindow(entry) }
                 }
                 dismiss()
             case let .failure(error):

@@ -36,9 +36,18 @@ func storedNumber(_ key: String, _ fallback: Double) -> Double {
     UserDefaults.standard.object(forKey: key) == nil ? fallback : UserDefaults.standard.double(forKey: key)
 }
 
+/// What fills the screen: the globe (the home, the user's decision of 2026-10-27) or the window.
+enum AppScreen {
+    case globe, window
+}
+
 @Observable
 final class AppModel {
+    var screen: AppScreen = UserDefaults.standard.string(forKey: "MVScreen") == "window" ? .window : .globe
     var entries: [LibraryEntry] = []
+    var places = PlaceBook.load(AppModel.placesURL)
+    var placing: LibraryEntry?        // the place picker's scene
+    let globe = GlobeMotion()
     var current: LibraryEntry?
     var loading: String?
     var problem: String?
@@ -84,6 +93,13 @@ final class AppModel {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
 
     static let eyeBox = EyeBox(min: SIMD3(-0.3, -0.25, 0.2), max: SIMD3(0.3, 0.25, 0.8))
+    /// The scenes' places: the app's private Application Support (never the shared Documents).
+    static var placesURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("places.json")
+    }
+    static var thumbnailCache: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("thumbnails")
+    }
 
     init() {
         var info = utsname()
@@ -129,8 +145,17 @@ final class AppModel {
         UIApplication.shared.isIdleTimerDisabled = true
         tilt.start()
         applyTracking()
+        if screen == .globe { globe.start() }
         if entries.isEmpty {
             refreshLibrary()
+            // -MVSelect PACK_ID: the globe starts turned to that scene with its card (checks in the simulator).
+            if let id = UserDefaults.standard.string(forKey: "MVSelect"), let e = entries.first(where: { $0.packId == id }) {
+                globe.selected = id
+                if let p = place(of: e) {
+                    globe.focus(p.latLon)
+                    globe.view = globe.target
+                }
+            }
             #if DEBUG
             importDocumentAtLaunch()
             #endif
@@ -149,7 +174,10 @@ final class AppModel {
             switch result {
             case let .success(made):
                 refreshLibrary()
-                if let e = entries.first(where: { $0.directory.resolvingSymlinksInPath().path == made.directory.resolvingSymlinksInPath().path }) { show(e) }
+                if let e = entries.first(where: { $0.directory.resolvingSymlinksInPath().path == made.directory.resolvingSymlinksInPath().path }) {
+                    globe.selected = e.packId
+                    if screen == .window { show(e) }
+                }
             case let .failure(error):
                 problem = "\(error)"
             }
@@ -163,12 +191,14 @@ final class AppModel {
         UIApplication.shared.isIdleTimerDisabled = false
         tracker.stop()
         tilt.stop()
+        globe.stop()
         beds.update(timeS: 0, rainScale: 0, on: false)
     }
 
+    /// The camera runs only while the window is shown.
     private func applyTracking() {
         guard active else { return }
-        if trackingOn { tracker.start() } else { tracker.stop() }
+        if trackingOn && screen == .window { tracker.start() } else { tracker.stop() }
         estimatorLock.lock()
         estimator.reset()
         estimatorLock.unlock()
@@ -202,7 +232,7 @@ final class AppModel {
 
     func refreshLibrary() {
         entries = PackLibrary.scan()
-        if current == nil || !entries.contains(where: { $0 == current }) {
+        if screen == .window, current == nil || !entries.contains(where: { $0 == current }) {
             let last = UserDefaults.standard.string(forKey: "last_pack")
             let pick = entries.first { $0.packId == last && $0.problem == nil } ?? entries.first { $0.problem == nil }
             if let pick { show(pick) }
@@ -217,6 +247,9 @@ final class AppModel {
         if Int(target.lastPathComponent) != nil { target.deleteLastPathComponent() }   // <id>/<version>: the whole <id>
         guard target.deletingLastPathComponent().path == documents else { return }
         try? FileManager.default.removeItem(at: target)
+        places.forget(entry.packId)
+        try? places.save(AppModel.placesURL)
+        if globe.selected == entry.packId { globe.selected = nil }
         if current == entry {
             current = nil
             renderer?.scene = nil
@@ -224,6 +257,40 @@ final class AppModel {
             beds.stop()
         }
         refreshLibrary()
+    }
+
+    // MARK: the globe and the window
+
+    /// The scene's place on the globe (nil: among the scenes without a place).
+    func place(of entry: LibraryEntry) -> ScenePlace? { entry.pack.flatMap { places.place(of: $0) } }
+
+    func setPlace(_ entry: LibraryEntry, _ place: ScenePlace?) {
+        places.set(entry.packId, place)
+        try? places.save(AppModel.placesURL)
+    }
+
+    /// The window for a scene: its pack loaded (unless it is the one loaded), the camera and the sound on.
+    func openWindow(_ entry: LibraryEntry) {
+        if entry != current || scene == nil { show(entry) }
+        screen = .window
+        globe.stop()
+        controlsShown = false
+        applyTracking()
+    }
+
+    /// Back to the globe: the camera off, the sound silent, the drawing paused.
+    func goHome() {
+        screen = .globe
+        applyTracking()
+        beds.update(timeS: 0, rainScale: 0, on: false)
+        if let c = current { globe.selected = c.packId }
+        globe.start()
+    }
+
+    func thumbnail(_ entry: LibraryEntry) async -> CGImage? {
+        guard let pack = entry.pack else { return nil }
+        let cache = AppModel.thumbnailCache
+        return await Task.detached(priority: .utility) { cachedThumbnail(pack, cache: cache) }.value
     }
 
     func show(_ entry: LibraryEntry) {
@@ -311,7 +378,7 @@ final class AppModel {
         if now - lastSound > 0.1 {
             lastSound = now
             beds.volume = Float(volume)
-            beds.update(timeS: t, rainScale: rainScale, on: soundOn && motionOn)
+            beds.update(timeS: t, rainScale: rainScale, on: soundOn && motionOn && screen == .window)
         }
         #if DEBUG
         // Once a second to the console (devicectl --console): what the eye is drawn from, no pictures.

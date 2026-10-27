@@ -11,6 +11,7 @@ struct LibraryEntry: Identifiable, Hashable {
     var title: String
     var bundled: Bool
     var problem: String?      // why it cannot be shown (unreadable, or not drawn on the iPad yet)
+    var pack: WindowPack?     // as read (its place and picture for the globe)
 
     static func == (a: LibraryEntry, b: LibraryEntry) -> Bool { a.directory == b.directory }
     func hash(into h: inout Hasher) { h.combine(directory) }
@@ -31,7 +32,7 @@ enum PackLibrary {
                     let p = try WindowPack.load(directory: dir)
                     guard seen.insert(p.id).inserted else { continue }
                     out.append(LibraryEntry(directory: dir, packId: p.id, title: p.title, bundled: isBundled,
-                                            problem: p.showable ? nil : p.unsupported.joined(separator: "、")))
+                                            problem: p.showable ? nil : p.unsupported.joined(separator: "、"), pack: p))
                 } catch {
                     out.append(LibraryEntry(directory: dir, packId: dir.lastPathComponent, title: dir.deletingLastPathComponent().lastPathComponent,
                                             bundled: isBundled, problem: "\(error)"))

@@ -6,6 +6,7 @@ import UIKit
 
 struct WindowView: UIViewRepresentable {
     let model: AppModel
+    var paused = false
 
     final class Coordinator {
         var renderer: Renderer?
@@ -31,6 +32,7 @@ struct WindowView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MTKView, context: Context) {
+        view.isPaused = paused   // under the globe: no drawing, no GPU
         DispatchQueue.main.async { [weak view] in model.applyLaunchOrientation(view?.window?.windowScene) }
     }
 }

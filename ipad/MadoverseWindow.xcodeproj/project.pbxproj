@@ -7,11 +7,13 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D575000000000000000001A /* ne_110m_land.json in Resources */ = {isa = PBXBuildFile; fileRef = 4D5750000000000000000019 /* ne_110m_land.json */; };
 		4D5750000000000000000018 /* Packs in Resources */ = {isa = PBXBuildFile; fileRef = 4D5750000000000000000017 /* Packs */; };
 		4D5750000000000000000016 /* MadoverseWindowKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4D5750000000000000000015 /* MadoverseWindowKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		4D5750000000000000000019 /* ne_110m_land.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = ne_110m_land.json; path = "../third_party/natural-earth/ne_110m_land.json"; sourceTree = SOURCE_ROOT; };
 		4D5750000000000000000017 /* Packs */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Packs; sourceTree = "<group>"; };
 		4D5750000000000000000004 /* MadoverseWindow.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MadoverseWindow.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4D5750000000000000000007 /* MadoverseWindow.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = MadoverseWindow.xcconfig; sourceTree = "<group>"; };
@@ -40,6 +42,7 @@
 			children = (
 				4D5750000000000000000005 /* MadoverseWindow */,
 				4D5750000000000000000017 /* Packs */,
+				4D5750000000000000000019 /* ne_110m_land.json */,
 				4D5750000000000000000006 /* Config */,
 				4D5750000000000000000003 /* Products */,
 			);
@@ -132,6 +135,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D5750000000000000000018 /* Packs in Resources */,
+				4D575000000000000000001A /* ne_110m_land.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
