@@ -44,22 +44,55 @@ std::optional<LatLon> globeUnproject(double x, double y, const GlobeView& v) {
 }
 
 DiscPath globeRing(const std::vector<double>& lonLat, const GlobeView& v) {
-    DiscPath out;
-    bool front = false;
-    std::array<double, 2> last{1, 0};
-    for (size_t i = 0; i + 1 < lonLat.size(); i += 2) {
-        const DiscPoint d = globeProject({lonLat[i + 1], lonLat[i]}, v);
-        if (d.z > kFront) {
-            front = true;
-            out.push_back({d.x, d.y});
-            last = {d.x, d.y};
-            continue;
-        }
-        const double r = std::hypot(d.x, d.y);
-        if (r > 1e-9) last = {d.x / r, d.y / r}; // onto the edge, in its own direction
-        out.push_back(last);
+    const size_t n = lonLat.size() / 2;
+    if (n < 3) return {};
+    std::vector<DiscPoint> pts;
+    pts.reserve(n);
+    for (size_t i = 0; i < n; ++i) pts.push_back(globeProject({lonLat[2 * i + 1], lonLat[2 * i]}, v));
+    size_t start = n;
+    bool all = true;
+    for (size_t i = 0; i < n; ++i) {
+        if (pts[i].z > kFront) start = std::min(start, i);
+        else all = false;
     }
-    if (!front) out.clear();
+    if (start == n) return {};
+    DiscPath out;
+    if (all) {
+        for (const auto& p : pts) out.push_back({p.x, p.y});
+        return out;
+    }
+    // Where the arc p-q meets the edge (z = 0), on the unit circle.
+    auto crossing = [](const DiscPoint& p, const DiscPoint& q) -> std::array<double, 2> {
+        const double t = p.z / (p.z - q.z);
+        const double x = p.x + (q.x - p.x) * t, y = p.y + (q.y - p.y) * t, l = std::hypot(x, y);
+        return l > 1e-12 ? std::array<double, 2>{x / l, y / l} : std::array<double, 2>{1, 0};
+    };
+    out.push_back({pts[start].x, pts[start].y});
+    double exitAngle = 0;
+    for (size_t k = 0; k < n; ++k) {
+        const size_t i = (start + k) % n, j = (i + 1) % n;
+        const DiscPoint &p = pts[i], &q = pts[j];
+        const bool pIn = p.z > kFront, qIn = q.z > kFront;
+        if (pIn && qIn) {
+            if (j != start) out.push_back({q.x, q.y});
+        } else if (pIn) {
+            const auto c = crossing(p, q);
+            out.push_back(c);
+            exitAngle = std::atan2(c[1], c[0]);
+        } else if (qIn) {
+            const auto c = crossing(q, p);
+            double delta = std::atan2(c[1], c[0]) - exitAngle;
+            while (delta > kPi) delta -= 2 * kPi;
+            while (delta <= -kPi) delta += 2 * kPi;
+            const int steps = std::max(1, int(std::ceil(std::abs(delta) / (5 * kDeg))));
+            for (int s = 1; s < steps; ++s) {
+                const double a = exitAngle + delta * s / steps;
+                out.push_back({std::cos(a), std::sin(a)});
+            }
+            out.push_back(c);
+            if (j != start) out.push_back({q.x, q.y});
+        }
+    }
     return out;
 }
 

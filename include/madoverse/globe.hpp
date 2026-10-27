@@ -28,9 +28,11 @@ DiscPoint globeProject(const LatLon& p, const GlobeView& v);
 std::optional<LatLon> globeUnproject(double x, double y, const GlobeView& v);
 
 using DiscPath = std::vector<std::array<double, 2>>;
-// A ring of land (flat longitude, latitude pairs, closed implicitly) on the disc. Points behind the
-// globe are carried to its edge along their own direction, so the filled ring stays inside the disc
-// and follows the edge where the land goes round (enough at 1:110m). Empty when all of it is behind.
+// A ring of land (flat longitude, latitude pairs, closed implicitly) on the disc: clipped to the
+// hemisphere in front, each run that goes behind replaced by the disc's edge between where it leaves
+// and where it comes back, the shorter way round (2026-10-27: carrying hidden points to the edge along
+// their own direction made North America wind once round the edge from (24N, 120E) and fill the whole
+// disc, so the even-odd fill turned land into sea). Empty when all of it is behind.
 DiscPath globeRing(const std::vector<double>& lonLat, const GlobeView& v);
 // A line (a meridian, a parallel) on the disc: the runs on the front, pen up behind.
 std::vector<DiscPath> globePolyline(const std::vector<LatLon>& points, const GlobeView& v);

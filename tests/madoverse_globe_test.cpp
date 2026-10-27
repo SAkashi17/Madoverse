@@ -59,17 +59,17 @@ void testRingsAndLines() {
     // A ring on the far side: nothing to draw.
     const std::vector<double> far = {170, -10, -170, -10, -170, 10, 170, 10};
     expect(globeRing(far, v).empty(), "a ring all behind is not drawn");
-    // A ring across the edge: every point stays inside the disc, the hidden ones on its edge.
+    // A ring across the edge: the part in front, closed along the edge where it goes behind.
     const std::vector<double> across = {60, -20, 130, -20, 130, 20, 60, 20};
     r = globeRing(across, v);
-    expect(r.size() == 4, "a ring across the edge keeps one point per point");
-    bool onEdge = false;
+    expect(r.size() > 4, "a ring across the edge: its front points, where it crosses, the edge between");
+    int onEdge = 0;
     for (const auto& p : r) {
         const double rad = std::hypot(p[0], p[1]);
         expect(rad <= 1 + 1e-9, "a ring's points stay inside the disc");
-        onEdge = onEdge || near(rad, 1, 1e-9);
+        if (near(rad, 1, 1e-9)) ++onEdge;
     }
-    expect(onEdge, "the hidden points of a ring lie on the edge");
+    expect(onEdge >= 2, "where the ring crosses the edge lies on it");
     // A line goes behind and comes back: two runs, pen up behind.
     std::vector<LatLon> equator;
     for (int lon = -180; lon <= 180; lon += 10) equator.push_back({0, double(lon)});
@@ -157,6 +157,29 @@ void testLand(const std::string& path) {
     const Land land = parseLand(all.str());
     expect(land.name == "ne_110m_land" && land.version == "5.1.2" && land.rings.size() == 128 && land.points() == 5001,
            "the committed land: 128 rings, 5001 points of Natural Earth 5.1.2 (" + std::to_string(land.rings.size()) + ", " + std::to_string(land.points()) + ")");
+    // Land stays land (2026-10-27): seen from anywhere the library's globe turns to, no ring covers most of the disc and
+    // all the land together covers less than three quarters of it (land is about 29% of the earth). Carrying hidden
+    // points to the edge made North America wind once round the edge from (24N, 120E) and fill the whole disc.
+    auto area = [](const DiscPath& p) {
+        double a = 0;
+        for (size_t i = 0; i < p.size(); ++i) {
+            const auto& q = p[(i + 1) % p.size()];
+            a += p[i][0] * q[1] - q[0] * p[i][1];
+        }
+        return std::abs(a) / 2;
+    };
+    for (double lat0 = -30; lat0 <= 70; lat0 += 25)
+        for (double lon0 = -180; lon0 < 180; lon0 += 30) {
+            double total = 0;
+            bool small = true;
+            for (const auto& ring : land.rings) {
+                const DiscPath p = globeRing(ring, {lat0, lon0});
+                if (p.size() < 3) continue;
+                small = small && area(p) < 0.8 * M_PI;
+                total += area(p);
+            }
+            expect(small && total < 0.75 * M_PI, "the land does not cover the disc from (" + std::to_string(lat0) + ", " + std::to_string(lon0) + ")");
+        }
     // Japan's main island is land seen from the focus on Mount Fuji: some ring is drawn there.
     const GlobeView v = globeFocus({35.36, 138.73});
     int drawn = 0;
