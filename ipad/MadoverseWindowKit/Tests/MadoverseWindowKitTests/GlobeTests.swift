@@ -101,30 +101,23 @@ final class GlobeTests: XCTestCase {
         var s = GlobeView(lat0: 0, lon0: 0)
         for _ in 0..<400 { s = globeStep(s, GlobeView(lat0: 40, lon0: 100), rate: 0.12) }
         XCTAssertEqual(s, GlobeView(lat0: 40, lon0: 100))
-        // A drag across at the equator turns the middle westwards, as the Mac's.
-        let d = globeDrag(GlobeView(lat0: 0, lon0: 120), dx: 330, dy: 0, radiusPoints: 330)
-        XCTAssertEqual(d.centre.lon, 21, accuracy: 1e-9)
-        XCTAssertEqual(d.centre.lat, 0, accuracy: 1e-9)
-        // A drag down from 60N carries the middle over the north pole to the other side (2026-10-27: it stopped at 70).
-        let over = globeDrag(GlobeView(lat0: 60, lon0: 0), dx: 0, dy: 660, radiusPoints: 330)   // 165 degrees
-        XCTAssertEqual(over.centre.lat, -45, accuracy: 1e-9)
-        XCTAssertEqual(abs(over.centre.lon), 180, accuracy: 1e-9)
-        let north = globeProject(LatLon(lat: 90, lon: 0), over)
-        XCTAssertLessThan(north.y, 0, "upside down: the north pole below the middle")
-        // Drags at the pole itself turn smoothly: a small drag is a small turn.
-        let atPole = GlobeView(lat0: 89.9, lon0: 0)
-        for (dx, dy) in [(5.0, 0.0), (0.0, 5.0), (-3.0, 4.0)] {
-            let t = globeDrag(atPole, dx: dx, dy: dy, radiusPoints: 330)
-            let a = earthVectorOf(atPole.centre), b = earthVectorOf(t.centre)
-            XCTAssertLessThan(acos(min(1, simd_dot(a, b))) * 180 / .pi, 2, "(\(dx), \(dy))")
-        }
+        // A drag as the Mac's: north up, across turns the longitude, down the latitude within the limits.
+        let d = globeDrag(GlobeView(lat0: 20, lon0: 120), dx: 330, dy: 0, radiusPoints: 330)
+        XCTAssertEqual(d, GlobeView(lat0: 20, lon0: 21))
+        XCTAssertEqual(globeDrag(GlobeView(lat0: 20, lon0: 120), dx: 0, dy: 10000, radiusPoints: 330), GlobeView(lat0: 70, lon0: 120))
+        XCTAssertEqual(globeDrag(GlobeView(lat0: 20, lon0: 120), dx: 0, dy: -10000, radiusPoints: 330, latMin: -89, latMax: 89).centre.lat, -89, accuracy: 1e-9)
+        // A view a pinch leaned: the drag starts from its middle, north up again.
+        let leaned = GlobeView(lat0: 40, lon0: 10).turned(about: SIMD3(0, 0, 1), degrees: 25)
+        XCTAssertNotEqual(leaned, GlobeView(lat0: 40, lon0: 10))
+        XCTAssertEqual(leaned.northUp(), GlobeView(lat0: 40, lon0: 10))
+        XCTAssertEqual(globeDrag(leaned, dx: 0, dy: 0, radiusPoints: 330), GlobeView(lat0: 40, lon0: 10))
+        XCTAssertEqual(GlobeView(lat0: 85, lon0: 10).northUp(latMax: 80), GlobeView(lat0: 80, lon0: 10))
     }
 
     func testFling() {
-        // A finger leaving at 330 points a second to the right on a globe of radius 330: 99 degrees a second about the
-        // view's up (the surface goes right, the middle westwards).
+        // A finger leaving at 330 points a second to the right on a globe of radius 330: 99 degrees a second westwards.
         let rate = globeFlingRate(vx: 330, vy: 0, radiusPoints: 330)
-        XCTAssertEqual(rate.y, 99, accuracy: 1e-9)
+        XCTAssertEqual(rate.y, -99, accuracy: 1e-9)
         XCTAssertEqual(rate.x, 0, accuracy: 1e-9)
         XCTAssertEqual(globeFlingRate(vx: 0, vy: 330, radiusPoints: 330).x, 82.5, accuracy: 1e-9)
         let capped = globeFlingRate(vx: 100_000, vy: 0, radiusPoints: 330)
@@ -148,11 +141,11 @@ final class GlobeTests: XCTestCase {
         var rr: SIMD2<Double>? = rate
         for _ in 0..<30 { if let c = rr { (steps, rr) = globeFlingStep(steps, rate: c, dt: 0.5 / 30) } }
         XCTAssertEqual(once, steps)
-        // A fling downwards goes on over the north pole.
-        var up = GlobeView(lat0: 60, lon0: 0)
-        var down: SIMD2<Double>? = SIMD2(300, 0)
-        while let c = down { (up, down) = globeFlingStep(up, rate: c, dt: 1.0 / 60) }
-        XCTAssertGreaterThan(abs(up.centre.lon), 90, "past the pole, on the other side")
+        // At a latitude limit the turn across stops; along goes on.
+        let (top, after) = globeFlingStep(GlobeView(lat0: 69, lon0: 0), rate: SIMD2(200, 50), dt: 0.1)
+        XCTAssertEqual(top.centre.lat, 70, accuracy: 1e-9)
+        XCTAssertEqual(after?.x, 0)
+        XCTAssertNotEqual(after?.y ?? 0, 0)
     }
 
     func testZoom() {

@@ -4,8 +4,10 @@
 // seconds (the user, 2026-10-27); a touch or a choice stops it. With Reduce Motion it neither spins, eases nor
 // flings: it is where it is asked to be. Two fingers pinch it bigger or smaller (0.8 .. 5 times, the user,
 // 2026-10-27) about the place where they began, which the globe turns to keep under them (globeKeep); a drag turns a
-// bigger globe less per point, so the land under the finger keeps up with it. The globe turns freely, over the poles
-// too (a trackball, 2026-10-27); choosing a place brings north up again.
+// bigger globe less per point, so the land under the finger keeps up with it. Drags and flings turn it north up within
+// latitude limits (-30..70, -80..80 when bigger; the user went back to this from a free trackball, 2026-10-27); a pinch
+// may lean north a little to keep the place under the fingers near a pole, and when it ends the globe eases back to
+// north up.
 import CoreGraphics
 import Foundation
 import MadoverseWindowKit
@@ -48,7 +50,7 @@ final class GlobeMotion {
         last = now
         time += dt
         if let rate = fling {
-            (target, fling) = globeFlingStep(target, rate: rate, dt: dt)
+            (target, fling) = globeFlingStep(target, rate: rate, dt: dt, latMin: latLimits.0, latMax: latLimits.1)
             view = target
             return
         }
@@ -65,11 +67,14 @@ final class GlobeMotion {
         if reduceMotion { view = target }
     }
 
+    /// Latitude limits of a drag: the design's -30..70 at the usual size, further towards the poles when bigger.
+    var latLimits: (Double, Double) { zoom > 1.2 ? (-80, 80) : (-30, 70) }
+
     func drag(dx: Double, dy: Double, radius: Double) {
         fling = nil
         if zoomStart != nil || dragSuppressed { return }
-        if dragStart == nil { dragStart = view }
-        target = globeDrag(dragStart!, dx: dx, dy: dy, radiusPoints: radius)
+        if dragStart == nil { dragStart = view.northUp(latMin: latLimits.0, latMax: latLimits.1) }
+        target = globeDrag(dragStart!, dx: dx, dy: dy, radiusPoints: radius, latMin: latLimits.0, latMax: latLimits.1)
         view = target
     }
 
@@ -113,6 +118,8 @@ final class GlobeMotion {
         zoomStart = nil
         pinchPlace = nil
         pinchPoint = nil
+        target = view.northUp(latMin: latLimits.0, latMax: latLimits.1)   // eased back to north up
+        if reduceMotion { view = target }
     }
 
     /// A touch on the globe stops it turning.

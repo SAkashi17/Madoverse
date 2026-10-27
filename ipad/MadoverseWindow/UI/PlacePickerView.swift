@@ -31,8 +31,8 @@ struct PlacePickerView: View {
                         DragGesture(minimumDistance: 2)
                             .onChanged { v in
                                 if start == nil { start = view }
-                                // 2.5 times finer than the home's globe, over the poles too.
-                                view = globeDrag(start!, dx: v.translation.width, dy: v.translation.height, radiusPoints: r * 2.5)
+                                // 2.5 times finer than the home's globe, nearly to the poles.
+                                view = globeDrag(start!, dx: v.translation.width, dy: v.translation.height, radiusPoints: r * 2.5, latMin: -89, latMax: 89)
                             }
                             .onEnded { _ in start = nil }
                     )

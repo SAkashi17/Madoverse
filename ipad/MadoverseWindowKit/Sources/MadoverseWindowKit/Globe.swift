@@ -1,10 +1,10 @@
 // The globe the iPad's home is (the Mac's library globe, ui-design-brief.md 6 C, IdeaGlobe.dc.html; the user's decision
 // of 2026-10-27): an orthographic view of the earth, the land it draws (Natural Earth 1:110m,
-// third_party/natural-earth/), and the scenes' places. The functions of src/madoverse/globe.cpp, without a window,
-// with one change: the view is a free rotation of the earth (a trackball), not the latitude and longitude of the
-// disc's middle with north up. With the latter a drag stopped at a latitude limit and could not go over a pole, and
-// a pinch near a pole could not keep the place under the fingers (the singular view at the pole; the user,
-// 2026-10-27). A place is personal: nothing here logs one.
+// third_party/natural-earth/), and the scenes' places. The functions of src/madoverse/globe.cpp, without a window.
+// The view is the earth's rotation, so a pinch can keep the place under the fingers near the poles too (the least turn
+// that carries it there, which may lean north a little); drags and flings turn it as the Mac's do, north up, by the
+// latitude and longitude of the disc's middle within latitude limits (the user, 2026-10-27, after trying a free
+// trackball: "回し方はさっきのに戻して"). A place is personal: nothing here logs one.
 import Foundation
 import simd
 
@@ -38,7 +38,13 @@ public struct GlobeView: Sendable, Equatable {
         return LatLon(lat: asin(min(max(w.z, -1), 1)) * 180 / .pi, lon: wrapLongitude(atan2(w.y, w.x) * 180 / .pi))
     }
 
-    /// Turned about the view's own axis (a drag, a fling), by degrees.
+    /// The same middle with north up, its latitude within latMin..latMax (after a pinch leaned it).
+    public func northUp(latMin: Double = -90, latMax: Double = 90) -> GlobeView {
+        let c = centre
+        return GlobeView(lat0: min(max(c.lat, latMin), latMax), lon0: c.lon)
+    }
+
+    /// Turned about the view's own axis, by degrees.
     public func turned(about axis: SIMD3<Double>, degrees: Double) -> GlobeView {
         let l = simd_length(axis)
         guard l > 1e-12, degrees.isFinite, degrees != 0 else { return self }
@@ -203,27 +209,22 @@ public func globeStep(_ from: GlobeView, _ target: GlobeView, rate r0: Double) -
     return GlobeView(rotation: simd_slerp(from.rotation, t, r))
 }
 
-/// The turn a drag gives: dx to the right and dy downwards, in points, on a globe of radiusPoints (0.3 and 0.25
-/// degrees per point at a radius of 330): about the view's y for across, its x for up and down, so the surface follows
-/// the finger in any direction, over the poles too. As (about x, about y) in degrees.
-public func globeDragTurn(dx: Double, dy: Double, radiusPoints: Double) -> SIMD2<Double> {
+/// A drag from a start view: dx to the right and dy downwards, in points, on a globe of radiusPoints (0.3 and 0.25
+/// degrees per point at a radius of 330), north up, the middle's latitude within latMin..latMax.
+public func globeDrag(_ start: GlobeView, dx: Double, dy: Double, radiusPoints: Double, latMin: Double = -30, latMax: Double = 70) -> GlobeView {
     let r = max(radiusPoints, 1)
-    return SIMD2(dy * 82.5 / r, dx * 99 / r)
-}
-
-/// A drag from a start view (a trackball: no latitude limit).
-public func globeDrag(_ start: GlobeView, dx: Double, dy: Double, radiusPoints: Double) -> GlobeView {
-    let t = globeDragTurn(dx: dx, dy: dy, radiusPoints: radiusPoints)
-    return start.turned(about: SIMD3(t.x, t.y, 0), degrees: (t.x * t.x + t.y * t.y).squareRoot())
+    let c = start.centre
+    return GlobeView(lat0: min(max(c.lat + dy * 82.5 / r, latMin), latMax), lon0: wrapLongitude(c.lon - dx * 99 / r))
 }
 
 public let globeSpinDegPerS = 1.2
 
 /// A fling (2026-10-27, the user: the globe keeps turning after the finger lets go): the turning speed, in degrees a
-/// second about the view's x and y, that the finger's speed when it lets go (points a second) gave the globe while it
-/// was dragging (globeDrag's scale), at most 720 degrees a second.
+/// second (latitude, longitude), that the finger's speed when it lets go (points a second) gave the globe while it was
+/// dragging (globeDrag's scale), at most 720 degrees a second.
 public func globeFlingRate(vx: Double, vy: Double, radiusPoints: Double) -> SIMD2<Double> {
-    var rate = globeDragTurn(dx: vx, dy: vy, radiusPoints: radiusPoints)
+    let r = max(radiusPoints, 1)
+    var rate = SIMD2(vy * 82.5 / r, -vx * 99 / r)
     let speed = (rate.x * rate.x + rate.y * rate.y).squareRoot()
     if speed > 720 { rate *= 720 / speed }
     return rate.x.isFinite && rate.y.isFinite ? rate : .zero
@@ -254,14 +255,20 @@ public let globeFlingLeftPerS = 0.08
 /// Below this speed (degrees a second) a fling has stopped.
 public let globeFlingStopDegPerS = 1.5
 
-/// One step of a fling: the view turned by the rate over dt (over the poles as well), the rate slowed. Returns nil for
-/// the rate when the fling has stopped.
-public func globeFlingStep(_ view: GlobeView, rate: SIMD2<Double>, dt: Double) -> (GlobeView, SIMD2<Double>?) {
+/// One step of a fling: the view turned by the rate over dt (north up), the rate slowed; at a latitude limit the rate
+/// across stops there. Returns nil for the rate when the fling has stopped.
+public func globeFlingStep(_ view: GlobeView, rate: SIMD2<Double>, dt: Double, latMin: Double = -30, latMax: Double = 70) -> (GlobeView, SIMD2<Double>?) {
     let k = pow(globeFlingLeftPerS, dt)
-    // The angle turned over dt with the speed falling exponentially: rate x (1 - k) / ln(1 / left).
+    // The distance turned over dt with the speed falling exponentially: rate x (1 - k) / ln(1 / left).
     let travel = rate * ((1 - k) / -log(globeFlingLeftPerS))
-    let out = view.turned(about: SIMD3(travel.x, travel.y, 0), degrees: (travel.x * travel.x + travel.y * travel.y).squareRoot())
-    let next = rate * k
+    let c = view.centre
+    var lat = c.lat + travel.x
+    var next = rate * k
+    if lat <= latMin || lat >= latMax {
+        lat = min(max(lat, latMin), latMax)
+        next.x = 0
+    }
+    let out = GlobeView(lat0: lat, lon0: wrapLongitude(c.lon + travel.y))
     let speed = (next.x * next.x + next.y * next.y).squareRoot()
     return (out, speed < globeFlingStopDegPerS ? nil : next)
 }
