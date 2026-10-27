@@ -1,6 +1,7 @@
 #include "madoverse/import.hpp"
 
 #include "madoverse/http.hpp"
+#include "madoverse/image_file.hpp"
 #include "madoverse/media_time.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/segmentation.hpp"
@@ -48,55 +49,12 @@ std::string lower(std::string s) {
     return s;
 }
 
-bool isImagePath(const std::string& path) {
-    const std::string ext = lower(fs::path(path).extension().string());
-    return ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".tif" || ext == ".tiff" || ext == ".webp" || ext == ".bmp";
+// The 35 mm equivalent is of the frame's long side (36 mm); a portrait picture's width is its short side
+// (2026-10-27: an iPhone's photos taken upright).
+double hfovFrom35(double focal, int width, int height) {
+    const double t = 18.0 / focal * (width > 0 && height > width ? double(width) / height : 1.0);
+    return 2 * std::atan(t) * 180 / kPi;
 }
-
-// EXIF FocalLengthIn35mmFilm (0xA405) from a JPEG's APP1 segment; nullopt when absent.
-std::optional<double> exifFocal35(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    std::vector<unsigned char> d((std::istreambuf_iterator<char>(in)), {});
-    if (d.size() < 4 || d[0] != 0xFF || d[1] != 0xD8) return std::nullopt;
-    size_t p = 2;
-    while (p + 4 <= d.size() && d[p] == 0xFF) {
-        const int marker = d[p + 1];
-        const size_t len = size_t(d[p + 2]) << 8 | d[p + 3];
-        if (marker == 0xE1 && p + 4 + len <= d.size() + 2 && std::memcmp(&d[p + 4], "Exif\0\0", 6) == 0) {
-            const size_t tiff = p + 10;
-            if (tiff + 8 > d.size()) return std::nullopt;
-            const bool le = d[tiff] == 'I';
-            auto u16 = [&](size_t at) -> unsigned {
-                if (at + 2 > d.size()) return 0;
-                return le ? d[at] | d[at + 1] << 8 : d[at] << 8 | d[at + 1];
-            };
-            auto u32 = [&](size_t at) -> uint32_t {
-                if (at + 4 > d.size()) return 0;
-                return le ? uint32_t(d[at]) | uint32_t(d[at + 1]) << 8 | uint32_t(d[at + 2]) << 16 | uint32_t(d[at + 3]) << 24
-                          : uint32_t(d[at]) << 24 | uint32_t(d[at + 1]) << 16 | uint32_t(d[at + 2]) << 8 | uint32_t(d[at + 3]);
-            };
-            auto findTag = [&](size_t ifd, unsigned tag) -> std::optional<size_t> {
-                const unsigned n = u16(tiff + ifd);
-                for (unsigned i = 0; i < n; ++i) {
-                    const size_t e = tiff + ifd + 2 + i * 12;
-                    if (e + 12 > d.size()) break;
-                    if (u16(e) == tag) return e;
-                }
-                return std::nullopt;
-            };
-            const auto exifPointer = findTag(u32(tiff + 4), 0x8769);
-            if (!exifPointer) return std::nullopt;
-            const auto focal = findTag(u32(*exifPointer + 8), 0xA405);
-            if (!focal) return std::nullopt;
-            const unsigned v = u16(*focal + 8);
-            return v > 0 ? std::optional<double>(v) : std::nullopt;
-        }
-        p += 2 + len;
-    }
-    return std::nullopt;
-}
-
-double hfovFrom35(double focal) { return 2 * std::atan(18.0 / focal) * 180 / kPi; }
 
 std::string q(const std::string& s) { return jsonQuote(s); }
 
@@ -237,15 +195,16 @@ SourceSurvey surveySource(const std::string& path) {
     s.sha256 = sha256File(path);
     if (isImagePath(path)) {
         s.kind = "image";
-        const cv::Mat img = cv::imread(path, cv::IMREAD_COLOR);
+        std::string why;
+        const cv::Mat img = readImageFile(path, cv::IMREAD_COLOR, &why); // upright; HEIC and HEIF through the system on macOS
         if (img.empty()) {
-            s.problems.push_back("the image cannot be decoded");
+            s.problems.push_back(why.empty() ? "the image cannot be decoded" : why);
             return s;
         }
         s.width = img.cols;
         s.height = img.rows;
         s.container = lower(fs::path(path).extension().string().substr(1));
-        s.focal35mm = exifFocal35(path);
+        s.focal35mm = photoFocal35(path);
         s.equirectangular = std::abs(double(s.width) / s.height - 2.0) < 0.01;
         s.sphericalMetadata = "none";
     } else {
@@ -327,7 +286,7 @@ SourceSurvey surveySource(const std::string& path) {
             s.problems.push_back(e.what());
         }
     }
-    if (s.focal35mm && *s.focal35mm > 1) s.hfovFromMetadata = hfovFrom35(*s.focal35mm);
+    if (s.focal35mm && *s.focal35mm > 1) s.hfovFromMetadata = hfovFrom35(*s.focal35mm, s.width, s.height);
     return s;
 }
 

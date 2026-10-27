@@ -10,7 +10,10 @@
 // per-tile scales; photos with an element map (motion.json, water and sway masks, the wider fill
 // behind moving regions, GLB layers, manifest v3); levelling; a cylindrical panorama. The
 // segmentation model is used only when present (local/models), otherwise reported as not run.
+// 2026-10-27: HEIC photos (an iPhone's) read through the system on macOS, upright, with their 35 mm focal length; a
+// portrait picture's field of view across its short side; elsewhere HEIC refused with the reason.
 #include "madoverse/import.hpp"
+#include "madoverse/image_file.hpp"
 #include "madoverse/audio.hpp"
 #include "madoverse/motion.hpp"
 #include "madoverse/pack.hpp"
@@ -32,6 +35,12 @@ extern "C" {
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include "portal/opencv_compat.hpp"
+
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+#endif
 
 #include <cmath>
 #include <filesystem>
@@ -1095,6 +1104,88 @@ void cylindricalPanorama() {
 
 } // namespace
 
+#ifdef __APPLE__
+// A HEIC of w x h stored pixels: the left half red, the right half blue, a white band along the top; with an
+// orientation and, when focal35 > 0, an EXIF 35 mm focal length.
+void writeHeic(const fs::path& path, int w, int h, int orientation, int focal35) {
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(nullptr, size_t(w), size_t(h), 8, size_t(w) * 4, srgb, kCGImageAlphaNoneSkipLast);
+    CGContextSetRGBFillColor(ctx, 0.9, 0.1, 0.1, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, w / 2, h));
+    CGContextSetRGBFillColor(ctx, 0.1, 0.1, 0.9, 1);
+    CGContextFillRect(ctx, CGRectMake(w / 2, 0, w - w / 2, h));
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(0, h - h / 8, w, h / 8)); // Core Graphics' y is up: the top rows
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    const std::string p = path.string();
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(p.c_str()), CFIndex(p.size()), false);
+    CGImageDestinationRef dest = CGImageDestinationCreateWithURL(url, CFSTR("public.heic"), 1, nullptr);
+    CFMutableDictionaryRef props = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFNumberRef o = CFNumberCreate(nullptr, kCFNumberIntType, &orientation);
+    CFDictionarySetValue(props, kCGImagePropertyOrientation, o);
+    CFMutableDictionaryRef exif = CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFNumberRef f = CFNumberCreate(nullptr, kCFNumberIntType, &focal35);
+    if (focal35 > 0) {
+        CFDictionarySetValue(exif, kCGImagePropertyExifFocalLenIn35mmFilm, f);
+        CFDictionarySetValue(props, kCGImagePropertyExifDictionary, exif);
+    }
+    CGImageDestinationAddImage(dest, image, props);
+    const bool ok = CGImageDestinationFinalize(dest);
+    for (CFTypeRef r : {CFTypeRef(f), CFTypeRef(exif), CFTypeRef(o), CFTypeRef(props), CFTypeRef(dest), CFTypeRef(url), CFTypeRef(image), CFTypeRef(ctx), CFTypeRef(srgb)})
+        if (r) CFRelease(r);
+    if (!ok) throw std::runtime_error("cannot write the HEIC fixture");
+}
+#endif
+
+// HEIC photos (2026-10-27): an iPhone's photos as the import's sources.
+void heicPhotos() {
+    const double long26 = 2 * std::atan(18.0 / 26) * 180 / M_PI;               // 69.39 degrees across the long side
+    const double short26 = 2 * std::atan(18.0 / 26 * 300.0 / 400) * 180 / M_PI; // 54.88 across the short side
+    expect(isImagePath("IMG_0001.HEIC") && isImagePath("x.heif") && isHeifPath("a.HeIc") && !isHeifPath("a.jpg"), "heic: a photo extension");
+#ifdef __APPLE__
+    expect(heifReadable(), "heic: readable on macOS");
+    writeHeic(work / "turned.heic", 400, 300, 6, 26);
+    writeHeic(work / "level.heic", 400, 300, 1, 26);
+    writeHeic(work / "plain.heic", 400, 300, 1, 0);
+    const SourceSurvey turned = surveySource((work / "turned.heic").string());
+    expect(turned.problems.empty() && turned.kind == "image", "heic: surveyed as a photo");
+    expect(turned.width == 300 && turned.height == 400, "heic: upright (orientation 6 turns 400 x 300 into 300 x 400)");
+    expect(turned.focal35mm && std::abs(*turned.focal35mm - 26) < 1e-9, "heic: the 35 mm focal length through the system");
+    expect(turned.hfovFromMetadata && std::abs(*turned.hfovFromMetadata - short26) < 1e-6, "heic: a portrait photo's view across its short side");
+    const SourceSurvey level = surveySource((work / "level.heic").string());
+    expect(level.width == 400 && level.height == 300 && level.hfovFromMetadata && std::abs(*level.hfovFromMetadata - long26) < 1e-6,
+           "heic: a landscape photo's view across its long side");
+    expect(!surveySource((work / "plain.heic").string()).hfovFromMetadata, "heic: no focal length, no view from metadata");
+    // Upright: the stored top band is now on the right, the stored left half (red) at the top.
+    const cv::Mat bgr = readImageFile((work / "turned.heic").string(), cv::IMREAD_COLOR);
+    expect(bgr.cols == 300 && bgr.rows == 400, "heic: decoded upright");
+    const cv::Vec3b top = bgr.at<cv::Vec3b>(60, 100), bottom = bgr.at<cv::Vec3b>(340, 100), right = bgr.at<cv::Vec3b>(200, 296);
+    expect(top[2] > 180 && top[0] < 80, "heic: red at the top");
+    expect(bottom[0] > 180 && bottom[2] < 80, "heic: blue at the bottom");
+    expect(right[0] > 230 && right[1] > 230 && right[2] > 230, "heic: the white band on the right");
+    expect(readImageFile((work / "turned.heic").string(), cv::IMREAD_GRAYSCALE).channels() == 1, "heic: read grey");
+    // As it is, far away: the pack's photo is a JPEG, upright.
+    FlatPhotoOptions o;
+    o.imagePath = (work / "turned.heic").string();
+    o.outputDir = (work / "heic_pack").string();
+    o.packId = "heic_pack";
+    o.screensPath = "config/sample/madoverse/screens-one.json";
+    o.hfovDeg = short26;
+    o.hfovSource = "metadata";
+    writeFlatPhotoPack(o);
+    const cv::Mat written = cv::imread((work / "heic_pack/media/photo.jpg").string(), cv::IMREAD_COLOR);
+    expect(written.cols == 300 && written.rows == 400, "heic: the flat photo's JPEG upright");
+    expect(loadPackManifest((work / "heic_pack").string()).representation == "planar_image", "heic: a planar_image pack");
+#else
+    std::ofstream(work / "x.heic") << "not decoded here";
+    std::string why;
+    expect(readImageFile((work / "x.heic").string(), cv::IMREAD_COLOR, &why).empty() && why.find("macOS") != std::string::npos,
+           "heic: refused with the reason off macOS");
+    const SourceSurvey s = surveySource((work / "x.heic").string());
+    expect(!s.problems.empty() && s.problems[0].find("macOS") != std::string::npos, "heic: the survey says why");
+#endif
+}
+
 int main() {
     av_log_set_level(AV_LOG_FATAL); // the unreadable-file case would print decoder errors
     work = fs::temp_directory_path() / ("madoverse-import-test-" + std::to_string(::getpid()));
@@ -1108,6 +1199,7 @@ int main() {
         tiledDepth();
         photoMotion();
         cylindricalPanorama();
+        heicPhotos();
         if (!std::getenv("MADOVERSE_KEEP_TEST_WORK")) fs::remove_all(work);
         else std::cerr << "work directory kept: " << work << "\n";
     } catch (const std::exception& e) {
@@ -1115,6 +1207,6 @@ int main() {
         std::cerr << "(work directory kept: " << work << ")\n";
         return 1;
     }
-    std::cout << "madoverse import: " << checks << " checks passed (motion/cuts/segments/loops, normalisation, coverage vs rays, reconstruction, 360, image checks, tiled depth, photo motion, levelling, cylindrical)\n";
+    std::cout << "madoverse import: " << checks << " checks passed (motion/cuts/segments/loops, normalisation, coverage vs rays, reconstruction, 360, image checks, tiled depth, photo motion, levelling, cylindrical, HEIC)\n";
     return 0;
 }

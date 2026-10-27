@@ -25,7 +25,7 @@ OPENCV_PC := $(shell $(PKG_CONFIG) --exists opencv4 2>/dev/null && echo opencv4 
 # -isystem: Homebrew's OpenCV headers are not -Wpedantic clean.
 NATIVE_FLAGS = $(patsubst -I%,-isystem %,$(shell $(PKG_CONFIG) --cflags $(OPENCV_PC) 2>/dev/null))
 APPLE_FRAMEWORKS = -framework OpenGL -framework AppKit -framework AVFoundation -framework CoreMedia -framework CoreVideo \
-	-framework Foundation -framework IOKit -framework CoreFoundation -framework QuartzCore -framework CoreImage
+	-framework Foundation -framework IOKit -framework CoreFoundation -framework QuartzCore -framework CoreImage -framework ImageIO -framework CoreGraphics
 # An embedded Info.plist with the camera usage text: macOS asks the binary itself for camera access
 # when it is the responsible process (a launchd agent); from Terminal it asks for Terminal.
 APPLE_INFO_PLIST = -Wl,-sectcreate,__TEXT,__info_plist,config/macos/Info.plist
@@ -345,7 +345,7 @@ build/madoverse-make-sounds: src/madoverse/sound_library_main.cpp src/madoverse/
 build/madoverse-pack-test: tests/madoverse_pack_test.cpp tests/media_fixture.cpp tests/media_fixture.hpp $(MADOVERSE_PACK_SRC) src/madoverse/scene.cpp src/madoverse/runtime.cpp $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) tests/madoverse_pack_test.cpp tests/media_fixture.cpp $(MADOVERSE_PACK_SRC) src/madoverse/scene.cpp src/madoverse/runtime.cpp build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)
 
-MADOVERSE_IMPORT_SRC = src/madoverse/import_media.cpp src/madoverse/normalize.cpp src/madoverse/reconstruct.cpp src/madoverse/segmentation.cpp src/madoverse/scene_elements.cpp src/madoverse/sound_library.cpp src/madoverse/coverage.cpp \
+MADOVERSE_IMPORT_SRC = src/madoverse/import_media.cpp src/madoverse/image_file.cpp src/madoverse/normalize.cpp src/madoverse/reconstruct.cpp src/madoverse/segmentation.cpp src/madoverse/scene_elements.cpp src/madoverse/sound_library.cpp src/madoverse/coverage.cpp \
 	src/madoverse/audio.cpp src/madoverse/http.cpp $(MADOVERSE_PACK_SRC)
 build/madoverse-import: src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) $(MADOVERSE_HEADERS) build/cgltf.o | build check-native
 	$(CXX) $(CPPFLAGS) -Ithird_party/cgltf $(CXXFLAGS) $(NATIVE_FLAGS) $(FFMPEG_FLAGS) src/madoverse/import_main.cpp $(MADOVERSE_IMPORT_SRC) build/cgltf.o -o $@ $(LOCAL_RPATH) $(NATIVE_LIBS) $(FFMPEG_LIBS)

@@ -57,7 +57,7 @@ struct SourceSurvey {
     bool equirectangular = false;            // 2:1 and (if present) spherical metadata says equirectangular
     std::string sphericalMetadata;           // none | equirectangular | other:<name>
     std::optional<double> focal35mm;         // from container or EXIF metadata
-    std::optional<double> hfovFromMetadata;  // horizontal field of view from focal35mm (36 mm wide frame)
+    std::optional<double> hfovFromMetadata;  // horizontal field of view from focal35mm (36 mm long side; a portrait picture across its short side)
     std::vector<std::string> warnings, problems; // problems: the source cannot be imported
 };
 SourceSurvey surveySource(const std::string& path);

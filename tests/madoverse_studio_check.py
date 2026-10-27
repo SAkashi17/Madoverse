@@ -551,6 +551,30 @@ class Checks(unittest.TestCase):
         finally:
             s.stop()
 
+    @unittest.skipUnless(sys.platform == "darwin", "HEIC photos are read on macOS only (madoverse-import through ImageIO)")
+    def test_heic_photo(self):
+        """An iPhone's HEIC photo (2026-10-27): listed and accepted as a photo, surveyed upright, made a photo as it is."""
+        heic = TMP / "beach.heic"
+        if not heic.exists():
+            subprocess.run(["sips", "-s", "format", "heic", str(media() / "photo.jpg"), "--out", str(heic)], check=True, capture_output=True)
+        s = Studio("heic").start()
+        try:
+            photo = s.submit(heic, title="HEIC", photo_depth="flat")
+            job = s.wait(photo, ("preview_ready",))
+            r = job["result"]
+            self.assertEqual((r["kind"], r["depth_level"]), ("photo", "D0"))
+            self.assertEqual(job["stage_results"]["I1"]["survey"]["kind"], "image")
+            self.assertEqual(s.call("POST", f"/jobs/{photo}/approve")[0], 200)
+            pack = s.dir / "library" / r["pack_id"] / "1"
+            self.assertEqual(json.loads((pack / "manifest.json").read_text())["representation"], "planar_image")
+            provenance = json.loads((pack / "provenance.json").read_text())
+            self.assertEqual(provenance["sources"][0]["file_name"], "beach.heic")
+            self.assertEqual(provenance["sources"][0]["sha256"], sha256(heic))
+            check = subprocess.run([str(BUILD / "madoverse-window"), "--validate-pack", str(pack)], capture_output=True, text=True)
+            self.assertEqual(check.returncode, 0, check.stdout[-2000:])
+        finally:
+            s.stop()
+
     def test_unusable_clip_kept_as_flat_video(self):
         """SPEC 14.5: a clip with no still segment asks: keep it as a flat video (D0), another start, or cancel."""
         s = Studio("d0").start()

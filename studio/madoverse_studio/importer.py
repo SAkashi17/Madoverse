@@ -31,7 +31,7 @@ from .tools import Runner, ToolError
 
 NS = 1_000_000_000
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts", ".m2ts"}
-IMAGE_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+IMAGE_EXT = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".heic", ".heif"}  # HEIC and HEIF: read on macOS (madoverse-import)
 PROJECTIONS = ("perspective", "cylindrical", "equirectangular")
 CHECK_LABELS = {"resolution": "pixels per degree", "horizon_tilt": "horizon tilt (degrees)", "sharpness_far": "sharpness, far half",
                 "sharpness_near": "sharpness, near half", "exposure_clipping": "clipped pixels", "panorama_seam": "0/360 seam SSIM",

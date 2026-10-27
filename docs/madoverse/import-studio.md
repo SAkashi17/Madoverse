@@ -86,6 +86,7 @@ bin/madoverse-studio jobs
 bin/madoverse-studio decide <job> loop_length_s=12
 bin/madoverse-studio import ~/Pictures/浜.jpg --author 自分 --license 自分で撮影 --hfov 70          # 写真（動き付き、v3）
 bin/madoverse-studio import ~/Pictures/岬.jpg --author 自分 --license 自分で撮影 --projection cylindrical --hfov 180 --vfov 60
+bin/madoverse-studio import ~/Pictures/IMG_0001.HEIC --author 自分 --license 自分で撮影 --depth flat  # iPhoneの写真（HEIC、macOSだけ）をそのまま遠くに
 bin/madoverse-studio decide <job>                    # 画像の検査に不合格でも続ける（測定値は品質表示に残る）
 bin/madoverse-studio items <job> birds=off sea=on    # 要素の一覧のOn／Off（承認の前。登録後はライブラリの「要素」から）
 bin/madoverse-studio approve <job>

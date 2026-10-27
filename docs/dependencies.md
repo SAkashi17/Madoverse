@@ -69,7 +69,7 @@ SHA-1・SHA-256・base64（WebSocket の握手、端末トークンのハッシ�
 ## macOS（1画面、[madoverse/macos-port.md](madoverse/macos-port.md)）
 
 arm64のHomebrew：OpenCV 5.0.0（Apache-2.0）、FFmpeg 9.0.2（HomebrewのビルドはGPL-2.0以降、配布しない）、pkgconf 3.0.9、
-node 26（試験のみ）。システムのフレームワーク：OpenGL（CGL）、AVFoundation、CoreMedia、CoreVideo、CoreAudio、AudioToolbox、IOKit。
+node 26（試験のみ）。システムのフレームワーク：OpenGL（CGL）、AVFoundation、CoreMedia、CoreVideo、CoreAudio、AudioToolbox、IOKit、ImageIO・CoreGraphics（取込でHEIC・HEIFの写真を読む、2026-10-27）。
 OpenCV 5の `FaceDetectorYN` は YuNet 2022mar を読めないので、macOSでは YuNet 2023mar（OpenCV Zoo `f12e1279…`、SHA-256 `8f2383e4…`、232589バイト、MIT）を使う（2026-10-22の決定、[model-manifest.md](model-manifest.md)）。
 顔の密な特徴点（任意、`--face-mesh`）：MediaPipe Face Mesh V2 `face_landmarks_detector.tflite`（`face_landmarker.task` 版1の中、SHA-256 `c7d54204…`、2553590バイト）、
 重みは Apache-2.0（モデルカード）、学習データはGoogleの自社収集の自撮り（公開データセットではない）。同梱の標準の顔（`geometry_pipeline_metadata_landmarks.binarypb`）も同じ配布物。

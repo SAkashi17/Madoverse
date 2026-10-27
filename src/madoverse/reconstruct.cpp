@@ -2,6 +2,7 @@
 // through OpenCV DNN (or a given depth map), layers by depth, disocclusion fill and edge
 // extrapolation with OpenCV, displaced grid meshes in S, the direction background, the manifest.
 #include "madoverse/import.hpp"
+#include "madoverse/image_file.hpp"
 
 #include "madoverse/audio.hpp"
 #include "madoverse/http.hpp"
@@ -390,7 +391,7 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     double viewHfovDeg = o.cylindrical ? std::min(o.viewHfovDeg, o.hfovDeg) : o.hfovDeg;
     if (o.cylindrical || o.rollDeg != 0) {
         fs::create_directories(fs::path(o.outputDir) / "media");
-        const cv::Mat photo = cv::imread(o.imagePath, cv::IMREAD_COLOR);
+        const cv::Mat photo = readImageFile(o.imagePath, cv::IMREAD_COLOR);
         if (photo.empty()) throw std::runtime_error("cannot read " + o.imagePath);
         if (!givenElements.empty() && givenElements.size() != photo.size()) throw std::runtime_error("the element map must be an 8-bit image of the photo's size");
         if (o.cylindrical) {
@@ -441,7 +442,7 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
         view.sourceW = reader.width();
         view.sourceH = reader.height();
     } else {
-        const cv::Mat img = cv::imread(imagePath, cv::IMREAD_COLOR);
+        const cv::Mat img = readImageFile(imagePath, cv::IMREAD_COLOR);
         if (img.empty()) throw std::runtime_error("cannot read " + imagePath);
         view.sourceW = img.cols;
         view.sourceH = img.rows;
@@ -462,7 +463,7 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
                 nextSample += every;
             }
     } else {
-        samples.push_back(toView(cv::imread(imagePath, cv::IMREAD_COLOR)));
+        samples.push_back(toView(readImageFile(imagePath, cv::IMREAD_COLOR)));
     }
     if (samples.empty()) throw std::runtime_error("no frames decoded");
     const cv::Mat plate = samples.size() > 2 ? medianOf(samples) : samples.front().clone();
@@ -492,7 +493,7 @@ ReconstructReport reconstructPack(const ReconstructOptions& o) {
     std::array<cv::Mat, kSceneElements> elementC, elementSource;
     const bool elements = !video && o.motion && (!o.elementMapPath.empty() || !o.segmentationModelPath.empty());
     if (elements) {
-        const cv::Mat source = cv::imread(imagePath, cv::IMREAD_COLOR);
+        const cv::Mat source = readImageFile(imagePath, cv::IMREAD_COLOR);
         if (!givenElements.empty()) {
             if (givenElements.size() != source.size()) throw std::runtime_error("the element map must be an 8-bit image of the photo's size");
             cv::Mat sure;
@@ -1410,7 +1411,7 @@ std::string writeFlatPhotoPack(const FlatPhotoOptions& o) {
     if (!(o.hfovDeg >= 10 && o.hfovDeg <= 150) || !(o.distanceM >= 1) || std::abs(o.rollDeg) > 10)
         throw std::invalid_argument("flat-photo: hfov 10..150 degrees, distance from 1 m, roll within 10 degrees");
     const Screens screens = loadScreens(o.screensPath);
-    cv::Mat photo = cv::imread(o.imagePath, cv::IMREAD_COLOR); // the camera's orientation (EXIF) applied
+    cv::Mat photo = readImageFile(o.imagePath, cv::IMREAD_COLOR); // upright (the camera's orientation applied); HEIC on macOS
     if (photo.empty()) throw std::runtime_error("flat-photo: cannot read " + o.imagePath);
     std::vector<std::string> approximations{"flat_photo_no_depth", "extrapolated_directions"};
     if (o.hfovSource != "metadata" && o.hfovSource != "measured" && o.hfovSource != "specified") approximations.push_back("unmeasured_hfov");

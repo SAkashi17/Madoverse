@@ -26,6 +26,7 @@
 // The depth model is local/models/midas_v21_small.onnx (scripts/fetch-depth-model.sh), checked
 // against its pinned SHA-256 before use; nothing is downloaded here.
 #include "madoverse/import.hpp"
+#include "madoverse/image_file.hpp"
 
 #include "madoverse/http.hpp"
 #include "madoverse/pack.hpp"
@@ -251,7 +252,7 @@ int run(int argc, char** argv) {
         const Args a(argc, argv, 2, {});
         a.only({"--projection", "--hfov", "--segmentation-model", "--roll-deg"});
         if (a.positional.size() != 1) throw UsageError("inspect PATH");
-        cv::Mat image = cv::imread(a.positional[0], cv::IMREAD_COLOR);
+        cv::Mat image = readImageFile(a.positional[0], cv::IMREAD_COLOR);
         if (image.empty()) throw std::runtime_error("cannot read " + a.positional[0]);
         const std::string projection = a.required("--projection");
         double hfov = projection == "equirectangular" ? 360 : std::stod(a.required("--hfov"));
