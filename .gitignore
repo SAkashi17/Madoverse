@@ -13,3 +13,8 @@ __pycache__/
 *.pem
 *.key
 
+
+# Tools and editors
+/.claude/worktrees/
+.build/
+xcuserdata/

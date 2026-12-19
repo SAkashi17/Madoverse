@@ -54,18 +54,6 @@ std::string num(double v) {
     return o.str();
 }
 std::string vec(const Vec3& v) { return "[" + num(v.x) + "," + num(v.y) + "," + num(v.z) + "]"; }
-std::string quote(const std::string& s) {
-    std::string out = "\"";
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') out += '\\', out += char(c);
-        else if (c < 0x20) {
-            char buffer[8];
-            std::snprintf(buffer, sizeof buffer, "\\u%04x", c);
-            out += buffer;
-        } else out += char(c);
-    }
-    return out + "\"";
-}
 
 } // namespace
 
@@ -407,11 +395,11 @@ PhoneLog::~PhoneLog() = default;
 void PhoneLog::event(const PhoneEvent& e, const PhoneEyeStatus& after) {
     std::ostringstream o;
     o << "{\"v\":1,\"kind\":\"" << toString(e.kind) << "\",\"ns\":" << e.ns;
-    if (e.kind == PhoneEvent::Kind::connected) o << ",\"device\":" << quote(e.device);
+    if (e.kind == PhoneEvent::Kind::connected) o << ",\"device\":" << jsonQuote(e.device);
     if (e.kind == PhoneEvent::Kind::markers) {
         const PhoneMarkersFrame& f = e.frame;
         const CameraIntrinsics& k = f.intrinsics;
-        o << ",\"capture_ns\":" << e.captureNs << ",\"time_source\":" << quote(e.timeSource) << ",\"seq\":" << f.seq
+        o << ",\"capture_ns\":" << e.captureNs << ",\"time_source\":" << jsonQuote(e.timeSource) << ",\"seq\":" << f.seq
           << ",\"t_capture_ns\":" << f.capturePhoneNs << ",\"image\":[" << k.width << ',' << k.height << "],\"intrinsics\":[" << num(k.fx) << ','
           << num(k.fy) << ',' << num(k.cx) << ',' << num(k.cy) << "],\"distortion\":[";
         for (size_t i = 0; i < k.distortion.size(); ++i) o << (i ? "," : "") << num(k.distortion[i]);
@@ -421,7 +409,7 @@ void PhoneLog::event(const PhoneEvent& e, const PhoneEyeStatus& after) {
             for (size_t c = 0; c < 4; ++c) o << (c ? "," : "") << '[' << num(f.markers[i].corners[c].x) << ',' << num(f.markers[i].corners[c].y) << ']';
             o << "]}";
         }
-        o << "],\"pose\":{\"ok\":" << (after.lastOk ? "true" : "false") << ",\"reason\":" << quote(after.lastReason) << ",\"used\":" << after.markersUsed
+        o << "],\"pose\":{\"ok\":" << (after.lastOk ? "true" : "false") << ",\"reason\":" << jsonQuote(after.lastReason) << ",\"used\":" << after.markersUsed
           << ",\"rms_px\":" << num(after.rmsPx) << ",\"max_px\":" << num(after.maxPx) << ",\"sigma_mm\":" << num(after.positionSigmaMm)
           << ",\"sigma_deg\":" << num(after.rotationSigmaDeg) << "}";
     }
@@ -431,7 +419,7 @@ void PhoneLog::event(const PhoneEvent& e, const PhoneEyeStatus& after) {
 }
 
 void PhoneLog::frame(int64_t nowNs, const RenderEye& eye) {
-    impl_->out << "{\"v\":1,\"kind\":\"frame\",\"ns\":" << nowNs << ",\"state\":" << quote(eye.state) << ",\"eye_m\":" << vec(eye.renderEyeWorldM) << "}\n";
+    impl_->out << "{\"v\":1,\"kind\":\"frame\",\"ns\":" << nowNs << ",\"state\":" << jsonQuote(eye.state) << ",\"eye_m\":" << vec(eye.renderEyeWorldM) << "}\n";
 }
 
 namespace {

@@ -4,6 +4,8 @@
 // up to a fixed limit, bounded request size, read and write deadlines, Connection: close.
 // Requests whose Host is not this listener, and state-changing requests from another Origin,
 // are rejected before any handler runs (DNS rebinding and cross-site requests).
+#include "madoverse/json.hpp" // jsonQuote
+
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -55,6 +57,5 @@ private:
 };
 
 std::string urlDecode(const std::string& text);
-std::string jsonQuote(const std::string& text);
 
 } // namespace madoverse

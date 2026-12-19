@@ -16,7 +16,6 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
-#include <iomanip>
 #include <list>
 #include <mutex>
 #include <sstream>
@@ -86,18 +85,6 @@ std::string urlDecode(const std::string& text) {
         else out += text[i];
     }
     return out;
-}
-
-std::string jsonQuote(const std::string& s) {
-    std::ostringstream out;
-    out << '"';
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') out << '\\' << c;
-        else if (c < 0x20) out << "\\u" << std::hex << std::setw(4) << std::setfill('0') << int(c) << std::dec;
-        else out << c;
-    }
-    out << '"';
-    return out.str();
 }
 
 struct HttpServer::Impl {

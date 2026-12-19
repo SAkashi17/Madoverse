@@ -18,7 +18,7 @@
 別の準備ディレクトリを使っている場合は、最後の行のパスをその既存ファイルに合わせる。
 
 ```bash
-cd <リポジトリ>
+cd <ãªãã¸ããª>
 make -j2 all && make model-test && \
   PORTAL_SCENE_DEPTH_OFFSET_M=0.5 bash local/ubuntu-camera-check.7X9seO1H/ready/launch.sh
 ```

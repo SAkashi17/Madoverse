@@ -51,4 +51,27 @@ private:
 
 const char* jsonTypeName(Json::Type type);
 
+// The JSON string literal for text: quotes and backslashes escaped, control characters as \u00XX,
+// every other byte (UTF-8 included) as it is. The one quoting function for JSON written by hand.
+inline std::string jsonQuote(const std::string& text) {
+    static const char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(text.size() + 2);
+    out += '"';
+    for (unsigned char c : text) {
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += char(c);
+        } else if (c < 0x20) {
+            out += "\\u00";
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        } else {
+            out += char(c);
+        }
+    }
+    out += '"';
+    return out;
+}
+
 } // namespace madoverse

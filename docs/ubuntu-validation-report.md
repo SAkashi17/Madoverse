@@ -2,7 +2,7 @@
 
 対象コミットは `04185b3452836f0e60897d3882d61729b9f55f48`、ブランチは `work`。
 `~/Downloads/ubuntu-handoff.bundle` から既存ファイルのない
-`<リポジトリ>` へcloneした。親ディレクトリの既存コードは変更していない。
+`<ãªãã¸ããª>` へcloneした。親ディレクトリの既存コードは変更していない。
 AGENTS.md、SPEC.md、README.md、implementation-audit.md、UBUNTU_HANDOFF.md、validation-report.mdを確認した。
 
 ## 検証環境と境界

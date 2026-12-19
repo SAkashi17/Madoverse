@@ -23,7 +23,6 @@ namespace {
 constexpr double kPi = 3.14159265358979323846;
 double radians(double deg) { return deg * kPi / 180; }
 double degrees(double rad) { return rad * 180 / kPi; }
-double angleBetween(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(portal::dot(portal::normalized(a), portal::normalized(b)), -1.0, 1.0)); }
 
 std::string vec(const Vec3& v) {
     std::ostringstream o;

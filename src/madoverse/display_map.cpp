@@ -1,5 +1,6 @@
 // Which display shows which surface (display_map.hpp).
 #include "madoverse/display_map.hpp"
+#include "madoverse/json.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -10,18 +11,6 @@
 
 namespace madoverse {
 namespace {
-
-std::string quote(const std::string& s) {
-    std::ostringstream out;
-    out << '"';
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') out << '\\' << c;
-        else if (c < 0x20) out << "\\u" << std::hex << std::setw(4) << std::setfill('0') << int(c) << std::dec;
-        else out << c;
-    }
-    out << '"';
-    return out.str();
-}
 
 std::string upper(std::string s) {
     for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
@@ -133,7 +122,7 @@ std::vector<DisplayEvent> displayEvents(const std::vector<OutputStatus>& before,
 std::string displayInfoJson(const DisplayInfo& d) {
     std::ostringstream out;
     out << std::setprecision(10);
-    out << "{\"id\":" << d.id << ",\"uuid\":" << quote(d.uuid) << ",\"name\":" << quote(d.name) << ",\"builtin\":" << (d.builtin ? "true" : "false")
+    out << "{\"id\":" << d.id << ",\"uuid\":" << jsonQuote(d.uuid) << ",\"name\":" << jsonQuote(d.name) << ",\"builtin\":" << (d.builtin ? "true" : "false")
         << ",\"main\":" << (d.main ? "true" : "false") << ",\"origin_pt\":[" << d.x << ',' << d.y << "],\"size_pt\":[" << d.pointWidth << ','
         << d.pointHeight << "],\"size_px\":[" << d.pixelWidth << ',' << d.pixelHeight << "],\"safe_area_top_pt\":" << d.safeAreaTopPt
         << ",\"refresh_hz\":" << d.refreshHz << ",\"os_size_mm\":[" << d.physicalWidthMm << ',' << d.physicalHeightMm << "]}";
@@ -211,16 +200,16 @@ std::vector<DisplayInfo> parseDisplayList(const Json& root) {
 
 std::string selectorJson(const DisplaySelector& s) {
     if (s.kind == "builtin") return "{\"builtin\":true}";
-    return "{" + quote(s.kind) + ":" + quote(s.value) + "}";
+    return "{" + jsonQuote(s.kind) + ":" + jsonQuote(s.value) + "}";
 }
 
 std::string outputStatusJson(const OutputStatus& o) {
     std::ostringstream out;
     out << std::setprecision(10);
-    out << "{\"surface\":" << quote(o.selector.surfaceId) << ",\"display\":" << selectorJson(o.selector) << ",\"state\":" << quote(o.state)
-        << ",\"reason\":" << quote(o.reason) << ",\"primary\":" << (o.primary ? "true" : "false");
+    out << "{\"surface\":" << jsonQuote(o.selector.surfaceId) << ",\"display\":" << selectorJson(o.selector) << ",\"state\":" << jsonQuote(o.state)
+        << ",\"reason\":" << jsonQuote(o.reason) << ",\"primary\":" << (o.primary ? "true" : "false");
     if (o.display)
-        out << ",\"name\":" << quote(o.display->name) << ",\"uuid\":" << quote(o.display->uuid) << ",\"builtin\":" << (o.display->builtin ? "true" : "false")
+        out << ",\"name\":" << jsonQuote(o.display->name) << ",\"uuid\":" << jsonQuote(o.display->uuid) << ",\"builtin\":" << (o.display->builtin ? "true" : "false")
             << ",\"refresh_hz\":" << o.display->refreshHz;
     out << ",\"drawable_px\":[" << o.drawableWidth << ',' << o.drawableHeight << "]}";
     return out.str();

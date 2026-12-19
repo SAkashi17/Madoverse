@@ -7,6 +7,16 @@
 - いまは**フェーズ1**を `madoverse-phase1` ブランチで進めている。手持ちの風景（動画・写真・パノラマ）を奥行き付きの窓にする土台（M0〜M12）の上に、
   体験を**窓モード**と**立体視モード**の2つに仕上げる（M13〜M15）。
 - 声での依頼・AIでの生成・外部サービス（フェーズ2、M16〜M18）は、まだ作らない。
+- 個人の作品として作っているもので、ここに書いた機材（MacBook Pro・MacBook Air・iPad・iPhone）でだけ確かめている。
+  ライセンスはMIT（[LICENSE](LICENSE)）。
+
+> **English summary.** Madoverse is a personal, single-viewer art project that turns physical screens into
+> windows onto one continuous 3D space: each screen is drawn with an off-axis projection from the viewer's eye,
+> tracked from the face (Mac camera, iPad ARKit) or from an iPhone camera that sees markers on the screens.
+> The *window mode* shows procedural landscapes, rain on the glass and ambient sound on one screen; the
+> *stereo mode* surrounds a floating island with three screens (MacBook Pro, MacBook Air over Thunderbolt,
+> iPad via Sidecar) and adds a trick-art game. C++17 / OpenGL 3.3 / OpenCV on macOS and Ubuntu 24.04, with
+> Swift apps for iPhone and iPad. Documentation is in Japanese. Licensed under the MIT License.
 
 ## 2つの体験モード
 
@@ -169,3 +179,18 @@ LANのインタフェースにも待受を開かない。
 このリポジトリは、Ubuntu＋MacのL字2面をパストレーシングで描く「Portal Path Tracing」（仕様v1.2）から始まった。
 パストレーサー（`src/render/`、`shaders/pathtrace.frag` など）は凍結し（削除・拡張しない）、幾何・校正・追跡・配信のコードをMadoverseで再利用している。
 以前このREADMEにあった前身のビルド・校正・実機の説明は [docs/portal-path-tracing.md](docs/portal-path-tracing.md) に移した。
+
+## ライセンス
+
+このリポジトリのコードと文書は [MIT License](LICENSE)。同梱した第三者のものは、それぞれの条件に従う。
+
+| 同梱物 | 条件 |
+|---|---|
+| [third_party/cgltf](third_party/cgltf/SOURCE.md) | MIT |
+| [third_party/miniaudio](third_party/miniaudio/SOURCE.md) | Public Domain（Unlicense）またはMIT No Attributionの選択 |
+| [third_party/natural-earth](third_party/natural-earth/README.md) | パブリックドメイン（Natural Earth） |
+| [scenes/landscapes](scenes/landscapes/README.md) の風景シェーダー | このリポジトリで作成し、各ファイルの冒頭でCC0と明記 |
+
+モデル（YuNet・MiDaS・領域分割・MediaPipe）、OpenCV for iOS、ビルド用の依存はリポジトリに含めず、取得スクリプトが版とSHA-256を確かめて取る。
+それぞれの条件は [dependencies.md](docs/dependencies.md) と [model-manifest.md](docs/model-manifest.md) にある。
+特に写真の領域分割に使うADE20Kで学習したモデルは、学習データの条件により**個人利用に限る**。配布する製品に入れる前に、重みと学習データの両方が商用利用を許すモデルに替える必要がある。

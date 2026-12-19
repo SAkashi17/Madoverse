@@ -71,6 +71,7 @@
 
 namespace fs = std::filesystem;
 using namespace madoverse::procedural;
+using madoverse::angleBetween;
 using madoverse::MeshData;
 using portal::cross;
 using portal::dot;
@@ -82,7 +83,6 @@ namespace {
 
 double radians(double deg) { return deg * kPi / 180; }
 double degrees(double rad) { return rad * 180 / kPi; }
-double angleBetween(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(dot(normalized(a), normalized(b)), -1.0, 1.0)); }
 std::string vec(const Vec3& v) {
     std::ostringstream o;
     o << std::setprecision(10) << '[' << v.x << ',' << v.y << ',' << v.z << ']';

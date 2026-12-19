@@ -55,19 +55,6 @@ constexpr const char* kPlatform = "linux";
 
 enum Exit { kOk = 0, kUsage = 1, kInvalidConfig = 2, kEnvironment = 3, kOutput = 4 };
 
-std::string quote(const std::string& s) {
-    std::ostringstream out;
-    out << '"';
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') out << '\\' << c;
-        else if (c == '\n') out << "\\n";
-        else if (c < 32) out << '?';
-        else out << c;
-    }
-    out << '"';
-    return out.str();
-}
-
 const char* boolean(bool value) { return value ? "true" : "false"; }
 
 void usage(std::ostream& out) {
@@ -132,25 +119,25 @@ int doctor() {
     const bool ok = opencvMatch && gl.ok;
     std::cout << "{\n"
               << "  \"app\": \"madoverse-window\",\n"
-              << "  \"version\": " << quote(kVersion) << ",\n"
+              << "  \"version\": " << madoverse::jsonQuote(kVersion) << ",\n"
               << "  \"phase\": 1,\n"
-              << "  \"platform\": " << quote(kPlatform) << ",\n"
+              << "  \"platform\": " << madoverse::jsonQuote(kPlatform) << ",\n"
               << "  \"ok\": " << boolean(ok) << ",\n"
               << "  \"camera_opened\": false,\n"
-              << "  \"opencv\": {\"headers\": " << quote(CV_VERSION) << ", \"runtime\": " << quote(runtime)
-              << ", \"required\": " << quote(kRequiredOpenCv) << ", \"match\": " << boolean(opencvMatch) << "},\n"
-              << "  \"yunet\": {\"release\": " << quote(portal::requiredYunetModel().release) << ", \"model\": "
-              << quote(portal::requiredYunetModel().filename) << ", \"manifest\": " << quote(portal::requiredYunetModel().manifestName) << "},\n"
+              << "  \"opencv\": {\"headers\": " << madoverse::jsonQuote(CV_VERSION) << ", \"runtime\": " << madoverse::jsonQuote(runtime)
+              << ", \"required\": " << madoverse::jsonQuote(kRequiredOpenCv) << ", \"match\": " << boolean(opencvMatch) << "},\n"
+              << "  \"yunet\": {\"release\": " << madoverse::jsonQuote(portal::requiredYunetModel().release) << ", \"model\": "
+              << madoverse::jsonQuote(portal::requiredYunetModel().filename) << ", \"manifest\": " << madoverse::jsonQuote(portal::requiredYunetModel().manifestName) << "},\n"
               << "  \"gl\": {\n"
               << "    \"ok\": " << boolean(gl.ok) << ",\n"
-              << "    \"error\": " << quote(gl.error) << ",\n"
-              << "    \"context_api\": " << quote(gl.contextApi) << ",\n"
-              << "    \"egl_version\": " << quote(gl.eglVersion) << ",\n"
-              << "    \"vendor\": " << quote(gl.vendor) << ",\n"
-              << "    \"renderer\": " << quote(gl.renderer) << ",\n"
-              << "    \"version\": " << quote(gl.version) << ",\n"
-              << "    \"glsl\": " << quote(gl.glsl) << ",\n"
-              << "    \"context_version\": " << quote(std::to_string(gl.major) + "." + std::to_string(gl.minor)) << ",\n"
+              << "    \"error\": " << madoverse::jsonQuote(gl.error) << ",\n"
+              << "    \"context_api\": " << madoverse::jsonQuote(gl.contextApi) << ",\n"
+              << "    \"egl_version\": " << madoverse::jsonQuote(gl.eglVersion) << ",\n"
+              << "    \"vendor\": " << madoverse::jsonQuote(gl.vendor) << ",\n"
+              << "    \"renderer\": " << madoverse::jsonQuote(gl.renderer) << ",\n"
+              << "    \"version\": " << madoverse::jsonQuote(gl.version) << ",\n"
+              << "    \"glsl\": " << madoverse::jsonQuote(gl.glsl) << ",\n"
+              << "    \"context_version\": " << madoverse::jsonQuote(std::to_string(gl.major) + "." + std::to_string(gl.minor)) << ",\n"
               << "    \"core_profile\": " << boolean(gl.coreProfile) << ",\n"
               << "    \"software_renderer\": " << boolean(gl.softwareRenderer) << ",\n"
               << "    \"fbo_rgba8\": " << boolean(gl.fboRgba8) << ",\n"
@@ -174,10 +161,10 @@ void surfaceList(std::ostream& out, const madoverse::Screens& screens, const mad
         std::string display = "null";
         for (const auto& d : screens.displays)
             if (d.surfaceId == s.id) display = madoverse::selectorJson(d);
-        out << (i ? ",\n" : "\n") << "    {\"id\": " << quote(s.id) << ", \"enabled\": " << boolean(s.enabled)
+        out << (i ? ",\n" : "\n") << "    {\"id\": " << madoverse::jsonQuote(s.id) << ", \"enabled\": " << boolean(s.enabled)
             << ", \"output_px\": [" << s.outputWidth << ", " << s.outputHeight << "], \"display\": " << display
             << ", \"renderable\": " << boolean(reason == excluded.end())
-            << ", \"reason\": " << quote(reason == excluded.end() ? "" : reason->second) << "}";
+            << ", \"reason\": " << madoverse::jsonQuote(reason == excluded.end() ? "" : reason->second) << "}";
     }
     out << "\n  ],\n  \"required_surface_missing\": " << boolean(plan.requiredMissing) << ",\n";
 }
@@ -188,13 +175,13 @@ int checkConfig(const std::string& path) {
         const portal::Layout& layout = screens.layout;
         std::ostringstream out;
         out << std::setprecision(10);
-        out << "{\n  \"ok\": true,\n  \"path\": " << quote(path) << ",\n"
-            << "  \"format\": " << quote(screens.migratedFromLegacy ? "legacy_layout" : "screens") << ",\n"
-            << "  \"calibration_status\": " << quote(layout.calibrationStatus) << ",\n"
-            << "  \"world_anchor_surface_id\": " << quote(screens.anchorSurfaceId) << ",\n"
+        out << "{\n  \"ok\": true,\n  \"path\": " << madoverse::jsonQuote(path) << ",\n"
+            << "  \"format\": " << madoverse::jsonQuote(screens.migratedFromLegacy ? "legacy_layout" : "screens") << ",\n"
+            << "  \"calibration_status\": " << madoverse::jsonQuote(layout.calibrationStatus) << ",\n"
+            << "  \"world_anchor_surface_id\": " << madoverse::jsonQuote(screens.anchorSurfaceId) << ",\n"
             << "  \"required_surface_ids\": [";
         for (size_t i = 0; i < screens.requiredSurfaceIds.size(); ++i)
-            out << (i ? ", " : "") << quote(screens.requiredSurfaceIds[i]);
+            out << (i ? ", " : "") << madoverse::jsonQuote(screens.requiredSurfaceIds[i]);
         out << "],\n  \"reference_eye_world_m\": ";
         vec(out, layout.referenceEye);
         out << ",\n";
@@ -211,7 +198,7 @@ int checkConfig(const std::string& path) {
         std::cout << out.str();
         return kOk;
     } catch (const std::exception& e) {
-        std::cout << "{\n  \"ok\": false,\n  \"path\": " << quote(path) << ",\n  \"error\": " << quote(e.what())
+        std::cout << "{\n  \"ok\": false,\n  \"path\": " << madoverse::jsonQuote(path) << ",\n  \"error\": " << madoverse::jsonQuote(e.what())
                   << "\n}\n";
         return kInvalidConfig;
     }
@@ -252,14 +239,14 @@ int diagnoseGeometry(const std::string& path, const std::string& outputDir, cons
         const madoverse::EyeCheck check = madoverse::checkObservation(screens, volumes, eye);
         std::ostringstream out;
         out << std::setprecision(10);
-        out << "{\n  \"screens\": " << quote(path) << ",\n  \"scene\": \"foundation_lab_lines\",\n"
+        out << "{\n  \"screens\": " << madoverse::jsonQuote(path) << ",\n  \"scene\": \"foundation_lab_lines\",\n"
             << "  \"eye_world_m\": ";
         vec(out, eye);
         out << ",\n  \"inside_observation_range\": " << boolean(check.inside) << ",\n  \"observation_reason\": "
-            << quote(check.reason) << ",\n  \"at\": \"eye_world_m\",\n";
+            << madoverse::jsonQuote(check.reason) << ",\n  \"at\": \"eye_world_m\",\n";
         surfaceList(out, screens, eye);
         out << "  \"images\": [";
-        for (size_t i = 0; i < written.size(); ++i) out << (i ? ", " : "") << quote(written[i]);
+        for (size_t i = 0; i < written.size(); ++i) out << (i ? ", " : "") << madoverse::jsonQuote(written[i]);
         out << "]\n}\n";
         const std::string report = (std::filesystem::path(outputDir) / "diagnostics.json").string();
         std::ofstream file(report);

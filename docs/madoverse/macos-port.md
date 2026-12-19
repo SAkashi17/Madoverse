@@ -8,8 +8,8 @@
 
 | もの | 方法 |
 |---|---|
-| リポジトリ（ブランチ `madoverse-phase1`） | Macのターミナルで `git clone -b madoverse-phase1 <ユーザー名>@<UbuntuのIP>:<リポジトリ> madoverse`（同じWi-FiでSSHが通ることは確認済み） |
-| モデル（git管理外の `local/models/`） | `scp -r <ユーザー名>@<UbuntuのIP>:<リポジトリ>/local/models madoverse/local/`。読込時にマニフェストのSHA-256で照合される。ADE20Kの領域分割モデルは個人利用に限る（SPEC 3.3） |
+| リポジトリ（ブランチ `madoverse-phase1`） | Macのターミナルで `git clone -b madoverse-phase1 <ユーザー名>@<UbuntuのIP>:<ãªãã¸ããª> madoverse`（同じWi-FiでSSHが通ることは確認済み） |
+| モデル（git管理外の `local/models/`） | `scp -r <ユーザー名>@<UbuntuのIP>:<ãªãã¸ããª>/local/models madoverse/local/`。読込時にマニフェストのSHA-256で照合される。ADE20Kの領域分割モデルは個人利用に限る（SPEC 3.3） |
 | 環境音のライブラリ | Macで `build/madoverse-make-sounds ~/Library/Application\ Support/madoverse/sounds` などに作り直す（合成なので同じ物ができる） |
 | 校正・画面の実寸 | 持っていかない。MacのカメラとMacの画面で測り直す（下の4章） |
 

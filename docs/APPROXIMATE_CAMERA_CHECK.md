@@ -79,7 +79,7 @@ Ubuntuの別端末で実行し、10秒の待機中は顔をカメラへ正面に
 以下は上記のポート8081を使う場合。停止済みなら元の起動端末で`launch.sh`を再実行してから採取する。
 
 ```bash
-cd <リポジトリ>
+cd <ãªãã¸ããª>
 python3 - <<'PY'
 import json
 import os
@@ -139,7 +139,7 @@ Ctrl+Cで停止する。起動のたびに新規の`run.XXXXXXXX`へ`app.log`、
 旧ビルドでは`last_observation`と`pose_reprojection_rms_px`が存在しない。
 
 ```bash
-cd <リポジトリ>
+cd <ãªãã¸ããª>
 python3 - <<'PY'
 import json
 import os

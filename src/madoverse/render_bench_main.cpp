@@ -11,6 +11,7 @@
 // max, mean) with the share of cycles over 16.7 and 8.3 ms. Synthetic eyes; nothing is saved.
 #include "madoverse/frame.hpp"
 #include "madoverse/gl.hpp"
+#include "madoverse/json.hpp"
 #include "madoverse/pack.hpp"
 #include "madoverse/raster.hpp"
 #include "madoverse/runtime.hpp"
@@ -38,17 +39,6 @@ int usage() {
 }
 
 // A JSON string (the GL names and ids are plain text; control characters are escaped).
-std::string quote(const std::string& text) {
-    std::ostringstream out;
-    out << '"';
-    for (unsigned char c : text) {
-        if (c == '"' || c == '\\') out << '\\' << c;
-        else if (c < 0x20) out << "\\u00" << "0123456789abcdef"[c >> 4] << "0123456789abcdef"[c & 15];
-        else out << c;
-    }
-    out << '"';
-    return out.str();
-}
 
 double percentile(std::vector<double> v, double q) {
     if (v.empty()) return 0;
@@ -127,12 +117,12 @@ int main(int argc, char** argv) {
             over8 += ms > 1000.0 / 120;
         }
         std::ostringstream out;
-        out << std::fixed << std::setprecision(2) << "{\"renderer\":" << quote(renderer.glRenderer()) << ",\"version\":" << quote(renderer.glVersion())
-            << ",\"software\":" << (renderer.softwareRenderer() ? "true" : "false") << ",\"pack\":" << quote(pack.id) << ",\"surfaces\":[";
+        out << std::fixed << std::setprecision(2) << "{\"renderer\":" << jsonQuote(renderer.glRenderer()) << ",\"version\":" << jsonQuote(renderer.glVersion())
+            << ",\"software\":" << (renderer.softwareRenderer() ? "true" : "false") << ",\"pack\":" << jsonQuote(pack.id) << ",\"surfaces\":[";
         bool first = true;
         for (const auto& s : screens.layout.surfaces) {
             if (!s.enabled) continue;
-            out << (first ? "" : ",") << "{\"id\":" << quote(s.id) << ",\"width\":" << s.outputWidth << ",\"height\":" << s.outputHeight << "}";
+            out << (first ? "" : ",") << "{\"id\":" << jsonQuote(s.id) << ",\"width\":" << s.outputWidth << ",\"height\":" << s.outputHeight << "}";
             first = false;
         }
         out << "],\"screen_markers\":" << (screenMarkers ? "true" : "false") << ",\"load_ms\":" << loadMs << ",\"frames\":" << cycleMs.size()

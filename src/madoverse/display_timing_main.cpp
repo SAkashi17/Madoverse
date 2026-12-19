@@ -6,6 +6,7 @@
 // screen, in cycles and, with the Window's timecode.csv, in milliseconds. It reads files only: it opens
 // no camera, window or socket, and writes nothing but its outputs.
 #include "madoverse/aruco.hpp"
+#include "madoverse/json.hpp"
 #include "madoverse/timecode.hpp"
 
 #include <opencv2/imgcodecs.hpp>
@@ -106,21 +107,12 @@ std::string statsJson(const Stats& s) {
     return out.str();
 }
 
-std::string quote(const std::string& s) {
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"' || c == '\\') out += '\\';
-        out += c;
-    }
-    return out + "\"";
-}
-
 int readPictures(const std::vector<std::string>& files) {
     std::cout << "[";
     for (size_t i = 0; i < files.size(); ++i) {
         const cv::Mat grey = cv::imread(files[i], cv::IMREAD_GRAYSCALE);
         if (grey.empty()) throw std::runtime_error("cannot read " + files[i]);
-        std::cout << (i ? ",\n " : "\n ") << "{\"file\":" << quote(files[i]) << ",\"panels\":[";
+        std::cout << (i ? ",\n " : "\n ") << "{\"file\":" << madoverse::jsonQuote(files[i]) << ",\"panels\":[";
         const auto readings = madoverse::readTimecodes(grey);
         for (size_t k = 0; k < readings.size(); ++k) {
             const auto& r = readings[k];
@@ -343,12 +335,12 @@ int main(int argc, char** argv) {
         }
         const double spanS = (frames.back().timeMs - frames.front().timeMs) / 1000;
         std::ostringstream summary;
-        summary << std::setprecision(6) << "{\n  \"source\": " << quote(!video.empty() ? video : images) << ",\n  \"frames\": " << frames.size()
-                << ",\n  \"seconds\": " << spanS << ",\n  \"reference\": " << quote(refName) << ",\n  \"ms_per_cycle\": "
+        summary << std::setprecision(6) << "{\n  \"source\": " << madoverse::jsonQuote(!video.empty() ? video : images) << ",\n  \"frames\": " << frames.size()
+                << ",\n  \"seconds\": " << spanS << ",\n  \"reference\": " << madoverse::jsonQuote(refName) << ",\n  \"ms_per_cycle\": "
                 << (msPerCycle ? std::to_string(*msPerCycle) : std::string("null")) << ",\n  \"timing_source\": "
-                << quote(!log.renderNs.empty() ? "timecode_log" : msPerCycle ? "reference_codes_over_video_time" : "none") << ",\n  \"surfaces\": {";
+                << madoverse::jsonQuote(!log.renderNs.empty() ? "timecode_log" : msPerCycle ? "reference_codes_over_video_time" : "none") << ",\n  \"surfaces\": {";
         for (size_t s = 0; s < panels; ++s) {
-            summary << (s ? "," : "") << "\n    " << quote(names[s]) << ": {\"panel_found\": " << found[s] << ", \"decoded\": " << decoded[s]
+            summary << (s ? "," : "") << "\n    " << madoverse::jsonQuote(names[s]) << ": {\"panel_found\": " << found[s] << ", \"decoded\": " << decoded[s]
                     << ", \"decoded_rate\": " << (frames.empty() ? 0 : double(decoded[s]) / double(frames.size()))
                     << ", \"new_pictures_per_s\": " << (spanS > 0 ? double(changes[s]) / spanS : 0);
             if (s != ref) summary << ", \"lag_cycles\": " << statsJson(stats(lagCycles[s])) << ", \"lag_ms\": " << statsJson(stats(lagMsValues[s]));

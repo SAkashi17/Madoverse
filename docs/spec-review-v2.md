@@ -5,7 +5,7 @@
 ## 確認した範囲
 
 - v2.0の全22章を通読し、章間の参照・要件番号・試験番号・ゲート・設定例の数値を突き合わせた。
-- 既存リポジトリ `<リポジトリ>`（ブランチ `work`、HEAD `3f34822`、未コミット32ファイル）の `AGENTS.md`、`SPEC.md` v1.2、`docs/implementation-audit.md`、`docs/ubuntu-reported-results.md`、`docs/model-manifest.md`、`include/portal/*.hpp`、`config/sample/` を読んだ。Ubuntu実機の値は利用者から共有された報告で、今回再測定していない。
+- 既存リポジトリ `<ãªãã¸ããª>`（ブランチ `work`、HEAD `3f34822`、未コミット32ファイル）の `AGENTS.md`、`SPEC.md` v1.2、`docs/implementation-audit.md`、`docs/ubuntu-reported-results.md`、`docs/model-manifest.md`、`include/portal/*.hpp`、`config/sample/` を読んだ。Ubuntu実機の値は利用者から共有された報告で、今回再測定していない。
 - 外部サービスの記述は、2026-10-19に公式資料で確認した（末尾の出典）。OpenCV 4.6とKhronos wikiのリンクはボット対策で自動確認できなかった（URLの形式は既知の構成）。
 
 ## A. 矛盾・誤り（v2.1で修正）

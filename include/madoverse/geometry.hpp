@@ -4,7 +4,9 @@
 // whose makeProjection stays unchanged for the frozen path tracer.
 #include "portal/geometry.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +17,11 @@ using portal::Mat4;
 using portal::Projection;
 using portal::Surface;
 using portal::Vec3;
+
+// The angle between two directions in radians: 0 when they agree, pi when they are opposite.
+inline double angleBetween(const Vec3& a, const Vec3& b) {
+    return std::acos(std::clamp(portal::dot(portal::normalized(a), portal::normalized(b)), -1.0, 1.0));
+}
 
 // ---- Rigid transforms (T01). p' = R p + t, R row-major, proper rotation only.
 struct RigidTransform {

@@ -2,6 +2,7 @@
 // status and the progress file.
 #include "madoverse/trick_judge.hpp"
 
+#include "madoverse/colour.hpp"
 #include "madoverse/http.hpp"
 #include "madoverse/json.hpp"
 
@@ -22,7 +23,6 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 double degrees(double rad) { return rad * 180 / kPi; }
-double angleBetween(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(portal::dot(portal::normalized(a), portal::normalized(b)), -1.0, 1.0)); }
 
 // p in the camera's axes (x right, y down, z forward): R^T (p - t) for the row-major R.
 Vec3 inCamera(const RigidTransform& c, const Vec3& p) {
@@ -55,8 +55,6 @@ std::string number(double v) {
     o << std::setprecision(6) << v;
     return o.str();
 }
-
-double srgbToLinear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 
 } // namespace
 

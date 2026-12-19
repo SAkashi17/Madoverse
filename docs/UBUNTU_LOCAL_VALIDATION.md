@@ -14,7 +14,7 @@ Ubuntuから報告済みのGPU選択・verify成功は [ubuntu-reported-results.
 UbuntuのBashで次を実行する。チェックアウトの場所は実際の場所に合わせる。
 
 ```bash
-cd <リポジトリ>
+cd <ãªãã¸ããª>
 unset LIBGL_ALWAYS_SOFTWARE
 mkdir -p local
 PORTAL_SHOWCASE_RUN="$(mktemp -d "$PWD/local/ubuntu-showcase.XXXXXXXX")"

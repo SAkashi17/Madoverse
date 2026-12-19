@@ -99,20 +99,6 @@ const Json& list(const Json& v, const std::string& where, size_t maxItems) {
     return v;
 }
 
-std::string quote(const std::string& s) {
-    std::string out = "\"";
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') {
-            out += '\\';
-            out += char(c);
-        } else if (c < 0x20) {
-            char b[8];
-            std::snprintf(b, sizeof b, "\\u%04x", c);
-            out += b;
-        } else out += char(c);
-    }
-    return out + "\"";
-}
 // Doubles that read back to the same bits.
 std::string num(double v) {
     char b[32];
@@ -266,20 +252,20 @@ ViewFamily remoteViewFamily(const RemoteViewSample& s, const Screens& screens, u
 
 std::string remoteViewJson(const RemoteViewSample& s) {
     std::ostringstream o;
-    o << "{\"v\":1,\"type\":\"view\",\"seq\":" << s.seq << ",\"present_ns\":" << s.presentNs << ",\"surface\":" << quote(s.surface)
+    o << "{\"v\":1,\"type\":\"view\",\"seq\":" << s.seq << ",\"present_ns\":" << s.presentNs << ",\"surface\":" << jsonQuote(s.surface)
       << ",\"eye\":" << vec(s.eye) << ",\"edge_dim\":{\"direction\":" << vec(s.edgeDimDirection) << ",\"strength\":" << num(s.edgeDimStrength)
-      << "},\"pack\":{\"id\":" << quote(s.packId) << ",\"version\":" << s.packVersion << "},\"motion_time_ns\":" << s.motionTimeNs
+      << "},\"pack\":{\"id\":" << jsonQuote(s.packId) << ",\"version\":" << s.packVersion << "},\"motion_time_ns\":" << s.motionTimeNs
       << ",\"fade\":" << num(s.fade) << ",\"scene_turn\":{\"rad\":" << num(s.sceneTurnRad) << ",\"pivot\":" << vec(s.sceneTurnPivot) << "},\"nodes\":[";
     for (size_t i = 0; i < s.nodeTransforms.size(); ++i) {
-        o << (i ? "," : "") << "{\"node\":" << quote(s.nodeTransforms[i].first) << ",\"m\":[";
+        o << (i ? "," : "") << "{\"node\":" << jsonQuote(s.nodeTransforms[i].first) << ",\"m\":[";
         for (size_t k = 0; k < 16; ++k) o << (k ? "," : "") << num(s.nodeTransforms[i].second.m[k]);
         o << "]}";
     }
     o << "],\"cues\":[";
-    for (size_t i = 0; i < s.cues.size(); ++i) o << (i ? "," : "") << "{\"id\":" << quote(s.cues[i].id) << ",\"start_ns\":" << s.cues[i].startNs << "}";
+    for (size_t i = 0; i < s.cues.size(); ++i) o << (i ? "," : "") << "{\"id\":" << jsonQuote(s.cues[i].id) << ",\"start_ns\":" << s.cues[i].startNs << "}";
     o << "],\"glows\":[";
     for (size_t i = 0; i < s.glows.size(); ++i)
-        o << (i ? "," : "") << "{\"source\":" << quote(s.glows[i].source) << ",\"node\":" << quote(s.glows[i].node) << ",\"add\":[" << num(s.glows[i].add[0]) << ","
+        o << (i ? "," : "") << "{\"source\":" << jsonQuote(s.glows[i].source) << ",\"node\":" << jsonQuote(s.glows[i].node) << ",\"add\":[" << num(s.glows[i].add[0]) << ","
           << num(s.glows[i].add[1]) << "," << num(s.glows[i].add[2]) << "]}";
     o << "],\"glass_drops\":" << (s.glassDropsOn ? "true" : "false") << ",\"rain_scale\":" << num(s.rainScale) << ",\"timecode\":" << s.timecode
       << ",\"screen_markers\":{\"enabled\":" << (s.screenMarkers.enabled ? "true" : "false") << ",\"size_m\":" << num(s.screenMarkers.sizeM)
@@ -335,11 +321,11 @@ RemoteMessage parseRemoteMessage(const std::string& raw) {
 
 std::string remoteHelloJson(const RemoteHello& h) {
     std::ostringstream o;
-    o << "{\"v\":1,\"type\":\"hello\",\"surface\":" << quote(h.surface);
-    if (!h.deviceToken.empty()) o << ",\"device_token\":" << quote(h.deviceToken);
-    else o << ",\"pairing_code\":" << quote(h.pairingCode);
-    o << ",\"device_name\":" << quote(h.deviceName) << ",\"app_version\":" << quote(h.appVersion) << ",\"pack\":{\"id\":" << quote(h.packId)
-      << ",\"version\":" << h.packVersion << ",\"sha256\":" << quote(h.packSha256) << "},\"screens_sha256\":" << quote(h.screensSha256) << ",\"output\":["
+    o << "{\"v\":1,\"type\":\"hello\",\"surface\":" << jsonQuote(h.surface);
+    if (!h.deviceToken.empty()) o << ",\"device_token\":" << jsonQuote(h.deviceToken);
+    else o << ",\"pairing_code\":" << jsonQuote(h.pairingCode);
+    o << ",\"device_name\":" << jsonQuote(h.deviceName) << ",\"app_version\":" << jsonQuote(h.appVersion) << ",\"pack\":{\"id\":" << jsonQuote(h.packId)
+      << ",\"version\":" << h.packVersion << ",\"sha256\":" << jsonQuote(h.packSha256) << "},\"screens_sha256\":" << jsonQuote(h.screensSha256) << ",\"output\":["
       << h.width << "," << h.height << "]}";
     return o.str();
 }
@@ -415,9 +401,9 @@ RemoteHostMessage parseRemoteHostMessage(const std::string& raw) {
 
 std::string remoteWelcomeJson(const RemoteWelcome& w) {
     std::ostringstream o;
-    o << "{\"v\":1,\"type\":\"welcome\",\"device_id\":" << quote(w.deviceId);
-    if (!w.deviceToken.empty()) o << ",\"device_token\":" << quote(w.deviceToken); // once, right after pairing
-    o << ",\"surface\":" << quote(w.surface) << ",\"budget_ms\":" << num(w.budgetMs) << "}";
+    o << "{\"v\":1,\"type\":\"welcome\",\"device_id\":" << jsonQuote(w.deviceId);
+    if (!w.deviceToken.empty()) o << ",\"device_token\":" << jsonQuote(w.deviceToken); // once, right after pairing
+    o << ",\"surface\":" << jsonQuote(w.surface) << ",\"budget_ms\":" << num(w.budgetMs) << "}";
     return o.str();
 }
 
@@ -431,7 +417,7 @@ std::string remotePlacementJson(const RemotePlacement& p) {
     o << "{\"v\":1,\"type\":\"placement\",\"revision\":" << p.revision << ",\"surfaces\":[";
     for (size_t i = 0; i < p.surfaces.size(); ++i) {
         const RigidTransform& c = p.surfaces[i].correction;
-        o << (i ? "," : "") << "{\"id\":" << quote(p.surfaces[i].surfaceId) << ",\"r\":[";
+        o << (i ? "," : "") << "{\"id\":" << jsonQuote(p.surfaces[i].surfaceId) << ",\"r\":[";
         for (size_t k = 0; k < 9; ++k) o << (k ? "," : "") << num(c.r[k]);
         o << "],\"t\":[" << num(c.t.x) << "," << num(c.t.y) << "," << num(c.t.z) << "]}";
     }
@@ -453,9 +439,9 @@ std::string remoteCodeText(const std::string& code) {
 }
 
 std::string remoteNoticeJson(const std::string& code, const RemoteExpected* pack) {
-    std::string out = "{\"v\":1,\"type\":\"notice\",\"code\":" + quote(code) + ",\"text\":" + quote(remoteCodeText(code));
+    std::string out = "{\"v\":1,\"type\":\"notice\",\"code\":" + jsonQuote(code) + ",\"text\":" + jsonQuote(remoteCodeText(code));
     if (pack && !pack->packId.empty())
-        out += ",\"pack\":{\"id\":" + quote(pack->packId) + ",\"version\":" + std::to_string(pack->packVersion) + ",\"sha256\":" + quote(pack->packSha256) + "}";
+        out += ",\"pack\":{\"id\":" + jsonQuote(pack->packId) + ",\"version\":" + std::to_string(pack->packVersion) + ",\"sha256\":" + jsonQuote(pack->packSha256) + "}";
     return out + "}";
 }
 
@@ -957,9 +943,9 @@ RemotePairingInfo RemoteSurfaceGateway::issuePairing() {
     info.code = p.pairing.issue(steadyNs(), p.config.pairingTtlNs);
     info.expiresNs = p.pairing.expiresNs();
     const int64_t expiresUnix = unixNowS() + (info.expiresNs - steadyNs()) / 1'000'000'000;
-    info.text = "{\"madoverse\":\"remote-pairing\",\"v\":1,\"host\":" + quote(p.address) + ",\"port\":" + std::to_string(p.boundPort) +
-                ",\"cert_sha256\":" + quote(p.config.fingerprint) + ",\"code\":" + quote(info.code) + ",\"expires_unix\":" + std::to_string(expiresUnix) +
-                ",\"name\":" + quote(p.config.name) + "}";
+    info.text = "{\"madoverse\":\"remote-pairing\",\"v\":1,\"host\":" + jsonQuote(p.address) + ",\"port\":" + std::to_string(p.boundPort) +
+                ",\"cert_sha256\":" + jsonQuote(p.config.fingerprint) + ",\"code\":" + jsonQuote(info.code) + ",\"expires_unix\":" + std::to_string(expiresUnix) +
+                ",\"name\":" + jsonQuote(p.config.name) + "}";
     return info;
 }
 

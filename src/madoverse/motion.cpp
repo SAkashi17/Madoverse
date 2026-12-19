@@ -1,5 +1,6 @@
 #include "madoverse/motion.hpp"
 
+#include "madoverse/colour.hpp"
 #include "madoverse/json.hpp"
 #include "madoverse/pack.hpp"
 
@@ -114,8 +115,6 @@ double noise1(double x, uint64_t seed) {
     const double s = t * t * (3 - 2 * t);
     return a + (b - a) * s;
 }
-
-double srgbToLinear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
 
 double wrap(double x, double period) {
     const double r = std::fmod(x, period);

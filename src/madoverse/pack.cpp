@@ -3,6 +3,7 @@
 #include "madoverse/motion.hpp"
 #include "madoverse/sound.hpp"
 
+#include "madoverse/colour.hpp"
 #include "madoverse/json.hpp"
 #include "madoverse/video.hpp"
 
@@ -671,8 +672,6 @@ MeshData loadGlb(const std::string& path) {
 // ---- images ---------------------------------------------------------------------------------
 
 namespace {
-
-double srgbToLinear(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
 
 LinearImage toLinear(const cv::Mat& source, const std::string& transfer, const std::string& alpha, const std::string& name) {
     if (source.empty()) throw std::runtime_error("cannot decode image " + name);

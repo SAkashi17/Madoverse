@@ -3,6 +3,7 @@
 // provider once per setting, rendering at a fixed rate, and reports static jitter, lag, overshoot
 // after stops and the staircase ratio side by side. Jitter and lag are always reported together.
 // It reads files only; it never opens a camera and writes nothing but the report.
+#include "madoverse/json.hpp"
 #include "madoverse/tracking.hpp"
 
 #include <opencv2/calib3d.hpp>
@@ -262,15 +263,6 @@ std::string number(double v) {
     std::ostringstream out;
     out << std::setprecision(6) << v;
     return out.str();
-}
-
-std::string quote(const std::string& s) {
-    std::string out = "\"";
-    for (char c : s) {
-        if (c == '"' || c == '\\') out += '\\';
-        out += c;
-    }
-    return out + "\"";
 }
 
 struct Result {
@@ -610,7 +602,7 @@ int main(int argc, char** argv) {
         const double seconds = double(input.back().receivedNs - input.front().receivedNs) * 1e-9;
         std::ostringstream out;
         out << "{\"tool\":\"madoverse-eye-tune\",\"schema_version\":1,\"input\":{\"source\":"
-            << quote(syntheticInput ? "synthetic (not a hardware measurement)" : o["--landmarks"]) << ",\"frames\":" << input.size()
+            << jsonQuote(syntheticInput ? "synthetic (not a hardware measurement)" : o["--landmarks"]) << ",\"frames\":" << input.size()
             << ",\"frames_with_face\":" << withFace << ",\"seconds\":" << number(seconds)
             << ",\"frame_hz\":" << number(seconds > 0 ? double(input.size() - 1) / seconds : 0) << ",\"frame_gap_ms\":{\"p50\":"
             << number(percentile(gaps, 0.5)) << ",\"p95\":" << number(percentile(gaps, 0.95)) << ",\"max\":" << number(percentile(gaps, 1.0))
@@ -622,15 +614,15 @@ int main(int argc, char** argv) {
             const Variant& v = variants[i];
             const Result r = evaluate(v, screens, zRef, calibration, input, renderHz, base,
                                       o.count("--eyes-dir") ? (std::filesystem::path(o["--eyes-dir"]) / (v.name + ".csv")).string() : "");
-            out << (i ? "," : "") << "{\"name\":" << quote(v.name) << ",\"settings\":{\"min_cutoff_hz\":" << number(v.filter.minCutoffHz)
+            out << (i ? "," : "") << "{\"name\":" << jsonQuote(v.name) << ",\"settings\":{\"min_cutoff_hz\":" << number(v.filter.minCutoffHz)
                 << ",\"beta\":" << number(v.filter.beta) << ",\"d_cutoff_hz\":" << number(v.filter.derivativeCutoffHz)
-                << ",\"z_mode\":" << quote(toString(v.zMode)) << ",\"extrapolation_ms\":" << number(v.extrapolationMs)
-                << ",\"warm_start\":" << (v.warmStart ? "true" : "false") << ",\"prediction\":" << quote(v.predictToDisplay ? "display" : "measurement")
+                << ",\"z_mode\":" << jsonQuote(toString(v.zMode)) << ",\"extrapolation_ms\":" << number(v.extrapolationMs)
+                << ",\"warm_start\":" << (v.warmStart ? "true" : "false") << ",\"prediction\":" << jsonQuote(v.predictToDisplay ? "display" : "measurement")
                 << ",\"display_latency_ms\":" << number(v.displayLatencyMs) << ",\"display_smoothing_ms\":" << number(v.displaySmoothingMs)
-                << ",\"estimator\":" << quote(v.imm ? "imm" : v.kalman ? "kalman" : "one_euro") << ",\"kalman_noise_mm\":" << number(v.kalmanNoiseMm)
+                << ",\"estimator\":" << jsonQuote(v.imm ? "imm" : v.kalman ? "kalman" : "one_euro") << ",\"kalman_noise_mm\":" << number(v.kalmanNoiseMm)
                 << ",\"kalman_accel\":" << number(v.kalmanAccel) << ",\"z_smoothed_gain\":" << number(v.zSmoothedGain)
                 << ",\"z_smoothing_hz\":" << number(v.zSmoothingHz) << ",\"z_smoothing_beta\":" << number(v.zSmoothingBeta)
-                << ",\"z_smoothing\":" << quote(v.zSmoothingAdaptive ? "adaptive" : v.zSmoothingKalman ? "kalman" : "one_euro") << ",\"z_kalman_noise_mm\":" << number(v.zKalmanNoiseMm) << ",\"kalman_gate_sigma\":" << number(v.kalmanGateSigma)
+                << ",\"z_smoothing\":" << jsonQuote(v.zSmoothingAdaptive ? "adaptive" : v.zSmoothingKalman ? "kalman" : "one_euro") << ",\"z_kalman_noise_mm\":" << number(v.zKalmanNoiseMm) << ",\"kalman_gate_sigma\":" << number(v.kalmanGateSigma)
                 << ",\"z_step_limit_mm\":" << number(v.zStepLimitMm) << ",\"edge_extrapolation_ms\":" << number(v.edgeExtrapolationMs)
                 << ",\"prediction_rest_mps\":" << number(v.predictionRestMps) << ",\"prediction_full_mps\":" << number(v.predictionFullMps)
                 << "},\"static_jitter_mm\":{\"x\":" << number(r.jitterX)

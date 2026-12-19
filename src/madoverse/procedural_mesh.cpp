@@ -71,8 +71,6 @@ Colour mix(const Colour& a, const Colour& b, double t) { return {a.r + (b.r - a.
 Colour scale(const Colour& c, double k) { return {c.r * k, c.g * k, c.b * k}; }
 Colour multiply(const Colour& a, const Colour& b) { return {a.r * b.r, a.g * b.g, a.b * b.b}; }
 Colour add(const Colour& a, const Colour& b) { return {a.r + b.r, a.g + b.g, a.b + b.b}; }
-double srgbToLinear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
-double linearToSrgb(double c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * std::pow(c, 1 / 2.4) - 0.055; }
 
 void BakedMesh::lit(Vec3 a, Vec3 b, Vec3 c, const Colour& albedo, const Vec3& inside, double contact) {
     Vec3 n = portal::cross(b - a, c - a);

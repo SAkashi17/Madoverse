@@ -5,6 +5,7 @@
 // sky and contact shade are baked into vertex colours: a BakedMesh keeps its triangles (each turned to
 // face away from a point inside its shape, with its albedo) and is baked once the geometry is complete,
 // with the generator's own light (so shadows can see every occluder).
+#include "madoverse/colour.hpp"
 #include "madoverse/pack.hpp"
 
 #include <algorithm>
@@ -38,8 +39,8 @@ Colour mix(const Colour& a, const Colour& b, double t);
 Colour scale(const Colour& c, double k);
 Colour multiply(const Colour& a, const Colour& b);
 Colour add(const Colour& a, const Colour& b);
-double srgbToLinear(double c);
-double linearToSrgb(double c);
+using madoverse::linearToSrgb; // colour.hpp
+using madoverse::srgbToLinear;
 
 // A flat-shaded triangle, counter-clockwise seen from outside, with its own albedo; or a painted one
 // (unlit, a colour per vertex, counter-clockwise seen from the front).

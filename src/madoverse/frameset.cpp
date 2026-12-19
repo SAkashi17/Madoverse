@@ -1,4 +1,5 @@
 #include "madoverse/frameset.hpp"
+#include "madoverse/json.hpp"
 
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -20,18 +21,6 @@ namespace {
 
 int64_t nowNs() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
-std::string quote(const std::string& s) {
-    std::ostringstream out;
-    out << '"';
-    for (unsigned char c : s) {
-        if (c == '"' || c == '\\') out << '\\' << c;
-        else if (c < 0x20) out << "\\u" << std::hex << std::setw(4) << std::setfill('0') << int(c) << std::dec;
-        else out << c;
-    }
-    out << '"';
-    return out.str();
 }
 
 // Integers that may exceed 2^53 travel as strings (SPEC 13.3).
@@ -305,44 +294,44 @@ std::string FrameSetPublisher::manifestJson(const PublishedSet& s) const {
     const auto& h = s.header;
     std::ostringstream out;
     out << std::setprecision(17);
-    out << "{\"server_epoch\":" << quote(epoch_) << ",\"frame_set_id\":" << big(h.number)
+    out << "{\"server_epoch\":" << jsonQuote(epoch_) << ",\"frame_set_id\":" << big(h.number)
         << ",\"surface_set_generation\":" << big(h.surfaceSetGeneration) << ",\"layout_generation\":" << big(h.layoutGeneration)
         << ",\"calibration_generation\":" << big(h.calibrationGeneration) << ",\"started_ns\":" << big(h.startedNs)
         << ",\"published_ns\":" << big(s.publishedNs) << ",\"eye\":{\"cycle\":" << big(h.eye.cycle)
         << ",\"observation_sequence\":" << big(h.eye.observationSequence) << ",\"render_eye_world_m\":[" << h.eye.renderEyeWorldM.x
-        << ',' << h.eye.renderEyeWorldM.y << ',' << h.eye.renderEyeWorldM.z << "],\"state\":" << quote(h.eye.state)
-        << ",\"source\":" << quote(toString(h.eye.source)) << ",\"selection\":" << quote(h.eye.selection)
+        << ',' << h.eye.renderEyeWorldM.y << ',' << h.eye.renderEyeWorldM.z << "],\"state\":" << jsonQuote(h.eye.state)
+        << ",\"source\":" << jsonQuote(toString(h.eye.source)) << ",\"selection\":" << jsonQuote(h.eye.selection)
         << ",\"target_generation\":" << big(h.eye.targetGeneration) << ",\"reset_generation\":" << big(h.eye.resetGeneration)
         << ",\"time_base_generation\":" << big(h.eye.timeBaseGeneration) << ",\"real_eye_world_m\":[" << h.eye.realWorldM.x << ','
         << h.eye.realWorldM.y << ',' << h.eye.realWorldM.z << "],\"gain\":[" << h.eye.gain[0] << ',' << h.eye.gain[1] << ',' << h.eye.gain[2]
         << "],\"edge_dim\":{\"direction\":[" << h.eye.edgeDimDirection.x << ',' << h.eye.edgeDimDirection.y << ','
-        << h.eye.edgeDimDirection.z << "],\"strength\":" << h.eye.edgeDimStrength << "}},\"content\":{\"pack_id\":" << quote(h.packId)
+        << h.eye.edgeDimDirection.z << "],\"strength\":" << h.eye.edgeDimStrength << "}},\"content\":{\"pack_id\":" << jsonQuote(h.packId)
         << ",\"pack_version\":" << big(h.packVersion) << ",\"content_epoch\":" << big(h.contentEpoch)
         << ",\"loop_index\":" << big(h.loopIndex) << ",\"content_time_ns\":" << big(h.contentTimeNs)
-        << ",\"motion_time_ns\":" << big(h.motionTimeNs) << ",\"notice\":" << quote(h.notice)
+        << ",\"motion_time_ns\":" << big(h.motionTimeNs) << ",\"notice\":" << jsonQuote(h.notice)
         << ",\"media\":" << (h.mediaActive ? "true" : "false") << ",\"playing\":" << (h.playing ? "true" : "false")
         << ",\"buffering\":" << (h.buffering ? "true" : "false") << ",\"asset_pts\":{";
     bool firstAsset = true;
     for (const auto& a : h.assets) {
         // The frame shown for each asset: its PTS in the stream time base and its valid interval.
-        out << (firstAsset ? "" : ",") << quote(a.id) << ":{\"pts\":" << quote(std::to_string(a.pts)) << ",\"time_base\":\""
+        out << (firstAsset ? "" : ",") << jsonQuote(a.id) << ":{\"pts\":" << jsonQuote(std::to_string(a.pts)) << ",\"time_base\":\""
             << a.timeBaseNum << '/' << a.timeBaseDen << "\",\"frame_index\":" << big(a.frameIndex) << ",\"loop_index\":" << big(a.loopIndex)
-            << ",\"start_ns\":" << quote(std::to_string(a.startNs)) << ",\"end_ns\":" << quote(std::to_string(a.endNs)) << '}';
+            << ",\"start_ns\":" << jsonQuote(std::to_string(a.startNs)) << ",\"end_ns\":" << jsonQuote(std::to_string(a.endNs)) << '}';
         firstAsset = false;
     }
     out << "}},\"surfaces\":[";
     bool first = true;
     for (const auto& id : h.targets) {
         const auto image = s.images.at(id);
-        out << (first ? "" : ",") << "{\"id\":" << quote(id) << ",\"width\":" << image->width << ",\"height\":" << image->height
-            << ",\"bytes\":" << image->jpeg.size() << ",\"url\":" << quote("/api/v1/frame-sets/" + epoch_ + "/" + std::to_string(h.number) + "/" + id + ".jpg")
+        out << (first ? "" : ",") << "{\"id\":" << jsonQuote(id) << ",\"width\":" << image->width << ",\"height\":" << image->height
+            << ",\"bytes\":" << image->jpeg.size() << ",\"url\":" << jsonQuote("/api/v1/frame-sets/" + epoch_ + "/" + std::to_string(h.number) + "/" + id + ".jpg")
             << '}';
         first = false;
     }
     out << "],\"excluded\":[";
     first = true;
     for (const auto& [id, reason] : h.excluded) {
-        out << (first ? "" : ",") << "{\"id\":" << quote(id) << ",\"reason\":" << quote(reason) << '}';
+        out << (first ? "" : ",") << "{\"id\":" << jsonQuote(id) << ",\"reason\":" << jsonQuote(reason) << '}';
         first = false;
     }
     out << "],\"required_surface_missing\":" << (h.requiredMissing ? "true" : "false") << '}';
@@ -393,7 +382,7 @@ PublisherStats FrameSetPublisher::stats() const {
 std::string FrameSetPublisher::metricsJson() const {
     const PublisherStats s = stats();
     std::ostringstream out;
-    out << "{\"server_epoch\":" << quote(epoch_) << ",\"limits\":{\"max_building\":" << limits_.maxBuilding
+    out << "{\"server_epoch\":" << jsonQuote(epoch_) << ",\"limits\":{\"max_building\":" << limits_.maxBuilding
         << ",\"max_retained\":" << limits_.maxRetained << ",\"deadline_ns\":" << big(limits_.deadlineNs)
         << ",\"max_retained_bytes\":" << limits_.maxRetainedBytes << ",\"encoder_workers\":" << limits_.workers << "}"
         << ",\"begun\":" << s.begun << ",\"published\":" << s.published << ",\"empty_skipped\":" << s.emptySkipped

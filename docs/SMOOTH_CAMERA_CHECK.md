@@ -27,7 +27,7 @@ Ubuntuから、強いカクつきと、顔を近づけると奥の背景が小�
 既存の近似設定は再作成しない。前の準備で設定した`PORTAL_CAMERA_SESSION`を使う。
 
 ```bash
-cd <リポジトリ>
+cd <ãªãã¸ããª>
 make -j2 all
 make model-test
 : "${PORTAL_CAMERA_SESSION:?既存のlocal/ubuntu-camera-check....のディレクトリを設定}"
@@ -89,7 +89,7 @@ eが小さくなるほど画面上の値は小さくなる一方、その点へ�
 2台目のカメラ処理やブラウザを起動しない。画面法線とカメラ光軸の仮定があるこの1面用の診断。
 
 ```bash
-cd <リポジトリ>
+cd <ãªãã¸ããª>
 python3 scripts/check-camera-depth.py --port 8081 --assume-screen-normal
 ```
 
