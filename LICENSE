@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-Files under third_party/ keep their own licences (see third_party/*/LICENSE and
-third_party/*/README.md or SOURCE.md). Models, OpenCV for iOS and other
-dependencies are not part of this repository; their terms are recorded in
-docs/dependencies.md and docs/model-manifest.md.
